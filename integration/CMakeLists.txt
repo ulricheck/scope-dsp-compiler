@@ -62,3 +62,12 @@ set(_g3 ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/g3.py
 foreach(_c IN ITEMS tsv review kernel ssfr negative protocol)
   add_test(NAME integration.v2.${_c} COMMAND ${_g3} ${_c})
 endforeach()
+
+# ---------------------------------------------------- g21k external encoder (D-018)
+set(_g21k_tsv "${PROJECT_SOURCE_DIR}/research/g21k/fixtures/asm21k_words.tsv")
+if(EXISTS "${_g21k_tsv}")
+  set(_gx ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/g21k_xcheck.py
+          --root ${PROJECT_SOURCE_DIR} --work ${CMAKE_CURRENT_BINARY_DIR}/g21k-work)
+  add_test(NAME integration.g21k.v1 COMMAND ${_gx} v1 --runner $<TARGET_FILE:lab_runner>)
+  add_test(NAME integration.g21k.v2 COMMAND ${_gx} v2 --runner $<TARGET_FILE:lab_runner_v2>)
+endif()

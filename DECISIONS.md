@@ -153,3 +153,27 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - The A-1 and A-2 assumptions apply.
 - No module goes to hardware. The operator no-op trial (A6 Q2) remains
   owner-gated.
+
+**D-018 · 2026-12-26 · g21k adopted as external reference assembler (lane f7aa68e).**
+- Option A (reference assembler): adopted, run through route 2 (an Ubuntu 24.04
+  container with gcc-13 `-m32`, no source changes). D (ADI-COFF object
+  reference) and E (regression source) also adopted.
+- B (foundation for our assembler): rejected. The code is GPL, the grammar
+  source is missing, it is ILP32 K&R and knows nothing of the 21065L.
+- C (C compiler): experiments only.
+- The committed `research/g21k/fixtures/asm21k_words.tsv` (268 words from
+  original synthetic sources) is wired as `integration.g21k.v1` and
+  `integration.g21k.v2`. A coordinator text parser maps each source line to the
+  expected logical instruction. Rows in the subset must decode with exactly
+  those fields; all other rows must be rejected.
+- Known g21k divergences from the 21065L (TR) must never be treated as truth:
+  - TPERIOD/TCOUNT accepted as registers;
+  - EMUIDLE and the SSIR/SUIR/USIR/UUIR modifiers;
+  - silent (SSF) default on multiplies;
+  - the ECE alias;
+  - unknown registers silently becoming externals;
+  - no PC-relative range check.
+- Type 15 D = 0 is load in g21k, which supports A-7 (tool evidence).
+- Licence: run the tools and commit our own fixtures and outputs. No g21k code
+  or patches in the repo. Owner questions are in research/g21k/LICENSE-REVIEW.md,
+  Q1–Q4.

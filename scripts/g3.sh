@@ -14,7 +14,7 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           machine.v2.atomic oracle.v2.exact oracle.v2.repeat oracle.v2.rejected integration.v2.selftest
           integration.v2.tsv integration.v2.review integration.v2.kernel integration.v2.ssfr
           integration.v2.negative integration.v2.protocol mismatch.stimulus mismatch.discriminate
-          mismatch.reject)
+          mismatch.reject integration.g21k.v1 integration.g21k.v2)
 for cfg in Debug Release; do
   dir=build-g3-${cfg,,}
   [[ $cfg = Release ]] && dir=build-release
