@@ -355,3 +355,47 @@ operator run).
   retrievable. No public ADI simulator, debugger or disassembler source was
   found. MAME (BSD-3) remains the open disassembler reference.
 - **Open:** owner licence questions Q1–Q4 (research/g21k/LICENSE-REVIEW.md).
+
+## 2026-12-26 · G4 offline prep (lab/module 8b8dc33) and A8 LLVM PoC (lab/llvm e64bdf7) merged
+
+- **Gate:** `LAB_JOBS=8 bash scripts/g3.sh`, Debug 104/104 and Release
+  104/104, clean trees, GCC 13. Two tests depend on upstream and skip (77)
+  without `LAB_SNDPULSAR_DIR`. With
+  `-DLAB_SNDPULSAR_DIR=/home/ecku/projects/sharc-lab-external/module/snd-pulsar`,
+  all 33 module tests pass, nothing skipped (TEST, coordinator rerun).
+- **Module encoder:** the five v0.2 forms, derived from the TR. External
+  agreement: coordinator words 8/8, asm21k 29/29, upstream sharc_dis
+  11 272/11 272. The 16.9 M-instruction decoder round trip is consistency only.
+- **labgain.dsp:**
+  - plain 0x521c, 885 bytes, sha256 60ea5a23…3af0, deterministic, not tracked
+    (`*.dsp` is ignored);
+  - inspector clean;
+  - syncCycles = 6: 5 DOC + a 1-cycle HYP margin for an I7 write stall;
+  - 0.64 % of the 937-cycle budget (A-2).
+- **Loader check:** the upstream PlutoDsp load, link, alloc and unload ran
+  host-only under an audit hook that blocks devices, sockets and subprocesses,
+  against a synthetic OS stub. A re-implementation with file:line citations
+  matches it. The relocated kernel runs in lab_machine in 5 steps.
+  - Biggest unknown: the seg_mod/seg_desc conventions have never been seen in
+    real module bytes (A5 A1).
+- **Private catalog use:** aggregate only (LINVOL pad types and cycles = 7, the
+  name collision check). No private bytes are committed (coordinator grep).
+- **A8:** `sharc-kc` runs on installed LLVM 18.1.3. Its explicit IR subset
+  compiles 8 kernels.
+  - Emulator-verified: gain_f32, attenuverter and gain_q31. The gain_q31
+    listing equals `gain.tsv`, the G3 hand listing.
+  - Not emulator-verified: mixer2, muladd, onepole, phase_acc and phase_u32.
+    Their checks are host-only (native C vs IR interpreter vs a lane executor,
+    bit-exact).
+- **Graph fusion:** 2 attenuverters + mixer take 11 instructions fused versus
+  17 as separate modules. One-sample feedback survives optimisation and
+  runtime parameters are not folded.
+- **Recommendation (HYP):** B now, A as reference only, C deferred
+  (9–12 person-months).
+- **Open:**
+  - A8 emitted assembly has not been through an assembler: absolute DM,
+    immediates and `IF … PASS` are unchecked. This goes to the g21k lane.
+  - Contract v0.3 request: float add/sub, COMP/PASS/IF, Type 14 absolute DM,
+    Type 17 immediates, integer add.
+  - The upstream harness imports GPL-2.0 code at run time. Record the
+    obligations before any distribution.
