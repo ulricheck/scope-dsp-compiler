@@ -1,0 +1,138 @@
+# g21k research report (A4 priority lane, PROJECT-UPDATE-v1.2)
+
+Lane lab/g21k, worker report, 2026-12-26.
+- Upstream: https://github.com/sergev/g21k @ `4a1ac30113973f051941b1b6a4645f8eb1622011` (2008-09-15, 3 commits, by Serge Vakulenko).
+- The clone is outside all checkouts (`/home/ecku/projects/sharc-lab-external/g21k/src`). Nothing from it is vendored.
+- Companion documents: BUILD.md (Task 2), ISA-COMPATIBILITY.md (Task 3), TEST-RESULTS.md (Task 4), LICENSE-REVIEW.md, HANDOFF.md.
+
+## Executive summary
+
+- **The historical ADI assembler builds and runs.**
+  - Builds with **zero source changes** in a 32-bit container (gcc-13 `-m32`, or i386 Debian gcc-12). The two builds give byte-identical output.
+  - A natively rewritten LP64 build also gives identical output, but its linker is unusable.
+  - The linker, loader and `cdump` also build. The GCC 2.3.3-based `cc1` builds after two bison-compatibility edits.
+- **Independent agreement** (TEST):
+  - Every `ok` word in the lab fixtures matches what ADI's assembler emits for the corresponding text: G1 10/10, review 3/3, GAIN kernel 5/5, cases_v2 23/23.
+  - A TR-only encoder written in this lane agrees with g21k on all 260 rows it covers, with 0 disagreements.
+  - Three independent encoders now coincide: ADI 1997, the lab lanes, and the lane's TR re-derivation.
+- **g21k is not a 21065L tool.**
+  - It accepts several 21020/2106x-only or undocumented constructs: TPERIOD/TCOUNT as registers, EMUIDLE, (xxIR) rounding and function-unit opcodes.
+  - It knows neither the 21065L memory map nor its IOP names.
+  - It silently wraps out-of-range PC-relative offsets.
+- **Licence.** The binutils are GPL-2.0-or-later per the README and Makefiles. Two unused headers are "All Rights Reserved". The compiler backend is GPL-1.0-or-later. The lab ran the tools and committed only original material.
+- **Historical archives** (Task 5). The original ADI archives (`sharcdebug.zip`, `g21k-3.3-src.tar.Z`), and with them the ADI debugger and emulator sources, are not publicly retrievable today.
+
+## Task 1 — Source inventory
+
+### Provenance chain (OBS, plus Task 5 web evidence)
+
+1. **ADI, 1991–1997, Release 3.3.** Distributed from ftp.analog.com/pub/dsp/dev_tool/21k_tool/gnu_src/ as `sharcdebug.zip` (binutils, debugger, emulator; README) and `g21k-3.3-src.tar.Z` (compiler; `gcc/README`).
+2. **Egil Kvaleberg, 1999–2001.** Unix adaptation: makefiles, autoconf, packed structs, PL1–PL4 (`binutils/README`) and g21k-3.3.4 PL3. Published at kvaleberg.com/g21.html (Wayback captures 2000–2005).
+3. **Gna! "ueagleatm" project (Eagle USB ADSL modem driver), 2006.** Mirrored `g21k-3.3.4PL3.tar.gz` and `g21k-binutils-PL4.tar.gz` (Wayback listing 2010-03-25). Gna! closed in 2017.
+4. **sergev/g21k, 2008.** Imported those tarballs, then made two small Linux build commits whose diffs are recorded in `binutils.pch` and `gcc.pch`. The changes are added `#include`s, double-`fclose` fixes and yacc conflict counts.
+5. **Later GitHub forks.** Ka-zam/g21k (2025, gcc14/bison 3.8 fixes) and stellar-aria/sharc-toolchain (2026, adds a MAME-derived "ADSP-21060 simulator" and an EDG front-end submodule of unclear licence). Neither is used here.
+
+### Architecture
+
+| Component | Path | Size | Role |
+|---|---|---|---|
+| `a21000` assembler | `binutils/asm` | 56 files, 17.0 kLOC | two-pass assembler, COFF writer |
+| — grammar | `asm/y_tab.c` | 5473 lines | **generated** yacc parser (no `.y`), encodes syntax and semantic checks, e.g. "Use of ADSP21060 instruction without -ADSP21060 switch" (`y_tab.c:1699`) |
+| — lexer | `asm/lex_yy.c`, `token_init.c` | 1172 + 414 | generated lex scanner (no `.l`) and keyword table |
+| — encoder | `asm/assemble.c` | 1761 | `instr_typeN()` per instruction type writes the 6-byte word (`this_is_it[0..5]`, big-endian). Internal types 1–20, 25a (IDLE16), 27 (RFRAME), 28 (EMUIDLE), 29 (CJUMP) |
+| — IL build | `asm/make_ilnode.c` | | maps parsed operands to opcodes. Default fixed multiply modifier = SSF (`:388`) |
+| — code gen | `asm/codegen.c` | 191 | reads the intermediate temp file (packed `long` action words) and writes PM words (6 B) or DM words |
+| — object | `asm/object.c` | 588 | COFF file and section headers, symbol table, relocations. `time()` stamp at `:115` |
+| — relocation | `asm/reloc.c` | 138 | `make_reloc()` records internal relocations. Types used: `R_ADDR24` (jump/call), `R_ADDR32` (data32), `R_ADDR_VAR`, `R_PCRLONG` (DO loops) (`asm/action.c:759-915`) |
+| definitions | `include/opcodes.h` | 404 | field codes (G, D, U, J, CI, LA), condition codes (`COND_*`, incl. ECE/BM alias 0x0E), ALU, multiplier, shifter and multifunction opcodes, the 21000 "function unit" (CU = 3) and `ADSPZ3` (21060) conditionals |
+| | `include/reg.h`, `regid.h` | 481 + | debugger register model: register types, MODE1/MODE2/ASTAT/STKY/IRPTL/IMASK bit masks for the 21020 and Z3 (21060) variants, internal register ids (PX = 0xDB etc., equal to the UREG codes) |
+| | `include/{filehdr,scnhdr,aouthdr,reloc,syms,linenum}.h` | | ADI COFF (magic 0x521C), raw ILP32 structs |
+| `ld21k` linker | `binutils/link` | 70 files, 7.5 kLOC | `.ach` architecture file (`lib/achparse.c`), relocation (`relocate.c:175-279`), memory map. 21060/62 internal-memory checks only |
+| `mem21k` loader | `binutils/ldr` | 12 files | builds PROM/boot images |
+| `cdump`, `coffdump` | `binutils/cdump` | `cdump.c` 800, `dump.c` 344 | object dump: headers, raw section data, relocations, symbols. `dump.c` is a minimal dumper; `cdump` is the full one |
+| `asm21k`, `cc21k` | `binutils/app` | | preprocessor/driver and compiler driver shell |
+| compiler | `gcc/g21k` | 174 files, 230 kLOC | GCC 2.3.3 with 21k backend `config/21k/21k.{c,h,md}` (5384 + 2221 + 4695 = 12,300 lines). Targets ADSP21010/21020/21060/21061/21062 (`21k.h:628ff`). `BITS_PER_UNIT` 32 |
+| other | `gcc/g21xx`, `gcc/adiach` | | ADSP-21xx (16-bit) compiler; `.ach` parser for gcc |
+
+**Build dependencies:**
+- binutils: a C compiler with ILP32 data model, make, and `/bin/sh` for the autoconf 2.13 `configure`.
+- compiler: in addition, bison and gperf.
+
+**Processor variants:**
+- 21010/21020 is the default.
+- 21060 ("Z3") is selected with `-adsp21060`. In the assembler this switch gates diagnostics only (TEST).
+- 21061 and 21062 ("Z4") appear in `.ach` and gcc.
+- **There is no 21065L variant anywhere** (`grep 21065` finds nothing).
+
+## Task 2 — Build feasibility
+
+See BUILD.md. Summary:
+- **Route 2** (multilib `-m32`, no patches) is recommended.
+- **Route 3** (i386 Debian) is an identical second build.
+- **Route 1** (native LP64) needs a 1167-site mechanical rewrite and 8 targeted fixes. It is correct for the assembler and `cdump` but cannot host `ld21k`, whose in-memory symbol struct holds a pointer.
+- A pre-2010 legacy distribution was not needed.
+- Reproduce everything with `research/g21k/build/run_all.sh`.
+
+## Task 3 — Instruction compatibility
+
+See ISA-COMPATIBILITY.md. For the forms the lab uses, g21k and the 21065L TR agree bit for bit. The divergences are confined to constructs that g21k accepts and the 21065L does not document, plus the memory map and IOP names. Conclusions are conditional on **A-1** (chips are 21065L) and **A-4** (Rev 2.0 behaviour). The core encodings would also hold if A-1 were wrong.
+
+## Task 4 — Independent verification
+
+See TEST-RESULTS.md: 268 words from 11 original fixtures, three-way extraction checks, the TR cross-check (260 agree, 0 disagree) and the lane cross-check (41/41 `ok` rows agree; 0 first differing words). Two findings are useful to other lanes:
+1. **Root A-7.** The Type 15 D bit is D = 0 load / D = 1 store in ADI's own encoder. This is OBS-tool support, not DOC.
+2. **Unspecified-bit and malformed negatives.** These are words no ADI-assembled program contains. They are safe as `unsupported`, but they cannot be cross-checked with g21k (D-004 stays a decoder policy).
+
+## Task 5 — Historical source research
+
+The research was web-based and read-only. Only listings and HTML were fetched.
+
+| Item | Status | Where |
+|---|---|---|
+| `sharcdebug.zip` (ADI binutils, debugger, emulator) | **not publicly available**. Wayback has no captures of `ftp.analog.com`, and no mirror was found | — |
+| `g21k-3.3-src.tar.Z` | **not found** | — |
+| Kvaleberg packages (PL2–PL4, g21k-3.3.4) | listed, but the tarballs are not archived. Their content survives in sergev/g21k | https://web.archive.org/web/20100325092232/http://download.gna.org/ueagleatm/ ; kvaleberg.com/g21.html captures 2000-03-04…2005-02-15 |
+| Kvaleberg 2001 statement | "The source code for the Analog Devices debugger and emulator is also available, but porting to X and Unix has not been performed" | https://web.archive.org/web/20040806124058/http://www.kvaleberg.com:80/g21.html |
+| ADI simulator, debugger or disassembler sources | **none found publicly** | — |
+| `deadsp` (public-domain disassembler) on Gna! | exists, but targets the **ADSP-21xx (16-bit)**, not SHARC | Gna! listing above |
+| MAME `sharc_dasm.cpp` | oldest open SHARC disassembler found (git history 2007), BSD-3-Clause | already used by A4 |
+| gforth `arch/sharc/g21k-3.3.4-bp1.diff` | small g21k compiler patch | https://sources.debian.org/src/gforth/0.7.3%2Bdfsg-9/arch/sharc/g21k-3.3.4-bp1.diff |
+| ESA/Spacebel DSP21020 toolset ("rebuild … recompiling the Analog Devices source code", includes a "DSP21020 Target Simulator") | **unverified lead**: ESA pages return 404 and no Wayback copy loaded; licence unknown | esa.int TEC pages (see the A4 lead list) |
+| ADI–FSF GPL agreement | **no public confirmation found** | — |
+| comp.dsp 2005: the GPL toolset "does not support the 21065L" | secondary, consistent with our OBS | https://www.dsprelated.com/showthread/comp.dsp/47324-1.php |
+
+Recommendation:
+- Do not pursue unofficial copies of the ADI archives.
+- If a simulator reference is wanted, ask ESA/Spacebel through official channels (owner decision).
+- Keep stellar-aria's EDG and simulator components out of the lab (LICENSE-REVIEW Q4).
+
+## Strategic decision (each option evaluated independently)
+
+| | Option | Assessment | Recommendation |
+|---|---|---|---|
+| **A** | Independent reference assembler | **Yes. High value, low cost.** It is the only encoder with ADI provenance. It builds reproducibly and agrees with the TR on every covered form. Caveats: no 21065L mode, accepts non-21065L forms, no range check on PC-relative offsets, no 21065L memory map. Agreement shows consistency with a 21020/2106x tool, not hardware truth | **Adopt as an external test oracle**, run from `research/g21k/build` (route 2). The coordinator wires `asm21k_words.tsv`, `asm21k_linked9000.tsv` and `tr_check.tsv` into integration tests. Pair every use with a 21065L lint: reject TPERIOD/TCOUNT/EMUCLK ureg, EMUIDLE, (xxIR), PC-relative offsets out of range, and undefined symbols that shadow IOP names |
+| **B** | Foundation of our native assembler | **No.** GPL (it would make G4 tooling GPL), the grammar source is missing (only generated `y_tab.c`/`lex_yy.c`), K&R ILP32 code, 21065L unaware, and it would cost the verification independence that A provides | Write the G4 assembler from DOC. Use g21k as its differential oracle and as a syntax reference. Revisit only if the owner accepts a GPL tool **and** the grammar can be reconstructed |
+| **C** | Usable SHARC C compiler | **Partially, for experiments only.** `cc1` builds and emits plausible 2106x assembly (hardware loops, delayed branches, register-parameter ABI) that `a21000` accepts. Missing: preprocessor driver integration, C runtime and library, a 21065L `.ach`/memory map, any correctness verification ("NOT verified for correctness", `gcc/README`). It is GCC 2.3.3 from 1993 | Keep as a **reference for compiler idioms and ABI** (useful to A8/LLVM, LICENSE-REVIEW Q3). Do not use it for production kernels. Do not invest in restoring it beyond `cc1` |
+| **D** | Reference for object and relocation handling | **Yes, for ADI-COFF.** It is the authoritative description of the 1990s 21k COFF layout (magic 0x521C, 6-byte BE PM words, relocation types 2/3/4/6) and of the `ld21k` semantics (24-bit absolute, PC-relative DO loops). **But** the SCOPE runtime's module format is a separate question (A5/A6). Nothing here shows that the SCOPE loader consumes ADI COFF | Use `coff21k.py` and the relocation findings as DOC-3P input to A5/A6. Compare against the observed module format before assuming any link |
+| **E** | Source of instruction-level regression tests | **Yes.** Original fixtures produce deterministic words that are reproducible from a clean clone, cross-checked three ways, plus 12 negative cases | Adopt. The coordinator may add a CTest that reads the committed TSVs (no g21k needed at test time) and checks them against the decoder lane. Regenerate the TSVs only through `run_all.sh` |
+
+## Roadmap impact (proposed to the coordinator)
+
+1. **G3 now.**
+   - Cite TEST-RESULTS R2 as the independent manual-review evidence for the five GAIN words and the cases_v2 `ok` rows.
+   - Cite ISA-COMPATIBILITY for Type 15 D (A-7).
+2. **G3 integration.** Add `integration.g21k_words` reading `research/g21k/fixtures/asm21k_words.tsv` and comparing with `lab::decode` for supported rows, plus `tr_check.tsv` as a status table. This is a coordinator-owned change.
+3. **G4 (assembly).**
+   - Write the lab assembler from DOC.
+   - Use a21000 (route 2) as the differential oracle with the 21065L lint described in option A.
+   - Expand the fixtures alongside each new instruction form.
+4. **A5/A6.** Compare the module format seen in SCOPE captures with ADI-COFF (option D) before assuming any relation.
+5. **A8 (LLVM).**
+   - Use `cc1` output (`fixtures/cc/kernels.s`) and `21k.{c,h,md}` as idiom and ABI references only (GPL; Q3).
+   - The g21k assembler can be A8's back-end assembler for experiments.
+
+## Remaining uncertainty
+
+- Everything rests on A-1 and A-4 (ISA-COMPATIBILITY, last section).
+- U1–U3 in TEST-RESULTS: TR field positions for Type 6 DATAEX and Type 19 I come from pdftotext layout, and the checker's coverage is limited.
+- The licence status of the ADI–FSF agreement is unconfirmed (LICENSE-REVIEW).

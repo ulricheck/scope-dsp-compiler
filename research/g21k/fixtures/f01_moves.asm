@@ -1,0 +1,31 @@
+! SHARC Lab original synthetic fixture f01: NOP, idle and register moves.
+! One instruction per line. Written for the lab (2026-12-26); not derived from vendor code.
+.SEGMENT/PM seg_pmco;
+NOP;
+R0 = R1;
+R15 = R0;
+I7 = R3;
+R4 = MODE1;
+MODE1 = R5;
+ASTAT = R6;
+R7 = USTAT1;
+USTAT2 = R8;
+I0 = M1;
+L7 = 0;
+R0 = 0x12345678;
+I0 = 0x9000;
+F1 = 1.5;
+R2 = PASS R3;
+F4 = PASS F5;
+PX = R0;
+R1 = PX1;
+PX2 = R2;
+R3 = TPERIOD;
+TCOUNT = R1;
+R9 = LCNTR;
+IMASK = R10;
+R11 = IRPTL;
+STKY = R12;
+IDLE;
+IDLE16;
+.ENDSEG;

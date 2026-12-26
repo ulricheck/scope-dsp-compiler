@@ -1,0 +1,142 @@
+fixture	key	lane_word	asm_word	verdict	detail
+decoder/cases.tsv	F2=F5*F9	013e00130259	013e00130259	agree	
+decoder/cases.tsv	F12=F3*F14	013e00130c3e	013e00130c3e	agree	
+decoder/cases.tsv	F0=F1*F15	013e0013001f	013e0013001f	agree	
+decoder/cases.tsv	F15=F14*F0	013e00130fe0	013e00130fe0	agree	
+decoder/cases.tsv	F7=F8*F6	013e00130786	013e00130786	agree	
+decoder/cases.tsv	F10=F13*F4	013e00130ad4	013e00130ad4	agree	
+decoder/cases.tsv	F4=F4*F11	013e0013044b	013e0013044b	agree	
+decoder/cases.tsv	F6=F1*F1	013e00130611	013e00130611	agree	
+decoder/cases.tsv	F3=F3*F3	013e00130333	013e00130333	agree	
+decoder/cases.tsv	F11=F10*F11	013e00130bab	013e00130bab	agree	
+decoder/cases.tsv	013e00081259	013e00081259	013e00081259	valid-other-instruction	f11_decoder_negatives.asm:6 F2 = F5 + F9;
+decoder/cases.tsv	013e00170259	013e00170259	013e00170259	valid-other-instruction	f11_decoder_negatives.asm:7 R2 = R5 * R9 (SSI);
+decoder/cases.tsv	013e00030259	013e00030259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+decoder/cases.tsv	013e00230259	013e00230259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+decoder/cases.tsv	013e00330259	013e00330259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+decoder/cases.tsv	013e00131259	013e00131259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+decoder/cases.tsv	010000130259	010000130259	010000130259	valid-other-instruction	f11_decoder_negatives.asm:8 IF EQ F2 = F5 * F9;
+decoder/cases.tsv	012000130259	012000130259	012000130259	valid-other-instruction	f11_decoder_negatives.asm:9 IF NE F2 = F5 * F9;
+decoder/cases.tsv	013c00130259	013c00130259	013c00130259	valid-other-instruction	f11_decoder_negatives.asm:10 IF NOT BM F2 = F5 * F9;
+decoder/cases.tsv	013e00581999	013e00581999	013e00581999	valid-other-instruction	f11_decoder_negatives.asm:11 F1 = F2 * F5, F9 = F10 + F13;
+decoder/cases.tsv	013e00530259	013e00530259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+decoder/cases.tsv	200000130259	200000130259	200000130259	valid-other-instruction	f11_decoder_negatives.asm:12 F2 = F5 * F9, R0 = DM(I0, M0), R0 = PM(I8, M8);
+decoder/cases.tsv	017e00130259	017e00130259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+decoder/cases.tsv	013f00130259	013f00130259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+decoder/cases.tsv	013e00930259	013e00930259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+decoder/cases.tsv	013e00000000	013e00000000	-	not-emitted	g21k fixtures never emit this word (unsupported)
+decoder/cases.tsv	000000000000	000000000000	000000000000	valid-other-instruction	f01_moves.asm:4 NOP;
+decoder/cases.tsv	ffffffffffff	ffffffffffff	-	not-emitted	g21k fixtures never emit this word (unsupported)
+decoder/cases.tsv	0001013e00130259	0001013e00130259	-	not-emitted	g21k fixtures never emit this word (bad_word)
+decoder/cases.tsv	8000013e00130c3e	8000013e00130c3e	-	not-emitted	g21k fixtures never emit this word (bad_word)
+decoder/cases.tsv	0001000000000000	0001000000000000	-	not-emitted	g21k fixtures never emit this word (bad_word)
+decoder/cases.tsv	ffffffffffffffff	ffffffffffffffff	-	not-emitted	g21k fixtures never emit this word (bad_word)
+integration/review_cases.tsv	F2=F3*F4	013e00130234	013e00130234	agree	
+integration/review_cases.tsv	F13=F7*F11	013e00130d7b	013e00130d7b	agree	
+integration/review_cases.tsv	F15=F15*F15	013e00130fff	013e00130fff	agree	
+integration/review_cases.tsv	010000130234	010000130234	010000130234	valid-other-instruction	f11_decoder_negatives.asm:15 IF EQ F2 = F3 * F4;
+integration/review_cases.tsv	013c00130234	013c00130234	013c00130234	valid-other-instruction	f11_decoder_negatives.asm:16 IF NOT BM F2 = F3 * F4;
+integration/review_cases.tsv	013e00081234	013e00081234	013e00081234	valid-other-instruction	f11_decoder_negatives.asm:17 F2 = F3 + F4;
+integration/review_cases.tsv	013e00440000	013e00440000	013e00440000	valid-other-instruction	f11_decoder_negatives.asm:18 R0 = R0 * R4 (SSFR), R0 = R8 + R12;
+integration/review_cases.tsv	0001013e00130234	0001013e00130234	-	not-emitted	g21k fixtures never emit this word (bad_word)
+cases_v2@590ac4f.tsv	mul_f32: F2 = F5 * F9;	013e00130259	013e00130259	agree	
+cases_v2@590ac4f.tsv	mul_f32: F12 = F3 * F14;	013e00130c3e	013e00130c3e	agree	
+cases_v2@590ac4f.tsv	mul_f32: F0 = F1 * F15;	013e0013001f	013e0013001f	agree	
+cases_v2@590ac4f.tsv	mul_f32: F15 = F14 * F0;	013e00130fe0	013e00130fe0	agree	
+cases_v2@590ac4f.tsv	mul_ssfr: R2 = R5 * R9 (SSFR);	013e00179259	013e00179259	agree	
+cases_v2@590ac4f.tsv	mul_ssfr: R0 = R15 * R1 (SSFR);	013e001790f1	013e001790f1	agree	
+cases_v2@590ac4f.tsv	mul_ssfr: R15 = R0 * R14 (SSFR);	013e00179f0e	013e00179f0e	agree	
+cases_v2@590ac4f.tsv	mul_ssfr: R11 = R3 * R12 (SSFR);	013e00179b3c	013e00179b3c	agree	
+cases_v2@590ac4f.tsv	mul_ssfr: R7 = R7 * R7 (SSFR);	013e00179777	013e00179777	agree	
+cases_v2@590ac4f.tsv	dm_load: R0 = DM(0x00000000, I0);	a00000000000	a00000000000	agree	
+cases_v2@590ac4f.tsv	dm_load: R15 = DM(0xffffffff, I7);	ae0fffffffff	ae0fffffffff	agree	
+cases_v2@590ac4f.tsv	dm_load: R3 = DM(0x80000001, I0);	a00380000001	a00380000001	agree	
+cases_v2@590ac4f.tsv	dm_load: R9 = DM(0x0000c000, I5);	aa090000c000	aa090000c000	agree	
+cases_v2@590ac4f.tsv	dm_load: R12 = DM(0x12345678, I2);	a40c12345678	a40c12345678	agree	
+cases_v2@590ac4f.tsv	dm_store: DM(0x00000000, I0) = R0;	a10000000000	a10000000000	agree	
+cases_v2@590ac4f.tsv	dm_store: DM(0xfffffffe, I7) = R15;	af0ffffffffe	af0ffffffffe	agree	
+cases_v2@590ac4f.tsv	dm_store: DM(0x80000000, I3) = R6;	a70680000000	a70680000000	agree	
+cases_v2@590ac4f.tsv	dm_store: DM(0x00000040, I6) = R1;	ad0100000040	ad0100000040	agree	
+cases_v2@590ac4f.tsv	dm_store: DM(0xdeadbeef, I1) = R10;	a30adeadbeef	a30adeadbeef	agree	
+cases_v2@590ac4f.tsv	jump: JUMP 0x00000000 (DB);	063e04000000	063e04000000	agree	
+cases_v2@590ac4f.tsv	jump: JUMP 0x00ffffff (DB);	063e04ffffff	063e04ffffff	agree	
+cases_v2@590ac4f.tsv	jump: JUMP 0x0000a5c3 (DB);	063e0400a5c3	063e0400a5c3	agree	
+cases_v2@590ac4f.tsv	jump: JUMP 0x00800000 (DB);	063e04800000	063e04800000	agree	
+cases_v2@590ac4f.tsv	013e00140259	013e00140259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00141259	013e00141259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00148259	013e00148259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00149259	013e00149259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00150259	013e00150259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00151259	013e00151259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00158259	013e00158259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00159259	013e00159259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00160259	013e00160259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00161259	013e00161259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00168259	013e00168259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00169259	013e00169259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00170259	013e00170259	013e00170259	valid-other-instruction	f11_decoder_negatives.asm:7 R2 = R5 * R9 (SSI);
+cases_v2@590ac4f.tsv	013e00171259	013e00171259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00178259	013e00178259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e0017d059	013e0017d059	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e0017f059	013e0017f059	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e001b9259	013e001b9259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e001f9259	013e001f9259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00079259	013e00079259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00279259	013e00279259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00379259	013e00379259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00579259	013e00579259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	010000179259	010000179259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	012000179259	012000179259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013c00179259	013c00179259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	010000130259	010000130259	010000130259	valid-other-instruction	f11_decoder_negatives.asm:8 IF EQ F2 = F5 * F9;
+cases_v2@590ac4f.tsv	012000130259	012000130259	012000130259	valid-other-instruction	f11_decoder_negatives.asm:9 IF NE F2 = F5 * F9;
+cases_v2@590ac4f.tsv	017e00179259	017e00179259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	01be00179259	01be00179259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013f00179259	013f00179259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00979259	013e00979259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	017e00130259	017e00130259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00930259	013e00930259	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	b00380000001	b00380000001	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	b10000000000	b10000000000	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	a01000000005	a01000000005	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	a02000000005	a02000000005	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	a03300000005	a03300000005	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	a04000000005	a04000000005	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	a07000000005	a07000000005	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	a07c00000005	a07c00000005	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	a17c00000005	a17c00000005	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	a08000000005	a08000000005	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	a0ff00000005	a0ff00000005	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	a11700000005	a11700000005	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	100380000001	100380000001	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	900000000005	900000000005	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	063e00000100	063e00000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	06be04000100	06be04000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	06be00000100	06be00000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	067e04000100	067e04000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	067e00000100	067e00000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	063e05000100	063e05000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	063e01000100	063e01000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	060004000100	060004000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	062004000100	062004000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	063c04000100	063c04000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	073e04000100	073e04000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	073e04000000	073e04000000	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	063f04000100	063f04000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	063e84000100	063e84000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	063e0c000100	063e0c000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	063e06000100	063e06000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	067e05000100	067e05000100	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	000000000000	000000000000	000000000000	valid-other-instruction	f01_moves.asm:4 NOP;
+cases_v2@590ac4f.tsv	ffffffffffff	ffffffffffff	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	013e00000000	013e00000000	-	not-emitted	g21k fixtures never emit this word (unsupported)
+cases_v2@590ac4f.tsv	0001a00380000001	0001a00380000001	-	not-emitted	g21k fixtures never emit this word (bad_word)
+cases_v2@590ac4f.tsv	8000063e04000000	8000063e04000000	-	not-emitted	g21k fixtures never emit this word (bad_word)
+cases_v2@590ac4f.tsv	0001013e00179259	0001013e00179259	-	not-emitted	g21k fixtures never emit this word (bad_word)
+cases_v2@590ac4f.tsv	0001000000000000	0001000000000000	-	not-emitted	g21k fixtures never emit this word (bad_word)
+cases_v2@590ac4f.tsv	ffffffffffffffff	ffffffffffffffff	-	not-emitted	g21k fixtures never emit this word (bad_word)
+integration/kernels/gain.tsv	PM 0x009000 R0 = DM(0xC100, I7)	ae000000c100	ae000000c100	agree	R0 = DM(0xC100, I7);
+integration/kernels/gain.tsv	PM 0x009001 R1 = DM(0xC102, I7)	ae010000c102	ae010000c102	agree	R1 = DM(0xC102, I7);
+integration/kernels/gain.tsv	PM 0x009002 JUMP 0x8192 (DB)	063e04008192	063e04008192	agree	JUMP 0x8192 (DB);
+integration/kernels/gain.tsv	PM 0x009003 R2 = R0 * R1 (SSFR)	013e00179201	013e00179201	agree	R2 = R0 * R1 (SSFR);
+integration/kernels/gain.tsv	PM 0x009004 DM(0xC104, I7) = R2	af020000c104	af020000c104	agree	DM(0xC104, I7) = R2;
