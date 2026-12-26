@@ -118,3 +118,14 @@ a probable erratum (HYP).**
   (6d69a10).
 - Related note for MM-001: Vol = 2³¹−1 is not exact unity under SSFR. The output
   loses 1 LSB of magnitude for |in| > 2³⁰, and |in| = 2³⁰ is an excluded tie.
+
+**D-015 · 2026-12-26 · Boards (owner report, OBS-owner).** The owner has two
+cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
+- The 24 Dec snapshot shows 6 DSPs in the runtime, so only the Pulsar II is
+  booted under Linux. This is consistent with the upstream loader accepting
+  only board ID 6 (A6 Q12).
+- The Scope SP is a 14-DSP board. A6 reports, from a secondary source, that the
+  historical SCOPE SDK required a 14/15-DSP board.
+- Per-card chip markings and crystal frequencies are still pending (photo set,
+  R3).
+- G3/G4 work continues to target the Pulsar II (04:01.0).
