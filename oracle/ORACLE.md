@@ -137,3 +137,131 @@ operator only; nothing here contacts hardware):
    trials for event modules and vary event offsets.
 6. A trace produced by a simulator or by make_capture_example.py is never
    hardware evidence; `"synthetic": true` runs must be labelled TEST at most.
+
+## G3: contract v0.2 SSFR 1.31 and gain-kernel vectors
+
+Binding domain: include/lab/DOMAIN_V2.md (implemented exactly). Target kernel:
+integration/kernels/GAIN.md (`R2 = R0 * R1 (SSFR)`, R0 = In, R1 = Vol).
+The G1 files above are unchanged; `generate.py --seed 21065 --count 1024` still
+hashes to e2eb62f1…8141 (checked by `oracle.v2.repeat`).
+
+### Files
+
+|Path|Purpose|
+|---|---|
+|ssfr_exact.py|Exact SSFR model with `fractions.Fraction`: `classify` (None/a/b/c), `ssfr` -> (R, status)|
+|generate_v2.py|`--seed S --count N --mode ssfr|kernel` -> lab.ssfr.v1 / lab.gainkernel.v1 on stdout|
+|make_rejected_v2.py|Writes / `--check`s rejected_v2.json and REJECTED_V2.md from one table|
+|rejected_v2.json, REJECTED_V2.md|27 lab.reject.v2 rows: a = 1, b = 14, c = 12|
+|f32_status.py|lab.f32status.v1: G1 rows plus expected mul_f32 status|
+|tests/common_v2.py|Second exact method: 80-bit MR bit emulation with integer shifts|
+|tests/test_v2_{exact,repeat,rejected}.py|CTest `oracle.v2.exact`, `oracle.v2.repeat`, `oracle.v2.rejected`|
+
+### Manual reading (DOC)
+
+UM = ADSP-21065L SHARC DSP User's Manual (sha256 f13a9673…ef5ef), TR =
+ADSP-21065L SHARC DSP Technical Reference Rev 2.0 (sha256 2395faeb…14c69),
+both read from ~/sharc-manuals via pdftotext (text not committed).
+
+- UM p.2-27: "If both inputs are fractional and signed, the Multiplier
+  automatically shifts the result left one bit". Hence M = 2·x·y for (SSFR).
+- UM p.2-28, Fig. 2-2: fractional result in MR bits 63:32 (MR1), MR0 = bits
+  31:0 below it, overflow in 79:64. Rn receives bits 63:32 and the eight
+  extension LSBs are zero-filled (also TR p.B-54 "extension field … all 0s").
+  So T = floor(M / 2^32), F = M mod 2^32, as in DOMAIN_V2 rule 2.
+- UM p.2-30/2-31 ("Rounding MR Register"): rounds the 80-bit MR "to nearest at
+  bit 32; that is, at the MR1-MR0 boundary". No tie rule is given -> (b).
+- UM p.2-32: for fixed-point fraction data the multiplier performs
+  round-to-nearest only (TRUNC has no effect on it). Agrees with rule 6.
+- TR p.B-54 (`Rn = Rx * Ry mod2`): MN set if result negative; MU set if the
+  upper 48 bits of a fractional result are all 0s or all 1s and the lower 32
+  bits are not all 0s (-> (c); before/after rounding unstated); MI cleared.
+  UM Table 2-11 (p.2-37) states the same MU rule.
+- UM Table 2-10 (p.2-35): signed fractional MV/MOS when the upper 17 bits of
+  MR (79:63) are not all equal. For M = 2xy this fires only for x = y = -2^31
+  (M = 2^63) -> (a). TR p.B-54 says 33 bits for a signed fractional result;
+  see HANDOFF.md G3 for this contradiction.
+- UM p.2-34 (Tables 2-8/2-9): sticky flags "remain high until explicitly
+  cleared"; UM p.2-35/2-36 set MOS with MV and MUS with MU. With MV = MU = 0
+  in the domain no sticky bit is ever set from an all-clear start.
+
+Resulting model (both modes): for valid (x, y), R = T + (F > 2^31), status =
+0x01 (MN) if R < 0 else 0x00. In the domain MN = (R < 0) = (M < 0), because
+T = -1 with F != 0 is excluded. Status bitmask (lab encoding, not ASTAT bit
+positions): mn=01 mv=02 mu=04 mi=08 mos=10 mvs=20 mus=40 mis=80.
+
+### Two exact methods
+
+1. Generator (`ssfr_exact`): Fraction value (x/2^31)(y/2^31)·2^31 split into
+   floor T and fractional part; tie, MU region and rounding decided on the
+   fraction.
+2. Tests (`common_v2.mr_emulate`): integer `((x*y) << 1) & (2^80-1)` as 80-bit
+   MR, overflow from bits 79:63, tie from MR0 == 0x80000000, MU from bits 79:32,
+   rounding by adding 2^31 and taking bits 63:32, MN from MR bit 79.
+   Every generated row (seeds 21065 and 7, both modes), every fixed row, every
+   rejected row and a 10000-pair structured grid (all classes) must agree.
+   Mutations (truncation instead of rounding, MN on zero, narrower MU region,
+   missing left shift in the emulation) were each caught by oracle.v2.exact and
+   oracle.v2.rejected (TEST, scratch copy).
+
+### Fixed rows
+
+Each file starts with hand-worked rows (expected r and status written by hand
+in `FIXED_SSFR` / `FIXED_KERNEL`, re-asserted against the model every run):
+zero; ±0.5·±0.5 (both orders); -1·(2^31-1)/2^31 = 0x80000001 (both orders);
+max·max = 0x7ffffffe (F = 2, round down); -1·-(2^31-1)/2^31 = 0x7fffffff;
+-(max²) = 0x80000002 (round up); 0x7fffffff·3 = 3 (round up); 0x80000001·3 =
+-3 (round down); 0x7fffffff·0x40000001 (F = 2^31-2, just below tie); MU-adjacent
+exact T = -1, F = 0 (0x80000000·1, 0xfffffffe·0.5) and T = 1, F = 0; vol = 0;
+vol = 2^31-1. Kernel adds in = -1 with vol = 0 and vol = 2^31-1 with
+|in| < 2^30 (out = in) and in > 2^30 (out = in-1). 18 ssfr and 15 kernel rows.
+
+Observation for MM-001 (TEST, from the model): vol = 2^31-1 is not an exact
+unity gain. out = in for |in| < 2^30, |out| = |in| - 1 for |in| > 2^30, and
+|in| = 2^30 is a tie (excluded, rejected row b).
+
+### PRNG and drawing (the v0.2 contract)
+
+SplitMix64, `below`, `between` exactly as in G1 (imported from generate.py),
+state = seed; both modes use the same seed and stream definition. Per candidate
+row, `cat = below(8)`:
+
+- 0, 1 uniform: x = below(2^32) - 2^31; y likewise, kernel vol = below(2^31).
+- 2, 3 magnitudes: l = between(0, 32) (kernel vol: between(0, 31)); l = 0 -> 0,
+  l = 32 -> -2^31, else 2^(l-1) | below(2^(l-1)), negated if below(2) (not vol).
+- 4, 5 near rounding boundary: swap = below(2); k = between(0, 28),
+  e = 2^k | below(2^k), negated if below(2); a = 2·below(2^30) + 1, negated if
+  below(2) (not when it becomes vol); b0 = (2^30 + e)·a^-1 mod 2^31, b1 =
+  b0 - 2^31, b = b1 if below(2) else b0. Then 2ab mod 2^32 = 2^31 + 2e: never a
+  tie, distance 2|e| in [2, 2^30). ssfr: (b, a) if swap else (a, b). kernel:
+  swap -> (in, vol) = (b, a) with a > 0, else (a, b0).
+- 6 near the MU boundary: lx = between(1, 31), ly = clamp(31 - lx +
+  between(-1, 2), 1, 31), magnitudes with exactly those bit lengths, x negated
+  if below(2), y negated if below(2) (not vol), then ssfr swaps if below(2).
+  |xy| lands around 2^31 (M around 2^32), on both sides of the MU region.
+- 7 special: x = SPECIAL[below(18)] if below(2) else uniform; y likewise from
+  SPECIAL (kernel: its 11 nonnegative entries). SPECIAL = 0, ±1, ±2, 3,
+  2^31-1, -2^31, -2^31+1, ±2^30, 2^30±1, ±0x55555555, 0x12345678, ±0x10000.
+
+A candidate equal to an earlier (x, y) (including fixed rows) or in class
+a/b/c is discarded and drawing continues; a shorter run is therefore a prefix
+of a longer one. Coverage of seed 21065, 1024 rows (ssfr / kernel): near-tie
+|F - 2^31| <= 2^16: 188 / 176; |T| <= 4: 124 / 125; F = 0: 60 / 48; negative
+results: 496 / 493 (`oracle.v2.exact` asserts lower bounds).
+
+### Canonical outputs (TEST)
+
+~~~bash
+python3 oracle/generate_v2.py --seed 21065 --count 1024 --mode ssfr   | sha256sum
+# 1622258eae3adf55e2aeaad914daf5b356633ee45d5cefcafbe32c30301caa14  (1042 rows)
+python3 oracle/generate_v2.py --seed 21065 --count 1024 --mode kernel | sha256sum
+# 5494fe935806ed4d6af4fe4a388b5704c704a9bb587ca12b0a7c40a53e2e449a  (1039 rows)
+python3 oracle/f32_status.py --seed 21065 --count 1024 | sha256sum
+# 745fd575fdfeda03eadfdeca2bd9ba6165e3c3c5a8921399f5e82ae89432b678  (1029 rows)
+python3 oracle/make_rejected_v2.py --check
+~~~
+
+Output bytes: `{"schema":"<schema>","mode":"<mode>","rows":[` + LF, rows
+`["xxxxxxxx","yyyyyyyy","rrrrrrrr","ss"]` joined by `,` LF, then `]}` LF.
+All scripts run under `python3 -I` (integration style). `oracle.v2.repeat` pins
+all three hashes.
