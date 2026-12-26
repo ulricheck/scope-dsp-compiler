@@ -222,3 +222,28 @@ cd ~/projects/sharc-lab && LAB_JOBS=4 bash scripts/g2.sh
 (cd ~/sharc-manuals && sha256sum -c ~/projects/sharc-lab/manuals.sha256)
 python3 scripts/check.py --reference reference
 ```
+
+## 2026-12-26 · Owner decisions and G3 start
+
+- R1 resolved: upstream reuse allowed (D-010).
+- R2 resolved: G3 = an original sync gain kernel, with MM-001 in parallel
+  (D-011).
+- Chip marking reported by the owner: ADSP-21065L KS-240 EDC5245A-0.3 0021
+  (D-012). `-240` means at most 60 MHz (secondary source: ADI EngineerZone).
+  Still open: the board(s), the chip count, and the crystal frequency.
+- Contract v0.2 (`include/lab/contract_v2.hpp`) and the binding domain
+  `include/lab/DOMAIN_V2.md` are in place. Three SSFR cases are excluded
+  because the manuals leave them ambiguous: (−1)·(−1), exact ties, and the MU
+  region.
+- Kernel spec `integration/kernels/GAIN.md` and listing `gain.tsv`: 5 words,
+  hand-assembled by the coordinator.
+  - External MAME disassembly agrees on all 5.
+  - MAME does not print the mod2 suffix, so (SSFR) rests on Table B-4 and the
+    hand derivations (TEST/DOC).
+- The guarded G3 harness is in place (`integration/runner_v2.cpp`,
+  `integration/g3.py`, `scripts/g3.sh`). The driver contains a third exact
+  SSFR model. Commit 5dd1b2f; test.sh 43/43, G3 targets still blocked.
+- Lanes started on G3, each realigned to main by fast-forward: decoder
+  (lab::v2::decode), machine (step/run/execute), oracle (SSFR and kernel
+  vectors), and the new mismatch lane (lab/mismatch, `mismatch/`, MM-001
+  offline tooling).
