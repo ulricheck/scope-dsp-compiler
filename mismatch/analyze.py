@@ -78,8 +78,15 @@ def load_run(d: Path, plan: dict, plan_sha: str) -> dict:
     want = {k: v for k, v in plan["tolerances"][pc].items() if k != "comment"}
     if m["tolerance"] != want:
         raise Rejected(f"{d}: manifest.tolerance {m['tolerance']} differs from the pre-fixed plan tolerance {want}")
+    vol, extras = None, [e["name"] for e in m.get("extra_files", [])]
+    vc = plan["vol_channel"]
+    for e in m.get("extra_files", []):
+        if e["name"] == vc["name"]:
+            if e["format"] != vc["format"] or e.get("unit") != vc["unit"]:
+                raise Rejected(f"{d}: {vc['name']} must be format {vc['format']} with unit {vc['unit']}")
+            vol = L.read_f32(d / vc["name"])
     return {
-        "dir": str(d), "key": key, "info": info, "manifest": m, "path_class": pc,
+        "dir": str(d), "key": key, "info": info, "manifest": m, "path_class": pc, "vol": vol, "extras": extras,
         "synthetic": bool(m["synthetic"]) or bool(g.get("synthetic", False)),
         "required": find_required(m) + [f"graph.json:{p}" for p in find_required(g)],
         "x": L.read_f32(d / "stimulus.f32le"), "y": L.read_f32(d / "response.f32le"),
@@ -255,9 +262,22 @@ def analyse_sweep(run, plan, cal):
             if all(abs(y[k + i] - new) < abs(y[k + i] - old) for i in range(4)):
                 hit = k
                 break
-        trans.append({"event": ev, "code": segs[j]["code"], "delay": None if hit is None else hit - ev - L0})
+        t = {"event": ev, "code": segs[j]["code"], "ref": ev, "delay": None if hit is None else hit - ev - L0}
+        vol = run["vol"]
+        if vol is not None:
+            # measured Vol channel (same capture timebase as Out): delay of the gain change
+            # relative to the measured Vol change, not to the nominal event
+            vo, vn = L.f32(segs[j - 1]["code"] / L.TWO31), L.f32(segs[j]["code"] / L.TWO31)
+            nv = next((k for k in range(lo_, hi_) if all(abs(vol[k + i] - vn) < abs(vol[k + i] - vo)
+                                                         for i in range(4))), None)
+            t["vol_change"] = nv
+            t["vol_delay"] = None if nv is None else nv - ev - L0
+            t["delay"] = None if hit is None or nv is None else hit - nv
+            t["ref"] = None if nv is None else nv - L0
+        trans.append(t)
     sign_ok = all((sg["mean_y"] - off) * sc * sg["x"] > 0 for sg in segs if sg["code"] > 0)
     return {"run": run["key"], "sign": run["info"]["sign"], "offset": run["info"]["offset"], "latency": lat,
+            "timing_reference": "measured_vol" if run["vol"] is not None else "nominal_events",
             "segments": segs, "laws": laws, "transitions": trans, "sign_preserved": sign_ok,
             "droop_max": max(sg["droop"] for sg in segs), "clipped_samples": clipping(y, plan)}
 
@@ -268,9 +288,17 @@ def divisors(v):
 
 def timing(sweeps, plan, pc):
     a = plan["analysis"]
-    rows = [(s["offset"], t["event"], t["delay"]) for s in sweeps for t in s["transitions"]]
+    rows = [(s["offset"], t["ref"], t["delay"]) for s in sweeps for t in s["transitions"]]
     offs = sorted({s["offset"] for s in sweeps})
-    res = {"distinct_offsets": offs, "transitions": len(rows)}
+    refs = sorted({s["timing_reference"] for s in sweeps})
+    res = {"distinct_offsets": offs, "transitions": len(rows),
+           "timing_reference": refs[0] if len(refs) == 1 else "mixed"}
+    vd = [t["vol_delay"] for s in sweeps for t in s["transitions"] if t.get("vol_delay") is not None]
+    if vd:
+        res["vol_delivery"] = {"delay_min": min(vd), "delay_max": max(vd), "jitter": max(vd) - min(vd)}
+    if res["timing_reference"] == "mixed":
+        res.update(mode="unresolved", hyp_l4="undecided", note="Vol channel present in some sweeps only")
+        return res
     if any(d is None for _, _, d in rows):
         res.update(mode="unresolved", hyp_l4="unresolved")
         return res
@@ -373,7 +401,7 @@ def analyse(dirs, plan_path=L.PLAN_PATH):
         "evidence": evidence, "synthetic": synthetic, "unfilled_required": required,
         "path_class": pc, "tolerance": plan["tolerances"][pc],
         "inputs": [{"run": r["key"], "dir": r["dir"], "sha256sums_sha256": r["sums_sha256"],
-                    "run_id": r["manifest"]["run_id"]} for r in runs],
+                    "run_id": r["manifest"]["run_id"], "extra_files": r["extras"]} for r in runs],
         "missing_runs": missing, "flags": flags,
         "calibration": {"summary": cal, "runs": cal_res},
         "latency": {"per_run": dict(zip([r["run"] for r in allres], lats)),
@@ -419,7 +447,8 @@ def markdown(rep) -> str:
         out.append(f"| {k} | {v['hypothesis']} | {v['pass']} | {_fmt(v['max_abs'])} | {_fmt(v['rms'])} |")
     t = rep["timing"]
     out += ["", f"**Law verdict:** {rep['verdict_law']}", "",
-            f"**Vol update timing:** {t.get('mode')}; HYP-L4 {t.get('hyp_l4')}; delay "
+            f"**Vol update timing** (reference: {t.get('timing_reference')}): {t.get('mode')}; "
+            f"HYP-L4 {t.get('hyp_l4')}; delay "
             f"{t.get('delay_min')}..{t.get('delay_max')} samples, jitter {t.get('jitter')}"
             + (f", block candidates {t['block_size_candidates']}" if "block_size_candidates" in t else ""), "",
             f"**Sign preserved:** {rep['sign_preserved']}", ""]

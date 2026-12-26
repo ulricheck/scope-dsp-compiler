@@ -14,6 +14,10 @@ spec keys (defaults in DEFAULT_SPEC):
              | {"mode": "jitter", "max": int, "seed": int}
   path_class digital_loopback | analog
   scale, offset, noise, noise_seed, clip (saturate at +-1 FS), ac_alpha (one-pole high-pass, 0 = off)
+  vol_channel null | "applied" | "nominal": also write a declared vol.f32le (code/2^31, output
+             timebase = delayed by latency). "applied": Vol itself arrives with the timing above
+             and the atom follows it at once (sync atom, late/jittered Vol delivery);
+             "nominal": Vol arrives at the event samples and the timing is in the atom.
 """
 from __future__ import annotations
 
@@ -30,7 +34,7 @@ import mm001lib as L  # noqa: E402
 import make_stimulus as MS  # noqa: E402
 
 DEFAULT_SPEC = {"law": "linear", "latency": 0, "timing": {"mode": "sync"}, "path_class": "digital_loopback",
-                "scale": 1.0, "offset": 0.0, "noise": 0.0, "noise_seed": 1, "clip": False, "ac_alpha": 0.0}
+                "scale": 1.0, "offset": 0.0, "noise": 0.0, "noise_seed": 1, "clip": False, "ac_alpha": 0.0, "vol_channel": None}
 
 
 def effective_events(ev: list[dict], timing: dict, key: str) -> list[tuple[int, int]]:
@@ -50,6 +54,18 @@ def effective_events(ev: list[dict], timing: dict, key: str) -> list[tuple[int, 
             elif mode != "sync":
                 raise ValueError(mode)
         out.append((t, int(e["value"])))
+    return out
+
+
+def vol_channel(n: int, ev: list[dict], spec: dict, key: str) -> list[float]:
+    timing = spec["timing"] if spec["vol_channel"] == "applied" else {"mode": "sync"}
+    eff = effective_events(ev, timing, key)
+    out, j, code = [], 0, eff[0][1]
+    for m in range(-spec["latency"], n - spec["latency"]):
+        while j < len(eff) and eff[j][0] <= m:
+            code = eff[j][1]
+            j += 1
+        out.append(L.f32(code / L.TWO31))
     return out
 
 
@@ -111,6 +127,13 @@ def synthesize(template: Path, out: Path, spec: dict, plan_path: Path = L.PLAN_P
     x = L.read_f32(out / "stimulus.f32le")
     ev = json.loads((out / "events.json").read_text(encoding="utf-8"))["events"]
     (out / "response.f32le").write_bytes(L.pack_f32(response(x, ev, s, key)))
+    if s["vol_channel"]:
+        if s["vol_channel"] not in ("applied", "nominal"):
+            raise ValueError("vol_channel must be null, 'applied' or 'nominal'")
+        vc = plan["vol_channel"]
+        (out / vc["name"]).write_bytes(L.pack_f32(vol_channel(len(x), ev, s, key)))
+        m["extra_files"] = [{"name": vc["name"], "format": vc["format"], "unit": vc["unit"],
+                             "sha256": "filled-by-seal"}]
     m = _fill(m, "not-real")
     m["utc_timestamp"] = "2026-12-26T00:00:00Z"
     m["synthetic"] = True

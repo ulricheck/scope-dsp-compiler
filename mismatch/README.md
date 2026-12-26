@@ -70,6 +70,15 @@ validator (tested with a SYNTHETIC fill).
   steps), the impulse peak, and the cross-correlation of first differences, with
   lags 0..1500. All must agree (exactly for digital, within 1 sample for analog).
   The cross-correlation lag is used for alignment. Latency is measured per run.
+- **Optional measured Vol channel** (`vol.f32le`, declared in
+  `manifest.extra_files`, format and unit from `plan.json` `vol_channel`). It
+  is assumed to be tapped at the LINVOL Vol pad and captured with the same
+  latency as Out. When present, the delay of each gain change is measured from
+  the measured Vol change (`timing_reference: measured_vol`), and the Vol
+  delivery delay and jitter versus the nominal events are reported as
+  `vol_delivery`. When absent, the delay is measured from the nominal events
+  (`nominal_events`). `seal` fills the sha256 of every declared extra and lists
+  it in SHA256SUMS. Undeclared files are rejected by the validator.
 - **HYP-L2 vs HYP-L3.** A non-linear law cannot be attributed to the atom (L2)
   or the bridge (L3) from the signals alone. `mm001.vol_driver` and
   `bridge_scaling` decide which: raw DSP codes mean L2, bridge control means L3.
