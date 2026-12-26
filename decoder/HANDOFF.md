@@ -104,3 +104,102 @@ None.
   and UM p. 3-15.
 - The integrator should use the 6 distinct-register rows for the main run and the 4
   aliasing rows separately.
+
+---
+
+# Decoder lane handoff (G3, contract v0.2)
+
+- Branch `lab/decoder`, fast-forwarded to main `4236c74` (base commit for G3).
+- Only `decoder/` was changed. `lab::decode` (v0.1) and its tests are unchanged.
+- Independence: `integration/kernels/` and `integration/review_cases.tsv` were
+  not read. The register and address values are my own choice.
+
+## Paths changed
+
+- `decoder/src/decode_v2.cpp`: `lab::v2::decode`, built into `lab_decoder`. It still links only `lab_contract`.
+- `decoder/cases_v2.tsv`: 96 rows: 23 ok, 68 unsupported, 5 bad_word. Header `word status op rn rx ry ireg imm delayed`.
+- `decoder/FIELDS_V2.md`: bit-by-bit derivations, citations E1-E14, negatives, excluded effects, U1-U4.
+- `decoder/tests/decoder_v2_test.cpp`: `decoder.v2.valid`, `decoder.v2.invalid`, `decoder.v2.sweep`.
+- `decoder/CMakeLists.txt`: the source, the test executable and 3 CTest entries.
+
+No new dependencies.
+
+## Supported forms (all other words: unsupported; bits >= 48: bad_word)
+
+| op | Encoding (mask / value) | Fields |
+|---|---|---|
+| mul_f32 | `fffffffff000` / `013e00130000` | rn 11-8, rx 7-4, ry 3-0 |
+| mul_ssfr | `fffffffff000` / `013e00179000` (opcode 0x79 = `01yx f00r`, SSFR) | rn 11-8, rx 7-4, ry 3-0 |
+| dm_load | `f1f000000000` / `a00000000000` (Type 15, G=0, D=0, UREG 0x00-0x0F) | ireg 43-41, rn 35-32, imm 31-0 |
+| dm_store | `f1f000000000` / `a10000000000` (D=1) | same |
+| jump | `ffffff000000` / `063e04000000` (Type 8 direct, B=0, A=0, COND 31, J=1, CI=0) | imm 23-0, delayed=1 |
+
+Positive words: mul_f32 4, mul_ssfr 5, dm_load 5, dm_store 5, jump 4.
+
+## Commands and results (GCC 13.3, 2026-12-26)
+
+    LAB_JOBS=4 bash scripts/test.sh            # Debug ./build: 45/45 passed
+    rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release \
+      && cmake --build build-release -j4 && ctest --test-dir build-release --output-on-failure   # 45/45 passed
+
+- `decoder.v2.valid`: 23 checks. Each TSV row is checked against the decoder and against the test's mask/value oracle.
+- `decoder.v2.invalid`: 473 checks. These are the 73 error rows plus bits 48-63 set on every positive word, on 0 and on all ones.
+- `decoder.v2.sweep`: 1,523,228 checks, 0 failures. It covers:
+  - every single-bit flip of every positive word;
+  - all 4096 register combinations for both multiplies;
+  - all 32 COND values;
+  - all 1024 CU/opcode values times bit 22;
+  - all 256 UREG values times D times G;
+  - every Ia × Rn combination;
+  - all 512 B/A/J/CI/COND combinations;
+  - all 256 values of bits 47-40 on each base;
+  - every combination of the Type 2 and Type 8 blank bits;
+  - 1,500,000 random words (seed `0x21065`, half biased toward the patterns, 578,399 accepted), all equal to the oracle.
+- Hand mutation check (not committed, Release build): 16 of 16 mutants killed. The mutants were:
+  - G check dropped;
+  - UREG check narrowed to 39-37;
+  - D polarity swapped;
+  - J check dropped;
+  - bit-25 check dropped;
+  - SSFR opcode 0x78;
+  - bits 32-27 check dropped;
+  - CI check dropped;
+  - imm truncated to 24 bits;
+  - Type 2 bits 39-38 check dropped;
+  - bad_word threshold at bit 47;
+  - LA check dropped;
+  - B check dropped;
+  - bit 22 check dropped;
+  - ireg width 2;
+  - delayed flag not set.
+
+## Evidence
+
+DOC: TR Rev 2.0 (sha256 `2395faeb…4c69`):
+- A-19..A-23, Table A-5;
+- A-26, Table A-9;
+- A-45..A-47, Type 8;
+- A-63, A-65..A-67, Types 14, 15 and 16;
+- B-2, B-50..B-52, Tables B-3 and B-4;
+- B-54.
+
+DOC: UM Table 3-4.
+
+The figures for Type 8, Type 15 and Table B-4 were checked on page renders. A scratch field composer (Python, not committed) reproduced all 23 positive words.
+
+TEST: the commands above.
+
+## Uncertainty
+
+- **U1 (needs an independent check): the polarity of the Type 15 D bit.** TR A-66 defines D only as "read or write". D = 0 read / 1 write is taken from Table A-5 DMD/PMD, the only direction definition in the manual. It is DOC by analogy, not an explicit statement. If an independent source disagrees, swap dm_load and dm_store in `type15()` and the TSV.
+- U2: with G = 0 the I field is read as I0-I7 (Table A-5 G and DMI).
+- U3: the D-004 policy applies to the blank bits: Type 2 39-38 and 32-23, Type 8 32-27 and 25. Type 15 has no blank bits and no COND field, so it has no conditional variant.
+
+## Blockers
+
+None.
+
+## Next check
+
+- The coordinator or oracle lane should confirm U1, for example with a MAME or snd-pulsar Type 15 decode, or by comparing with the hand-assembled kernel words in `integration/kernels/`.
+- Then compare the kernel words with `lab::v2::decode` in integration.
