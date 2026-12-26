@@ -406,6 +406,15 @@ def cmd_negative(ctx: Ctx) -> None:
             L, init = kernel_setup(ctx, i7, x, v, SEED * 31 + 2 * k + i7, **kw)
             lines += L + [f"run {STOP:06x} {mx}", "dump"]
             meta.append((len(lines) - 2, name, i7, rr, pc, pend, wr, init))
+    # stop_pc inside the delay slots must NOT stop the run (DOMAIN_V2 `run`): execution
+    # continues through both slots to 0x8192, where no PM word exists -> bad_address.
+    for i7 in (0, 1):
+        L, init = kernel_setup(ctx, i7, x, v, SEED * 37 + i7)
+        lines += L + ["run 009003 64", "dump"]
+        dm_after = dict(init["dm"])
+        dm_after[OUT + i7] = out
+        meta.append((len(lines) - 2, "stop_in_delay_slot", i7, ["bad_address", "5", f"{STOP:06x}"], STOP,
+                     (0, STOP), {0: x, 1: v, 2: out}, dict(init, dm=dm_after)))
     replies = ctx.runner.run(lines)
     for idx, name, i7, rr, pc, pend, wr, init in meta:
         where = f"negative {name} I7={i7}"
