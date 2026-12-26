@@ -11,7 +11,7 @@ no host float arithmetic as source of truth, no import of decoder/ or machine/.
 |generate.py|`python3 oracle/generate.py --seed S --count N` -> lab.gain.v1 JSON on stdout|
 |make_rejected.py|Writes / `--check`s rejected.json and REJECTED.md from one hand-curated table|
 |rejected.json, REJECTED.md|45 lab.reject.v1 rows; REJECTED.md gives each row's excluded class|
-|validate_capture.py|Structural validator for a lab.capture.v1 exchange directory|
+|validate_capture.py|Structural validator for a lab.capture.v1 exchange directory (optional declared `extra_files`)|
 |make_capture_example.py, capture-example/|Invented SYNTHETIC run (writes / `--check`s)|
 |tests/test_{exact,repeat,capture}.py|CTest `oracle.exact`, `oracle.repeat`, `oracle.capture`|
 
@@ -115,6 +115,29 @@ fields, missing units, bad timestamp, byte length not a multiple of 4 or not
 4*sample_count, nonfinite samples, out-of-range/unordered/unknown-param events,
 NaN/Infinity tokens in JSON, graph hash mismatch, SHA256SUMS mismatch, missing
 or extra entries. It never modifies or executes anything in DIR.
+
+Declared extra files (G3 extension, requested by the mismatch lane for a
+captured Vol channel). The manifest may carry an optional `extra_files` list,
+at most 16 entries `{"name", "sha256", "format", "unit"}`:
+
+- name: `[A-Za-z0-9._-]+`; it must not be one of the five data files or
+  SHA256SUMS, and it must be unique;
+- sha256: 64 lowercase hex characters, the SHA-256 of the file;
+- format: `f32le`, `json` or `bytes`;
+- unit: required for `f32le`.
+
+Each declared file must exist and match its manifest hash. The manifest hash in
+SHA256SUMS therefore also covers the extras: a file rewritten together with
+SHA256SUMS but not the manifest still fails. A declared file must also be
+listed in SHA256SUMS. An `f32le` extra must have sample_count finite samples,
+and a `json` extra must be strict JSON.
+
+Any file in the directory or in SHA256SUMS that is neither one of the five
+standard files, SHA256SUMS itself nor declared is rejected
+(`undeclared file X` / `must list exactly`). This directory scan is new: before
+it, an unlisted stray file was ignored. A manifest without `extra_files` follows
+exactly the original five-file rules. capture-example/ is unchanged, and
+`oracle.capture` pins the SHA-256 of its SHA256SUMS (9064bdcb…5da15).
 
 Measurement protocol for a future real capture (to be run by the studio
 operator only; nothing here contacts hardware):

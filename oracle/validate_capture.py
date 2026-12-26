@@ -3,6 +3,12 @@
 
 Usage: python3 oracle/validate_capture.py DIR
 Exit 0 and print PASS on success; exit 1 with one reason per line otherwise.
+
+Optional manifest key `extra_files` (G3 extension, see ORACLE.md): a list of
+{"name", "sha256", "format": "f32le"|"json"|"bytes", "unit" (f32le only)}.
+Declared extras must exist, match their manifest sha256, and be listed in
+SHA256SUMS. Any other file in DIR or in SHA256SUMS is rejected. Without
+`extra_files` the rules are exactly the original five-file rules.
 Treats every file as untrusted data: nothing is executed, no network access,
 the directory is never modified.
 """
@@ -17,6 +23,9 @@ from pathlib import Path
 DATA_FILES = ("manifest.json", "stimulus.f32le", "response.f32le", "events.json", "graph.json")
 MAX_SAMPLES = 1 << 26
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+NAME = re.compile(r"^[A-Za-z0-9._-]+$")
+EXTRA_FORMATS = ("f32le", "json", "bytes")
+MAX_EXTRA = 16
 UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
 REQUIRED = {
     "schema": str, "run_id": str, "utc_timestamp": str, "board": dict, "dsp": dict,
@@ -42,7 +51,51 @@ def unit_ok(v):
     return isinstance(v, str) and v.strip() != ""
 
 
-def read_sums(d, errors):
+def check_extras(m, errors):
+    """Validate the manifest's extra_files declaration; return {name: entry}."""
+    if "extra_files" not in m:
+        return {}
+    ex = m["extra_files"]
+    if not need(isinstance(ex, list) and len(ex) <= MAX_EXTRA,
+                f"manifest.extra_files must be a list of at most {MAX_EXTRA} entries", errors):
+        return None
+    out = {}
+    for i, e in enumerate(ex):
+        if not need(isinstance(e, dict) and isinstance(e.get("name"), str), f"extra_files[{i}].name missing", errors):
+            return None
+        n = e["name"]
+        ok = need(NAME.match(n) is not None and n not in (".", ".."), f"extra_files[{i}].name {n!r} invalid", errors)
+        ok &= need(n not in DATA_FILES and n != "SHA256SUMS", f"extra_files[{i}].name {n!r} is a reserved file", errors)
+        ok &= need(n not in out, f"extra_files duplicate {n}", errors)
+        ok &= need(isinstance(e.get("sha256"), str) and HEX64.match(e["sha256"]) is not None,
+                   f"extra_files[{i}].sha256 must be 64 lowercase hex", errors)
+        ok &= need(e.get("format") in EXTRA_FORMATS, f"extra_files[{i}].format must be one of {list(EXTRA_FORMATS)}", errors)
+        if e.get("format") == "f32le":
+            ok &= need(unit_ok(e.get("unit")), f"extra_files[{i}] ({n}) missing unit", errors)
+        if not ok:
+            return None
+        out[n] = e
+    return out
+
+
+def check_extra_contents(d, extras, count, errors):
+    for n, e in extras.items():
+        f = d / n
+        if not need(f.is_file(), f"declared extra {n} missing", errors):
+            continue
+        need(hashlib.sha256(f.read_bytes()).hexdigest() == e["sha256"], f"hash mismatch extra {n} (manifest)", errors)
+        if e["format"] == "f32le":
+            read_f32(f, count, errors)
+        elif e["format"] == "json":
+            load_json(f, errors)
+
+
+def check_no_undeclared(d, allowed, errors):
+    for p in sorted(d.iterdir(), key=lambda q: q.name):
+        need(p.name in allowed, f"undeclared file {p.name}", errors)
+
+
+def read_sums(d, errors, extras=()):
     p = d / "SHA256SUMS"
     if not need(p.is_file(), "SHA256SUMS missing", errors):
         return
@@ -55,7 +108,8 @@ def read_sums(d, errors):
         need(name not in seen, f"SHA256SUMS duplicate {name}", errors)
         need(name != "SHA256SUMS", "SHA256SUMS must not list itself", errors)
         seen[name] = digest
-    need(set(seen) == set(DATA_FILES), f"SHA256SUMS must list exactly {sorted(DATA_FILES)}", errors)
+    expected = set(DATA_FILES) | set(extras)
+    need(set(seen) == expected, f"SHA256SUMS must list exactly {sorted(expected)}", errors)
     for name, digest in seen.items():
         f = d / name
         if need(f.is_file(), f"{name} listed but missing", errors):
@@ -156,12 +210,18 @@ def validate(d):
     errors = []
     if not d.is_dir():
         return [f"{d} is not a directory"]
-    read_sums(d, errors)
     m = load_json(d / "manifest.json", errors)
     names = check_manifest(m, d, errors) if m is not None else None
-    if names is None:
+    extras = check_extras(m, errors) if names is not None else None
+    if extras is None:
+        read_sums(d, errors)
+    else:
+        read_sums(d, errors, extras)
+        check_no_undeclared(d, set(DATA_FILES) | {"SHA256SUMS"} | set(extras), errors)
+    if names is None or extras is None:
         return errors or ["manifest invalid"]
     n = m["sample_count"]
+    check_extra_contents(d, extras, n, errors)
     read_f32(d / "stimulus.f32le", n, errors)
     read_f32(d / "response.f32le", n, errors)
     ev = load_json(d / "events.json", errors)
