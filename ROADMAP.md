@@ -9,9 +9,8 @@
 | v1.2 g21k priority lane | **merged** (f7aa68e, D-018): reference assembler (A), COFF reference (D), regression source (E) adopted; B rejected; C experimental | integration.g21k.v1/v2 |
 | MM-001 behavioural track | **offline tooling ready** (ba0f640) | operator capture (R8/R9) | reports and HANDOFFs merged, tests green |
 | G3 dependency-driven expansion | **accepted for the original gain kernel** (main da63f6a, D-011) | `scripts/g3.sh` 65/65 Debug and Release |
-| G4 original-kernel feasibility | **offline prep merged** (8b8dc33): labgain.dsp writer, encoder 8/8+29/29+11272 external, syncCycles 6, upstream loader host-only clean. Next: no-op module writer option; owner-gated operator trial A6 Q2 |
+| G4 original-kernel feasibility | **offline prep merged** (8b8dc33): labgain.dsp writer, encoder 8/8+29/29+11272 external, syncCycles 6, upstream loader host-only clean. Next: no-op module writer option; owner-gated operator trial A6 Q2 (R4–R7) | — |
 | A8 LLVM | **PoC merged** (e64bdf7): strategy B; 8 kernels compile, 3 emulator-verified; next: assemble A8 output with asm21k; contract v0.3 for the rest | — |
-| (old) G4 | **offline prep started** (lab/module: encoder, 0x521c writer, cycle model, offline loader check; ASSUMPTIONS A-1, A-2). Operator trial blocked on R4–R7 | — |
 | G5 hardware validation | not authorized | HARDWARE-VALIDATION.md |
 
 ## Next milestones (recommended order)
