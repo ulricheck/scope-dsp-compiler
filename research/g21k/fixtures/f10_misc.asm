@@ -1,0 +1,24 @@
+! SHARC Lab original synthetic fixture f10: system, stack, bit and 2106x-specific forms.
+! Original lab work (2026-12-26).
+.SEGMENT/PM seg_pmco;
+IDLE16;
+RFRAME;
+PUSH STS;
+POP STS;
+PUSH LOOP;
+POP LOOP;
+PUSH PCSTK;
+POP PCSTK;
+FLUSH CACHE;
+EMUIDLE;
+BIT SET MODE1 0x1000;
+BIT CLR MODE1 0x1000;
+BIT TGL ASTAT 0x8;
+BIT TST ASTAT 0x8;
+BIT XOR STKY 0x1;
+BITREV (I1, 5);
+R0 = FPACK F1;
+F0 = FUNPACK R1;
+R2 = TRUNC F3 BY R4;
+USTAT1 = 0x1;
+.ENDSEG;

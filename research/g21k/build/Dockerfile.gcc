@@ -1,0 +1,10 @@
+# SHARC Lab g21k research: secondary target (GCC 2.3.3-based g21k compiler), native i386 Debian 12
+# userland (the -m32 multilib route lacks asm/errno.h for this code) + bison + gperf.
+# Base pinned by digest (pulled 2026-12-26). Build image with network; run builds with --network none.
+FROM i386/debian@sha256:99ac38fb4aa6b89df8db5e0376dae14c606c050751eb232a55cb78c8b8fd403a
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends gcc make libc6-dev bison gperf \
+ && rm -rf /var/lib/apt/lists/* \
+ && dpkg-query -W -f '${Package}=${Version}\n' gcc gcc-12 libc6-dev make bison gperf > /pkg-versions.txt
+WORKDIR /work

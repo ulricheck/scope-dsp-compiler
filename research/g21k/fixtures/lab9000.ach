@@ -1,0 +1,9 @@
+! SHARC Lab original architecture file for g21k ld21k (2026-12-26).
+! Places seg_pmco at PM 0x9000 (as in integration/kernels/GAIN.md) to resolve relocations.
+! .PROCESSOR = ADSP21020 because g21k has no 21065L entry and its 2106x entries enforce the
+! 21060/62 internal memory map (lib/achparse.c ach_check_segment); 21020 is unchecked.
+.SYSTEM lab_g21k;
+.PROCESSOR = ADSP21020;
+.SEGMENT /PM /RAM /BEGIN=0x00009000 /END=0x00009FFF /WIDTH=48 seg_pmco;
+.SEGMENT /DM /RAM /BEGIN=0x0000C000 /END=0x0000C7FF /WIDTH=32 seg_dmda;
+.ENDSYS;

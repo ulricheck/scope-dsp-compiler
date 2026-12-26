@@ -1,0 +1,12 @@
+source	line	text	word	r_type
+f06_branch.asm	6	JUMP target;	063e00000014	2
+f06_branch.asm	7	JUMP target (DB);	063e04000014	2
+f06_branch.asm	8	IF EQ JUMP target;	060000000014	2
+f06_branch.asm	9	IF NE JUMP target (DB);	062004000014	2
+f06_branch.asm	12	CALL target;	06be00000014	2
+f06_branch.asm	13	CALL target (DB);	06be04000014	2
+f06_branch.asm	23	JUMP target (LA);	067e00000014	2
+f06_branch.asm	24	JUMP target (CI);	063e01000014	2
+f06_branch.asm	28	DO end UNTIL LCE;	0e1e00000018	6
+f06_branch.asm	29	LCNTR = 10, DO end UNTIL LCE;	0c000a000018	6
+f06_branch.asm	34	CJUMP target (DB);	180400000014	2

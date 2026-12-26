@@ -1,0 +1,36 @@
+! SHARC Lab original synthetic fixture f07: all 32 IF condition codes on one compute (Type 2).
+! Original lab work (2026-12-26).
+.SEGMENT/PM seg_pmco;
+IF EQ R0 = R1 + R2;
+IF LT R0 = R1 + R2;
+IF LE R0 = R1 + R2;
+IF AC R0 = R1 + R2;
+IF AV R0 = R1 + R2;
+IF MV R0 = R1 + R2;
+IF MS R0 = R1 + R2;
+IF SV R0 = R1 + R2;
+IF SZ R0 = R1 + R2;
+IF FLAG0_IN R0 = R1 + R2;
+IF FLAG1_IN R0 = R1 + R2;
+IF FLAG2_IN R0 = R1 + R2;
+IF FLAG3_IN R0 = R1 + R2;
+IF TF R0 = R1 + R2;
+IF BM R0 = R1 + R2;
+IF NOT LCE R0 = R1 + R2;
+IF NE R0 = R1 + R2;
+IF GE R0 = R1 + R2;
+IF GT R0 = R1 + R2;
+IF NOT AC R0 = R1 + R2;
+IF NOT AV R0 = R1 + R2;
+IF NOT MV R0 = R1 + R2;
+IF NOT MS R0 = R1 + R2;
+IF NOT SV R0 = R1 + R2;
+IF NOT SZ R0 = R1 + R2;
+IF NOT FLAG0_IN R0 = R1 + R2;
+IF NOT FLAG1_IN R0 = R1 + R2;
+IF NOT FLAG2_IN R0 = R1 + R2;
+IF NOT FLAG3_IN R0 = R1 + R2;
+IF NOT TF R0 = R1 + R2;
+IF NOT BM R0 = R1 + R2;
+IF TRUE R0 = R1 + R2;
+.ENDSEG;

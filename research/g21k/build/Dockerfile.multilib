@@ -1,0 +1,11 @@
+# SHARC Lab g21k research: route 2, GCC 13 multilib (-m32) on Ubuntu 24.04.
+# Base pinned by digest (pulled 2026-12-26). Build image with network; run builds with --network none.
+FROM ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends gcc-13 gcc-13-multilib make ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && dpkg-query -W -f '${Package}=${Version}\n' gcc-13 gcc-13-multilib libc6-dev-i386 make > /pkg-versions.txt
+# uid 1000 is the stock "ubuntu" user; builds run as --user 1000:1000
+USER 1000:1000
+WORKDIR /work

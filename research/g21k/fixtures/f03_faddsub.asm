@@ -1,0 +1,31 @@
+! SHARC Lab original synthetic fixture f03: floating-point ALU.
+! Original lab work (2026-12-26).
+.SEGMENT/PM seg_pmco;
+F0 = F1 + F2;
+F3 = F4 - F5;
+F15 = F14 + F13;
+F6 = (F7 + F8)/2;
+F9 = ABS F10;
+F11 = -F12;
+F0 = F1 + F2, F3 = F1 - F2;
+F5 = ABS (F6 + F7);
+F5 = ABS (F6 - F7);
+F8 = F9 COPYSIGN F10;
+F0 = FLOAT R1;
+F0 = FLOAT R1 BY R2;
+R2 = FIX F3;
+R2 = FIX F3 BY R4;
+R2 = TRUNC F3;
+F4 = RND F5;
+F6 = SCALB F7 BY R8;
+F0 = MAX (F1, F2);
+F3 = MIN (F4, F5);
+COMP (F1, F2);
+F0 = RECIPS F1;
+F0 = RSQRTS F1;
+F1 = CLIP F2 BY F3;
+R0 = LOGB F1;
+R0 = MANT F1;
+F2 = PASS F3;
+IF GT F0 = F1 - F2;
+.ENDSEG;

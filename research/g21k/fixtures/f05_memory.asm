@@ -1,0 +1,34 @@
+! SHARC Lab original synthetic fixture f05: loads and stores (types 1, 3, 4, 14, 15, 16, 17).
+! Original lab work (2026-12-26).
+.SEGMENT/PM seg_pmco;
+R0 = DM(0xC100, I7);
+R1 = DM(0xC102, I7);
+DM(0xC104, I7) = R2;
+R15 = DM(0x7FFFFFFF, I0);
+DM(0x0, I3) = R8;
+R3 = DM(0xFFFFFFFF, I6);
+R0 = PM(0x10, I8);
+PM(0x11, I15) = R9;
+I0 = DM(0x1, I1);
+MODE1 = DM(0x2, I2);
+DM(0x3, I4) = ASTAT;
+F0 = DM(0x4, I5);
+R5 = DM(I0, M0);
+DM(I1, M2) = R3;
+R4 = DM(M3, I4);
+DM(M5, I6) = R6;
+R0 = PM(I8, M8);
+PM(I9, M9) = R1;
+R6 = DM(I5, 3);
+DM(I6, -1) = R7;
+R0 = DM(0x1234);
+DM(0x1234) = R0;
+F0 = DM(I0, M0);
+R0 = DM(I0, M0), R1 = PM(I8, M8);
+F0 = F1 * F2, F3 = DM(I0, M0);
+R0 = R1 + R2, DM(I1, M1) = R3;
+MODIFY (I0, M1);
+MODIFY (I2, 5);
+DM(I0, M0) = 0x55AA;
+IF EQ R0 = DM(I0, M0);
+.ENDSEG;
