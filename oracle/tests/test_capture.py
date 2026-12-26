@@ -114,5 +114,99 @@ class Capture(unittest.TestCase):
         self.assertEqual(vc.validate(GOOD), [], "original must stay untouched")
 
 
+# SHA-256 of the committed five-file example; extra_files support must not change it.
+GOOD_SUMS_SHA = "9064bdcb7ef07292d80453e483a2a5a80995e5110afc17be1c5e5a9856c5da15"
+
+
+def add_extra(d, name, data, fmt="f32le", unit="FS", declare=True, list_in_sums=True, entry=None):
+    (d / name).write_bytes(data)
+    if declare:
+        m = json.loads((d / "manifest.json").read_text())
+        e = entry if entry is not None else {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "format": fmt}
+        if fmt == "f32le" and entry is None:
+            e["unit"] = unit
+        m.setdefault("extra_files", []).append(e)
+        (d / "manifest.json").write_text(json.dumps(m))
+    names = sorted(vc.DATA_FILES) + ([name] if list_in_sums else [])
+    old = (d / "SHA256SUMS").read_text().splitlines()
+    keep = [l for l in old if l.split("  ")[1] not in names]
+    (d / "SHA256SUMS").write_text("".join(l + "\n" for l in keep) + "".join(
+        f"{hashlib.sha256((d / n).read_bytes()).hexdigest()}  {n}\n" for n in names))
+
+
+def vol_bytes(n=16):
+    return b"".join(struct.pack("<f", 0.5 if i < 8 else 1.0) for i in range(n))
+
+
+class CaptureExtras(unittest.TestCase):
+    def run_case(self, prep):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "run"
+            shutil.copytree(GOOD, d)
+            prep(d)
+            errs = vc.validate(d)
+            p = subprocess.run([sys.executable, "-I", "-B", str(ORACLE / "validate_capture.py"), str(d)],
+                               capture_output=True)
+            self.assertEqual(p.returncode, 1 if errs else 0, (errs, p.stdout))
+            return errs
+
+    def test_declared_extras_pass(self):
+        self.assertEqual(self.run_case(lambda d: add_extra(d, "vol.f32le", vol_bytes())), [])
+        self.assertEqual(self.run_case(lambda d: (add_extra(d, "vol.f32le", vol_bytes()),
+                                                  add_extra(d, "notes.json", b'{"a":1}', fmt="json"),
+                                                  add_extra(d, "raw.bin", b"\x00\x01", fmt="bytes"))), [])
+
+    def expect(self, prep, reason):
+        errs = self.run_case(prep)
+        self.assertTrue(any(reason in e for e in errs), errs)
+
+    def test_undeclared_extra_fails(self):
+        # in SHA256SUMS but not in the manifest
+        self.expect(lambda d: add_extra(d, "vol.f32le", vol_bytes(), declare=False), "must list exactly")
+        # present in the directory only
+        self.expect(lambda d: (d / "vol.f32le").write_bytes(vol_bytes()), "undeclared file vol.f32le")
+        # declared, but not listed in SHA256SUMS
+        self.expect(lambda d: add_extra(d, "vol.f32le", vol_bytes(), list_in_sums=False), "must list exactly")
+
+    def test_tampered_extra_fails(self):
+        def tamper(d):
+            add_extra(d, "vol.f32le", vol_bytes())
+            (d / "vol.f32le").write_bytes(vol_bytes()[:-4] + struct.pack("<f", 0.25))
+        self.expect(tamper, "hash mismatch vol.f32le")
+        self.expect(tamper, "hash mismatch extra vol.f32le (manifest)")
+
+        def tamper_rehashed(d):   # attacker rewrites SHA256SUMS but not the manifest
+            tamper(d)
+            lines = [l for l in (d / "SHA256SUMS").read_text().splitlines() if not l.endswith("vol.f32le")]
+            lines.append(hashlib.sha256((d / "vol.f32le").read_bytes()).hexdigest() + "  vol.f32le")
+            (d / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+        errs = self.run_case(tamper_rehashed)
+        self.assertEqual(errs, ["hash mismatch extra vol.f32le (manifest)"])
+
+    def test_bad_declarations(self):
+        h = "0" * 64
+        cases = [
+            ({"name": "manifest.json", "sha256": h, "format": "json"}, "reserved"),
+            ({"name": "../x", "sha256": h, "format": "bytes"}, "invalid"),
+            ({"name": "v.f32le", "sha256": h, "format": "f32le"}, "missing unit"),
+            ({"name": "v.bin", "sha256": "XYZ", "format": "bytes"}, "sha256 must be"),
+            ({"name": "v.bin", "sha256": h, "format": "wav"}, "format must be"),
+        ]
+        for entry, reason in cases:
+            with self.subTest(reason):
+                self.expect(lambda d: add_extra(d, "v.bin", b"\x00", entry=entry), reason)
+        self.expect(lambda d: add_extra(d, "vol.f32le", vol_bytes(15)), "vol.f32le has 15 samples")
+        self.expect(lambda d: add_extra(d, "vol.f32le", vol_bytes(15) + struct.pack("<I", 0x7FC00000)), "nonfinite")
+
+    def test_old_example_unchanged(self):
+        sums = dict(reversed(l.split("  ")) for l in (GOOD / "SHA256SUMS").read_text().splitlines())
+        self.assertEqual(set(sums), set(vc.DATA_FILES))
+        for n, h in sums.items():
+            self.assertEqual(hashlib.sha256((GOOD / n).read_bytes()).hexdigest(), h)
+        self.assertNotIn("extra_files", json.loads((GOOD / "manifest.json").read_text()))
+        self.assertEqual(hashlib.sha256((GOOD / "SHA256SUMS").read_bytes()).hexdigest(), GOOD_SUMS_SHA)
+        self.assertEqual(vc.validate(GOOD), [])
+
+
 if __name__ == "__main__":
     unittest.main()

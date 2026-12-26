@@ -143,3 +143,35 @@ Integration: pin the three hashes above, run the kernel over every kernel row
 and every kernel-applicable rejected_v2 row for I7 in {0, 1}; machine lane
 compares Rn bits and the status byte. Coordinator: decide whether the TR 33-bit
 MV statement needs a DOMAIN_V2 note or a hardware observation request.
+
+# Oracle handoff (G3 follow-up: capture extra files)
+
+- Base: main c13e7a7 (fast-forwarded). Paths: oracle/validate_capture.py,
+  oracle/tests/test_capture.py, oracle/ORACLE.md, oracle/HANDOFF.md.
+- Request: the mismatch lane's HANDOFF.md says a captured `vol.f32le` cannot
+  be hashed, because SHA256SUMS had to list exactly the five files.
+- Change:
+  - The manifest may declare `extra_files: [{name, sha256, format, unit}]`
+    (format f32le|json|bytes; unit is required for f32le).
+  - A declared extra must exist, match its manifest sha256, and be listed in
+    SHA256SUMS. f32le extras are checked for length and finiteness, json
+    extras for strict JSON.
+  - Undeclared files are rejected, both in SHA256SUMS and present in the
+    directory. Rejecting files that are only present in the directory is new.
+  - Captures without `extra_files` keep the original rules.
+  - The capture-example bytes are unchanged; the SHA256SUMS sha256
+    9064bdcb7ef07292d80453e483a2a5a80995e5110afc17be1c5e5a9856c5da15 is now
+    pinned in oracle.capture.
+- Tests (new class CaptureExtras in oracle.capture):
+  - declared extras pass: vol.f32le alone, then f32le + json + bytes together;
+  - undeclared extras fail: listed in SUMS only, present in the directory
+    only, declared but missing from SUMS;
+  - tampered extras fail: both hash errors are reported, and when SUMS is
+    rehashed but the manifest is not, only the manifest-hash error remains;
+  - bad declarations fail: reserved name, path name, f32le without unit, bad
+    sha256, unknown format, wrong length, NaN;
+  - the old example is unchanged.
+- Results (TEST): `LAB_JOBS=4 bash scripts/test.sh`: 65/65 passed (GCC 13,
+  Python 3.11.15). The mismatch tests that use validate_capture still pass.
+- For the mismatch lane: to record Vol, write vol.f32le, add its manifest
+  entry, then reseal SHA256SUMS (`seal` must include declared extras).
