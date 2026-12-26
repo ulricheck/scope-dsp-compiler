@@ -1,0 +1,8 @@
+# sharc-kc kernel ABI manifest v1 (graph att_mix after linking and inlining)
+kernel att_mix
+slot 0 in1   sync_in  f32 0xC100
+slot 1 att1  sync_in  f32 0xC102
+slot 2 in2   sync_in  f32 0xC104
+slot 3 att2  sync_in  f32 0xC106
+slot 4 level param    f32 0xC300
+slot 5 out   sync_out f32 0xC108

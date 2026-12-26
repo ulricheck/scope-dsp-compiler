@@ -1,0 +1,6 @@
+# sharc-kc kernel ABI manifest v1 (graph fb_comb)
+kernel fb_comb
+slot 0 x   sync_in  f32 0xC100
+slot 1 g   param    f32 0xC300
+slot 2 z   state    f32 0xC200
+slot 3 out sync_out f32 0xC104

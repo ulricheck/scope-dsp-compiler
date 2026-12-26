@@ -1,0 +1,7 @@
+# sharc-kc kernel ABI manifest v1
+kernel phase_u32
+code_base 0x9000
+ret_sync 0x8192
+slot 0 dp    param    i32 0xC300
+slot 1 phase state    i32 0xC200
+slot 2 out   sync_out i32 0xC104

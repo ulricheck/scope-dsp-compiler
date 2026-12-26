@@ -1,0 +1,14 @@
+case	expect
+contract_fast	fast-math flags { contract } are not supported
+fdiv	opcode 'fdiv' is outside the supported IR subset
+loop	only a single straight-line block is supported
+double	opcode 'fpext' is outside the supported IR subset
+clamp	intrinsic @llvm.maxnum.f32 is not supported
+global	global variables are not supported
+nsw	nsw/nuw flags are not supported
+volatile	volatile/atomic loads are not supported
+array	opcode 'getelementptr' is outside the supported IR subset
+fneg	opcode 'fneg' is outside the supported IR subset
+oge	a compare must have exactly one use, as the condition of a select
+two_functions	more than one function definition
+pressure	register pressure exceeds max_regs=16
