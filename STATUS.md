@@ -6,14 +6,14 @@ measured timing is claimed beyond the entries below.
 
 |Lane|Base SHA|Tip SHA|Tests / environment|Evidence|Blocker / next step|
 |---|---|---|---|---|---|
-|Coordinator|1abe375|main 3e501a7 (G2 merged)|20/20 Debug + 20/20 Release, clean trees, GCC 13.3.0, Py 3.11.15|TEST, `scripts/g2.sh`; DOC, integration/REVIEW.md|G2 accepted; G3 needs scope decision|
+|Coordinator|1abe375|main (G2 at 3e501a7; all lanes merged by 1ec0e94)|41/41 Debug + 41/41 Release, clean trees, GCC 13.3.0, Py 3.11.15|TEST, `scripts/g2.sh`; DOC, integration/REVIEW.md|G2 accepted; G3 needs scope decision|
 |Decoder|1abe375|431d715|decoder.valid/invalid/sweep/tsv_format pass|DOC, TR A-32/B-2/B-51, UM 3-15 (decoder/FIELDS.md)|Unspecified-bit policy D-004|
 |Machine|1abe375|29db16c|machine.product/alias/errors/random pass|TEST; HYP for unmodelled effects (machine/NOTES.md)|none|
 |Oracle|1abe375|a195e6a|oracle.exact/repeat/capture pass|TEST, sha256 e2eb62f1…8141|none|
-|Toolchain (A4)|aad6c51|running|—|—|—|
-|Module format (A5)|aad6c51|running|—|—|—|
-|Runtime (A6)|aad6c51|running|—|—|—|
-|VCV (A7)|aad6c51|running|—|—|—|
+|Toolchain (A4)|aad6c51|cd3866a|2/2 (docs only)|DOC/TEST, 13-row compatibility.csv|asm21k needs 32-bit container (R10)|
+|Module format (A5)|aad6c51|795831f|12 module_inspector.* pass|DOC-3P, OBS-cat, HYP H1–H8|needs authorized plain modules (R4–R7)|
+|Runtime (A6)|aad6c51|bffe056|2/2 (docs only)|DOC-3P pinned ff06f21 / v0.6.1 36bcc39|licence decision Q10 = R1|
+|VCV (A7)|aad6c51|9abc1c7|9 refmodel.* (64 cases) pass|DOC Rack 061ccf6, Fundamental e0ade9a/ce33264|volt scaling, installed versions (R8)|
 
 Decisions: DECISIONS.md. Risks: RISKS.md. Requests to the owner: ARTIFACT-REQUESTS.md.
 
@@ -164,3 +164,62 @@ these bits. Board processor identity is still a working hypothesis (SPEC).
 
 Recovery: the integration branch and worktree are kept. To redo the proof, run
 `git worktree add ../x 3e501a7 && cd ../x && LAB_JOBS=4 bash scripts/g2.sh`.
+
+## 2026-12-26 · v1.1 research lanes merged
+
+Each lane's diff against aad6c51 was checked: only owned paths. No code or
+assets were copied from VCV, MAME, upstream or g21k. Private reference/ files
+were cited only by hash or as illustrative identifiers. Merges went through
+integration/g2 and main was fast-forwarded:
+
+| Lane | Merge commit | Tests after |
+|---|---|---|
+| A6 runtime bffe056 | 286af2e | 20/20 |
+| A5 module-format 795831f | 1f208bf | `scripts/g2.sh` 32/32 Debug and Release |
+| A4 toolchain cd3866a | 17702d1 | 32/32 |
+| A7 vcv 9abc1c7 | 1ec0e94 | `scripts/g2.sh` 41/41 Debug and Release (GCC 13.3.0, Py 3.11.15) |
+
+External decoder cross-check (TEST, not committed, not a CTest):
+- MAME `sharc_dasm.cpp` @ d9c2ae3 (file header BSD-3-Clause) was built
+  standalone by A4 in `$SCRATCH/toolchain/tools/harness`.
+- It disassembles all 10 positive decoder/cases.tsv words and all 3 positive
+  review words to exactly the expected `Fn = Fx * Fy` with the same registers.
+- Every unsupported row shows as a different op, a conditional (`IF EQ`/`IF NE`/
+  `IF NBM`), a multifunction form or NOP.
+- The three words with non-zero unspecified bits (017e…, 013f…, 013e0093…)
+  disassemble as plain multiplies. This is consistent with TR p. A-19 ("ignores
+  unspecified bits") and confirms the intentional D-004 discrepancy.
+- Caveat (A4): MAME is not a 21065L model, and every source traces back to ADI
+  manuals, so this is DOC consistency, not OBS.
+
+Coordinator decisions added:
+- REVIEW.md corrected about unspecified bits (D-004).
+- MM-001 adopted in integration/MISMATCH-LINVOL.md, with a volt-scaling
+  calibration step and tolerances fixed before collection.
+
+Open items for the owner: ARTIFACT-REQUESTS.md. The P0 items are R1 (reuse of
+GPL code and constants derived from reverse engineering) and R2 (G3 scope or
+authorized example).
+
+## Completion summary (G2 stop point)
+
+- Merged SHA: see `git log -1 main`; the G2 proof is at 3e501a7.
+- Supported instruction forms: exactly one, ADSP-21065L Type 2 `Fn = Fx*Fy`
+  with COND=TRUE, canonical encoding `(w & 0xfffffffff000) == 0x013e00130000`.
+  Restricted numeric domain per SPEC; projection is register bits only.
+- Resource use: full two-configuration gate takes about 15 s wall time; peak
+  RSS was 163 MB at 20 tests. No GPUs. LAB_JOBS 4 (8 for machine).
+- Unknowns: DSP identity and clock (R3); flag, rounding and 40-bit behaviour (no
+  OBS, R14); hardware handling of unspecified bits; volt scaling of the bridge;
+  whether the loader accepts a plain module (operator trial).
+- Recommendation: ROADMAP.md "G3 feasibility and effort". Further ISA work is
+  justified only with an authorized example (R5) and a confirmed native-module
+  goal. Run the behavioural track (MM-001) first.
+
+Reproduce everything:
+
+```bash
+cd ~/projects/sharc-lab && LAB_JOBS=4 bash scripts/g2.sh
+(cd ~/sharc-manuals && sha256sum -c ~/projects/sharc-lab/manuals.sha256)
+python3 scripts/check.py --reference reference
+```
