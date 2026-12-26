@@ -129,3 +129,16 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - Per-card chip markings and crystal frequencies are still pending (photo set,
   R3).
 - G3/G4 work continues to target the Pulsar II (04:01.0).
+
+**D-016 · 2026-12-26 · A8 LLVM lane (v1.3).**
+- New branch lab/llvm owns `research/llvm/` and `experimental/llvm-sharc/`.
+  The root CMake discovers `experimental/llvm-sharc`.
+- Pinned toolchain: the installed Ubuntu packages llvm-18-dev, clang-18 and
+  libclang-18-dev, version 18.1.3 (`/usr/lib/llvm-18`). No LLVM build and no
+  new packages.
+- The experimental target must be guarded: without LLVM 18 it is skipped with
+  a configure STATUS message, so other lanes keep building.
+- g21k GPL backend code is studied, never copied (pending the g21k licence
+  review).
+- Emulator integration goes through the contract v0.2 *logical* instruction
+  interface. An encoder or assembler is not required for the proof of concept.
