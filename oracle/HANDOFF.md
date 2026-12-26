@@ -85,7 +85,7 @@ rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B bui
 - kernel (lab.gainkernel.v1): 5494fe935806ed4d6af4fe4a388b5704c704a9bb587ca12b0a7c40a53e2e449a, 1039 rows (15 fixed + 1024)
 - f32 status (lab.f32status.v1): 745fd575fdfeda03eadfdeca2bd9ba6165e3c3c5a8921399f5e82ae89432b678, 1029 rows
 - Same three hashes under Python 3.12.3 (`python3.12 -I`).
-- rejected_v2.json: 27 rows (a = 1, b = 14, c = 12); 18 of them kernel-applicable (y >= 0).
+- rejected_v2.json: 27 rows (a = 1, b = 14, c = 12); 19 of them kernel-applicable (y >= 0).
 - Debug (scripts/test.sh, ./build): 45/45 passed. Release (clean ./build-release): 45/45 passed.
   New: oracle.v2.exact, oracle.v2.repeat, oracle.v2.rejected. G1 oracle.exact/.repeat/.capture unchanged and passing.
 - Mutation check (scratch copy): truncation instead of rounding, MN set for zero,
