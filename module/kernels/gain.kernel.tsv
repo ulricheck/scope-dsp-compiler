@@ -1,0 +1,6 @@
+idx	op	rn	rx	ry	ireg	imm	delayed	reloc	symbol	source
+0	dm_load	0	-	-	7	00000000	0	3	input0	R0 = DM(input0, I7)
+1	dm_load	1	-	-	7	00000000	0	3	input1	R1 = DM(input1, I7)
+2	jump	-	-	-	-	00000000	1	2	ret_sync	JUMP ret_sync (DB)
+3	mul_ssfr	2	0	1	-	-	0	-	-	R2 = R0 * R1 (SSFR)
+4	dm_store	2	-	-	7	00000005	0	3	_out	DM(_out, I7) = R2

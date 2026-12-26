@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Offline re-implementation of the upstream loader's parse/validate/link checks.
+
+This is NOT upstream code. It re-implements, from reading the pinned source
+(faghy snd-pulsar @ ff06f21, GPL-2.0-or-later; tools/pulsar_modules.py and
+tools/sc_decode.py), the checks the open loader applies to a module before
+anything reaches a DSP, and the deterministic link result (placement,
+relocation, chain-patch sites). Each rule cites file:line of that commit.
+It never opens a device, socket, /dev node or network connection.
+
+Usage: reimpl_check.py MODULE.dsp [--connect]   -> JSON on stdout, exit 1 on error
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os_stub  # noqa: E402
+
+PM_HEAP = (0x8000, 0x1800)          # pulsar_modules.py:43
+DM_HEAP = (0xC400, 0x1C00)          # pulsar_modules.py:44
+CODEBUF_LEN = 0x60                  # pulsar_modules.py:48, checked at :643-644
+INPUT_RE = re.compile(r"input(\d+)$")   # pulsar_modules.py:205
+PM_SEGS = ("seg_pmco", "seg_sync", "seg_asyn", "seg_init", "seg_exit")          # :50
+DM_SEGS = ("seg_mod", "seg_dmda", "seg_inda", "seg_exda", "seg_mod2", "seg_mod3",
+           "seg_dmd2", "seg_dmd3", "sram_mod", "sram_com")                       # :51-52
+NO_HEAP = ("seg_mod2", "seg_mod3", "seg_dmd2", "seg_dmd3", "sram_mod", "sram_com")  # :253-255
+
+
+class LoaderReject(Exception):
+    pass
+
+
+class Obj:
+    """Parse with the same semantics as sc_decode.CoffObject (sc_decode.py:104-154)."""
+
+    def __init__(self, data: bytes):
+        if len(data) < 20:
+            raise LoaderReject("short file")
+        magic, self.nscns, _, self.symptr, self.nsyms, opthdr, self.flags = struct.unpack_from("<HHIIIHH", data, 0)
+        # sc_decode.py:74-80: only 0x521c passes through unchanged; anything else
+        # would go to the descrambler, which is out of scope here -> reject.
+        if magic != 0x521C:
+            raise LoaderReject(f"magic 0x{magic:04x}: only the plain form is handled offline")
+        if self.nscns >= 0x100:                                  # sc_decode.py:111-112
+            raise LoaderReject("implausible section count")
+        off = 20 + opthdr
+        self.sections = []
+        for i in range(self.nscns):
+            h = data[off + 40 * i: off + 40 * i + 40]
+            if len(h) < 40:                                      # sc_decode.py:117-118
+                raise LoaderReject("truncated section header")
+            name = h[:8].split(b"\0")[0].decode("latin-1")
+            paddr, vaddr, size, scnptr, relptr, _, nreloc, _, flags = struct.unpack_from("<IIIIIIHHI", h, 8)
+            ws = 6 if flags & 1 else 5                           # sc_decode.py:124
+            sdata = data[scnptr:scnptr + size] if scnptr else b""
+            if len(sdata) != size:
+                raise LoaderReject(f"{name}: data truncated")   # (upstream would silently slice)
+            relocs = []
+            for r in range(nreloc):
+                ro = relptr + 10 * r
+                if ro + 10 > len(data):
+                    raise LoaderReject(f"{name}: relocation table truncated")   # struct.error upstream
+                relocs.append(struct.unpack_from("<IIH", data, ro))
+            self.sections.append(dict(name=name, vaddr=vaddr, size=size, flags=flags, ws=ws,
+                                      space="PM" if flags & 1 else ("DM" if flags & 2 else "?"),
+                                      data=sdata, relocs=relocs))
+        st = self.symptr + 18 * self.nsyms
+        strtab = b""
+        if self.nsyms and st + 4 <= len(data):                   # sc_decode.py:137-140
+            n = struct.unpack_from("<I", data, st)[0]
+            strtab = data[st:st + n]
+        self.symbols, self.byidx = [], {}
+        i = 0
+        while i < self.nsyms:                                    # sc_decode.py:142-153
+            e = data[self.symptr + 18 * i: self.symptr + 18 * i + 18]
+            if len(e) < 18:
+                raise LoaderReject("symbol table truncated")
+            if e[:4] == b"\0\0\0\0":
+                so = struct.unpack_from("<I", e, 4)[0]
+                name = strtab[so:].split(b"\0")[0].decode("latin-1")
+            else:
+                name = e[:8].split(b"\0")[0].decode("latin-1")
+            value, scnum, _, sclass, numaux = struct.unpack_from("<IhHBB", e, 8)
+            sym = dict(index=i, name=name, value=value, scnum=scnum, sclass=sclass)
+            self.symbols.append(sym)
+            self.byidx[i] = sym
+            i += 1 + numaux
+
+    def seg(self, name):                                         # pulsar_modules.py:166-170 (name[:8])
+        return next((s for s in self.sections if s["name"][:8] == name[:8]), None)
+
+    def nwords(self, name):                                      # :173-175
+        s = self.seg(name)
+        return 0 if s is None else s["size"] // s["ws"]
+
+
+def dm32(sec, i):                                                # :178-179
+    return int.from_bytes(sec["data"][5 * i:5 * i + 4], "big")
+
+
+class FirstFit:
+    """Address-ordered first fit from the low end (pulsar_modules.py:66-96, Heap.alloc)."""
+
+    def __init__(self, base, size, reserved=()):
+        self.free = [(base, size)]
+        for a, n in reserved:
+            self.take(a, n)
+
+    def take(self, a, n):
+        for k, (b, m) in enumerate(self.free):
+            if b <= a and a + n <= b + m:
+                rest = [(b, a - b)] if a > b else []
+                rest += [(a + n, b + m - a - n)] if a + n < b + m else []
+                self.free[k:k + 1] = rest
+                return a
+        raise LoaderReject(f"reservation 0x{a:x}+{n} does not fit")
+
+    def alloc(self, n):
+        if n < 1:
+            return -1                                            # :81-82
+        for b, m in self.free:
+            if n <= m:
+                return self.take(b, n)
+        return -1
+
+
+def check(path: str, connect: bool = False) -> dict:
+    with open(path, "rb") as fh:
+        data = fh.read()
+    obj = Obj(data)
+    rep: dict = {"schema": "lab.module.loadercheck.v1", "method": "reimplementation (no upstream code)"}
+    # ModuleClass.__init__ (pulsar_modules.py:241-275)
+    d = obj.seg("seg_desc")
+    if obj.seg("seg_mod") is None or d is None:                  # :247-249
+        raise LoaderReject("not a module (no seg_mod/seg_desc)")
+    nd = d["size"] // 5
+    num_in, num_a, num_s = dm32(d, 0), dm32(d, 1), dm32(d, 2)
+    sync_c, async_c, flags = dm32(d, 3), dm32(d, 4), dm32(d, 5)
+    size = {k: obj.nwords(k) for k in PM_SEGS + DM_SEGS}
+    for k in NO_HEAP:                                            # :253-255
+        if size[k]:
+            raise LoaderReject(f"{k} needs a heap pluto does not have")
+    pads = []
+    for p in range(num_in + num_a + num_s):                      # :262-273 (missing words read as 0)
+        w = 6 + 3 * p
+        pads.append(tuple(dm32(d, w + k) if w + k < nd else 0 for k in range(3)))
+    rep["desc"] = dict(numIn=num_in, numAsyncOut=num_a, numSyncOut=num_s, syncCycles=sync_c,
+                       asyncCycles=async_c, flags=flags, pads=[[f"0x{v:08x}" for v in p] for p in pads])
+    # resolve_libs (:285-311): every import must be an OS EXT symbol or inputN,
+    # otherwise a vendor .ol library would be pulled in (we require none: Q9).
+    os_syms = {k: v[1] for k, v in os_stub.OS_SYMBOLS.items()}
+    missing = sorted({s["name"] for s in obj.symbols if s["scnum"] == 0
+                      and s["name"] not in os_syms and not INPUT_RE.match(s["name"])})
+    if missing:                                                  # :499-500
+        raise LoaderReject(f"undefined external symbols {missing} (would need .ol libraries)")
+    # _allocate (:496-533) with no libraries and no twin instance
+    pm = FirstFit(*PM_HEAP, [os_stub.OS_PM_RESERVED])            # :374-380 (OS sections reserved)
+    dm = FirstFit(*DM_HEAP, [os_stub.OS_DM_RESERVED])
+    base = {}
+    for k, h in (("seg_pmco", pm), ("seg_exit", pm), ("seg_asyn", pm), ("seg_dmda", dm)):
+        base[k] = h.alloc(size[k])
+    base["seg_mod"] = dm.alloc(size["seg_mod"])
+    base["seg_sync"] = pm.alloc(size["seg_sync"])
+    init_block, inda_block = pm.alloc(size["seg_init"]), dm.alloc(size["seg_inda"])
+    base["seg_init"] = init_block if size["seg_init"] > 0 else -1
+    base["seg_inda"] = inda_block if size["seg_inda"] > 0 else -1
+    for k, v in base.items():                                    # :531-533
+        if size.get(k, 0) > 0 and v < 0:
+            raise LoaderReject(f"cannot allocate {k}")
+    rep["placement"] = {k: v for k, v in base.items() if v >= 0}
+    off_sync_out = 5 + 2 * num_a                                 # :279-280
+    sync_slots = [-1] * num_s
+    inputs: dict[int, int] = {}
+    sites: dict[tuple, list] = {}
+    dsp = os_stub.DSP_INDEX
+
+    def lookup(name):                                            # :414-433
+        m = INPUT_RE.match(name)
+        if m:
+            n = int(m.group(1))
+            if n >= num_in:
+                raise LoaderReject(f"{name} is an invalid input")      # :419-420
+            return inputs.get(n, os_syms["_null"])               # :421-422
+        return os_syms.get(name, -1)
+
+    def map_syncout(addr):                                       # :487-493
+        lo = base["seg_mod"] + off_sync_out
+        if lo <= addr < lo + num_s:
+            j = addr - lo
+            return (sync_slots[j] if sync_slots[j] >= 0 else addr), j
+        return addr, None
+
+    def relocate(sec):                                           # :437-485
+        out = bytearray(sec["data"])
+        segbase = base[sec["name"][:8]]
+        for vaddr, symndx, rtype in sec["relocs"]:
+            sym = obj.byidx.get(symndx)
+            if sym is None:
+                raise LoaderReject(f"relocation symbol index {symndx} invalid")   # KeyError upstream
+            off = vaddr - sec["vaddr"]
+            if rtype in (2, 6):
+                p, nb = 6 * off + 3, 3
+            elif rtype == 3:
+                p, nb = 6 * off + 2, 4
+            elif rtype == 4:
+                p, nb = 5 * off, 4
+            else:
+                raise LoaderReject(f"unknown relocation type {rtype}")          # :449-450
+            if sym["scnum"] == 0:
+                val = lookup(sym["name"])
+                if val < 0:
+                    raise LoaderReject(f"unresolved {sym['name']}")
+            elif sym["scnum"] < 0:
+                raise LoaderReject(f"unresolved {sym['name']}(abs)")             # :455-457
+            else:
+                ssec = obj.sections[sym["scnum"] - 1]
+                nbase = base.get(ssec["name"][:8], -1)
+                if nbase < 0:
+                    raise LoaderReject(f"{sym['name']}: {ssec['name']} not placed")  # :461-463
+                val = nbase - ssec["vaddr"] + sym["value"]
+            if val < 1:
+                raise LoaderReject(f"unresolved {sym['name']}(=0)")            # :466-468
+            if rtype == 6:
+                val -= segbase + off
+            field = int.from_bytes(out[p:p + nb], "big")
+            if sym["scnum"] != 0:
+                field -= sym["value"]                                           # :472-473
+            val += field
+            val, j = map_syncout(val)
+            if j is not None and rtype == 3:
+                sites.setdefault(("syncout", j), []).append(segbase + off)
+            sites.setdefault((sec["name"][:8], sym["name"]), []).append(segbase + off)
+            val &= (1 << (8 * nb)) - 1
+            out[p:p + nb] = val.to_bytes(nb, "big")
+        return bytes(out)
+
+    def link():
+        sites.clear()
+        res = {}
+        for k in ("seg_mod", "seg_pmco", "seg_exit", "seg_asyn", "seg_dmda", "seg_init", "seg_inda", "seg_sync"):
+            s = obj.seg(k)                                       # order: :577-581
+            if s is None or base.get(k, -1) < 0:
+                continue
+            res[k] = relocate(s)
+        return res
+
+    linked = link()
+    sync = linked.get("seg_sync", b"")
+    rep["seg_sync_relocated"] = [sync[i:i + 6].hex() for i in range(0, len(sync), 6)]
+    modb = linked["seg_mod"]
+    rep["seg_mod_relocated"] = [f"{int.from_bytes(modb[i:i + 4], 'big'):08x}" for i in range(0, len(modb), 5)]
+    rep["sites"] = {f"{a}:{b}": [f"0x{x:04x}" for x in v] for (a, b), v in sorted(sites.items(), key=str)}
+    # activation (:616-640): first module on this DSP -> SetValue _firstsync, patch own exit -> ret_sync
+    ops = []
+    if size["seg_sync"] > 0:
+        exits = sites.get(("seg_sync", "ret_sync"), [])
+        if not exits:
+            raise LoaderReject("seg_sync has no ret_sync relocation: the chain could not be patched")
+        if len(exits) > CODEBUF_LEN:
+            raise LoaderReject("too many patch sites")
+        entry_sym = next((s for s in obj.symbols if s["name"] == "sync"), None)   # :344-347
+        entry = base["seg_sync"] + (entry_sym["value"] if entry_sym and entry_sym["scnum"] > 0 else 0)
+        ops.append(["patch", [f"0x{x:04x}" for x in exits], f"0x{os_syms['ret_sync']:x}"])
+        ops.append(["set", f"0x{os_syms['_firstsync']:x}", f"0x{entry:x}"])
+        rep["entry"] = f"0x{entry:x}"
+    if size["seg_asyn"] > 0 or size["seg_init"] > 0:
+        ops.append(["sysmsg", 2])                                # :618-624
+    rep["activation_ops"] = ops
+    # data addresses touched by the relocated sync code (for the cycle model)
+    pm_addrs = [base["seg_sync"] + i for i in range(len(sync) // 6)]
+    dm_addrs = []
+    for i in range(len(sync) // 6):
+        w = int.from_bytes(sync[6 * i:6 * i + 6], "big")
+        if (w >> 40) in (0xAE, 0xAF):
+            a = w & 0xFFFFFFFF
+            dm_addrs += [a, a + 1]                               # I7 in {0, 1} (double buffer)
+    rep["pm_addrs"] = [f"0x{a:x}" for a in pm_addrs]
+    rep["dm_addrs"] = sorted({f"0x{a:x}" for a in dm_addrs})
+    if connect:
+        # Same-DSP style wiring after load (link_input :716-731, alloc_sync_output :690-708):
+        # input0 -> a 2-word host value slot, input1 -> another, Out -> sync slot.
+        slot_in0, slot_in1 = dm.alloc(2), dm.alloc(2)            # set_in_pad :793-806 (2 words for sync pads)
+        inputs[0], inputs[1] = slot_in0, slot_in1
+        tcb_base = os_stub.COMM_BASE + os_stub.TCB_SPAN * dsp
+        sync_slots[0] = tcb_base - 4 + 2 * (3 + 1)               # :384, :697-698
+        rep["connect"] = {"input0": f"0x{slot_in0:x}", "input1": f"0x{slot_in1:x}",
+                          "out_slot": f"0x{sync_slots[0]:x}"}
+        patched = link()["seg_sync"]
+        rep["seg_sync_connected"] = [patched[i:i + 6].hex() for i in range(0, len(patched), 6)]
+        dm2 = []
+        for i in range(len(patched) // 6):
+            w = int.from_bytes(patched[6 * i:6 * i + 6], "big")
+            if (w >> 40) in (0xAE, 0xAF):
+                dm2 += [w & 0xFFFFFFFF, (w & 0xFFFFFFFF) + 1]
+        rep["dm_addrs_connected"] = sorted({f"0x{a:x}" for a in dm2})
+    return rep
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("module")
+    ap.add_argument("--connect", action="store_true")
+    a = ap.parse_args(argv)
+    try:
+        rep = check(a.module, a.connect)
+        rep["ok"] = True
+        rc = 0
+    except (LoaderReject, OSError) as e:
+        rep = {"ok": False, "reject": str(e)}
+        rc = 1
+    json.dump(rep, sys.stdout, indent=1, sort_keys=True)
+    sys.stdout.write("\n")
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
