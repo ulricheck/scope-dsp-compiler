@@ -5,8 +5,10 @@
 | G0 environment | **done** | 2/2 baseline tests, hashes, resources recorded |
 | G1 independent lanes | **done** (decoder 431d715, machine 29db16c, oracle a195e6a) | each lane's tests pass in Debug and Release with GCC 13 |
 | G2 integrated proof | **accepted** (main 3e501a7 onward) | `scripts/g2.sh` 20/20 core tests (41/41 with research lanes) in both configurations, independent review, mutation sensitivity |
-| v1.1 research A4–A7 | **all merged** (1ec0e94) | reports and HANDOFFs merged, tests green |
-| G3 dependency-driven expansion | **needs scope decision** (R2) | see below |
+| v1.1 research A4–A7 | **all merged** (1ec0e94) |
+| v1.2 g21k priority lane | running (lab/g21k) | REPORT/BUILD/ISA-COMPATIBILITY/LICENSE-REVIEW/TEST-RESULTS |
+| MM-001 behavioural track | **offline tooling ready** (ba0f640) | operator capture (R8/R9) | reports and HANDOFFs merged, tests green |
+| G3 dependency-driven expansion | **accepted for the original gain kernel** (main da63f6a, D-011) | `scripts/g3.sh` 65/65 Debug and Release |
 | G4 original-kernel feasibility | blocked on R1, R3–R7 and an operator trial | — |
 | G5 hardware validation | not authorized | HARDWARE-VALIDATION.md |
 

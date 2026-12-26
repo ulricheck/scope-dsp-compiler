@@ -247,3 +247,91 @@ python3 scripts/check.py --reference reference
   (lab::v2::decode), machine (step/run/execute), oracle (SSFR and kernel
   vectors), and the new mismatch lane (lab/mismatch, `mismatch/`, MM-001
   offline tooling).
+
+## 2026-12-26 · G3 (original gain kernel): ACCEPTED for the contract v0.2 scope
+
+Lane commits, each diff checked to touch only its owned folder:
+
+| Lane | Commit | Summary |
+|---|---|---|
+| Decoder | 3aa421b | 5 forms; cases_v2.tsv 96 rows (23 ok); 1.52 M sweep checks; 16/16 hand mutants caught |
+| Oracle | 6d69a10 | SSFR 1042 rows, sha256 1622258e…aa14; kernel 1039 rows, sha256 5494fe93…449a; rejected_v2 27 rows |
+| Machine | be3d127 | execute/step/run; 200k random cases plus 4 × 10^6 seeds; 50k atomicity cases; 32 hand mutants caught |
+| Mismatch | ba0f640 | MM-001 run sheet, stimulus generator, analyser; 13 synthetic scenarios classified correctly |
+
+Merged through `integration/g2` into main at **da63f6a**.
+
+Coordinator fixes along the way:
+- `Region` gained `operator==` (contract bug found by the machine lane).
+- DOMAIN_V2 now defines `RunResult.steps` and `RunResult.pc` on error.
+- D-014 records the MV width contradiction between TR and UM.
+
+Command (TEST, da63f6a, GCC 13.3.0, Python 3.11.15, seed 21065):
+`LAB_JOBS=8 bash scripts/g3.sh` gives Debug 65/65 and Release 65/65 from clean
+trees. Wall time 55 s, peak RSS 163 MB.
+
+G3 integration coverage (Release summaries):
+- **integration.v2.tsv**: all 96 decoder rows decode as stated.
+- **integration.v2.review**: the 5 coordinator kernel words decode exactly as
+  in `gain.tsv`. The decoder lane did not read them; none are shared.
+- **integration.v2.kernel**: 2142 full `run()`s of the 5-word kernel.
+  - 1039 oracle vectors × I7 ∈ {0, 1}, plus 64 runs with all sticky and stale
+    ASTAT bits preset.
+  - Each run: ok in exactly 5 steps, pc = 0x8192, R0/R1/R2 and status as the
+    oracle says, dm[0xC104+I7] = out.
+  - Every other register, I and L register, and the 36 guard DM words are
+    unchanged.
+- **integration.v2.ssfr**: 2066 logical execs (1042 oracle rows plus 1024
+  aliasing cases from the coordinator's own model).
+- **integration.v2.negative**:
+  - 27 rejected inputs through the kernel give unsupported_number at steps 3,
+    pc 0x9003, slots 2, with the state preserved.
+  - 18 scenarios × I7 cover: output not writable, uninitialised input, L7 ≠ 0,
+    missing PM word, step limit, jump in a delay slot, unsupported word, bad_word
+    in PM, and a stop address inside the delay slots.
+- The third exact model (in g3.py) agrees with all 2081 oracle rows, and all 27
+  rejections fall outside its domain.
+
+Harness sensitivity (TEST, Release, scratch copy):
+- 11 faults injected into decoder v2 and machine v2:
+  - truncation instead of rounding;
+  - MN forced to 0 (caught at compile time by the lane's static checks);
+  - I register updated, I register ignored;
+  - region direction ignored;
+  - one delay slot instead of two;
+  - delay-slot jump allowed;
+  - stop with pending slots;
+  - sticky bit cleared;
+  - D bit swapped.
+- All 11 were detected. The stop-with-pending-slots mutant first survived, so
+  the stop-inside-delay-slot scenario was added (b995a7d). Controls clean.
+
+External encoder evidence: MAME disassembly agrees with all 5 kernel words
+except the mod2 suffix, which MAME never prints. g21k asm21k results are still
+pending (lab/g21k).
+
+Exclusions and unknowns:
+- conditions other than TRUE, every other op, multifunction;
+- 40-bit registers and MR; MODE1 (RND32 = 1 and BR0 = 0 assumed); L ≠ 0;
+- SSFR ties, the MU region and (−1)·(−1) (DOMAIN_V2);
+- the MV-width erratum hypothesis (D-014);
+- cycle counts. syncCycles honesty for G4 is not established.
+No hardware or simulator trace exists (R14).
+
+Open request from the mismatch lane: `oracle/validate_capture.py` only accepts
+the five standard files, so an extra captured Vol channel cannot be hashed. The
+minimal example is in `mismatch/HANDOFF.md`. It goes to the oracle lane when
+next scheduled; it is not blocking.
+
+## 2026-12-26 · MM-001 offline readiness
+
+`mismatch/mm001/RUNSHEET.md` lists what the operator must return:
+- `cal-t1` (step 0 calibration), plus `sweep-pos` and `sweep-neg` at offsets
+  k = 1, 4, 7;
+- the response as binary32 (value / 2³¹ for 1.31 captures);
+- the real `graph.json` with LINVOL pad indices, and every REQUIRED manifest
+  field.
+
+Then seal the run and validate it. The analyser marks any synthetic input as
+"SYNTHETIC – not hardware evidence". Blocked only on R8/R9 (owner issue and
+operator run).
