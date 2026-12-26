@@ -103,3 +103,18 @@ the catalog is 0..2³¹−1 (OBS-cat). The kernel therefore uses
 kernel.
 
 # v1.2 (2026-12-26): owner prioritised g21k (sergev/g21k @ 4a1ac30) in A4; dedicated lane lab/g21k owns research/g21k/. Third-party clones and build trees live outside all checkouts in /home/ecku/projects/sharc-lab-external/ (untracked, durable).
+
+**D-014 · 2026-12-26 · SSFR MV width: the UM governs, and the TR is treated as
+a probable erratum (HYP).**
+- TR p. B-54 says MV is set unless 33 upper bits are equal (signed fractional).
+- UM Table 2-10 (p. 2-35) gives 17 bits (MR 79:63). That matches UM Fig. 2-2,
+  which places the fractional result at bits 63:32 with overflow bits 79:64.
+- The TR reading would set MV for nearly every 1.31 product, e.g. 0.5 × 0.5.
+- The lab therefore projects MV = 0 and leaves MOS unchanged for every
+  in-domain SSFR product (DOMAIN_V2 unchanged). Exclusion (a) is exactly the
+  17-bit overflow set.
+- Falsify with a simulator or hardware trace of `R2 = R0*R1 (SSFR)` with
+  R0 = R1 = 0x40000000, reading ASTAT/STKY (R14). Reported by the oracle lane
+  (6d69a10).
+- Related note for MM-001: Vol = 2³¹−1 is not exact unity under SSFR. The output
+  loses 1 LSB of magnitude for |in| > 2³⁰, and |in| = 2³⁰ is an excluded tie.

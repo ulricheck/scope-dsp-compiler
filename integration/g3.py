@@ -23,7 +23,8 @@ from pathlib import Path
 SEED = 21065
 COUNT = 1024
 # Pinned after review of the oracle lane commit (see STATUS.md / DECISIONS.md).
-ORACLE_V2_SHA256 = {"ssfr": None, "kernel": None}
+ORACLE_V2_SHA256 = {"ssfr": "1622258eae3adf55e2aeaad914daf5b356633ee45d5cefcafbe32c30301caa14",
+                    "kernel": "5494fe935806ed4d6af4fe4a388b5704c704a9bb587ca12b0a7c40a53e2e449a"}
 OPS = ("mul_f32", "mul_ssfr", "dm_load", "dm_store", "jump")
 STOP = 0x8192
 ENTRY = 0x9000
