@@ -132,3 +132,70 @@ loader check both enforce this.
   module (A5 ARTIFACT-REQUESTS A1) before any operator trial.
 - **The loader needs a non-zero fnInit or a seg_init:** add an empty seg_init with `RTS (DB)`. That needs new
   forms beyond v0.2, so it would be a contract change.
+
+## 6. No-op module (`--kind noop`, operator trial step 1)
+
+Build: `lab_module_encode kernels/noop.kernel.tsv > n.tsv`, then `write_module.py n.tsv labnoop.dsp --kind noop`.
+The output is **509 bytes, sha256 `62fa515901b1f130625b2f0fdfd29d13a79d46840c388eb360fe9dc47bd85b38`**
+(pinned in `module.noop.build`; deterministic).
+
+| item | value | evidence |
+|---|---|---|
+| seg_sync (PM, 3 words) | `063e04000000` `JUMP ret_sync (DB)` (encoder, type-2 relocation → `ret_sync`), then `000000000000` NOP twice | the exit convention as in §3 |
+| NOP | literal `000000000000`, **not** produced by the encoder (NOP is outside contract v0.2) | TR p. A-77, Type 21: 47:45 `000`, 44:40 `00000`, bit 39 `0`, all other bits blank (written 0). asm21k: all 5 `NOP;` rows of `research/g21k/fixtures/asm21k_words.tsv` are `000000000000` (`module.noop.nop_literal`). Upstream sharc_dis prints `NOP` |
+| seg_mod (DM, 6 words) | next, fnInit, fnSync (t4 → `sync`), fnAsync, changed, 1 syncOut spare; all 0 except the reloc | FORMAT §7 with nA = nS = nIn = 0 ("nS words + 1 spare") |
+| seg_desc (DM, 6 words) | `0, 0, 0, syncCycles = 3, 0, flags = 0`, no pads | FORMAT §8. Cycle model: 3 single-cycle instructions with no DAG access, so no entry margin |
+| seg_name | `LabNoop`, `SHARC Lab no-op (original)` | §3 convention, no pads |
+| symbols | `ret_sync` (import, EXT), `sync` (seg_sync+0, STAT) | the only import is the OS exit symbol |
+
+Checks:
+- inspector-clean (`module.noop.inspector`);
+- reader-clean (`module.noop.reader`);
+- re-implemented loader: placement 0x8200/0xC520, exit patch 0x8200 → ret_sync, `_firstsync` = 0x8200,
+  no data access (`module.noop.reimpl`);
+- upstream host-only load/link/unload agrees exactly; unload restores `_firstsync` and both heaps
+  (`module.noop.upstream`);
+- execution of the relocated words (`module.noop.exec`):
+  - pure lab_machine runs the jump and then returns `unsupported` at the first NOP (pc 0x8201), because NOP is
+    not in v0.2;
+  - the test harness then supplies only the documented NOP semantics ("only increments the fetch address") with
+    the contract's own delay-slot bookkeeping;
+  - result: 3 steps, stop at ret_sync 0x8192 after both delay slots, no DM touched.
+
+## 7. Licence obligations of `loader/upstream_harness.py`
+
+(This records facts and a conservative reading. It is not legal advice. Decisions belong to the owner, D-010.)
+
+- **What it uses.** At run time it imports from a separate checkout outside every lab checkout
+  (`LAB_SNDPULSAR_DIR`, snd-pulsar @ ff06f21, pinned by file sha256):
+  - `tools/pulsar_modules.py` and `tools/sc_decode.py`, which are **GPL-2.0-or-later** (SPDX headers;
+    packaging/deb/copyright "GPL-2+");
+  - `tools/sharc_dis.py`, which is **BSD-3-Clause** (MAME-derived; it keeps the copyright notice and
+    disclaimer).
+- **What is in the lab repo.**
+  - No upstream line is copied into `module/`. The harness contains only our code and the import statements.
+  - Upstream is not vendored, packaged or distributed by the lab. The generated `.dsp` files are produced by our
+    writer and contain no upstream material.
+  - The upstream functions `descramble` and `keystream_byte` are replaced so they never run. The harness only
+    uses them as names to overwrite.
+- **Current state: no obligation is triggered.**
+  - GPL-2.0 §0: running the program is not restricted, and private modification and use are not distribution.
+  - The obligations of §1–§3 (keep the notices, provide or offer the corresponding source, license derived works
+    under the GPL, no further restrictions) attach when copies are **distributed** ("conveyed").
+- **What would trigger them:**
+  1. distributing any upstream file together with the lab (vendoring, a container image, a tarball containing
+     the external checkout);
+  2. distributing `upstream_harness.py` itself while it is designed to run only as part of the same Python
+     process as the GPL modules. The FSF treats such a combination as one work based on the Program. On a
+     conservative reading, the harness would then need to be distributed under GPL-2.0-or-later or a compatible
+     licence. **SHARC Lab currently declares no licence** (no LICENSE file), so this choice is still open;
+  3. copying or adapting upstream code into any lab file. D-010 conditions then apply: keep the GPL-2.0 notice,
+     record the upstream commit, and mark the component GPL-2.0.
+- **Not affected:**
+  - the encoder, writer, reader, cycle model and `reimpl_check.py`. `reimpl_check.py` re-implements behaviour
+    from reading the code and copies no expression; only a reviewer can confirm that, so treat it as an item for
+    a licence review before publication;
+  - test outputs (data);
+  - distributing `sharc_dis.py`, which would need the BSD-3 notice only.
+- **Before any publication of the lab:** decide the harness licence or exclude the harness, and record the
+  decision in DECISIONS.md.

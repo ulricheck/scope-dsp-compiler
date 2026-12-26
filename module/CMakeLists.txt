@@ -43,13 +43,15 @@ set(LAB_SNDPULSAR_DIR "$ENV{LAB_SNDPULSAR_DIR}" CACHE PATH
     "Optional read-only snd-pulsar checkout pinned at ff06f21 (outside all checkouts) for module.loader.upstream")
 foreach(_c IN ITEMS writer.build writer.deterministic writer.inspector writer.reader writer.negative
                     writer.no_scrambled cycles.model cycles.clock cycles.reject
-                    loader.reimpl loader.reimpl_negative)
+                    loader.reimpl loader.reimpl_negative
+                    noop.build noop.nop_literal noop.inspector noop.reader noop.cycles noop.reimpl)
   add_test(NAME module.${_c}
            COMMAND ${_mod_py} ${_mod_dir}/tests/test_pipeline.py ${_c}
                    --encode $<TARGET_FILE:lab_module_encode> --work ${_mod_out}/t_${_c}
                    --root ${PROJECT_SOURCE_DIR})
 endforeach()
-foreach(_c IN ITEMS loader.upstream encoder.sharc_dis)
+set_tests_properties(module.noop.nop_literal PROPERTIES SKIP_RETURN_CODE 77)
+foreach(_c IN ITEMS loader.upstream encoder.sharc_dis noop.upstream)
   add_test(NAME module.${_c}
            COMMAND ${_mod_py} ${_mod_dir}/tests/test_pipeline.py ${_c}
                    --encode $<TARGET_FILE:lab_module_encode> --work ${_mod_out}/t_${_c}
@@ -65,6 +67,10 @@ if(TARGET lab_machine AND TARGET lab_decoder)
   add_test(NAME module.loader.exec
            COMMAND ${_mod_py} ${_mod_dir}/tests/test_pipeline.py loader.exec
                    --encode $<TARGET_FILE:lab_module_encode> --work ${_mod_out}/t_loader.exec
+                   --root ${PROJECT_SOURCE_DIR} --exec $<TARGET_FILE:module_kernel_exec>)
+  add_test(NAME module.noop.exec
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_pipeline.py noop.exec
+                   --encode $<TARGET_FILE:lab_module_encode> --work ${_mod_out}/t_noop.exec
                    --root ${PROJECT_SOURCE_DIR} --exec $<TARGET_FILE:module_kernel_exec>)
   add_test(NAME module.cycles.machine_steps
            COMMAND module_kernel_exec steps ${PROJECT_SOURCE_DIR}/integration/kernels/gain.tsv)
