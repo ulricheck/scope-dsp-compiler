@@ -6,7 +6,7 @@
 | G1 independent lanes | **done** (decoder 431d715, machine 29db16c, oracle a195e6a) | each lane's tests pass in Debug and Release with GCC 13 |
 | G2 integrated proof | **accepted** (main 3e501a7 onward) | `scripts/g2.sh` 20/20 core tests (41/41 with research lanes) in both configurations, independent review, mutation sensitivity |
 | v1.1 research A4–A7 | **all merged** (1ec0e94) |
-| v1.2 g21k priority lane | running (lab/g21k) | REPORT/BUILD/ISA-COMPATIBILITY/LICENSE-REVIEW/TEST-RESULTS |
+| v1.2 g21k priority lane | **merged** (f7aa68e, D-018): reference assembler (A), COFF reference (D), regression source (E) adopted; B rejected; C experimental | integration.g21k.v1/v2 |
 | MM-001 behavioural track | **offline tooling ready** (ba0f640) | operator capture (R8/R9) | reports and HANDOFFs merged, tests green |
 | G3 dependency-driven expansion | **accepted for the original gain kernel** (main da63f6a, D-011) | `scripts/g3.sh` 65/65 Debug and Release |
 | G4 original-kernel feasibility | **offline prep started** (lab/module: encoder, 0x521c writer, cycle model, offline loader check; ASSUMPTIONS A-1, A-2). Operator trial blocked on R4–R7 | — |

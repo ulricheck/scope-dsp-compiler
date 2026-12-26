@@ -335,3 +335,23 @@ next scheduled; it is not blocking.
 Then seal the run and validate it. The analyser marks any synthetic input as
 "SYNTHETIC – not hardware evidence". Blocked only on R8/R9 (owner issue and
 operator run).
+
+## 2026-12-26 · v1.2 g21k lane merged (f7aa68e), external encoder check wired (D-018)
+
+- **Build:** asm21k, the linker, the loader and cdump build unmodified in an
+  Ubuntu 24.04 container with gcc-13 `-m32` (route 2). An i386 Debian 12 build
+  gives byte-identical output. The native LP64 build is experimental.
+- **cc1 (GCC 2.3.3):** builds after two bison-3 edits. It is untested and has
+  no C runtime.
+- **Fixtures:** 268 words from 11 original sources. All 41 `ok` fixture rows
+  across G1, review, GAIN and v2 agree, with zero disagreements. An independent
+  encoder derived only from the TR agrees on 260 rows.
+- **New tests:** `integration.g21k.v1` (14 positive / 254 rejected) and
+  `integration.g21k.v2` (31 positive / 237 rejected). Both pass.
+  - Mutation checks: rx↔ry swap and D-bit swap are caught by v2; dropping the
+    COND check in v1 is caught by v1. Controls are clean.
+  - `scripts/g3.sh` on Debug and Release: 67/67 each, clean trees, GCC 13.
+- **Task 5:** sharcdebug.zip and g21k-3.3-src.tar.Z are not publicly
+  retrievable. No public ADI simulator, debugger or disassembler source was
+  found. MAME (BSD-3) remains the open disassembler reference.
+- **Open:** owner licence questions Q1–Q4 (research/g21k/LICENSE-REVIEW.md).
