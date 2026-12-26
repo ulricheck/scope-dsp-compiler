@@ -2,6 +2,7 @@
 // SHARC Lab contract v0.2 (G3, original gain kernel). Coordinator-owned.
 // v0.1 (contract.hpp) stays frozen as the G2 regression contract.
 //
+// Numeric/state domain: include/lab/DOMAIN_V2.md (binding).
 // Scope: exactly the ADSP-21065L forms needed by the original sync gain kernel
 // (integration/kernels/GAIN.md):
 //   mul_f32   Fn = Fx * Fy                       (Type 2 compute, COND TRUE)
