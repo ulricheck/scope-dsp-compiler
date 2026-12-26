@@ -142,3 +142,14 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   review).
 - Emulator integration goes through the contract v0.2 *logical* instruction
   interface. An encoder or assembler is not required for the proof of concept.
+
+**D-017 · 2026-12-26 · G4 offline preparation lane.**
+- New branch lab/module owns `module/`. Scope: an encoder for the five v0.2
+  forms, a plain 0x521c COFF module writer, a static cycle model, and an offline
+  check against the upstream loader parsing logic.
+- Encoder validation must never come from the decoder alone (SPEC). External
+  references: the coordinator's hand words, MAME, and the g21k assembler output
+  once available.
+- The A-1 and A-2 assumptions apply.
+- No module goes to hardware. The operator no-op trial (A6 Q2) remains
+  owner-gated.

@@ -9,7 +9,7 @@
 | v1.2 g21k priority lane | running (lab/g21k) | REPORT/BUILD/ISA-COMPATIBILITY/LICENSE-REVIEW/TEST-RESULTS |
 | MM-001 behavioural track | **offline tooling ready** (ba0f640) | operator capture (R8/R9) | reports and HANDOFFs merged, tests green |
 | G3 dependency-driven expansion | **accepted for the original gain kernel** (main da63f6a, D-011) | `scripts/g3.sh` 65/65 Debug and Release |
-| G4 original-kernel feasibility | blocked on R1, R3–R7 and an operator trial | — |
+| G4 original-kernel feasibility | **offline prep started** (lab/module: encoder, 0x521c writer, cycle model, offline loader check; ASSUMPTIONS A-1, A-2). Operator trial blocked on R4–R7 | — |
 | G5 hardware validation | not authorized | HARDWARE-VALIDATION.md |
 
 ## Next milestones (recommended order)
