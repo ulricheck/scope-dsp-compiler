@@ -10,7 +10,7 @@ Priority: **P0** blocks a decision now. **P1** is needed for the next gate
 
 | ID | Prio | Artifact or decision | Purpose | Source lane |
 |---|---|---|---|---|
-| R1 | P0 | **Decision: can SHARC Lab reuse upstream snd-pulsar (GPL-2.0) code, and constants derived from reverse engineering?** | AGENTS.md requires cleared sources. Until decided, upstream is only an external tool and a description of behaviour. | A6 Q10, A5 |
+| R1 | done | **RESOLVED 2026-12-26: yes (D-010).** Reuse of upstream snd-pulsar (GPL-2.0) code and constants derived from reverse engineering is allowed. | AGENTS.md requires cleared sources. Until decided, upstream is only an external tool and a description of behaviour. | A6 Q10, A5 |
 | R2 | P0 | **Decision: scope of G3.** Which authorized example kernel should the ISA work grow toward (e.g. a gain or pass-through sync module)? | SPEC G3 says to extend only the operations an authorized example needs. | coordinator |
 | R3 | P1 | **Board and DSP identity evidence** for 04:01.0 Pulsar2 (and the second card): chip-marking photos or reliable board documentation, and the core clock. | Every encoding, ABI and timing claim assumes the ADSP-21065L at 60 MHz (HYP). | SPEC, A6 Q1 |
 | R4 | P1 | **Authorized plain (magic 0x521c) module objects**, ideally an official DSP-kit sample. | First real bytes for the inspector. Turns DOC-3P format rows into OBS. | A5 A1 |

@@ -197,9 +197,8 @@ Coordinator decisions added:
 - MM-001 adopted in integration/MISMATCH-LINVOL.md, with a volt-scaling
   calibration step and tolerances fixed before collection.
 
-Open items for the owner: ARTIFACT-REQUESTS.md. The P0 items are R1 (reuse of
-GPL code and constants derived from reverse engineering) and R2 (G3 scope or
-authorized example).
+Open items for the owner: ARTIFACT-REQUESTS.md. R1 was resolved by the owner (yes, D-010). R2 (G3 scope or authorized
+example) is still open.
 
 ## Completion summary (G2 stop point)
 

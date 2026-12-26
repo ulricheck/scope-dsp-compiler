@@ -59,3 +59,17 @@ read-only but never commit or transmit raw exports.
 other workloads). Builds are tiny: peak RSS of the full G2 run is 163 MB, wall
 time 11.6 s. LAB_JOBS=4 by default and 8 for machine. No GPUs are used. Other
 users' load (~6–8) is left alone.
+
+**D-010 · 2026-12-26 · Owner decision R1: upstream reuse allowed.** The project
+owner approved reusing the upstream snd-pulsar code
+(faghy/SONIC_CORE_SCOPE_PCI_x64-Linux-driver, GPL-2.0) and the constants it
+derives from reverse engineering (A6 Q10). Conditions set by the coordinator:
+- Any file that incorporates upstream code keeps the GPL-2.0 notice and records
+  the upstream commit (ff06f21 or later, pinned).
+- A component containing such code is GPL-2.0, so record this before any
+  distribution.
+- Verification independence still holds: the decoder, machine and oracle lanes
+  do not copy upstream or MAME code. External tools stay test oracles.
+- Upstream statements stay DOC-3P evidence, not vendor DOC.
+- The descrambler and licence-unlock code remain out of scope (protection
+  mechanisms; AGENTS.md).
