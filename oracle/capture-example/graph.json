@@ -1,0 +1,28 @@
+{
+  "edges": [
+    [
+      "in.out",
+      "gain.in"
+    ],
+    [
+      "gain.out",
+      "out.in"
+    ]
+  ],
+  "nodes": [
+    {
+      "atom": "SYNTHETIC-capture-source",
+      "id": "in"
+    },
+    {
+      "atom": "SYNTHETIC-gain-atom",
+      "id": "gain"
+    },
+    {
+      "atom": "SYNTHETIC-capture-sink",
+      "id": "out"
+    }
+  ],
+  "note": "SYNTHETIC example graph; not exported from any SCOPE project",
+  "synthetic": true
+}

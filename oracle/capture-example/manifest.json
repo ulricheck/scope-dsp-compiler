@@ -1,0 +1,51 @@
+{
+  "atom": "SYNTHETIC-gain-atom",
+  "board": {
+    "identity": "SYNTHETIC-not-a-real-board",
+    "pci_slot": "SYNTHETIC-not-a-real-board",
+    "serial": "SYNTHETIC-not-a-real-board"
+  },
+  "capture_path": "SYNTHETIC-loopback-not-real",
+  "clock_source": "SYNTHETIC-internal-not-measured",
+  "conversions": [],
+  "daemon_version": "SYNTHETIC-not-a-real-daemon",
+  "driver_version": "SYNTHETIC-not-a-real-driver",
+  "dsp": {
+    "chip_marking": "SYNTHETIC-not-observed",
+    "identity": "SYNTHETIC-not-a-real-dsp",
+    "index": 0
+  },
+  "expected_latency": {
+    "unit": "samples",
+    "value": 2
+  },
+  "graph_hash": "sha256:00d27704df8892ec71b1721c92b125f9fed9d6aecf1437f3fb14134b8fe6b8f4",
+  "parameters": [
+    {
+      "initial": 0.5,
+      "name": "gain",
+      "unit": "linear_ratio"
+    }
+  ],
+  "pins": {
+    "input": "SYNTHETIC-in",
+    "output": "SYNTHETIC-out"
+  },
+  "rate_hz": 48000,
+  "reset_sequence": [
+    "SYNTHETIC: load graph",
+    "SYNTHETIC: set gain=0.5",
+    "SYNTHETIC: start capture"
+  ],
+  "run_id": "SYNTHETIC-run-0001",
+  "sample_count": 16,
+  "schema": "lab.capture.v1",
+  "signal_unit": "full_scale",
+  "synthetic": true,
+  "tolerance": {
+    "max_abs": 0.0,
+    "rms": 0.0,
+    "unit": "full_scale"
+  },
+  "utc_timestamp": "2026-12-26T00:00:00Z"
+}

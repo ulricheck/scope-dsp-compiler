@@ -1,0 +1,14 @@
+{
+  "events": [
+    {
+      "param": "gain",
+      "sample": 0,
+      "value": 0.5
+    },
+    {
+      "param": "gain",
+      "sample": 8,
+      "value": 1.0
+    }
+  ]
+}
