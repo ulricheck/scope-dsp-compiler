@@ -6,8 +6,17 @@
 //       cycle model) and writes only the output word.
 //   spec  (reads a spec on stdin)
 //       pm <addr> <word48hex> | dm <addr> <value32hex> | wr <addr> | i7 <v> |
-//       stop <addr>    (addresses hex). Prints "error <e>", "steps <n>",
-//       "pc <hex>" and every DM word as "dm <addr> <value>".
+//       stop <addr> | nop_literal    (addresses hex). Prints "error <e>",
+//       "steps <n>", "pc <hex>" and every DM word as "dm <addr> <value>".
+//
+// nop_literal: NOP (TR Type 21, p. A-77, word 000000000000) is not a contract
+// v0.2 form, so lab::v2::step returns `unsupported` for it. With this keyword
+// the harness first records that pure lab_machine result ("pure_error",
+// "pure_steps", "pure_pc"), then reruns and, only when step() returns
+// `unsupported` for a word that is exactly 000000000000, applies the TR
+// semantics "only increments the fetch address" with the contract's own
+// pc/delay-slot bookkeeping (DOMAIN_V2 `step` rule 3). No other word is ever
+// emulated outside lab_machine.
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -80,6 +89,7 @@ int run_spec() {
   lab::v2::Machine m;
   std::uint32_t stop = 0;
   bool pc_set = false;
+  bool nop_literal = false;
   std::string kw;
   while (std::cin >> kw) {
     if (kw == "pm") {
@@ -101,6 +111,8 @@ int run_spec() {
       m.regions.push_back({addr, addr, true, true});
     } else if (kw == "i7") {
       std::cin >> m.i[7];
+    } else if (kw == "nop_literal") {
+      nop_literal = true;
     } else if (kw == "stop") {
       std::string a;
       std::cin >> a;
@@ -110,8 +122,35 @@ int run_spec() {
       return 2;
     }
   }
-  const auto r = lab::v2::run(m, stop, 64);
-  std::cout << "error " << err_name(r.error) << "\nsteps " << r.steps << "\npc " << std::hex << r.pc << "\n";
+  if (nop_literal) {
+    lab::v2::Machine pure = m;
+    const auto pr = lab::v2::run(pure, stop, 64);
+    std::cout << "pure_error " << err_name(pr.error) << "\npure_steps " << pr.steps << "\npure_pc " << std::hex
+              << pr.pc << std::dec << "\n";
+    std::uint64_t steps = 0;
+    lab::v2::Error err = lab::v2::Error::ok;
+    while (!(m.pc == stop && m.pending_slots == 0)) {
+      if (steps >= 64) { err = lab::v2::Error::step_limit; break; }
+      const auto e = lab::v2::step(m);
+      if (e == lab::v2::Error::unsupported && m.pm.count(m.pc) && m.pm.at(m.pc) == 0) {
+        if (m.pending_slots > 0) {                      // DOMAIN_V2 step rule 3
+          --m.pending_slots;
+          m.pc = m.pending_slots == 0 ? m.pending_target : m.pc + 1;
+        } else {
+          m.pc = m.pc + 1;
+        }
+      } else if (e != lab::v2::Error::ok) {
+        err = e;
+        break;
+      }
+      ++steps;
+    }
+    std::cout << "nops_applied_by_harness 1\nerror " << err_name(err) << "\nsteps " << steps << "\npc " << std::hex
+              << m.pc << "\n";
+  } else {
+    const auto r = lab::v2::run(m, stop, 64);
+    std::cout << "error " << err_name(r.error) << "\nsteps " << r.steps << "\npc " << std::hex << r.pc << "\n";
+  }
   for (const auto& [a, v] : m.dm) std::cout << "dm " << a << ' ' << v << "\n";
   return 0;
 }

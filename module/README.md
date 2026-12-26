@@ -9,6 +9,7 @@ Nothing here touches hardware, PCI, /dev, a daemon or the network.
 | kernel listing | `kernels/gain.kernel.tsv` (logical instructions + relocation symbol) | WRITER.md §3 |
 | COFF writer / reader | `writer/coff21k.py`, `writer/write_module.py`, `writer/read_module.py` | WRITER.md |
 | cycle model | `cycles/cycle_model.py` | CYCLES.md |
+| no-op module (trial step 1) | `kernels/noop.kernel.tsv`, `write_module.py --kind noop` | WRITER.md §6, TRIAL-NOOP.md (owner-gated, do not run) |
 | loader checks | `loader/reimpl_check.py` (re-implementation, cites upstream file:line), `loader/upstream_harness.py` (runs pinned upstream link code host-only), `loader/os_stub.py` (synthetic OS symbols) | HANDOFF.md §Loader |
 | tests | `tests/encoder_test.cpp`, `tests/kernel_exec.cpp`, `tests/test_pipeline.py`, `tests/check_g21k.py` | — |
 

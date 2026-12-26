@@ -131,7 +131,8 @@ def mode_link(root: str, module: str, work: str) -> int:
     d = pm.PlutoDsp(stub, S.DSP_INDEX, dsp_dir=empty)
     pm_before, dm_before = d.pm.blocks(), d.dm.blocks()
     mod, ops = d.load(module)
-    ref = reimpl_check.check(module, connect=True)
+    wired = mod.cls.numIn >= 2 and mod.cls.numSyncOut >= 1      # gain module; the no-op module has no pads
+    ref = reimpl_check.check(module, connect=wired)
     fails = []
 
     def expect(cond, msg):
@@ -157,27 +158,33 @@ def mode_link(root: str, module: str, work: str) -> int:
     nbr, bad = pm.check_code(d, ops)
     expect(nbr == 1 and not bad, f"check_code: {nbr} branch targets, bad {bad}")
     text_loaded = [dis.decode(sync_addr + i, w).text for i, w in enumerate(words)]
-    # connect: two host value slots (sync pads -> 2 words, pulsar_modules.py:796) and a sync-out slot
-    s0, s1 = d.dm.alloc(2), d.dm.alloc(2)
-    cops = d.link_input(mod, 0, s0) + d.link_input(mod, 1, s1)
-    slot, sops = d.alloc_sync_output(mod, 0)
-    cops += sops
-    connected = apply_patches(sync_addr, words, ops + cops)
-    expect({"input0": f"0x{s0:x}", "input1": f"0x{s1:x}", "out_slot": f"0x{slot:x}"} == ref["connect"],
-           "connection addresses differ")
-    expect([f"{w:012x}" for w in connected] == ref["seg_sync_connected"], "connected seg_sync differs")
-    text_connected = [dis.decode(sync_addr + i, w).text for i, w in enumerate(connected)]
+    cops, text_connected, s0, s1 = [], [], None, None
+    if wired:
+        # connect: two host value slots (sync pads -> 2 words, pulsar_modules.py:796) and a sync-out slot
+        s0, s1 = d.dm.alloc(2), d.dm.alloc(2)
+        cops = d.link_input(mod, 0, s0) + d.link_input(mod, 1, s1)
+        slot, sops = d.alloc_sync_output(mod, 0)
+        cops += sops
+        connected = apply_patches(sync_addr, words, ops + cops)
+        expect({"input0": f"0x{s0:x}", "input1": f"0x{s1:x}", "out_slot": f"0x{slot:x}"} == ref["connect"],
+               "connection addresses differ")
+        expect([f"{w:012x}" for w in connected] == ref["seg_sync_connected"], "connected seg_sync differs")
+        text_connected = [dis.decode(sync_addr + i, w).text for i, w in enumerate(connected)]
     # unload: chain restored, heaps back to baseline once our value slots are freed
     uops = d.unload(mod)
-    d.dm.free(s0)
-    d.dm.free(s1)
+    for v in (s0, s1):
+        if v is not None:
+            d.dm.free(v)
     expect(any(o[0] == "set" and o[2] == S.OS_SYMBOLS["_firstsync"][1] and o[3] == S.OS_SYMBOLS["ret_sync"][1]
                for o in uops), "unload does not restore _firstsync -> ret_sync")
     expect(d.pm.blocks() == pm_before and d.dm.blocks() == dm_before, "heaps not back to baseline after unload")
     rep = {
         "schema": "lab.module.upstream_link.v1",
         "upstream": "faghy snd-pulsar ff06f21 (pinned by file sha256)",
+        "module": os.path.basename(module),
         "ops": pm.format_ops(ops).splitlines(),
+        "pm_heap_after_unload": d.pm.blocks(),
+        "dm_heap_after_unload": d.dm.blocks(),
         "connect_ops": pm.format_ops(cops).splitlines(),
         "unload_ops": pm.format_ops(uops).splitlines(),
         "sharc_dis_loaded": text_loaded,

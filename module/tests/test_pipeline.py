@@ -27,6 +27,9 @@ import reimpl_check  # noqa: E402
 import write_module  # noqa: E402
 
 KERNEL = os.path.join(MOD, "kernels", "gain.kernel.tsv")
+NOOP_KERNEL = os.path.join(MOD, "kernels", "noop.kernel.tsv")
+NOOP_SHA256 = "62fa515901b1f130625b2f0fdfd29d13a79d46840c388eb360fe9dc47bd85b38"
+NOOP_SYNC = ["063e04000000", "000000000000", "000000000000"]
 # Deliberately pinned: any change to encoder, writer or cycle model output must
 # update this value together with WRITER.md and HANDOFF.md.
 EXPECTED_SHA256 = "60ea5a232edbe37dfcbd55ff3a2de66a8ef0a6f646656455ec04259763773af0"
@@ -47,12 +50,12 @@ def encode(a, kernel=KERNEL) -> str:
     return out
 
 
-def build(a) -> tuple[str, dict]:
-    enc = encode(a)
-    dsp = os.path.join(a.work, "labgain.dsp")
+def build(a, kind="gain") -> tuple[str, dict]:
+    enc = encode(a, NOOP_KERNEL if kind == "noop" else KERNEL)
+    dsp = os.path.join(a.work, f"lab{kind}.dsp")
     fj = os.path.join(a.work, "facts.json")
-    subprocess.run([sys.executable, "-I", os.path.join(MOD, "writer", "write_module.py"), enc, dsp, "--json", fj],
-                   check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([sys.executable, "-I", os.path.join(MOD, "writer", "write_module.py"), enc, dsp, "--json", fj,
+                    "--kind", kind], check=True, stdout=subprocess.DEVNULL)
     with open(fj, encoding="utf-8") as fh:
         return dsp, json.load(fh)
 
@@ -382,6 +385,115 @@ def t_loader_exec(a):
             check(dm.get(out + (1 - i7)) is None, "other half of the output pair touched")
 
 
+# ------------------------------------------------------------------ no-op module (TRIAL-NOOP.md)
+def t_noop_build(a):
+    dsp, f = build(a, "noop")
+    h2 = hashlib.sha256(read_bytes(build(a, "noop")[0])).hexdigest()
+    check(f["sha256"] == h2 == NOOP_SHA256, f"no-op sha256 {f['sha256']} / {h2}")
+    check(f["size"] == 509 and f["seg_sync"] == NOOP_SYNC, "size / code")
+    check((f["numIn"], f["numAsyncOut"], f["numSyncOut"], f["syncCycles"], f["asyncCycles"], f["flags"]) ==
+          (0, 0, 0, 3, 0, 0), "descriptor")
+    check(f["imports"] == ["ret_sync"], f"imports {f['imports']}")
+    check(f["sections"]["seg_mod"] == {"space": "DM", "words": 6, "nreloc": 1}, "seg_mod")
+    # writer refuses a listing that is not exactly the exit jump
+    rows = write_module.read_encoded(encode(a, KERNEL))
+    try:
+        write_module.noop_rows(rows)
+        check(False, "noop_rows accepted the gain listing")
+    except C.WriterError:
+        pass
+
+
+def t_noop_nop_literal(a):
+    """NOP literal vs asm21k (D-018) and vs the TR Type 21 layout."""
+    check(write_module.NOP_WORD == 0, "NOP literal")
+    tr = (0b000 << 45) | (0b00000 << 40) | (0 << 39)                 # TR p. A-77, blank bits 0
+    check(tr == write_module.NOP_WORD, "TR Type 21 layout")
+    path = os.path.join(a.root, "research/g21k/fixtures/asm21k_words.tsv")
+    if not os.path.exists(path):
+        print("SKIP: asm21k fixture absent")
+        return 77
+    with open(path, encoding="utf-8") as fh:
+        nops = [ln.rstrip("\n").split("\t") for ln in fh if ln.split("\t")[2:3] == ["NOP;"]]
+    check(len(nops) >= 1 and all(int(r[3], 16) == write_module.NOP_WORD for r in nops),
+          f"asm21k NOP rows {[r[3] for r in nops]}")
+    print(f"asm21k NOP rows agreeing: {len(nops)}")
+    return 0
+
+
+def t_noop_inspector(a):
+    dsp, _ = build(a, "noop")
+    r = subprocess.run([sys.executable, "-I", os.path.join(a.root, "tools/module-inspector/modinspect.py"), dsp],
+                       capture_output=True, text=True, check=True)
+    rep = json.loads(r.stdout)
+    coff = rep["coff"]
+    check(rep["errors"] == [] and coff["errors"] == [], "inspector errors")
+    check(coff["checks"] == {"headers_end_at_first_section": True, "strtab_ends_at_eof": True}, "layout checks")
+    check((coff["header"]["magic"], coff["header"]["nscns"], coff["header"]["nsyms"], coff["header"]["flags"]) ==
+          ("0x521c", 4, 2, "0x0000"), f"header {coff['header']}")
+    secs = {s["name"]: s for s in coff["sections"]}
+    check(secs["seg_sync"]["words"] == 3 and secs["seg_sync"]["reloc_types"] == {"2": 1}, "seg_sync")
+    check(secs["seg_mod"]["words"] == 6 and secs["seg_desc"]["words"] == 6, "seg_mod/seg_desc")
+    check(coff["symbols"]["undefined"] == 1, "one import")
+
+
+def t_noop_reader(a):
+    dsp, _ = build(a, "noop")
+    f, errs = read_module.read(dsp)
+    check(errs == [], f"reader errors {errs}")
+    check(f.get("names") == ["LabNoop", "SHARC Lab no-op (original)"] and f.get("seg_sync") == NOOP_SYNC, "facts")
+    check(f.get("syncCycles") == 3 and f.get("pads") == [], "descriptor")
+
+
+def t_noop_cycles(a):
+    rows = write_module.noop_rows(write_module.read_encoded(encode(a, NOOP_KERNEL)))
+    m = cycle_model.model(rows)
+    check(m["kernel_cycles_doc"] == 3 and m["sync_cycles"] == 3, "3 cycles, no DAG access so no entry margin")
+    check(abs(m["budget_fraction"] - 3 / 937) < 1e-12, "fraction")
+
+
+def t_noop_reimpl(a):
+    dsp, _ = build(a, "noop")
+    rep = reimpl_check.check(dsp)
+    check(rep["placement"] == {"seg_mod": 0xC520, "seg_sync": 0x8200}, "placement")
+    check(rep["seg_sync_relocated"] == ["063e04008192", "000000000000", "000000000000"], "relocated code")
+    check(rep["seg_mod_relocated"] == ["00000000", "00000000", "00008200", "00000000", "00000000", "00000000"],
+          "seg_mod")
+    check(rep["activation_ops"] == [["patch", ["0x8200"], "0x8192"], ["set", "0xc406", "0x8200"]], "activation")
+    check(rep["dm_addrs"] == [], "no data access")
+
+
+def t_noop_upstream(a):
+    dsp, _ = build(a, "noop")
+    r = _harness(a, ["link", dsp, os.path.join(a.work, "up")])
+    if r.returncode == 77:
+        print(r.stderr.strip())
+        return 77
+    print(r.stdout[-2500:])
+    check(r.returncode == 0, f"upstream harness rc {r.returncode}: {r.stderr[-800:]}")
+    if r.returncode == 0:
+        rep = json.loads(r.stdout)
+        check(rep["agrees_with_reimplementation"] and rep["branch_targets_checked"] == 1, "agreement")
+        check(rep["sharc_dis_loaded"] == ["JUMP 0x08192 (DB)", "NOP", "NOP"], f"sharc_dis {rep['sharc_dis_loaded']}")
+        check(rep["unload_ops"] == ["DSP1 SetValue   0xC406 = 0x00008192  _firstsync -> ret_sync"], "unload ops")
+    return 0
+
+
+def t_noop_exec(a):
+    dsp, _ = build(a, "noop")
+    rep = reimpl_check.check(dsp)
+    base = rep["placement"]["seg_sync"]
+    spec = [f"pm {base + k:x} {w}" for k, w in enumerate(rep["seg_sync_relocated"])] + ["stop 8192", "nop_literal"]
+    r = subprocess.run([a.exec, "spec"], input="\n".join(spec) + "\n", capture_output=True, text=True, check=True)
+    res = dict(ln.split(" ", 1) for ln in r.stdout.splitlines())
+    # pure lab_machine: the jump runs, the first NOP is outside contract v0.2
+    check(res.get("pure_error") == "unsupported" and res.get("pure_steps") == "1" and res.get("pure_pc") == "8201",
+          f"pure lab_machine {res}")
+    check(res.get("error") == "ok" and res.get("steps") == "3" and res.get("pc") == "8192",
+          f"with NOP literal {res}")
+    check(not any(k == "dm" for k in res), "no DM touched")
+
+
 CASES = {
     "cli": t_cli, "writer.build": t_writer_build, "writer.deterministic": t_writer_deterministic,
     "writer.inspector": t_writer_inspector, "writer.reader": t_writer_reader, "writer.negative": t_writer_negative,
@@ -389,6 +501,9 @@ CASES = {
     "cycles.reject": t_cycles_reject, "loader.reimpl": t_loader_reimpl,
     "loader.reimpl_negative": t_loader_reimpl_negative, "loader.upstream": t_loader_upstream,
     "encoder.sharc_dis": t_encoder_sharc_dis, "loader.exec": t_loader_exec,
+    "noop.build": t_noop_build, "noop.nop_literal": t_noop_nop_literal, "noop.inspector": t_noop_inspector,
+    "noop.reader": t_noop_reader, "noop.cycles": t_noop_cycles, "noop.reimpl": t_noop_reimpl,
+    "noop.upstream": t_noop_upstream, "noop.exec": t_noop_exec,
 }
 
 

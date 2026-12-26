@@ -46,6 +46,9 @@ COSTS = {
     "dm_store": (1, BASE_RULE, "DOC", ["internal", "no_block_conflict", "no_dag_write_before"]),
     "jump": (1, "UM p. 13-1: a delayed branch executes the next two instructions instead of two "
                 "aborted NOPs (non-delayed costs 2 extra cycles, Table 12-22)", "DOC", []),
+    # NOP (Type 21, TR p. A-77): not a contract v0.2 form; used only as the literal
+    # 000000000000 in the delay slots of the no-op module (WRITER.md §6).
+    "nop": (1, BASE_RULE + "; NOP 'only increments the fetch address' (TR p. A-77)", "DOC", []),
 }
 
 CONDITIONS = {

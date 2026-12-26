@@ -1,7 +1,8 @@
 # HANDOFF: module lane (G4 offline preparation, D-017)
 
 - Branch `lab/module`.
-- Base: main `9c2bc4c`. Fast-forwarded from c13e7a7 on the coordinator's note to pick up D-018 and
+- Base: main `0f0f78c` for the follow-up (no-op module, licence note, TRIAL-NOOP).
+- The first delivery 8b8dc33 was on 9c2bc4c. It was fast-forwarded from c13e7a7 to pick up D-018 and
   `research/g21k/fixtures/asm21k_words.tsv`.
 - Paths changed: `module/` only. No other directory and no sibling worktree was edited.
 - External clone (untracked, outside all checkouts):
@@ -67,6 +68,36 @@ Results (TEST, 2026-12-26, Ubuntu 24.04, GCC 13, Python 3):
 3. *Execution* (`module.loader.exec`). The relocated and connected seg_sync runs in the lab machine
    (lab::v2::run): 5 steps, Out = In·Vol in 1.31 written to slot + I7, the other half untouched, I7 ∈ {0, 1}.
 
+## Follow-up: no-op module (operator trial step 1)
+
+- `write_module.py --kind noop` builds `labnoop.dsp`: 509 bytes, sha256
+  `62fa515901b1f130625b2f0fdfd29d13a79d46840c388eb360fe9dc47bd85b38`.
+  - seg_sync is `JUMP ret_sync (DB); NOP; NOP`, there are no pads, syncCycles is 3 and the only import is
+    `ret_sync`.
+  - Details are in WRITER.md §6.
+- NOP is the documented literal `000000000000` (TR p. A-77, Type 21).
+  - All 5 asm21k `NOP;` rows agree, and upstream sharc_dis prints `NOP`.
+  - The encoder still rejects NOP, because it is not a v0.2 form.
+- 8 new tests, `module.noop.*`: build (sha pinned), nop_literal, inspector, reader, cycles, reimpl, upstream,
+  exec. All pass.
+- Execution: pure lab_machine returns `unsupported` at the first NOP. That is a contract gap, recorded and
+  tested as such. The test harness then supplies only the TR NOP semantics with the contract bookkeeping: 3 steps,
+  stop at ret_sync after both delay slots.
+- The upstream GPL obligations are recorded in WRITER.md §7: runtime import only, nothing distributed, so none
+  are triggered. The open item is a harness licence decision before any publication.
+- The precise trial plan is now `TRIAL-NOOP.md`. It is **owner-gated, not authorised, do not run**.
+
+## Request to the A5 / inspector owner (tools/ not edited)
+
+- **Show the symbol index per relocation.** `modinspect.py` currently reports only a count of relocation types
+  per section (`reloc_types`). Request: a bounded list of `{vaddr, symndx, symbol name, type}` per section, capped
+  like the symbol list.
+  - Minimal example: in `labgain.dsp`, section `seg_sync`, the inspector shows `{"2": 1, "3": 3}`. It cannot show
+    that word 2 carries type 2 → symbol 2 `ret_sync` and words 0, 1, 4 carry type 3 → `input0`, `input1`, `_out`.
+  - That mapping is what the loader patches (exit and input sites). Today only `module/writer/read_module.py`
+    checks it.
+- A symndx check that flags indices pointing at aux entries or past nsyms would also help.
+
 ## Evidence and uncertainty
 
 | item | class | depends on | if wrong |
@@ -85,8 +116,7 @@ Assumptions used: A-1, A-2, A-4, A-5, A-7, A-8 (DM 32-bit data in the machine ex
 ## Blockers / for the coordinator
 
 - None for offline work.
-- Inspector feedback (not edited): `modinspect.py` reports symbols but not relocation targets or the
-  string-table content. That is fine for this module. A future version could show `symndx` per relocation.
+- Inspector request: see the section above.
 - Nothing in contracts v0.1/v0.2 needs to change.
 
 ## Next checks
@@ -96,7 +126,7 @@ Assumptions used: A-1, A-2, A-4, A-5, A-7, A-8 (DM 32-bit data in the machine ex
 2. A5 H2: confirm whether catalog cycles equal seg_desc[3], using such a module.
 3. If v0.3 grows: extend the encoder form by form, each with asm21k rows as the external check.
 
-## Operator no-op trial plan (owner-gated: PLAN ONLY, nothing executed)
+## Operator no-op trial plan (owner-gated: PLAN ONLY, nothing executed; precise version: TRIAL-NOOP.md)
 
 Preconditions:
 - owner approval (A6 Q2, G5 rules);
@@ -112,8 +142,7 @@ Preconditions:
    - ops of the same shape as above (2 uploads, 1 patch, 1 SetValue);
    - addresses inside the PM/DM heaps.
    Compare with `reimpl_check.py` (D5). No DSP access in this step.
-2. **Step 1, no-op module.** A variant with seg_mod + seg_desc + seg_name and no seg_sync (needs a small writer
-   option, not built yet). Load and unload it on an empty DSP (3–5). Pass: `status` heap counts and the chain
+2. **Step 1, no-op module.** `labnoop.dsp` (`--kind noop`). The full procedure is in TRIAL-NOOP.md. Load and unload it on an empty DSP (3–5). Pass: `status` heap counts and the chain
    return exactly to baseline, audio path unaffected.
 3. **Step 2, gain module unconnected.** Load it on an empty DSP. Its inputs read `_null`, so it writes zero to its
    own output word. Pass: the DSP keeps running (wclk advancing), `status` budget increases by 6, unload restores

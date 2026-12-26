@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Build the original SHARC Lab gain module as a plain 0x521c COFF (.dsp).
+"""Build the original SHARC Lab gain or no-op module as a plain 0x521c COFF (.dsp).
 
-Inputs: the encoder output for module/kernels/gain.kernel.tsv (from
-lab_module_encode). The syncCycles word comes from module/cycles/cycle_model.py.
+Inputs: the encoder output for module/kernels/gain.kernel.tsv or
+module/kernels/noop.kernel.tsv (from lab_module_encode). The syncCycles word comes from module/cycles/cycle_model.py.
 Every field and its evidence is listed in module/WRITER.md. The module contains
 no vendor code or data and imports only `input0`, `input1` and `ret_sync`
-(OPEN-QUESTIONS Q9).
+(gain) or only `ret_sync` (no-op) (OPEN-QUESTIONS Q9).
 
-Usage: write_module.py ENCODED.tsv OUT.dsp [--json FACTS.json] [--clock-hz HZ]
+Usage: write_module.py ENCODED.tsv OUT.dsp [--kind gain|noop] [--json FACTS.json] [--clock-hz HZ]
 """
 from __future__ import annotations
 
@@ -35,6 +35,15 @@ PADS = [  # (kind, short, long, type, min, max)
 ]
 MODULE_FLAGS = 0x00000000          # free DSP placement, no special bits (FORMAT.md §8.1)
 ASYNC_CYCLES = 0                   # no seg_asyn
+
+# ---- no-op module (WRITER.md §6) -------------------------------------------
+NOOP_SHORT = "LabNoop"
+NOOP_LONG = "SHARC Lab no-op (original)"
+# NOP = Type 21, TR p. A-77: bits 47:45 000, 44:40 00000, bit 39 0, all other
+# bits blank (written 0) -> 000000000000. NOP is not a contract v0.2 form, so
+# the encoder rejects it; it is a documented literal here, cross-checked against
+# the historical asm21k output (research/g21k/fixtures/asm21k_words.tsv, "NOP;").
+NOP_WORD = 0x000000000000
 
 
 def read_encoded(path: str) -> list[dict]:
@@ -107,8 +116,36 @@ def gain_parts(rows: list[dict], sync_cycles: int) -> tuple[list, list]:
     return sections, symbols
 
 
+def noop_rows(rows: list[dict]) -> list[dict]:
+    """The encoded exit jump followed by two literal NOP delay slots."""
+    if len(rows) != 1 or rows[0]["op"] != "jump" or rows[0]["symbol"] != "ret_sync" or rows[0]["reloc"] != "2":
+        raise C.WriterError("no-op kernel must be exactly one encoded JUMP ret_sync (DB) with a type-2 relocation")
+    return [dict(rows[0])] + [{"idx": i, "word": NOP_WORD, "reloc": "-", "symbol": "-", "op": "nop"}
+                              for i in (1, 2)]
+
+
+def noop_parts(rows: list[dict], sync_cycles: int) -> tuple[list, list]:
+    """Minimal sync module: no pads; seg_mod = 5 header words + 1 syncOut spare (FORMAT.md §7, nS = 0)."""
+    sections = [
+        C.Section("seg_sync", "PM", [r["word"] for r in rows], [C.Reloc(0, "ret_sync", 2)]),
+        C.Section("seg_mod", "DM", [0] * 6, [C.Reloc(2, "sync", 4)]),
+        C.Section("seg_desc", "DM", [0, 0, 0, sync_cycles, ASYNC_CYCLES, MODULE_FLAGS]),
+        C.Section("seg_name", "DM", name_words([NOOP_SHORT, NOOP_LONG])),
+    ]
+    symbols = [C.Symbol("ret_sync"), C.Symbol("sync", 0, "seg_sync", C.C_STAT)]
+    return sections, symbols
+
+
 def build_gain_module(rows: list[dict], sync_cycles: int) -> tuple[bytes, dict]:
-    sections, symbols = gain_parts(rows, sync_cycles)
+    return build_module(*gain_parts(rows, sync_cycles), SHORT_NAME, LONG_NAME)
+
+
+def build_noop_module(rows: list[dict], sync_cycles: int) -> tuple[bytes, dict]:
+    return build_module(*noop_parts(rows, sync_cycles), NOOP_SHORT, NOOP_LONG)
+
+
+def build_module(sections, symbols, short, long) -> tuple[bytes, dict]:
+    sync_cycles = sections[2].words[3]
     used = {r.symbol for s in sections for r in s.relocs}
     if used - {s.name for s in symbols}:
         raise C.WriterError(f"kernel references unknown symbols {sorted(used - {s.name for s in symbols})}")
@@ -117,7 +154,7 @@ def build_gain_module(rows: list[dict], sync_cycles: int) -> tuple[bytes, dict]:
         "schema": "lab.module.facts.v1",
         "sha256": hashlib.sha256(data).hexdigest(),
         "size": len(data),
-        "short": SHORT_NAME, "long": LONG_NAME,
+        "short": short, "long": long,
         "numIn": sections[2].words[0], "numAsyncOut": sections[2].words[1], "numSyncOut": sections[2].words[2],
         "syncCycles": sync_cycles, "asyncCycles": ASYNC_CYCLES, "flags": MODULE_FLAGS,
         "sections": {s.name: {"space": s.space, "words": len(s.words), "nreloc": len(s.relocs)} for s in sections},
@@ -132,12 +169,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("encoded")
     ap.add_argument("out")
     ap.add_argument("--json")
+    ap.add_argument("--kind", choices=("gain", "noop"), default="gain")
     ap.add_argument("--clock-hz", type=float, default=cycle_model.DEFAULT_CLOCK_HZ)
     a = ap.parse_args(argv)
     try:
         rows = read_encoded(a.encoded)
+        if a.kind == "noop":
+            rows = noop_rows(rows)
         cyc = cycle_model.model(rows, clock_hz=a.clock_hz)
-        data, facts = build_gain_module(rows, cyc["sync_cycles"])
+        build = build_noop_module if a.kind == "noop" else build_gain_module
+        data, facts = build(rows, cyc["sync_cycles"])
     except (C.WriterError, cycle_model.ModelError, OSError, ValueError) as e:
         print(f"write_module: {e}", file=sys.stderr)
         return 1

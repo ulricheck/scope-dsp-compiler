@@ -1,0 +1,2 @@
+idx	op	rn	rx	ry	ireg	imm	delayed	reloc	symbol	source
+0	jump	-	-	-	-	00000000	1	2	ret_sync	JUMP ret_sync (DB)

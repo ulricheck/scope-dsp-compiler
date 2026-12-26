@@ -64,3 +64,8 @@ At 44.1 kHz and 60 MHz the budget is 1020. syncCycles does not depend on the clo
 - Whether catalog cycles mean exactly seg_sync length (A5 H2). LINVOL reports 7 (OBS-cat). Its code is unknown
   and not needed.
 - Cross-DSP slot timing (Q5) affects latency, not cycles.
+
+## 4. No-op module
+
+`JUMP ret_sync (DB); NOP; NOP`: 3 × 1 cycle (UM p. 13-1; NOP is TR Type 21, p. A-77, "only increments the fetch
+address"). There is no DAG access, so no entry margin applies. **syncCycles = 3**, which is 0.32 % of 937 at 60 MHz.
