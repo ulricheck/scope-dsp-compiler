@@ -13,16 +13,21 @@
 ## Commands
 
     cd <worktree>
-    LAB_JOBS=4 bash scripts/test.sh                      # Debug, ./build
+    LAB_JOBS=8 bash scripts/test.sh                      # Debug, ./build (exports gcc-13)
+    rm -rf build-release
     CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
-    cmake --build build-release --parallel 4
+    cmake --build build-release --parallel 8
     ctest --test-dir build-release --output-on-failure   # -O3 -DNDEBUG
     ./build/machine/machine_random_test <seed> <count>   # extra seeded runs
 
 ## Results (TEST, 2026-12-26, Ubuntu 24.04, GCC 13.3.0, CMake from PATH)
 
+- Compiler verified in both trees: `grep CMAKE_CXX_COMPILER: build*/CMakeCache.txt`
+  -> `/usr/bin/g++-13` for build/ and build-release/ (build-release deleted and
+  reconfigured clean with CC/CXX set, per coordinator correction).
+
 - Debug (scripts/test.sh): 6/6 passed (contract, vectors, 4 x machine.*).
-- Release (-O3 -DNDEBUG, gcc-13): 6/6 passed, no warnings.
+- Release (-O3 -DNDEBUG, g++-13, clean tree): 6/6 passed, no warnings.
 - machine.random seed 21065 count 200000: ok=81816 (zero=5818),
   unsupported_number=118184. Extra: seed 1, count 1000000: pass
   (ok=409985, unsupported_number=590015).
