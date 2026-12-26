@@ -1,0 +1,6 @@
+# sharc-kc kernel ABI manifest v1 (negative case)
+kernel array
+slot 0 a   sync_in  f32 0xC100
+slot 1 b   sync_in  f32 0xC102
+slot 2 c   sync_in  f32 0xC104
+slot 3 out sync_out f32 0xC106

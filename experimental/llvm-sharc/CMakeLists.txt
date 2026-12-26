@@ -1,0 +1,101 @@
+# SHARC Lab A8 (lab/llvm): experimental restricted LLVM IR -> SHARC translator.
+# Guarded: without the pinned LLVM 18.1 package the whole directory is skipped
+# so other lanes keep building (D-016). No downloads, no fast-math.
+find_package(LLVM 18.1 CONFIG QUIET HINTS /usr/lib/llvm-18/lib/cmake/llvm)
+if(NOT LLVM_FOUND)
+  message(STATUS "llvm-sharc: LLVM 18.1 not found; experimental/llvm-sharc skipped")
+  return()
+endif()
+if(NOT LLVM_PACKAGE_VERSION VERSION_EQUAL 18.1.3)
+  message(STATUS "llvm-sharc: found LLVM ${LLVM_PACKAGE_VERSION}; pinned version is 18.1.3 (D-016), results may differ")
+endif()
+message(STATUS "llvm-sharc: using LLVM ${LLVM_PACKAGE_VERSION} from ${LLVM_DIR}")
+
+set(LLVM_SHARC_WARNINGS
+  $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wshadow -Werror>)
+# Host float must be strict binary32: no contraction, no fast-math.
+set(LLVM_SHARC_FP $<$<CXX_COMPILER_ID:GNU,Clang>:-ffp-contract=off -fno-fast-math>)
+
+llvm_map_components_to_libnames(LLVM_SHARC_LIBS core irreader asmparser support)
+
+add_library(llvm_sharc_core STATIC src/abi.cpp src/subset.cpp src/interp.cpp src/codegen.cpp src/mexec.cpp)
+target_include_directories(llvm_sharc_core PUBLIC src)
+target_include_directories(llvm_sharc_core SYSTEM PUBLIC ${LLVM_INCLUDE_DIRS})
+target_compile_definitions(llvm_sharc_core PUBLIC ${LLVM_DEFINITIONS})
+target_compile_features(llvm_sharc_core PUBLIC cxx_std_20)
+target_compile_options(llvm_sharc_core PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_link_libraries(llvm_sharc_core PUBLIC ${LLVM_SHARC_LIBS})
+if(NOT LLVM_ENABLE_RTTI)
+  target_compile_options(llvm_sharc_core PUBLIC $<$<CXX_COMPILER_ID:GNU,Clang>:-fno-rtti>)
+endif()
+
+add_executable(sharc-kc src/main.cpp)
+target_link_libraries(sharc-kc PRIVATE llvm_sharc_core)
+target_compile_options(sharc-kc PRIVATE ${LLVM_SHARC_WARNINGS})
+
+set(LS_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+set(LS_KERNELS gain_f32 attenuverter mixer2 muladd onepole phase_acc phase_u32 gain_q31)
+
+# (b) emitted assembly and logical listings against committed expected text.
+foreach(k IN LISTS LS_KERNELS)
+  add_test(NAME llvm_sharc.asm.${k}
+    COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_asm.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k})
+endforeach()
+# Rejections: every negative case must fail with exit 2 and its diagnostic.
+add_test(NAME llvm_sharc.reject
+  COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_reject.py $<TARGET_FILE:sharc-kc> ${LS_DIR})
+add_test(NAME llvm_sharc.abi
+  COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_abi.py $<TARGET_FILE:sharc-kc> ${LS_DIR})
+
+# (a) golden: native C (GCC, strict) == IR interpreter == lane-local executor.
+# The kernel C sources are also valid C++; they are compiled natively here by
+# the lab compiler (GCC 13) with strict FP as an independent host reference.
+add_library(llvm_sharc_hostkernels STATIC tests/host_kernels.cpp)
+target_include_directories(llvm_sharc_hostkernels PRIVATE kernels src)
+target_compile_options(llvm_sharc_hostkernels PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_features(llvm_sharc_hostkernels PRIVATE cxx_std_20)
+add_executable(llvm_sharc_golden_test tests/golden.cpp)
+target_link_libraries(llvm_sharc_golden_test PRIVATE llvm_sharc_core llvm_sharc_hostkernels)
+target_compile_options(llvm_sharc_golden_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_definitions(llvm_sharc_golden_test PRIVATE LS_DIR="${LS_DIR}")
+add_test(NAME llvm_sharc.golden COMMAND llvm_sharc_golden_test 21065 4096)
+
+# Reference-model comparison (VCV semantics, reference-models/vcvref).
+add_test(NAME llvm_sharc.refmodel
+  COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_refmodel.py $<TARGET_FILE:sharc-kc> ${LS_DIR}
+          ${PROJECT_SOURCE_DIR}/reference-models)
+
+# (c) lab emulator integration through contract v0.2 (machine lane library,
+# lane-local stub decode of table-index words; no machine/decoder edits).
+if(TARGET lab_machine)
+  add_executable(llvm_sharc_emulator_test tests/emulator.cpp tests/stub_decode.cpp)
+  target_link_libraries(llvm_sharc_emulator_test PRIVATE llvm_sharc_core lab_machine lab_contract)
+  target_compile_options(llvm_sharc_emulator_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+  target_compile_definitions(llvm_sharc_emulator_test PRIVATE LS_DIR="${LS_DIR}")
+  add_test(NAME llvm_sharc.emulator COMMAND llvm_sharc_emulator_test 21065 2048)
+else()
+  message(STATUS "llvm-sharc: lab_machine not present; llvm_sharc.emulator not built")
+endif()
+# Cross-lane: compiled gain_q31 listing == decoded words of integration/kernels/gain.tsv.
+if(TARGET lab_decoder AND EXISTS ${PROJECT_SOURCE_DIR}/integration/kernels/gain.tsv)
+  add_executable(llvm_sharc_g3_listing_test tests/g3_listing.cpp)
+  target_link_libraries(llvm_sharc_g3_listing_test PRIVATE llvm_sharc_core lab_decoder lab_contract)
+  target_compile_options(llvm_sharc_g3_listing_test PRIVATE ${LLVM_SHARC_WARNINGS})
+  target_compile_definitions(llvm_sharc_g3_listing_test PRIVATE LS_DIR="${LS_DIR}")
+  add_test(NAME llvm_sharc.g3_listing
+    COMMAND llvm_sharc_g3_listing_test ${PROJECT_SOURCE_DIR}/integration/kernels/gain.tsv)
+endif()
+
+# Graph compilation experiment (llvm-link/opt of the pinned toolchain).
+find_program(LS_LLVM_LINK llvm-link HINTS ${LLVM_TOOLS_BINARY_DIR} NO_DEFAULT_PATH)
+find_program(LS_OPT opt HINTS ${LLVM_TOOLS_BINARY_DIR} NO_DEFAULT_PATH)
+if(LS_LLVM_LINK AND LS_OPT)
+  add_test(NAME llvm_sharc.graph
+    COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/graph.py --check $<TARGET_FILE:sharc-kc> ${LS_DIR}
+            ${LS_LLVM_LINK} ${LS_OPT} ${CMAKE_CURRENT_BINARY_DIR}/graph-work)
+else()
+  message(STATUS "llvm-sharc: llvm-link/opt not found; llvm_sharc.graph not registered")
+endif()
+add_test(NAME llvm_sharc.partition
+  COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/partition.py --self-test)
+set_tests_properties(llvm_sharc.refmodel llvm_sharc.partition PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
