@@ -101,3 +101,5 @@ extract 24-bit fields from 32-bit fixed-point slot words. LINVOL's Vol range in
 the catalog is 0..2³¹−1 (OBS-cat). The kernel therefore uses
 `Rn = Rx*Ry (SSFR)`. The float form stays supported but is unused by this
 kernel.
+
+# v1.2 (2026-12-26): owner prioritised g21k (sergev/g21k @ 4a1ac30) in A4; dedicated lane lab/g21k owns research/g21k/. Third-party clones and build trees live outside all checkouts in /home/ecku/projects/sharc-lab-external/ (untracked, durable).
