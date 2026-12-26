@@ -1,0 +1,63 @@
+# Hardware validation plan (G5, not authorized in this assignment)
+
+Status: **planning only.** This assignment does not authorize hardware
+deployment or access to STUDIOPC. Nothing in this repository connects to a
+board, daemon or studio host. A simulated trace is never hardware evidence.
+
+## Preconditions (all must hold before any trial)
+
+1. A separate studio operator controls every hardware action. Files are
+   exchanged only; there is no automatic server connection.
+2. Live identity is rechecked: board (initial candidate PCI 04:01.0 Pulsar2),
+   chip markings or reliable board documentation for the DSP type (the
+   ADSP-21065L is a working hypothesis), driver and daemon versions, and clock
+   source.
+3. The capture path is isolated and muted, monitoring is disconnected, and a
+   written restore procedure has been tried.
+4. Acceptance thresholds are fixed *before* collection, derived from the
+   intended Rack behaviour and from capture precision.
+5. Existing atoms are measured first. Any new native code needs a separate
+   review (G4/G5 scope decision).
+
+## Exchange format
+
+One directory per run, as specified in SPEC.md G5:
+
+- `manifest.json` with schema `lab.capture.v1`;
+- `stimulus.f32le` and `response.f32le`: mono, little-endian binary32;
+- `events.json`: ordered changes, indexed by sample;
+- `graph.json`;
+- `SHA256SUMS`: covers all data files and the manifest, not itself.
+
+Synthetic example: `oracle/capture-example/`. Validator:
+`python3 oracle/validate_capture.py <dir>`. It rejects:
+
+- invalid lengths and nonfinite samples;
+- missing units;
+- events that are out of range or out of order;
+- hash mismatches and a wrong schema.
+
+It checks structure only. Signal comparison is a later deliverable.
+
+## Measurement sequence (first mismatch: gain / LINVOL hypothesis)
+
+1. **Baseline loopback.** Measure latency independently (impulse; cross-check
+   with a cross-correlation), plus noise floor and clipping level.
+2. **Gain steps.** Use conservative levels with bipolar DC and sine stimuli,
+   several control values per decade. Record the raw control value and its
+   units.
+3. **Impulses and bipolar values.** Check sign handling and saturation.
+4. **Event modules.** Vary event offsets within a block and repeat identical
+   trials to measure jitter.
+5. **Report.** Give maximum and RMS error after latency alignment, latency,
+   jitter and clipping. Keep original captures immutable and record any
+   resampling.
+
+The comparison target comes from the independent models in
+`reference-models/` (research lane A7) and the oracle, never from the lab
+interpreter alone.
+
+## Open dependencies
+
+See ARTIFACT-REQUESTS.md: board identity evidence, the operator's restore
+procedure, and authorized captures of existing atoms.

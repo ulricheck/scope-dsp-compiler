@@ -1,0 +1,81 @@
+# Roadmap
+
+| Gate | State (2026-12-26) | Exit criterion |
+|---|---|---|
+| G0 environment | **done** | 2/2 baseline tests, hashes, resources recorded |
+| G1 independent lanes | **done** (decoder 431d715, machine 29db16c, oracle a195e6a) | each lane's tests pass in Debug and Release with GCC 13 |
+| G2 integrated proof | **accepted** (main 3e501a7 onward) | `scripts/g2.sh` 20/20 core tests in both configurations, independent review, mutation sensitivity |
+| v1.1 research A4–A7 | A4, A5, A6 merged; A7 see STATUS | reports and HANDOFFs merged, tests green |
+| G3 dependency-driven expansion | **needs scope decision** (R2) | see below |
+| G4 original-kernel feasibility | blocked on R1, R3–R7 and an operator trial | — |
+| G5 hardware validation | not authorized | HARDWARE-VALIDATION.md |
+
+## Next milestones (recommended order)
+
+1. **Behavioural track first (paths A/B).** Run the LINVOL/VCA gain mismatch
+   record (research/vcv REPORT, `integration/MISMATCH-LINVOL.md`) once the owner
+   supplies R8/R9. No ISA work is needed for it.
+2. **G3-a: the decoder as a disassembler for one authorized example.** Pick the
+   example (R2/R5). Inventory the instruction forms it uses. Extend the decoder
+   form by form, each with a hand-derived TSV, a coordinator review and the
+   external MAME disassembly cross-check. Revisit D-004 (unspecified bits).
+3. **G3-b: interpreter state model.**
+   - ASTAT/STKY multiplier and ALU flags, MODE1 (RND32, TRUNC, ALUSAT);
+   - 40-bit register file;
+   - DAG1/DAG2 I/M/L/B with circular buffers;
+   - PM/DM memory with address-range bounds, step bounds, conditions,
+     delayed branches.
+   Use independent trace tests and an oracle extension for rounding modes.
+4. **G3-c: lifter (optional worker).** Single-assignment expressions with
+   explicit state and sample delays, compared against interpreter traces.
+5. **G4 preparation, offline only.**
+   - an encoder that never validates against itself (R10 asm21k as the external
+     oracle);
+   - a plain 0x521c COFF writer;
+   - an offline link check against the upstream loader as an external tool (A6
+     D1/D5).
+   The first operator trial would be a no-op module load and unload (A6 Q2).
+
+## G3 feasibility and effort (assessment, HYP)
+
+**Feasible: yes, technically.**
+- G1/G2 proved the three-way method (hand-derived DOC words, an independent
+  oracle, an integrated runner, mutation-checked) works and is cheap:
+  - about 10 minutes of wall time per lane for one form, run in parallel;
+  - a full gate run takes 12 s.
+- The manuals are sufficient for encodings. Three independent decoders agree:
+  ours, the coordinator's review and MAME's disassembler.
+
+**What dominates the effort is not instruction count but state and evidence:**
+- The minimum for a realistic sync gain kernel is about 8–15 instruction
+  forms:
+  - type-2/1 compute, ALU and multiplier float ops;
+  - type-3/type-15 `DM(…, I7)` moves;
+  - immediate loads, the return or jump back into the chain;
+  - a few DAG modifies.
+  Supporting state: flags, MODE1 rounding, 40-bit registers, DAG circular
+  addressing, memory.
+- Estimate with the current parallel workflow:
+  - G3-a (decoder subset): 3–5 working days;
+  - G3-b (interpreter state model with traces): 1–2 weeks;
+  - G3-c (lifter): 1 week.
+  That is roughly **2–4 weeks** of lab effort *after* an authorized example
+  exists.
+- Without R5 (an owner-authored or authorized example), G3 has no
+  dependency-driven target. SPEC forbids extending speculatively.
+
+**Main uncertainties:**
+- no OBS for numeric or flag behaviour (R14);
+- DSP identity (R3);
+- whether the real code uses forms the conservative decoder rejects (D-004);
+- path C ends in an unsupported loader path with an operator-only go/no-go
+  trial (K6).
+
+**Recommendation.** Do not start broad ISA expansion now. First:
+1. Settle R1/R2.
+2. Obtain R5, or define an original synthetic sync kernel that uses only the
+   documented I7 sync-I/O forms.
+3. Run the cheap behavioural track (paths A/B) in parallel.
+ISA work is justified only if the mismatch cannot be solved by mapping or atom
+graphs, or if native modules are a confirmed goal *and* the no-op loader trial
+succeeds.
