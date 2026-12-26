@@ -1,0 +1,61 @@
+# Decisions log (coordinator-owned)
+
+Format: ID · date · decision · rationale · evidence · revisit when.
+
+**D-001 · 2026-12-26 · GCC 13 is mandatory.** The system default GCC 10.5 lacks
+`std::bit_cast`, so `tests/contract.cpp` fails with it. The root CMakeLists now
+stops at configure time for GNU < 13 (commit aad6c51). `scripts/test.sh` and
+`scripts/g2.sh` export `CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13`. Evidence:
+TEST, a configure with `CC=gcc CXX=g++` fails with the guard message.
+Source: PROJECT-UPDATE-v1.1 §1.
+
+**D-002 · 2026-12-26 · Python interpreter.** CMake's FindPython3 picks
+`/home/ecku/.local/bin/python3.11` (3.11.15). The system `/usr/bin/python3` is
+3.12.3. The oracle's canonical output hash is identical under both (TEST, oracle
+lane). Python tests always run through `${Python3_EXECUTABLE}`.
+
+**D-003 · 2026-12-26 · Machine error precedence.** SPEC.md does not order the
+errors. Coordinator decision: (1) op ≠ mul_f32 → `unsupported`, regardless of
+indices; (2) any index > 15 → `bad_register`; (3) operand or product outside the
+domain → `unsupported_number`; (4) `ok`. Implemented in machine 29db16c. Tested
+by `machine.errors` and `integration.negative`.
+
+**D-004 · 2026-12-26 · Decoder rejects non-zero unspecified bits.** TR p. A-19
+says the processor *ignores* unspecified bits (DOC). The lab decoder
+nevertheless accepts only the canonical encoding (bits 39:38 and 32:23 zero). This
+follows the rule that unsupported forms must never silently become a multiply, and
+keeps the decoder injective for now. Consequence: the decoder rejects some words
+the hardware would execute (HYP). Before G3 lifts real code, revisit and either
+decode with "ignored" semantics or report such words as a distinct diagnostic.
+
+**D-005 · 2026-12-26 · Restricted numeric domain is a lab contract.** It is not
+processor behaviour. The lab rejects -0 entirely: for example -0 × -1 is rejected,
+although IEEE gives +0. Rounding, flags, 40-bit extended precision, denormal
+flushing and the SHARC NaN form are not modelled. Bit agreement with hardware
+additionally requires RND32=1 and zero extension bits in the 40-bit sources (DOC
+per the machine lane's NOTES.md; OBS missing).
+
+**D-006 · 2026-12-26 · Oracle output pinned.** `integration/g2.py` pins
+SHA-256 `e2eb62f1…8141` of `oracle/generate.py --seed 21065 --count 1024`. Any
+generator change is a contract change and needs review.
+
+**D-007 · 2026-12-26 · Independent cross-checks in G2.**
+- `integration/g2.py` contains a third exact binary32 product model (Fraction
+  based), and every oracle row and rejection is re-checked against it.
+- Aliasing squares are derived from that model plus oracle rows with x == gain.
+- The coordinator derived `integration/review_cases.tsv` from the manuals before
+  reading the decoder's FIELDS.md.
+
+**D-008 · 2026-12-26 · v1.1 research lanes.** Four new branches and worktrees:
+lab/toolchain (`research/toolchain/`), lab/module-format
+(`research/module-format/`, `tools/module-inspector/`), lab/runtime
+(`research/runtime/`) and lab/vcv (`research/vcv/`, `reference-models/`). The
+root CMake discovers `tools/module-inspector` and `reference-models`. The
+existing three lanes are unchanged. Research lanes may read `reference/`
+read-only but never commit or transmit raw exports.
+
+**D-009 · 2026-12-26 · Concurrency.** The host has 64 hardware threads,
+251 GiB RAM, cgroup cpu.max/memory.max unlimited and 8 GiB swap (fully used by
+other workloads). Builds are tiny: peak RSS of the full G2 run is 163 MB, wall
+time 11.6 s. LAB_JOBS=4 by default and 8 for machine. No GPUs are used. Other
+users' load (~6–8) is left alone.

@@ -17,7 +17,7 @@ Hashes verified with `(cd ~/sharc-manuals && sha256sum -c ~/projects/sharc-lab/m
 | Fact | Citation |
 |---|---|
 | Compute (Type 2) `IF COND compute;` opcode: bits 47:45 = `000`, 44:40 = `00001`, 39:38 blank, 37:33 = COND, 32:23 blank, 22:0 = COMPUTE. If no condition is specified COND is TRUE. | TR p. A-32 (PDF p. 52), "Type 2 Opcode" figure (checked visually on the rendered page, not only in pdftotext output) |
-| COND is a 5-bit status condition code, 0–31 | TR p. A-19 (PDF p. 40), Table A-5 "Opcode acronyms" |
+| COND is a 5-bit status condition code, 0–31 | TR pp. A-19–A-20 (PDF pp. 39–40), Table A-5 "Opcode acronyms" (COND row on the continuation page) |
 | TRUE = 31 (always true, IF); EQ = 0; NOT BM = 30 | UM p. 3-14/3-15 (PDF p. 117), Table 3-4 "Condition and loop termination codes" |
 | Single-function compute field: bit 22 = `0`, 21:20 = CU, 19:12 = OPCODE, 11:8 = RN, 7:4 = RX, 3:0 = RY. CU: 00 ALU, 01 Multiplier, 10 Shifter | TR p. B-2 (PDF p. 106), "Single-Function Operations"; also TR Table A-5 (CU) |
 | Multiplier `Fn = Fx*Fy` OPCODE = `0011 0000` | TR p. B-50 (PDF p. 155), Table B-3 "Summary of multiplier operations" |
@@ -52,10 +52,15 @@ word = 0x0100_0000_0000 + 0x3e_0000_0000 + 0x13_0234 = 0x013e00130234
 | 0001013e00130234 | F2 = F3*F4 with bit 48 set | bad_word |
 
 Policy note (lab decision, not ISA fact): the figure leaves bits 39:38 and 32:23
-blank. The TR does not state, for this figure, whether blank bits must be zero.
-The decoder is required to reject non-zero blank bits as `unsupported`
-(conservative; never silently treat a word as a multiply). That policy is not
-part of this review table because it is not derivable from the manual.
+blank. Correction after cross-check with the decoder lane: TR p. A-19 (PDF p. 39),
+"Opcode Notation", states "The processor ignores unspecified bits when it decodes
+the instruction, but reserves the bits for future use." (DOC). My first draft
+wrongly said the TR is silent. Therefore real hardware probably executes e.g.
+`017e00130259` (bit 38 set) as a multiply (HYP; falsify only with an authorized
+hardware trace). The lab decoder deliberately rejects such words as
+`unsupported` (accepts only the canonical, assembler-emitted encoding). This is a
+known, intentional discrepancy between lab projection and processor, recorded in
+DECISIONS.md D-004; it is not part of the review table above.
 
 ## Result
 
