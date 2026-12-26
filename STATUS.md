@@ -419,3 +419,23 @@ operator run).
 - **Gate:** `scripts/g3.sh` Debug 112/112 and Release 112/112. With
   LAB_SNDPULSAR_DIR set, all 41 module tests pass with no skips (TEST,
   coordinator rerun, main at this commit).
+
+## 2026-12-26 · A8 output assembled by asm21k (lab/g21k f869f02)
+
+- **Result:** 11 sharc-kc outputs (8 kernels plus 3 fused graphs), 84
+  instructions. All assemble and link with no A8 changes. A TR-only field
+  decode agrees with A8's intended meaning on 84/84 rows. Output is in
+  `research/g21k/fixtures/a8_words.tsv` and `a8_check.tsv`.
+- **Forms confirmed:**
+  - COMP 0x8A; `IF LT … PASS` (cond 1, float PASS 0xA1);
+  - Type 14 absolute DM load/store; Type 17 immediates;
+  - Type 15 with I7;
+  - JUMP ret_sync (DB) = 063e04008192.
+- **g21k defect:** `asm21k` aborts on exit with a double free
+  (binutils/app/mp.c:734/341). The route uses `asm21k -pp`, then
+  `a21000 -adsp21060`, then `ld21k`. No source patch.
+- **A8 notes:**
+  - Raw `a21000` rejects C comments.
+  - `fcmp ult` → COMP+LT differs for NaN, which is outside A8's domain.
+- **TR self-contradiction:** the example on p. A-65 uses a bare TCOUNT ureg.
+- Debug 112/112.
