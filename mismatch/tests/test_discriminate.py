@@ -26,6 +26,10 @@ CASES = {
                          "square", "block_quantised", []),
     "L4_async_jitter":  ({"law": "linear", "latency": 64, "timing": {"mode": "jitter", "max": 200, "seed": 3}},
                          "linear", "async_jitter", []),
+    "vol_async_sync_atom": ({"law": "linear", "latency": 64, "vol_channel": "applied",
+                             "timing": {"mode": "jitter", "max": 200, "seed": 5}}, "linear", "sync", []),
+    "vol_nominal_block32": ({"law": "u4", "latency": 30, "vol_channel": "nominal",
+                             "timing": {"mode": "block", "B": 32}}, "u4", "block_quantised", []),
     "fixed_ctrl_delay": ({"law": "linear", "latency": 20, "timing": {"mode": "delay", "c": 3}},
                          "linear", "sync_fixed_control_delay", []),
     "clipping_analog":  ({"law": "linear", "latency": 12, "path_class": "analog", "scale": 2.5, "clip": True},
@@ -51,7 +55,7 @@ class Discriminate(unittest.TestCase):
         rows = []
         for name, rep in cls.reports.items():
             passing = [k for k, v in rep["laws"].items() if v["pass"]]
-            rows.append(f"  {name:18s} truth={CASES[name][0]['law']:14s} verdict={rep['verdict_law']:38.38s} "
+            rows.append(f"  {name:20s} truth={CASES[name][0]['law']:14s} verdict={rep['verdict_law']:38.38s} "
                         f"passing={','.join(passing) or '-':10s} timing={rep['timing'].get('mode')} "
                         f"latency={rep['latency']['min']}..{rep['latency']['max']}")
         print("MM-001 confusion summary (SYNTHETIC):\n" + "\n".join(rows), file=sys.stderr)
@@ -94,6 +98,14 @@ class Discriminate(unittest.TestCase):
         j = self.reports["L4_async_jitter"]["timing"]
         self.assertGreater(j["jitter"], 0)
         self.assertLessEqual(j["delay_max"], 200)
+        v = self.reports["vol_async_sync_atom"]["timing"]
+        self.assertEqual(v["timing_reference"], "measured_vol")
+        self.assertEqual((v["delay_min"], v["delay_max"]), (0, 0))   # atom follows measured Vol at once
+        self.assertGreater(v["vol_delivery"]["jitter"], 0)            # Vol delivery itself jittered
+        b = self.reports["vol_nominal_block32"]["timing"]
+        self.assertEqual(b["timing_reference"], "measured_vol")
+        self.assertIn(32, b["block_size_candidates"])
+        self.assertEqual(self.reports["L4_async_jitter"]["timing"]["timing_reference"], "nominal_events")
         for name in ("L1_ssfr_digital", "square", "exp50"):
             self.assertEqual(self.reports[name]["timing"]["hyp_l4"], "rejected")
 

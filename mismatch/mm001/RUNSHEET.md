@@ -92,7 +92,19 @@ For every run you captured:
    `graph_hash`, sets the plan tolerance for the path class and rewrites
    `SHA256SUMS`. It refuses while any `REQUIRED` remains. Then check with
    `python3 -I oracle/validate_capture.py RUN` → PASS.
-6. Separately: the operator's restore procedure, and a note of anything
+6. Optional but recommended (sweeps): `vol.f32le`, the LINVOL `Vol` pad
+   tapped and captured **in the same capture timebase as `Out`**. It is mono
+   binary32 with value = code / 2³¹ and 15 360 samples. Declare it in
+   `manifest.json`:
+   `"extra_files": [{"name": "vol.f32le", "format": "f32le", "unit": "vol_code_over_2^31", "sha256": "filled-by-seal"}]`.
+   `seal` fills in the sha256 and adds the file to SHA256SUMS. With it, the
+   timing is measured against the **measured** Vol change, so a sync atom fed
+   by late or jittered Vol delivery is classified correctly. The Vol delivery
+   delay and jitter are then reported separately. Either supply it for all
+   sweep runs or for none: a mixed set gives `unresolved` timing. Any other
+   file in a run directory must also be declared, or the validator rejects it
+   (`undeclared file`).
+7. Separately: the operator's restore procedure, and a note of anything
    unexpected (clipping, dropouts, xruns, clock unlock).
 
 ## E. Analysis (the day the files arrive)

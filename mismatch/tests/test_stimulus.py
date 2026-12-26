@@ -1,5 +1,6 @@
 """mismatch.stimulus: deterministic MM-001 stimulus templates, layout, SSFR and law sources."""
 import filecmp
+import json
 import subprocess
 import sys
 import unittest
@@ -69,6 +70,34 @@ class Stimulus(unittest.TestCase):
         r = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "oracle" / "validate_capture.py"), str(out)],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_plan_digest_unchanged_by_vol_channel(self):
+        # the optional Vol channel (plan.json vol_channel) must not alter the stimulus set
+        self.assertEqual(PLAN["stimulus_set_sha256"],
+                         "3b45b1bd002b89a951bb9e36055f1afccf58cd329ca86bf045b0baf5896d7540")
+        self.assertEqual(MS.set_digest(self.base / "a", PLAN), PLAN["stimulus_set_sha256"])
+
+    def test_seal_with_vol_channel_passes_validator(self):
+        out = SC.synthesize(self.base / "a" / "sweep-neg-k4", self.base / "vol",
+                            {"law": "linear", "latency": 3, "vol_channel": "nominal"})
+        m = json.loads((out / "manifest.json").read_text())
+        self.assertEqual(m["extra_files"][0]["sha256"], L.sha256_file(out / "vol.f32le"))
+        self.assertIn("vol.f32le", (out / "SHA256SUMS").read_text())
+        self.assertEqual(vc.validate(out), [])
+        # vol.f32le rewritten and resealed: still valid; rewritten without reseal: rejected
+        v = L.read_f32(out / "vol.f32le")
+        v[0] = 0.5
+        (out / "vol.f32le").write_bytes(L.pack_f32(v))
+        self.assertTrue(any("vol.f32le" in e for e in vc.validate(out)))
+        MS.seal(out)
+        self.assertEqual(vc.validate(out), [])
+
+    def test_undeclared_stray_file_rejected(self):
+        out = SC.synthesize(self.base / "a" / "cal-t1", self.base / "stray", {"law": "linear", "latency": 3})
+        (out / "notes.txt").write_text("operator scribble")
+        self.assertIn("undeclared file notes.txt", vc.validate(out))
+        MS.seal(out)   # sealing does not legitimise an undeclared file
+        self.assertIn("undeclared file notes.txt", vc.validate(out))
 
     def test_seal_refuses_unfilled(self):
         import shutil

@@ -26,6 +26,12 @@
     "required_trials": 1,
     "layout": [[0, 0.0], [1920, 0.5], [3840, -0.5], [5760, 0.0]]
   },
+  "vol_channel": {
+    "comment": "Optional measured Vol channel: LINVOL Vol pad tapped and captured in the same capture timebase as Out, declared in manifest.extra_files (sha256 filled by 'make_stimulus.py seal').",
+    "name": "vol.f32le",
+    "format": "f32le",
+    "unit": "vol_code_over_2^31"
+  },
   "markers": {
     "comment": "Latency markers, all runs, Vol held at the last code (2^31-1 in sweeps, cal code in calibration). Levels are multiplied by the run sign (calibration sign +1).",
     "layout": [[5760, 0.0], [7680, 0.25], [7681, 0.0], [9600, -0.5], [11520, 0.0]],

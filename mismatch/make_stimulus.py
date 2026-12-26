@@ -152,7 +152,9 @@ def find_required(obj, path="") -> list[str]:
 
 def seal(d: Path, plan_path: Path = L.PLAN_PATH, allow_required: bool = False) -> list[str]:
     """Operator step after adding response.f32le and filling the manifest: recompute
-    graph_hash, set tolerance from the confirmed path class, rewrite SHA256SUMS."""
+    graph_hash, set tolerance from the confirmed path class, fill the sha256 of every
+    declared manifest.extra_files entry (e.g. a captured vol.f32le), rewrite SHA256SUMS
+    over the five data files plus the declared extras."""
     plan, _ = L.load_plan(plan_path)
     mpath = d / "manifest.json"
     m = json.loads(mpath.read_text(encoding="utf-8"))
@@ -163,12 +165,19 @@ def seal(d: Path, plan_path: Path = L.PLAN_PATH, allow_required: bool = False) -
     tol.pop("comment", None)
     m["tolerance"] = tol
     m["graph_hash"] = "sha256:" + L.sha256_file(d / "graph.json")
+    extras = []
+    for e in m.get("extra_files", []):
+        f = d / e["name"]
+        if not f.is_file():
+            raise SystemExit(f"declared extra file {e['name']} missing")
+        e["sha256"] = L.sha256_file(f)
+        extras.append(e["name"])
     missing = find_required(m) + [f"graph.json:{p}" for p in
                                   find_required(json.loads((d / "graph.json").read_text(encoding="utf-8")))]
     if missing and not allow_required:
         raise SystemExit("unfilled REQUIRED fields:\n  " + "\n  ".join(missing))
     mpath.write_text(L.dump_json(m), encoding="utf-8")
-    write_sums(d, L.DATA_FILES)
+    write_sums(d, tuple(L.DATA_FILES) + tuple(extras))
     return missing
 
 

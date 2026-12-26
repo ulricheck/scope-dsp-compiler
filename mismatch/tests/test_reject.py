@@ -104,6 +104,19 @@ class Reject(unittest.TestCase):
         rehash(d / "sweep-pos-k1")
         self.assert_rejected(d, "events.json differs from the plan")
 
+    def test_undeclared_stray_file(self):
+        d = self.copy("stray")
+        (d / "sweep-pos-k7" / "vol.f32le").write_bytes((d / "sweep-pos-k7" / "stimulus.f32le").read_bytes())
+        self.assert_rejected(d, "undeclared file vol.f32le")
+
+    def test_vol_channel_wrong_unit(self):
+        d = self.copy("volunit")
+        k = d / "sweep-pos-k1"
+        SC.synthesize(self.base / "stim" / "sweep-pos-k1", k, {"law": "linear", "latency": 10,
+                                                                "vol_channel": "nominal"})
+        edit_manifest(k, lambda m: m["extra_files"][0].update(unit="volts"), reseal=True)
+        self.assert_rejected(d, "unit vol_code_over_2^31")
+
     def test_tolerance_changed_after_collection(self):
         d = self.copy("tol")
         edit_manifest(d / "cal-t1", lambda m: m["tolerance"].update(max_abs=1e-3))
