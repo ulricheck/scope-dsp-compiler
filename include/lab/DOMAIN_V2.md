@@ -60,3 +60,7 @@ are unchanged. RND32 = 1 and zero input extension bits are assumed (D-005).
   - Before each step, if pc = stop_pc and pending_slots = 0, return `ok`.
   - Before each step, if steps = max_steps, return `step_limit`.
   - A step error returns that error, with the state before the failing step.
+  - `RunResult.steps` is the number of steps completed successfully, and
+    `RunResult.pc` is `m.pc` on return. For example, a numeric rejection in the
+    first delay slot of the gain kernel gives steps = 3, pc = 0x9003 and
+    pending_slots = 2.
