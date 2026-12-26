@@ -1,0 +1,72 @@
+{
+  "schema": "lab.mm001.plan.v1",
+  "plan_id": "MM-001",
+  "plan_version": 1,
+  "record": "integration/MISMATCH-LINVOL.md",
+  "evidence_note": "Plan only. Thresholds fixed before collection (MISMATCH-LINVOL.md decision 3). Nothing here is a measurement.",
+  "rate_hz": 48000,
+  "sample_count": 15360,
+  "full_scale": "binary32 1.0 == int32 1.31 code 2^31",
+  "atom": "LINVOL",
+  "vol_parameter": {
+    "name": "Vol",
+    "unit": "raw_int32_code_1.31",
+    "range": [0, 2147483647]
+  },
+  "vol_codes": [0, 536870912, 1073741824, 1610612736, 2147483647],
+  "segment_starts": [0, 960, 1920, 2880, 3840],
+  "dc_end": 5760,
+  "dc_level_fs": 0.5,
+  "trial_offsets": [1, 2, 3, 4, 5, 6, 7],
+  "required_trial_offsets": [1, 4, 7],
+  "signs": [1, -1],
+  "calibration": {
+    "vol_code": 2147483647,
+    "trials": 3,
+    "required_trials": 1,
+    "layout": [[0, 0.0], [1920, 0.5], [3840, -0.5], [5760, 0.0]]
+  },
+  "markers": {
+    "comment": "Latency markers, all runs, Vol held at the last code (2^31-1 in sweeps, cal code in calibration). Levels are multiplied by the run sign (calibration sign +1).",
+    "layout": [[5760, 0.0], [7680, 0.25], [7681, 0.0], [9600, -0.5], [11520, 0.0]],
+    "impulse_sample": 7680,
+    "first_marker_sample": 5760
+  },
+  "analysis": {
+    "max_lag_samples": 1500,
+    "steady_guard_after": 480,
+    "steady_guard_before": 64,
+    "transition_search_before": 64,
+    "transition_search_after": 480,
+    "block_size_max": 480,
+    "clip_threshold_fs": 0.99,
+    "scale_range": [0.25, 2.0],
+    "latency_agreement_samples": {"digital_loopback": 0, "analog": 1},
+    "timing_sync_spread_samples": {"digital_loopback": 0, "analog": 1},
+    "min_distinct_offsets_for_timing": 3
+  },
+  "tolerances": {
+    "digital_loopback": {
+      "unit": "full_scale",
+      "max_abs": 9.5367431640625e-07,
+      "rms": 9.5367431640625e-07,
+      "comment": "|y - G*x| <= 2^-20 FS per sample, no calibration fit; step 0 must itself pass with scale 1, offset 0"
+    },
+    "analog": {
+      "unit": "dB",
+      "max_abs": 0.05,
+      "rms": 0.05,
+      "offset_max_fs": 0.0001,
+      "droop_max_fs": 0.0001,
+      "comment": "per-segment gain within +-0.05 dB after step-0 scale/offset; zero-gain segments and offset <= -80 dBFS (1e-4 FS); DC droop within a steady window <= 1e-4 FS"
+    }
+  },
+  "hypotheses": [
+    {"id": "HYP-L1", "law": "linear", "formula": "G = Vol/2^31 (1.31 product; digital also with SSFR rounding per include/lab/DOMAIN_V2.md)", "source": "analytic; reference-models vcvref.vca.vca1_gain(1, 10u, 'linear')"},
+    {"id": "HYP-L2/L3", "law": "square", "formula": "G = u^2, u = Vol/2^31", "source": "analytic"},
+    {"id": "HYP-L2/L3", "law": "u4", "formula": "G = u^4 (VCA-1 exponential)", "source": "reference-models vcvref.vca.vca1_gain(1, 10u, 'exponential')"},
+    {"id": "HYP-L2/L3", "law": "exp50", "formula": "G = (50^u - 1)/49 (VCA-2 exponential CV)", "source": "reference-models vcvref.vca.vca2_exp_curve(u)"},
+    {"id": "HYP-L4", "law": "timing", "formula": "gain change delayed / block-quantised / jittered relative to event + audio latency", "source": "analytic"}
+  ],
+  "stimulus_set_sha256": "3b45b1bd002b89a951bb9e36055f1afccf58cd329ca86bf045b0baf5896d7540"
+}
