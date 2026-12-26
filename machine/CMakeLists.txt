@@ -23,3 +23,32 @@ add_test(NAME machine.product
 add_test(NAME machine.alias COMMAND machine_alias_test)
 add_test(NAME machine.errors COMMAND machine_errors_test)
 add_test(NAME machine.random COMMAND machine_random_test 21065 200000)
+
+# ---- G3: contract v0.2 (lab::v2::execute/step/run) ---------------------------
+# execute_v2.cpp references lab::v2::decode as an external symbol (decoder
+# lane). It is a separate object so v0.1-only users never need that symbol.
+target_sources(lab_machine PRIVATE execute_v2.cpp)
+
+# TEST-ONLY stub decoder (made-up words, not real encodings). Never linked into
+# lab_machine; integration links the real lab_decoder instead.
+add_library(machine_stub_decoder STATIC tests/stub_decoder.cpp)
+target_link_libraries(machine_stub_decoder PUBLIC lab_contract)
+set_target_properties(machine_stub_decoder PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder PRIVATE ${LAB_MACHINE_WARNINGS})
+
+foreach(t IN ITEMS ssfr f32status memory branch kernel atomic random_v2)
+  add_executable(machine_v2_${t}_test tests/${t}.cpp)
+  # stub after lab_machine so the static link resolves lab::v2::decode from it
+  target_link_libraries(machine_v2_${t}_test PRIVATE lab_machine machine_stub_decoder)
+  set_target_properties(machine_v2_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v2_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v2_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+
+add_test(NAME machine.v2.ssfr COMMAND machine_v2_ssfr_test)
+add_test(NAME machine.v2.f32status COMMAND machine_v2_f32status_test)
+add_test(NAME machine.v2.memory COMMAND machine_v2_memory_test)
+add_test(NAME machine.v2.branch COMMAND machine_v2_branch_test)
+add_test(NAME machine.v2.kernel COMMAND machine_v2_kernel_test)
+add_test(NAME machine.v2.atomic COMMAND machine_v2_atomic_test 21065 50000)
+add_test(NAME machine.v2.random COMMAND machine_v2_random_v2_test 21065 200000)
