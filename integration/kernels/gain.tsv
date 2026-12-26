@@ -1,0 +1,6 @@
+pm_addr	word	op	rn	rx	ry	ireg	imm	delayed	source
+009000	ae000000c100	dm_load	0	-	-	7	0000c100	0	R0 = DM(0xC100, I7)
+009001	ae010000c102	dm_load	1	-	-	7	0000c102	0	R1 = DM(0xC102, I7)
+009002	063e04008192	jump	-	-	-	-	00008192	1	JUMP 0x8192 (DB)
+009003	013e00179201	mul_ssfr	2	0	1	-	-	0	R2 = R0 * R1 (SSFR)
+009004	af020000c104	dm_store	2	-	-	7	0000c104	0	DM(0xC104, I7) = R2

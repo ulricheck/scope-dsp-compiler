@@ -73,3 +73,31 @@ derives from reverse engineering (A6 Q10). Conditions set by the coordinator:
 - Upstream statements stay DOC-3P evidence, not vendor DOC.
 - The descrambler and licence-unlock code remain out of scope (protection
   mechanisms; AGENTS.md).
+
+**D-011 · 2026-12-26 · Owner decision R2: G3 = original gain kernel (option B),
+with the MM-001 mismatch work in parallel.** Target: integration/kernels/GAIN.md.
+Instruction scope is frozen by contract v0.2 (`include/lab/contract_v2.hpp`):
+- `Fn=Fx*Fy` and `Rn=Rx*Ry (SSFR)` (Type 2, COND TRUE);
+- `Rn ↔ DM(data32, Ia)` (Type 15, DM, R0–R15, I0–I7);
+- `JUMP addr24 (DB)` (Type 8 direct, COND TRUE, no LA or CI).
+v0.1 stays frozen as the G2 regression. Lane branches are realigned to main by
+fast-forward before G3 work.
+
+**D-012 · 2026-12-26 · Chip identity (owner report, OBS-owner).** The owner
+reports the marking `ADSP-21065L KS-240 EDC5245A-0.3 0021`.
+- `-240`: at most 60 MHz core, CLKIN 10–30 MHz, according to an ADI engineer on
+  EngineerZone (secondary; the datasheet ordering guide was not retrieved).
+- `K` = commercial temperature, `S` = MQFP package (HYP, usual ADI suffixes).
+- `0021` is probably the date code (2000, week 21) and `EDC5245A-0.3` the lot or
+  revision (HYP).
+Not yet established:
+- which board(s) and how many chips carry this marking;
+- the actual crystal frequency, so 60 MHz is an upper bound, not a measurement.
+The 21065L target hypothesis is upgraded to OBS-owner for the chip(s) inspected.
+
+**D-013 · 2026-12-26 · Kernel numeric format is 1.31 fixed point.** Basis
+(DOC-3P): upstream describes ALSA gain controls as 1.31, and its I/O modules
+extract 24-bit fields from 32-bit fixed-point slot words. LINVOL's Vol range in
+the catalog is 0..2³¹−1 (OBS-cat). The kernel therefore uses
+`Rn = Rx*Ry (SSFR)`. The float form stays supported but is unused by this
+kernel.
