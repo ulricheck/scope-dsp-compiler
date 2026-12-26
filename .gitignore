@@ -1,0 +1,15 @@
+/build*/
+/reference/
+/private/
+/evidence/
+.venv/
+__pycache__/
+*.21k
+*.dsp
+*.DSP
+*.ol
+*.v5
+*.deb
+*.exe
+*.zip
+/SHA256SUMS
