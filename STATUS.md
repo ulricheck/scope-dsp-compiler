@@ -399,3 +399,23 @@ operator run).
     Type 17 immediates, integer add.
   - The upstream harness imports GPL-2.0 code at run time. Record the
     obligations before any distribution.
+
+## 2026-12-26 · No-op module and trial plan merged (lab/module e971961)
+
+- **labnoop.dsp:** `JUMP ret_sync (DB); NOP; NOP`, 509 bytes, sha256
+  62fa5159…5b38, deterministic, syncCycles = 3.
+  - NOP literal 000000000000 (TR p. A-77). It agrees with 5 asm21k rows and
+    with sharc_dis.
+  - Inspector clean. The upstream host-only load/link/unload agrees with the
+    re-implementation, and unload restores the baseline exactly.
+  - Execution: contract v0.2 has no NOP, so lab_machine returns `unsupported`
+    on the first slot (gap recorded). The test steps NOP words itself using the
+    contract's delay-slot rule: 3 steps, stop at 0x8192.
+- **module/TRIAL-NOOP.md:** the operator procedure, marked OWNER-GATED and NOT
+  AUTHORISED. It gives preconditions, hashes, expected observations, abort and
+  restore steps, and the evidence to return.
+- **GPL notes:** WRITER.md §7. The harness imports GPL code at run time only.
+  Before any publication, decide the harness licence.
+- **Gate:** `scripts/g3.sh` Debug 112/112 and Release 112/112. With
+  LAB_SNDPULSAR_DIR set, all 41 module tests pass with no skips (TEST,
+  coordinator rerun, main at this commit).
