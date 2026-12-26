@@ -33,6 +33,7 @@ It exits 0 only if all 8 committed tables regenerate byte-identically (result 20
 - `asm21k_words.tsv` (`source line text word`): 268 rows. The word is the object word (section-relative).
 - `asm21k_relocs.tsv`: 11 relocated rows (8 × `R_ADDR24`, 2 × `R_PCRLONG`, 1 CJUMP `R_ADDR24`).
 - `asm21k_linked9000.tsv`: all 268 rows linked by `ld21k` at PM 0x9000 (`fixtures/lab9000.ach`).
+- `a8_words.tsv` (84 rows), `a8_check.tsv`, `a8/` stub and `.ach`: see R9.
 - `asm21k_reject.tsv`, `tr_check.tsv`, `lane_compare.tsv`, `cc/kernels.{c,s}`, `cc/kernels_words.tsv`.
 
 Extraction uses our own COFF reader (`build/coff21k.py`). `make_tsv.py` fails unless the following all match for every row:
@@ -130,10 +131,93 @@ The two encoders are independent: ADI's from the 1990s and ours from the TR in 2
 
 ### R8. Lab suite
 
-`LAB_JOBS=4 bash scripts/test.sh` on lab/g21k was green on 2026-12-26 (all CTest tests passed, 3.2 s). This lane adds no CTest.
+`LAB_JOBS=4 bash scripts/test.sh` on lab/g21k was green on 2026-12-26 (all CTest tests passed, 3.2 s). After the fast-forward to main `0f0f78c` and the R9 work: 104/104 passed, 2 skipped by design (module.loader.upstream, module.encoder.sharc_dis). This lane adds no CTest.
+
+### R9. A8 sharc-kc output through route 2 (coordinator follow-up, main `0f0f78c`)
+
+**Input:** every `experimental/llvm-sharc/expected/*.s` at main `0f0f78c`. These are 11 files: 8 `kernels/*.ll` kernels plus 3 `graph_*` kernels, 84 instructions in total. A8's files were copied read-only into the run directory and not edited.
+
+**Repro:** `research/g21k/build/assemble_a8.sh <route-2 build> experimental/llvm-sharc/expected <fresh out dir>`. It writes `a8_words.tsv` and `a8_check.tsv`, and exits non-zero on any failure or mismatch. Rerunning it reproduces both committed tables byte-for-byte.
+
+**Wrapper.** Both files are original lab files in `fixtures/a8/`, documented here:
+- `a8_ret_sync.asm` defines `.GLOBAL ret_sync` as one `NOP` in `seg_ret`.
+- `a8_lab.ach` places `seg_ret` at PM 0x8192 and A8's `seg_sync` at PM 0x9000.
+  - 0x8192 is A8's default `ret_sync` (research/llvm/MEMORY-MODEL.md; integration/kernels/GAIN.md).
+  - The `.ach` uses `.PROCESSOR = ADSP21020` for the memory map only (R6).
+- No input or output symbols are needed: A8 emits every slot as a numeric address. `ret_sync` is the only external, and A8 already declares it with `.EXTERN`.
+
+**Pipeline and results**
+
+| Step | Tool | Result |
+|---|---|---|
+| preprocess | `asm21k -pp K.s` → `K.cpp` | 11/11 complete output, **but asm21k aborts at exit (rc 134)**; see the defect below |
+| check preprocessor | `a8_tsv.py` | 11/11: same line count, and every instruction line equals the `.s` line with its `/* */` comment removed |
+| assemble | `a21000 -adsp21060 -l K.is` | **11/11 assembled, 0 failed**, 0 errors, 0 warnings |
+| 21020 mode | `a21000 K.is` (no `-adsp21060`; this is what asm21k would pass on) | 11/11 assembled, no warnings, objects identical |
+| three-way check | object = `cdump` = listing | 84/84 rows |
+| relocations | object | exactly 1 per kernel: `R_ADDR24` on `JUMP ret_sync (DB)` |
+| link | `ld21k -a a8_lab.ach K.obj a8_ret_sync.obj` | 11/11. JUMP → `063e04008192`; the 73 unrelocated words are unchanged by linking |
+
+**A8 needs no source change** to assemble through asm21k.
+
+**Two tool facts for the A8 lane:**
+1. **`a21000` alone rejects C comments.** The assembler proper has only `!` comments. Minimal example: a file containing `/* x */` and then `NOP;` gives `%asm21000 - K.s, line 1: User Error … Badly Formed Instruction.` A8 output therefore has to go through asm21k's preprocessor (or another C preprocessor) first. This is how ADI intended the tool chain to be used, so it is not an A8 defect.
+2. **g21k defect: asm21k double `fclose`.** `readline()` closes the input at EOF (`binutils/app/mp.c:734`), and `main` closes it again (`mp.c:341`). glibc 2.39 aborts with `free(): double free detected in tcache 2`. The output file is closed first (`mp.c:340`), so the `.cpp` is complete, and the check above verifies it. Consequences:
+   - **every asm21k invocation fails on route 2**, and also on route 3, whose glibc check is the same;
+   - asm21k itself never runs a21000;
+   - asm21k has no option to pass `-adsp21060` (`mp.c:139-230`).
+
+   `assemble_a8.sh` therefore runs `asm21k -pp` and accepts rc 134 only with that exact message and a non-empty output, then runs `a21000` itself. No g21k source was patched.
+
+**Outputs:**
+- `fixtures/a8_words.tsv`: 84 rows. Header `source line text word`, the same as `asm21k_words.tsv`. `line` is 1-based in the `.s` file, and `word` is the object word (JUMP address field 0, relocated).
+- `fixtures/a8_check.tsv`: per row, the PM address, the linked word, the TR type, the TR meaning, the A8-intended meaning and two verdicts.
+
+**Semantic check (`build/a8_tsv.py`).** Each linked word is decoded with field layouts written from the TR, not from g21k. The decoded meaning is compared with the meaning parsed from A8's source line, using sharc-kc's emit grammar (`src/codegen.cpp`). It is also compared with A8's own `expected/*.tsv` where one exists (attenuverter, gain_f32, gain_q31: 15 rows).
+- **Result: 84/84 agree with the A8 meaning and 15/15 agree with A8's tsv columns. 0 semantic mismatches.**
+- Four distinct lines also appear in `asm21k_words.tsv` (the GAIN rows). Their words are identical.
+
+| A8 form | Rows | Word (example) | TR field reading | A8 intent | Verdict |
+|---|---|---|---|---|---|
+| `Rd = DM(0xA, I7)` / `DM(0xA, I7) = Rs` | 21 / 11 | `ae000000c100` / `af020000c104` | Type 15 (TR A-65/A-66): `101`, G=0 (DM, DAG1), I=7, **D=0 load / D=1 store**, UREG = Rn, data32 = A; address = I7 + A, I7 not updated | slot A + I7 (double buffer), K-3 L7 = 0 | = |
+| `Rd = DM(0xA)` / `DM(0xA) = Rs` | 10 / 4 | `10000000c200` / `11010000c200` | **Type 14** (TR A-63): `000100`, G(41)=0 DM, **D(40)=0 load / 1 store**, UREG 39:32, absolute addr 31:0 | absolute state/param slot | = |
+| `Rd = 0xHHHHHHHH` | 2 | `0f003f800000` | **Type 17** (TR A-69): `00001111`, UREG 39:32, data32 31:0. The register gets the 32-bit pattern, so `F0` = 1.0f, and `0x3F000000` = 0.5f | f32 constant as a bit pattern | = |
+| `Fn = Fx * Fy` | 12 | `013e00130201` | Type 2 (TR A-32), cond 31 (TRUE); multiplier opcode `0011 0000` (TR B-62) | fmul | = |
+| `Fn = Fx + Fy` / `Fx - Fy` | 8 / 2 | `013e00081201` | ALU `1000 0001` / `1000 0010` (TR Table B-1) | fadd / fsub (`x + (-1)` emitted as `x - 1`, exact in IEEE) | = |
+| `Rn = Rx + Ry` | 1 | `013e00001210` | ALU `0000 0001`; wraps when ALUSAT=0 (K-1) | i32 add mod 2³² | = |
+| `Rn = Rx * Ry (SSFR)` | 1 | `013e00179201` | `01yx f00r` = `0111 1001`: signed×signed, fractional, rounded. Rn gets bits 63:32 (TR B-52 Table B-4, B-54) | 1.31 rounded multiply | = |
+| **`COMP(Fx, Fy)`** | 1 | `013e0008a020` | ALU `1000 1010`, **Rn field 0** (TR B-31). AZ = (Fx == Fy), AN = (Fx < Fy), AI = NaN input | flags for `fcmp ult Fx, Fy` | = |
+| **`IF LT Fn = PASS Fx`** | 1 | `0102000a1120` | Type 2 **cond 37:33 = 1 = LT** (UM Table 3-4 p. 3-12); ALU **`1010 0001` (float PASS, TR B-34)**, not the fixed PASS `0010 0001` | select: true arm if Fx < Fy | = |
+| `JUMP ret_sync (DB)` | 11 | `063e04008192` | **Type 8 direct, absolute** (`00000110`, TR A-45): B=0 jump, LA=0, cond 31 TRUE, **J(26)=1 delayed**, CI=0, addr 0x8192 after linking | exit with 2 delay slots | = |
+
+**PASS/COMP detail (TR, with UM for LT):**
+- After `COMP(F2, F0)` (AF=1, AV=0), LT is UM footnote 1 on p. 3-15. In the pdftotext extract the overbars of that footnote are lost. Under either placement, LT reduces to AN=1 here, because COMP never sets AN and AZ together (TR B-31). So `IF LT` tests F2 < F0 exactly.
+- UM p. 2-17: "The ALU updates a flag at the end of the cycle in which the status is generated, and the new value is available on the next cycle." The `IF LT` immediately after `COMP` therefore sees COMP's flags.
+- The earlier `F1 = F2 - F0` sets flags too, but COMP overwrites them.
+- `fcmp ult` is true for NaN, while COMP+LT is false for NaN (AN is not set; AI is set). This differs only outside A8's numeric domain, which excludes NaN (research/llvm/IR-SUBSET.md §6). It is not a mismatch inside the stated domain.
+
+**D-018 g21k divergences:**
+
+| Divergence | Applies? |
+|---|---|
+| Silent default modifier on fixed multiplies | not triggered: the one fixed multiply has an explicit `(SSFR)` |
+| Unknown names become external symbols | not triggered: the only symbol is the declared `.EXTERN ret_sync`, and `a8_tsv.py` fails if there is any other relocation. Latent risk: a misspelled register in future sharc-kc output would assemble silently as a symbol and only fail at link |
+| No PC-relative range check | not applicable: A8's JUMP is Type 8 absolute (`0x06`), not PC-relative (`0x07`) |
+| TPERIOD/TCOUNT, EMUIDLE, IR multiply modifiers, ECE alias | not used |
+
+**A-1 dependence:** none of these forms differs between the 21060 and the 21065L (all are in TR Rev 2.0). The 0xC1xx–0xC3xx DM slots are A8's memory model, not an assembler question.
+
+**Not checked:**
+- execution;
+- the cycle estimate;
+- RND32, rounding and denormal behaviour (K-1/K-2);
+- the I7 = wclk&1 convention (K-3/K-4).
+
+These are A8 and machine-lane questions.
 
 ## Uncertainties
 
 - U1. TR figures were read from pdftotext layout, not rendered pages. Field positions agree with g21k and with the earlier rendered-page derivations (GAIN.md), but Type 6 DATAEX (bits 30:27) and Type 19 I (34:32) were inferred from text column alignment. Their agreement with g21k is TEST; their TR reading is HYP.
 - U2. `tr_check.py` covers the forms present in the fixtures, not the whole ISA.
+- U4. R9's TR decoder (`a8_tsv.py`) covers only the 10 forms A8 emits. It shares field readings with `tr_check.py` but is separate code.
 - U3. Agreement with g21k shows consistency with a 1997 21020/2106x tool. That tool never targeted the 21065L (A-1).

@@ -1,0 +1,10 @@
+! SHARC Lab g21k lane: original architecture file for linking A8 kernels.
+! ADSP21020 is used only because the 2106x entries enforce the 21060/62 memory
+! map; the word encodings are the same (see TEST-RESULTS.md R6).
+! seg_ret holds the synthetic ret_sync stub at 0x8192; seg_sync holds the kernel at 0x9000.
+.SYSTEM sharc_lab_a8;
+.PROCESSOR = ADSP21020;
+.SEGMENT /PM /RAM /BEGIN=0x00008192 /END=0x000081FF /WIDTH=48 seg_ret;
+.SEGMENT /PM /RAM /BEGIN=0x00009000 /END=0x00009FFF /WIDTH=48 seg_sync;
+.SEGMENT /DM /RAM /BEGIN=0x0000C000 /END=0x0000C7FF /WIDTH=32 seg_dmda;
+.ENDSYS;
