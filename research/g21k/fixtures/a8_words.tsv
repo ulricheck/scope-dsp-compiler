@@ -1,0 +1,85 @@
+source	line	text	word
+attenuverter.s	16	R0 = DM(0xC100, I7);	ae000000c100
+attenuverter.s	17	R1 = DM(0xC102, I7);	ae010000c102
+attenuverter.s	18	JUMP ret_sync (DB);	063e04000000
+attenuverter.s	19	F2 = F0 * F1;	013e00130201
+attenuverter.s	20	DM(0xC104, I7) = R2;	af020000c104
+gain_f32.s	16	R0 = DM(0xC100, I7);	ae000000c100
+gain_f32.s	17	R1 = DM(0xC102, I7);	ae010000c102
+gain_f32.s	18	JUMP ret_sync (DB);	063e04000000
+gain_f32.s	19	F2 = F0 * F1;	013e00130201
+gain_f32.s	20	DM(0xC104, I7) = R2;	af020000c104
+gain_q31.s	16	R0 = DM(0xC100, I7);	ae000000c100
+gain_q31.s	17	R1 = DM(0xC102, I7);	ae010000c102
+gain_q31.s	18	JUMP ret_sync (DB);	063e04000000
+gain_q31.s	19	R2 = R0 * R1 (SSFR);	013e00179201
+gain_q31.s	20	DM(0xC104, I7) = R2;	af020000c104
+graph_att_mix.s	19	R0 = DM(0xC100, I7);	ae000000c100
+graph_att_mix.s	20	R1 = DM(0xC102, I7);	ae010000c102
+graph_att_mix.s	21	F2 = F0 * F1;	013e00130201
+graph_att_mix.s	22	R0 = DM(0xC104, I7);	ae000000c104
+graph_att_mix.s	23	R1 = DM(0xC106, I7);	ae010000c106
+graph_att_mix.s	24	F3 = F0 * F1;	013e00130301
+graph_att_mix.s	25	F0 = F2 + F3;	013e00081023
+graph_att_mix.s	26	R1 = DM(0xC300);	10010000c300
+graph_att_mix.s	27	JUMP ret_sync (DB);	063e04000000
+graph_att_mix.s	28	F2 = F0 * F1;	013e00130201
+graph_att_mix.s	29	DM(0xC108, I7) = R2;	af020000c108
+graph_att_mix_const.s	18	R0 = DM(0xC100, I7);	ae000000c100
+graph_att_mix_const.s	19	R1 = DM(0xC102, I7);	ae010000c102
+graph_att_mix_const.s	20	F2 = F0 * F1;	013e00130201
+graph_att_mix_const.s	21	R0 = DM(0xC104, I7);	ae000000c104
+graph_att_mix_const.s	22	R1 = DM(0xC106, I7);	ae010000c106
+graph_att_mix_const.s	23	F3 = F0 * F1;	013e00130301
+graph_att_mix_const.s	24	F0 = F2 + F3;	013e00081023
+graph_att_mix_const.s	25	R1 = 0x3F000000;	0f013f000000
+graph_att_mix_const.s	26	JUMP ret_sync (DB);	063e04000000
+graph_att_mix_const.s	27	F2 = F0 * F1;	013e00130201
+graph_att_mix_const.s	28	DM(0xC108, I7) = R2;	af020000c108
+graph_fb_comb.s	17	R0 = DM(0xC200);	10000000c200
+graph_fb_comb.s	18	R1 = DM(0xC300);	10010000c300
+graph_fb_comb.s	19	F2 = F0 * F1;	013e00130201
+graph_fb_comb.s	20	R0 = DM(0xC100, I7);	ae000000c100
+graph_fb_comb.s	21	F1 = F0 + F2;	013e00081102
+graph_fb_comb.s	22	JUMP ret_sync (DB);	063e04000000
+graph_fb_comb.s	23	DM(0xC200) = R1;	11010000c200
+graph_fb_comb.s	24	DM(0xC104, I7) = R1;	af010000c104
+mixer2.s	17	R0 = DM(0xC100, I7);	ae000000c100
+mixer2.s	18	R1 = DM(0xC102, I7);	ae010000c102
+mixer2.s	19	F2 = F0 + F1;	013e00081201
+mixer2.s	20	R0 = DM(0xC300);	10000000c300
+mixer2.s	21	JUMP ret_sync (DB);	063e04000000
+mixer2.s	22	F1 = F2 * F0;	013e00130120
+mixer2.s	23	DM(0xC104, I7) = R1;	af010000c104
+muladd.s	17	R0 = DM(0xC100, I7);	ae000000c100
+muladd.s	18	R1 = DM(0xC102, I7);	ae010000c102
+muladd.s	19	F2 = F0 * F1;	013e00130201
+muladd.s	20	R0 = DM(0xC104, I7);	ae000000c104
+muladd.s	21	JUMP ret_sync (DB);	063e04000000
+muladd.s	22	F1 = F2 + F0;	013e00081120
+muladd.s	23	DM(0xC106, I7) = R1;	af010000c106
+onepole.s	17	R0 = DM(0xC200);	10000000c200
+onepole.s	18	R1 = DM(0xC300);	10010000c300
+onepole.s	19	R2 = DM(0xC100, I7);	ae020000c100
+onepole.s	20	F3 = F2 - F0;	013e00082320
+onepole.s	21	F2 = F1 * F3;	013e00130213
+onepole.s	22	F1 = F0 + F2;	013e00081102
+onepole.s	23	JUMP ret_sync (DB);	063e04000000
+onepole.s	24	DM(0xC200) = R1;	11010000c200
+onepole.s	25	DM(0xC104, I7) = R1;	af010000c104
+phase_acc.s	16	R0 = DM(0xC200);	10000000c200
+phase_acc.s	17	R1 = DM(0xC300);	10010000c300
+phase_acc.s	18	F2 = F0 + F1;	013e00081201
+phase_acc.s	19	R0 = 0x3F800000;	0f003f800000
+phase_acc.s	20	F1 = F2 - F0;	013e00082120
+phase_acc.s	21	COMP(F2, F0);	013e0008a020
+phase_acc.s	22	IF LT F1 = PASS F2;	0102000a1120
+phase_acc.s	23	JUMP ret_sync (DB);	063e04000000
+phase_acc.s	24	DM(0xC200) = R1;	11010000c200
+phase_acc.s	25	DM(0xC104, I7) = R1;	af010000c104
+phase_u32.s	16	R0 = DM(0xC200);	10000000c200
+phase_u32.s	17	R1 = DM(0xC300);	10010000c300
+phase_u32.s	18	R2 = R1 + R0;	013e00001210
+phase_u32.s	19	JUMP ret_sync (DB);	063e04000000
+phase_u32.s	20	DM(0xC200) = R2;	11020000c200
+phase_u32.s	21	DM(0xC104, I7) = R2;	af020000c104

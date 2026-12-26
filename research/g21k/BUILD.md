@@ -37,10 +37,12 @@ LAB_JOBS=4 ./build.sh "$SRC" /path/out/build-m32 m32       # route 2 (also: lega
 ./smoke.sh /path/out/build-m32 m32                          # F0=F1*F2 -> 013e00130012
 ./assemble_fixtures.sh m32 /path/out/build-m32 /path/out/out-m32
 ./build_gcc.sh "$SRC" /path/out/build-gcc && ./cc_fixture.sh /path/out/build-gcc /path/out/build-legacy /path/out/out-cc
+./assemble_a8.sh /path/out/build-m32 ../../../experimental/llvm-sharc/expected /path/out/out-a8   # A8 output (TEST-RESULTS R9)
 ```
 
 - The images need the network once, when they are built: `docker build -f Dockerfile.{multilib,i386,gcc}`. After that every step runs with `--network none`.
 - `build.sh` refuses a dirty clone, a HEAD other than the pin, or an output directory inside a lab checkout.
+- **asm21k driver on glibc ≥ 2.36 (routes 2 and 3):** it aborts at exit with a double free (`binutils/app/mp.c:734` and `:341`) after its preprocessor output is complete, so it never runs `a21000`. Use `asm21k -pp`, then `a21000`, as `assemble_a8.sh` does. `a21000` alone has no `/* */` comments.
 - `run_all.sh` regenerates every committed table and compares it byte for byte. TEST, 2026-12-26: all 8 tables were the same.
 - Wall time is about 4 min for the full `run_all.sh`. The compiler build dominates, because it runs serially.
 - Peak memory is negligible; each tool is under 50 MB.
