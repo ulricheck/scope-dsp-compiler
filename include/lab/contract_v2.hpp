@@ -58,7 +58,11 @@ struct MulStatus {
 // Data memory: sparse, 32-bit words, explicit regions. Reads outside readable
 // regions or of never-written addresses inside them that have no initial value
 // are bad_address; writes outside writable regions are bad_address.
-struct Region { std::uint32_t first, last; bool readable, writable; };
+struct Region {
+  std::uint32_t first, last;
+  bool readable, writable;
+  friend bool operator==(const Region&, const Region&) = default;
+};
 
 struct Machine {
   // Register file projection: 32-bit field of R0-R15 (fixed-point bits 39:8,
