@@ -27,7 +27,8 @@ from g3v3 import Fail, check, splitmix, parse_dump, diff_state, read_tsv, h5, h8
 
 SEED = 21065
 COUNT = 1024
-ORACLE_V7_SHA256 = {"ops": None, "kernels": None}
+ORACLE_V7_SHA256 = {"ops": "e56aa39358d49a83a3e68469fbffcedd07975179e060c1d5d05386d94ace4bd3",
+                    "kernels": "d6e0ebe0072e39bf956a9828a7fb67154165ca2e8b3217bbbe228eba1d931486"}
 STOP, ENTRY, RUN_LIMIT = 0x8192, 0x9000, 128
 DO_OPS = ("do_lce", "do_lce_r")
 OPS = v6.OPS + DO_OPS
@@ -76,6 +77,10 @@ def stack_arg(stk) -> str:
 # ----------------------------------------------------------------- DOMAIN_V7 model
 def do_model(e: dict, S: dict):
     """(error, state) for execute() of do_lce/do_lce_r on S = {r, st, pc, pend, stk, loops}."""
+    if e["count"] >= 1 << 16 or e["imm"] >= 1 << 24:
+        return "unsupported", S
+    if e["op"] == "do_lce_r" and e["rx"] > 15:
+        return "bad_register", S
     if S["pend"][0]:
         return "bad_sequence", S
     n = e["count"] if e["op"] == "do_lce" else S["r"][e["rx"]]
@@ -125,13 +130,15 @@ SLOTS = {
 
 
 def kernel_model(name: str, v: dict, st: int):
-    """(out, state, steps, status, branch, max_loops) or None. Follows V7-KERNELS listings."""
+    """(out, state, steps, status, branch, max_loops), None (unsupported_number) or "unsupported_state"."""
     k = v4.KM(st)
     br = None
     try:
         if name == "pow_loop":
-            n = v3.s32(v["n"])
-            check(1 <= n <= 8, f"internal: pow_loop n={n} outside the kernel input domain")
+            n = v["n"]
+            if not 1 <= n <= 0xFFFF:
+                return "unsupported_state"                     # the DO rejects the count (DOMAIN_V7 §2)
+            check(n <= 8, f"internal: pow_loop n={n} outside the kernel input set")
             y = v["x"]
             for _ in range(n):
                 y = k.f("mul_f32", y, v["g"])
@@ -142,9 +149,11 @@ def kernel_model(name: str, v: dict, st: int):
                 y = k.f("add_f32", k.f("mul_f32", y, v["a"]), v["b"])
             out, steps, depth = {"out": y}, 14, 1
         elif name == "nest_acc":
-            m = v3.s32(v["m"])
-            check(1 <= m <= 6, f"internal: nest_acc m={m} outside the kernel input domain")
+            m = v["m"]
             acc, y = k.f("pass_f32", v["x"]), v["x"]
+            if not 1 <= m <= 0xFFFF:
+                return "unsupported_state"                     # inner DO, after F4 = PASS F0
+            check(m <= 6, f"internal: nest_acc m={m} outside the kernel input set")
             for _ in range(2):
                 for _ in range(m):
                     y = k.f("mul_f32", y, v["g"])
@@ -314,10 +323,12 @@ def oracle_kernels(ctx: Ctx) -> list[dict]:
         res = {si: kernel_model(name, inputs, si) for si in (0, 0x7FFFF)}
         c = per.setdefault(name, [0, 0])
         if r["out"] is None:
-            check(r.get("error") == "unsupported_number" and r["steps"] is None, f"kernel row {k}: rejected format")
-            check(res[0] is None and res[0x7FFFF] is None, f"kernel row {k} {r}: model gives {res[0]}")
+            err = r.get("error")
+            check(err in ("unsupported_number", "unsupported_state") and r["steps"] is None, f"kernel row {k}: format")
+            mine = "unsupported_number" if res[0] is None else res[0]
+            check(mine == err and res[0x7FFFF] == res[0], f"kernel row {k} {r}: model gives {res[0]}")
             c[1] += 1
-            rows.append(dict(kernel=name, inputs=inputs, res=None))
+            rows.append(dict(kernel=name, inputs=inputs, res=None, err=err))
             continue
         out = {s: h8(v) for s, v in r["out"].items()}
         state = {s: h8(v) for s, v in r["state"].items()}
@@ -325,7 +336,7 @@ def oracle_kernels(ctx: Ctx) -> list[dict]:
             check(res[si] is not None and res[si][:4] == (out, state, r["steps"], h5(r[key])),
                   f"kernel row {k} {name} init {si:05x}: model {res[si]} != oracle {r}")
         check(r["max_loops"] == res[0][5], f"kernel row {k} {name}: max_loops {r['max_loops']} != {res[0][5]}")
-        check(r.get("max_depth", 1) >= 1, f"kernel row {k} {name}: max_depth {r.get('max_depth')}")
+        check(r["max_depth"] == res[0][5], f"kernel row {k} {name}: max_depth {r['max_depth']} (DO pushes only)")
         c[0] += 1
         b = res[0][4]
         if b is not None:
@@ -498,8 +509,70 @@ def cmd_loops(ctx: Ctx) -> None:
                        loop_outcomes=len(seen))
 
 
+def oracle_ops(ctx: Ctx) -> list:
+    """lab.v7ops.v1 rows (oracle bb95d5d, ORACLE.md) checked against do_model / end_model."""
+    cases, per = [], {}
+    g = splitmix(SEED * 43)
+    for k, r in enumerate(ctx.oracle("ops")["rows"]):
+        op = r["op"]
+        check(op in DO_OPS + ("step_end",), f"op row {k}: {op!r}")
+        regs = [next(g) & 0xFFFFFFFF for _ in range(16)]
+        for name, val in r["in"].items():
+            regs[int(name[1:])] = h8(val)
+        S = dict(r=regs, st=0, pc=h8(r["pc"]), pend=(int(r["slots_in"]), 0x8192),
+                 stk=[int(x, 16) for x in r["stack_in"]],
+                 loops=[(int(x["end"], 16), h8(x["remaining"])) for x in r["loops_in"]])
+        if op == "step_end":
+            check(S["loops"] and S["pc"] == S["loops"][-1][0] and not S["pend"][0], f"op row {k}: step_end state")
+            W = end_model(S)
+            err = "ok" if W["pc"] < 1 << 24 else "bad_address"     # DOMAIN_V7 §3 address bound
+            check(r["status"] == "ok", f"op row {k}: step_end status {r['status']}")
+            e = None
+        else:
+            e = blank(op)
+            e.update(imm=h8(r["imm"]), count=h8(r["count"]), rx=int(r["rx"]))
+            err, W = do_model(e, S)
+            check(r["status"] == err, f"op row {k} {exec_e(e)} pc={S['pc']:06x}: oracle {r['status']} != model {err}")
+        where = f"op row {k} {op} pc={S['pc']:06x}"
+        if r["status"] == "ok":
+            check([int(x, 16) for x in r["stack_out"]] == W["stk"], f"{where}: stack_out")
+            check([(int(x["end"], 16), h8(x["remaining"])) for x in r["loops_out"]] == W["loops"], f"{where}: loops_out")
+            want_next = W["pc"] if op == "step_end" else S["pc"] + 1
+            check(h8(r["next"]["pc"]) == want_next and r["next"]["slots"] == 0, f"{where}: next {r['next']}")
+        else:
+            check(all(r[x] is None for x in ("stack_out", "loops_out", "next")), f"{where}: error row format")
+        per[f"{op}/{r['status']}"] = per.get(f"{op}/{r['status']}", 0) + 1
+        cases.append((op, e, S, err, W))
+    for op in DO_OPS:
+        for st in ("ok", "unsupported", "bad_sequence", "unsupported_state"):
+            check(per.get(f"{op}/{st}", 0) >= 4, f"oracle ops: {op}/{st} only {per.get(f'{op}/{st}', 0)}")
+    check(per.get("step_end/ok", 0) >= 16, "oracle ops: step_end rows")
+    ctx.summary["oracle_ops"] = dict(sorted(per.items()))
+    return cases
+
+
 def cmd_ops(ctx: Ctx) -> None:
-    raise Fail("ops: lab.v7ops.v1 row check not written yet (waiting for the oracle lane's key list)")
+    cases = oracle_ops(ctx)
+    L, meta = [], []
+    for op, e, S, err, W in cases:
+        L += _state_lines(S)
+        if op == "step_end":
+            L += [f"pm {S['pc']:06x} 000000000000", "step", "dump"]
+        else:
+            L += [exec_e(e), "dump"]
+        meta.append((len(L) - 2, op, e, S, err, W))
+    out = ctx.runner.run(L)
+    bounds = 0
+    for idx, op, e, S, err, W in meta:
+        where = f"ops {op if e is None else exec_e(e)} pc={S['pc']:06x} loops={S['loops']}"
+        if op == "step_end":
+            check(out[idx] == f"step {err}", f"{where}: {out[idx]} != step {err}")
+            if err != "ok":
+                W, bounds = S, bounds + 1
+        else:
+            check(out[idx] == f"exec {err}", f"{where}: {out[idx]} != exec {err}")
+        _check_state(where, out[idx + 1], W)
+    ctx.summary.update(ops_execs=len(meta), ops_step_address_bound=bounds)
 
 
 def cmd_kernels(ctx: Ctx) -> None:
@@ -522,11 +595,12 @@ def cmd_kernels(ctx: Ctx) -> None:
         got = parse_dump(out[idx + 1])
         if r["res"] is None:
             t = out[idx].split()
-            check(t[:2] == ["run", "unsupported_number"], f"{where}: {out[idx]}")
+            check(t[:2] == ["run", r["err"]], f"{where}: {out[idx]} (want {r['err']})")
             steps, pc = int(t[2]), int(t[3], 16)
             fw = [w for w in words if w["addr"] == pc]
             e = text_expect(fw[0]["text"]) if len(fw) == 1 else None
-            check(e is not None and e["op"] in COMPUTE, f"{where}: failing pc {pc:06x}")
+            want_ops = COMPUTE if r["err"] == "unsupported_number" else set(DO_OPS)
+            check(e is not None and e["op"] in want_ops, f"{where}: failing pc {pc:06x}")
             redo.append((lines + [f"run 008192 {steps}", "dump"], out[idx + 1], where))
             rejc += 1
             continue
