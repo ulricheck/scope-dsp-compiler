@@ -135,3 +135,31 @@ add_test(NAME machine.v5.random COMMAND machine_v5_random_test 21065 200000)
 add_test(NAME machine.v5.program COMMAND machine_v5_program_test 21065 20000)
 add_test(NAME machine.v5.atomic COMMAND machine_v5_atomic_test 21065 40000)
 add_test(NAME machine.v5.v4same COMMAND machine_v5_v4same_test 21065 200000)
+
+# ---- G3e: contract v0.6 (lab::v6::execute/step/run, D-024) -------------------
+# execute_v6.cpp references lab::v6::decode as an external symbol (decoder lane).
+target_sources(lab_machine PRIVATE execute_v6.cpp)
+
+# TEST-ONLY v6 stub decoder (table of logical instructions behind made-up words,
+# tag 0xD9). Never linked into lab_machine; integration links lab_decoder.
+add_library(machine_stub_decoder_v6 STATIC tests/stub_decoder_v6.cpp)
+target_link_libraries(machine_stub_decoder_v6 PUBLIC lab_contract)
+set_target_properties(machine_stub_decoder_v6 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder_v6 PRIVATE ${LAB_MACHINE_WARNINGS})
+
+foreach(t IN ITEMS call fields random program atomic v5same)
+  add_executable(machine_v6_${t}_test tests/${t}_v6.cpp)
+  target_link_libraries(machine_v6_${t}_test PRIVATE lab_machine machine_stub_decoder_v6)
+  set_target_properties(machine_v6_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v6_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v6_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+# v5same also runs lab::v5::execute/step, whose object references lab::v5::decode.
+target_link_libraries(machine_v6_v5same_test PRIVATE machine_stub_decoder_v5)
+
+add_test(NAME machine.v6.call COMMAND machine_v6_call_test)
+add_test(NAME machine.v6.fields COMMAND machine_v6_fields_test)
+add_test(NAME machine.v6.random COMMAND machine_v6_random_test 21065 200000)
+add_test(NAME machine.v6.program COMMAND machine_v6_program_test 21065 20000)
+add_test(NAME machine.v6.atomic COMMAND machine_v6_atomic_test 21065 40000)
+add_test(NAME machine.v6.v5same COMMAND machine_v6_v5same_test 21065 200000)
