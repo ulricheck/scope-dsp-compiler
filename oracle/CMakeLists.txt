@@ -61,3 +61,10 @@ foreach(t IN ITEMS rows second mutation)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_a8_${t}.py)
   set_tests_properties(oracle.a8.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
 endforeach()
+
+# Contract v0.9 (D-029): DAG1 data addressing and circular buffers, 3 V9 kernels (oracle/V9-SCHEMA.md).
+foreach(t IN ITEMS ops kernels repeat second mutation)
+  add_test(NAME oracle.v9.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v9_${t}.py)
+  set_tests_properties(oracle.v9.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
+endforeach()
