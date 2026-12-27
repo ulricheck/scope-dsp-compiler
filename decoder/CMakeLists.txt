@@ -1,4 +1,4 @@
-# SHARC Lab decoder lane (G1, G3, G3b). Owned by the decoder worker.
+# SHARC Lab decoder lane (G1, G3, G3b, G3c, G3d). Owned by the decoder worker.
 add_library(lab_decoder STATIC src/decode.cpp)
 target_link_libraries(lab_decoder PUBLIC lab_contract)
 target_compile_options(lab_decoder PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
@@ -44,3 +44,14 @@ add_test(NAME decoder.v4.valid COMMAND decoder_v4_test valid "${LAB_DECODER_CASE
 add_test(NAME decoder.v4.invalid COMMAND decoder_v4_test invalid "${LAB_DECODER_CASES_V4}")
 add_test(NAME decoder.v4.sweep COMMAND decoder_v4_test sweep "${LAB_DECODER_CASES_V4}")
 add_test(NAME decoder.v4.v3_equiv COMMAND decoder_v4_test v3_equiv "${LAB_DECODER_CASES_V4}")
+
+# G3d: contract v0.5 decoder (lab::v5::decode, D-023).
+target_sources(lab_decoder PRIVATE src/decode_v5.cpp)
+add_executable(decoder_v5_test tests/decoder_v5_test.cpp)
+target_link_libraries(decoder_v5_test PRIVATE lab_decoder)
+target_compile_options(decoder_v5_test PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+set(LAB_DECODER_CASES_V5 "${CMAKE_CURRENT_SOURCE_DIR}/cases_v5.tsv")
+add_test(NAME decoder.v5.valid COMMAND decoder_v5_test valid "${LAB_DECODER_CASES_V5}")
+add_test(NAME decoder.v5.invalid COMMAND decoder_v5_test invalid "${LAB_DECODER_CASES_V5}")
+add_test(NAME decoder.v5.sweep COMMAND decoder_v5_test sweep "${LAB_DECODER_CASES_V5}")
+add_test(NAME decoder.v5.v4_equiv COMMAND decoder_v5_test v4_equiv "${LAB_DECODER_CASES_V5}")
