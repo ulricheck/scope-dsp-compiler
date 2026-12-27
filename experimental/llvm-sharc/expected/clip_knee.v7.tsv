@@ -1,0 +1,19 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	source
+009000	dm_load	always	0	0	0	7	0000c100	0	0	0	0	0	nop	0	00000000	R0 = DM(0xC100, I7);
+009001	dm_load_abs	always	8	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	R8 = DM(0xC300);
+009002	dm_load_abs	always	1	0	0	0	0000c303	0	0	0	0	0	nop	0	00000000	R1 = DM(0xC303);
+009003	sub_f32	always	2	0	8	0	00000000	0	0	0	0	0	nop	0	00000000	F2 = F0 - F8;
+009004	comp_f32	always	0	0	8	0	00000000	0	0	0	0	0	nop	0	00000000	COMP(F0, F8);
+009005	jump_pc	gt	0	0	0	0	00000006	0	0	0	0	0	nop	0	00000000	IF GT JUMP (PC, clip_knee_b2);
+009006	dm_load_abs	always	4	0	0	0	0000c302	0	0	0	0	0	nop	0	00000000	R4 = DM(0xC302);
+009007	mul_f32	always	12	2	4	0	00000000	0	0	0	0	0	nop	0	00000000	F12 = F2 * F4;
+009008	mf_mul_add	always	3	0	4	0	00000000	0	2	0	8	12	nop	0	00000000	F3 = F0 * F4, F2 = F8 + F12;
+009009	mul_f32	always	0	1	2	0	00000000	0	0	0	0	0	nop	0	00000000	F0 = F1 * F2;
+00900a	jump_pc6	always	2	3	0	0	00000005	0	0	0	0	0	add_f32	0	00000000	JUMP (PC, clip_knee_b3), F2 = F3 + F0;
+00900b	dm_load_abs	always	0	0	0	0	0000c301	0	0	0	0	0	nop	0	00000000	R0 = DM(0xC301);
+00900c	mul_f32	always	3	2	0	0	00000000	0	0	0	0	0	nop	0	00000000	F3 = F2 * F0;
+00900d	add_f32	always	0	8	3	0	00000000	0	0	0	0	0	nop	0	00000000	F0 = F8 + F3;
+00900e	mul_f32	always	2	1	0	0	00000000	0	0	0	0	0	nop	0	00000000	F2 = F1 * F0;
+00900f	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	JUMP ret_sync (DB);
+009010	dm_store	always	2	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	DM(0xC104, I7) = R2;
+009011	nop	always	0	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	NOP;

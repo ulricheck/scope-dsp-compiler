@@ -10,6 +10,8 @@
 #include <vector>
 
 namespace llvm {
+class BasicBlock;
+class BranchInst;
 class Function;
 class Instruction;
 class LLVMContext;
@@ -50,11 +52,50 @@ const char* scalar_name(Scalar s);
 // ------------------------------------------------------------ subset checker
 struct Diagnostic { std::string message; };
 
-struct CheckedKernel {
+// A counted loop accepted for DO UNTIL LCE (IR-SUBSET.md section 8). LLVM's
+// rotated loop form: header phis, one latch that is the only exiting block,
+// exit test `icmp eq/ne (add iv, 1), N` with iv = phi [0, preheader].
+struct CountedLoop {
+  llvm::BasicBlock* header = nullptr;
+  llvm::BasicBlock* latch = nullptr;
+  llvm::BasicBlock* preheader = nullptr;
+  llvm::BasicBlock* exit = nullptr;
+  std::vector<llvm::BasicBlock*> blocks;  // layout order, header first, latch last
+  const llvm::Value* count = nullptr;     // trip count value (ConstantInt or a guarded i32 value)
+  std::uint32_t const_count = 0;          // 1..0xFFFF when count is a constant, else 0
+  int parent = -1;                        // index of the enclosing loop, -1 if outermost
+  unsigned depth = 1;
+};
+
+// An integer range test on an i32 value X lowered with add_i32 flags
+// (IR-SUBSET.md section 8): the branch goes to `in` iff lo <= X <= hi
+// (signed and unsigned agree because 0 <= lo <= hi <= 0x7FFFFFFF).
+struct RangeGuard {
+  const llvm::Value* x = nullptr;
+  std::uint32_t lo = 0, hi = 0;
+  llvm::BasicBlock* in = nullptr;
+  llvm::BasicBlock* out = nullptr;
+};
+
+struct CheckedFunction {
   llvm::Function* fn = nullptr;
+  bool is_kernel = false;
+  std::vector<llvm::BasicBlock*> layout;               // emission order; the ret block is last
+  std::vector<CountedLoop> loops;                      // outer loops before inner ones
+  std::map<const llvm::BasicBlock*, int> innermost;    // block -> innermost loop index
+  std::map<const llvm::BranchInst*, RangeGuard> guards;
+  std::vector<const llvm::Instruction*> absorbed_list; // lowered implicitly (iv, exit tests, guards, branch fcmps)
+  bool absorbed(const llvm::Instruction* i) const;
+  std::vector<int> callees;                            // indices into CheckedKernel::funcs
+};
+
+struct CheckedKernel {
+  llvm::Function* fn = nullptr;          // the kernel (funcs[0].fn)
   Abi abi;
-  std::vector<llvm::Instruction*> body;  // validated instructions, program order, without ret
+  std::vector<CheckedFunction> funcs;    // [0] = kernel, then internal helpers
   bool uses_s2 = false;                  // compare/select extension used
+  bool uses_cfg = false;                 // branches, loops or calls (subset S3/S4/S5)
+  int func_index(const llvm::Function* f) const;
 };
 
 // Verifies the module with llvm::verifyModule and checks it against the
@@ -68,7 +109,7 @@ std::optional<CheckedKernel> check_kernel(llvm::Module& m, const Abi& abi,
 // semantics. Memory is a slot-indexed word array (one 32-bit word per slot).
 // `in_domain` is cleared when any operation leaves the kernel numeric domain
 // (IR-SUBSET.md §5); such vectors are not used for comparison.
-struct ExecResult { bool in_domain = true; std::string why; };
+struct ExecResult { bool in_domain = true; std::string why; std::uint64_t steps = 0; };
 ExecResult interpret(const CheckedKernel& k, std::vector<std::uint32_t>& slot_words);
 
 // Host binary32 domain helpers shared by the executors.
@@ -90,34 +131,75 @@ enum class MOp {
   fcomp,       // COMP(Fa, Fb)                      Type 2 compute
   cond_fpass,  // IF cond Fd = PASS Fa              Type 2 compute (conditional)
   jump_db,     // JUMP ret_sync (DB)                Type 8
-  nop          // NOP                               Type 21
+  nop,         // NOP                               Type 21
+  // contract v0.4-v0.7 forms
+  mf_mul_add,     // Fd = Fa * Fb, Fd2 = Fa2 + Fb2          multifunction (banks)
+  mf_mul_sub,     // Fd = Fa * Fb, Fd2 = Fa2 - Fb2
+  addsub,         // Fd2 = Fa2 + Fb2, Fd3 = Fa2 - Fb2       dual add/subtract
+  mf_mul_addsub,  // Fd = Fa * Fb, Fd2 = Fa2 + Fb2, Fd3 = Fa2 - Fb2
+  jump,           // [IF cond] JUMP (PC, L) / JUMP L [, [ELSE] compute]   Type 8 / Type 9
+  call,           // CALL (PC, f) / CALL f [, compute]                    Type 8 / Type 9
+  rts,            // RTS [, compute]                                      Type 11
+  do_loop,        // LCNTR = n | Ra, DO end UNTIL LCE                     Type 12
+  // pseudo instructions (no code)
+  label,          // names the next instruction (label = id)
+  loop_end,       // the previous instruction ends loop `label`
+  fentry,         // function entry: defines the parameter registers
+  exit,           // kernel exit (replaced by jump_db and its delay slots)
+  copy            // Fd = Fa before register allocation (removed or PASS)
 };
 
 enum class Cond { eq, ne, lt, ge, le, gt, always };
 const char* cond_name(Cond c);
+Cond negate(Cond c);
 
 struct MInst {
   MOp op{};
   int d = -1, a = -1, b = -1;  // virtual registers before RA, physical after
-  std::uint32_t imm = 0;       // address or immediate data
+  int d2 = -1, d3 = -1, a2 = -1, b2 = -1;  // ALU half of multifunction / dual add-subtract
+  std::uint32_t imm = 0;       // address, immediate data or loop count
   Cond cond = Cond::always;
   std::string comment;
   bool tied_to_a = false;      // cond_fpass: d is the register already holding the false value
   int tie_src = -1;            // cond_fpass: vreg whose register d inherits
+  int label = -1;              // label/loop_end: id; jump/do_loop: target label or loop id
+  int callee = -1;             // call: function index
+  std::vector<int> uses, defs; // call/rts/fentry: extra operands (precoloured)
+  bool count_reg = false;      // do_loop: count in register a
+  std::vector<MInst> cop;      // jump/call/rts: folded compute (0 or 1 element)
+  bool else_compute = false;
+};
+
+struct MachineFunction {
+  std::string name;            // label of the entry (kernel: <kernel>_sync)
+  unsigned first = 0, end = 0; // range in MachineKernel::code
 };
 
 struct MachineKernel {
-  std::vector<MInst> code;  // final order, physical registers, delay slots filled
+  std::vector<MInst> code;  // final order, physical registers, delay slots filled (with pseudo ops)
+  std::vector<std::string> labels;           // label id -> name
+  std::vector<MachineFunction> funcs;        // [0] = kernel
   unsigned regs_used = 0;
   unsigned body_len = 0;    // instructions excluding jump/nops
   unsigned nops = 0;
+  unsigned size = 0;        // real instructions (PM words)
+  std::vector<std::uint32_t> pm;             // PM address per code index (pseudo ops: next address)
+  bool pcrel = true;        // internal branches PC-relative (contract v0.5+)
 };
 
-// Lowers, allocates registers (linear scan, no spills: reject if > max_regs)
-// and fills the two delay slots of the exit jump.
-std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnostic>& diags);
+struct CompileOptions {
+  bool pcrel = true;          // internal jumps/calls as (PC, label); false = absolute Type 8 (v0.4)
+  bool multifunction = true;  // pair independent multiply/add (contract v0.4)
+  bool short_branches = true; // Type 9/11 branch with compute (contract v0.6)
+};
+
+// Lowers, allocates registers (no spills: reject if > max_regs), lays out
+// blocks, loops and calls, and fills the two delay slots of the exit jump.
+std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnostic>& diags,
+                                     const CompileOptions& opt = {});
 
 std::string emit_asm(const CheckedKernel& k, const MachineKernel& mk);
+std::string inst_text(const MInst& m, const MachineKernel& mk);
 
 // Lane-local executor of the machine code (NOT the lab emulator): runs the
 // scheduled code with the documented SHARC semantics restricted to the domain.
@@ -137,6 +219,20 @@ struct LogicalInst {
 std::optional<std::vector<LogicalInst>> logical_listing(const CheckedKernel& k, const MachineKernel& mk,
                                                         std::string& why_not);
 std::string listing_tsv(const std::vector<LogicalInst>& l);
+
+// Contract v0.7 logical listing (include/lab/contract_v7.hpp field usage;
+// op and cop are the lab::v7::Op names). Every sharc-kc form has one.
+struct LogicalInst7 {
+  std::string op, cop = "nop";
+  std::string cond = "always";
+  unsigned rn = 0, rx = 0, ry = 0, ireg = 0, ra = 0, rs = 0, rxa = 0, rya = 0;
+  std::uint32_t imm = 0, count = 0;
+  bool delayed = false, else_compute = false;
+  std::uint32_t pm = 0;
+  std::string source;
+};
+std::vector<LogicalInst7> logical_listing7(const CheckedKernel& k, const MachineKernel& mk);
+std::string listing7_tsv(const std::vector<LogicalInst7>& l);
 
 // Helpers used by tools/tests.
 std::unique_ptr<llvm::Module> load_ir_file(const std::string& path, llvm::LLVMContext& ctx, std::string& err);

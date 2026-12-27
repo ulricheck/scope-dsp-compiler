@@ -1,0 +1,12 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	source
+009000	dm_load	always	8	0	0	7	0000c100	0	0	0	0	0	nop	0	00000000	R8 = DM(0xC100, I7);
+009001	dm_load	always	12	0	0	7	0000c102	0	0	0	0	0	nop	0	00000000	R12 = DM(0xC102, I7);
+009002	dm_load_abs	always	0	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	R0 = DM(0xC300);
+009003	dm_load_abs	always	4	0	0	0	0000c301	0	0	0	0	0	nop	0	00000000	R4 = DM(0xC301);
+009004	mf_mul_addsub	always	3	0	4	0	00000000	0	1	2	8	12	nop	0	00000000	F3 = F0 * F4, F1 = F8 + F12, F2 = F8 - F12;
+009005	mul_f32	always	4	1	0	0	00000000	0	0	0	0	0	nop	0	00000000	F4 = F1 * F0;
+009006	mul_f32	always	0	2	3	0	00000000	0	0	0	0	0	nop	0	00000000	F0 = F2 * F3;
+009007	addsub_f32	always	0	0	0	0	00000000	0	1	2	4	0	nop	0	00000000	F1 = F4 + F0, F2 = F4 - F0;
+009008	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	JUMP ret_sync (DB);
+009009	dm_store	always	1	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	DM(0xC104, I7) = R1;
+00900a	dm_store	always	2	0	0	7	0000c106	0	0	0	0	0	nop	0	00000000	DM(0xC106, I7) = R2;

@@ -1,0 +1,8 @@
+# sharc-kc kernel ABI manifest v1 (contract v0.7 DO UNTIL LCE, immediate count).
+kernel smooth8
+code_base 0x9000
+ret_sync 0x8192
+slot 0 in    sync_in  f32 0xC100
+slot 1 k     param    f32 0xC300
+slot 2 state state    f32 0xC200
+slot 3 out   sync_out f32 0xC104

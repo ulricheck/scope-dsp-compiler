@@ -1,8 +1,11 @@
-// Lowering, register allocation, delay-slot filling and emission.
-// Original code; design notes in research/llvm/ARCHITECTURE.md.
+// Lowering, multifunction pairing, register allocation, layout of blocks,
+// loops and calls, delay-slot filling, Type 9/11 folding and emission.
+// Original code; design notes in research/llvm/ARCHITECTURE.md and
+// experimental/llvm-sharc/IR-SUBSET-V7.md.
 #include <algorithm>
 #include <bit>
 #include <cstdio>
+#include <functional>
 #include <set>
 #include <sstream>
 
@@ -10,6 +13,7 @@
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>
+#include <llvm/Support/raw_ostream.h>
 
 #include "sharc_kc.hpp"
 
@@ -28,6 +32,21 @@ const char* cond_name(Cond c) {
   return "?";
 }
 
+// Valid inside the numeric domain only (no NaN operand reaches a compare;
+// UM Table 3-4 with AF = 1 after COMP, or AF = 0 and AV = 0 after an add).
+Cond negate(Cond c) {
+  switch (c) {
+    case Cond::eq: return Cond::ne;
+    case Cond::ne: return Cond::eq;
+    case Cond::lt: return Cond::ge;
+    case Cond::ge: return Cond::lt;
+    case Cond::le: return Cond::gt;
+    case Cond::gt: return Cond::le;
+    case Cond::always: return Cond::always;
+  }
+  return Cond::always;
+}
+
 static std::string hex32(std::uint32_t v) {
   char b[16];
   std::snprintf(b, sizeof b, "0x%08X", v);
@@ -44,44 +63,121 @@ static std::string float_text(std::uint32_t bits) {
   return b;
 }
 
+static bool is_pseudo(MOp op) {
+  return op == MOp::label || op == MOp::loop_end || op == MOp::fentry || op == MOp::exit || op == MOp::copy;
+}
+static bool is_branch(MOp op) {
+  return op == MOp::jump || op == MOp::call || op == MOp::rts || op == MOp::jump_db;
+}
+// Compute ops that may be the COMPUTE field of Type 9/11 (DOMAIN_V6 §2): the
+// unconditional Type 2 forms.
+static bool foldable(const MInst& m) {
+  switch (m.op) {
+    case MOp::fadd: case MOp::fsub: case MOp::fmul: case MOp::iadd: case MOp::mul_ssfr: case MOp::fpass:
+    case MOp::fcomp: case MOp::mf_mul_add: case MOp::mf_mul_sub: case MOp::addsub: case MOp::mf_mul_addsub:
+      return m.cond == Cond::always;
+    default:
+      return false;
+  }
+}
+
 namespace {
 
+// Register classes for multifunction operands (TR pp. B-94...B-101).
+constexpr std::uint16_t kAll = 0xffff;
+constexpr std::uint16_t kBank[4] = {0x000f, 0x00f0, 0x0f00, 0xf000};
+
+struct Labels {
+  std::vector<std::string> names;
+  int add(const std::string& n) {
+    names.push_back(n);
+    return static_cast<int>(names.size()) - 1;
+  }
+};
+
+// ------------------------------------------------------------------ lowering
 struct Lowering {
   const CheckedKernel& k;
+  const CheckedFunction& cf;
   std::vector<Diagnostic>& diags;
+  Labels& labels;
+  std::string prefix;  // label prefix of this function
   std::vector<MInst> code;
   int next_vreg = 0;
   std::map<const llvm::Value*, int> vreg_of;
-  std::map<std::uint32_t, int> const_vreg;  // shared immediates (never tied)
+  std::map<std::uint32_t, int> const_vreg;  // shared immediates of the current block (never tied)
   std::map<const llvm::Instruction*, unsigned> llvm_pos;
+  std::map<const llvm::BasicBlock*, int> block_label;
+  std::map<int, int> loop_label;            // loop index -> end label id
+  std::map<int, std::map<std::uint32_t, int>> loop_consts;  // outermost loop -> hoisted immediates
+  std::map<int, std::size_t> hoist_point;   // outermost loop -> insertion index in code
+  int cur_loop = -1;                        // outermost loop of the block being lowered
+  std::vector<int> params;                  // helper parameter vregs
+  int ret_vreg = -1;
 
-  Lowering(const CheckedKernel& kk, std::vector<Diagnostic>& d) : k(kk), diags(d) {
-    unsigned i = 0;
-    for (auto& I : k.fn->getEntryBlock()) llvm_pos[&I] = i++;
+  Lowering(const CheckedKernel& kk, const CheckedFunction& f, std::vector<Diagnostic>& d, Labels& l, std::string p)
+      : k(kk), cf(f), diags(d), labels(l), prefix(std::move(p)) {
+    for (auto& bb : *cf.fn) {
+      unsigned i = 0;
+      for (auto& I : bb) llvm_pos[&I] = i++;
+    }
   }
 
   int fresh() { return next_vreg++; }
+  void error(const std::string& m) { diags.push_back({"error: " + m}); }
 
   static std::uint32_t const_bits(const llvm::Value* v) {
     if (auto* c = llvm::dyn_cast<llvm::ConstantFP>(v)) return std::bit_cast<std::uint32_t>(c->getValueAPF().convertToFloat());
     return static_cast<std::uint32_t>(llvm::cast<llvm::ConstantInt>(v)->getZExtValue());
   }
 
+  int outermost(const llvm::BasicBlock* bb) const {
+    auto it = cf.innermost.find(bb);
+    if (it == cf.innermost.end()) return -1;
+    int l = it->second;
+    while (cf.loops[static_cast<std::size_t>(l)].parent >= 0) l = cf.loops[static_cast<std::size_t>(l)].parent;
+    return l;
+  }
+
+  int imm_vreg(std::uint32_t bits, const std::string& comment) {
+    auto& map = cur_loop >= 0 ? loop_consts[cur_loop] : const_vreg;
+    auto it = map.find(bits);
+    if (it != map.end()) return it->second;
+    MInst m;
+    m.op = MOp::load_imm;
+    m.d = fresh();
+    m.imm = bits;
+    m.comment = comment;
+    if (cur_loop >= 0) {
+      // Hoisted to the preheader of the outermost loop (before its DO).
+      m.comment += " (hoisted out of the loop)";
+      std::size_t& at = hoist_point.at(cur_loop);
+      code.insert(code.begin() + static_cast<long>(at), m);
+      ++at;
+    } else {
+      code.push_back(m);
+    }
+    map[bits] = m.d;
+    return m.d;
+  }
+
   int operand(const llvm::Value* v) {
     if (llvm::isa<llvm::ConstantFP>(v) || llvm::isa<llvm::ConstantInt>(v)) {
       const std::uint32_t bits = const_bits(v);
-      auto it = const_vreg.find(bits);
-      if (it != const_vreg.end()) return it->second;
-      MInst m;
-      m.op = MOp::load_imm;
-      m.d = fresh();
-      m.imm = bits;
-      m.comment = llvm::isa<llvm::ConstantFP>(v) ? ("constant " + float_text(bits) + "f") : ("constant " + std::to_string(bits));
-      code.push_back(m);
-      const_vreg[bits] = m.d;
-      return m.d;
+      return imm_vreg(bits, llvm::isa<llvm::ConstantFP>(v) ? ("constant " + float_text(bits) + "f")
+                                                           : ("constant " + std::to_string(bits)));
     }
+    if (auto* a = llvm::dyn_cast<llvm::Argument>(v)) return params.at(a->getArgNo());
+    if (llvm::isa<llvm::PHINode>(v)) return phi_vreg(v);
     return vreg_of.at(v);
+  }
+
+  int phi_vreg(const llvm::Value* p) {
+    auto it = vreg_of.find(p);
+    if (it != vreg_of.end()) return it->second;
+    const int v = fresh();
+    vreg_of[p] = v;
+    return v;
   }
 
   const Slot& slot(const llvm::Value* p) { return k.abi.slots.at(llvm::cast<llvm::Argument>(p)->getArgNo()); }
@@ -90,6 +186,7 @@ struct Lowering {
     for (auto* u : v->users()) {
       auto* ui = llvm::cast<llvm::Instruction>(u);
       if (ui == at) continue;
+      if (ui->getParent() != at->getParent()) return false;  // used in another block
       if (llvm_pos.at(ui) >= llvm_pos.at(at)) return false;
     }
     return true;
@@ -110,270 +207,1149 @@ struct Lowering {
     }
   }
 
+  void lower_inst(const llvm::Instruction* I) {
+    switch (I->getOpcode()) {
+      case llvm::Instruction::Load: {
+        auto* L = llvm::cast<llvm::LoadInst>(I);
+        const Slot& s = slot(L->getPointerOperand());
+        MInst m;
+        m.op = (s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out) ? MOp::load_sync : MOp::load_abs;
+        m.d = fresh();
+        m.imm = s.addr;
+        m.comment = std::string("load ") + s.name + " (" + kind_name(s.kind) + ", " + scalar_name(s.type) + ")";
+        code.push_back(m);
+        vreg_of[I] = m.d;
+        break;
+      }
+      case llvm::Instruction::Store: {
+        auto* S = llvm::cast<llvm::StoreInst>(I);
+        const Slot& s = slot(S->getPointerOperand());
+        MInst m;
+        m.op = (s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out) ? MOp::store_sync : MOp::store_abs;
+        m.a = operand(S->getValueOperand());
+        m.imm = s.addr;
+        m.comment = std::string("store ") + s.name + " (" + kind_name(s.kind) + ", " + scalar_name(s.type) + ")";
+        code.push_back(m);
+        break;
+      }
+      case llvm::Instruction::FAdd:
+      case llvm::Instruction::FSub:
+      case llvm::Instruction::FMul: {
+        const llvm::Value* x = I->getOperand(0);
+        const llvm::Value* y = I->getOperand(1);
+        MOp op = I->getOpcode() == llvm::Instruction::FAdd ? MOp::fadd
+                 : I->getOpcode() == llvm::Instruction::FSub ? MOp::fsub : MOp::fmul;
+        // x + (-c) == x - c exactly (IEEE 754 defines subtraction as
+        // addition of the negated operand); lets 1.0 be shared.
+        if (op == MOp::fadd) {
+          auto neg_const = [](const llvm::Value* v) {
+            auto* c = llvm::dyn_cast<llvm::ConstantFP>(v);
+            return c && c->isNegative() && !c->isZero();
+          };
+          if (!neg_const(y) && neg_const(x)) std::swap(x, y);  // addition is commutative
+          if (neg_const(y)) {
+            auto* c = llvm::cast<llvm::ConstantFP>(y);
+            const float pos = -c->getValueAPF().convertToFloat();
+            const std::uint32_t bits = std::bit_cast<std::uint32_t>(pos);
+            const int cv = imm_vreg(bits, "constant " + float_text(bits) + "f");
+            MInst m;
+            m.op = MOp::fsub;
+            m.a = operand(x);
+            m.b = cv;
+            m.d = fresh();
+            m.comment = "x + (" + float_text(std::bit_cast<std::uint32_t>(-pos)) + ") as x - " + float_text(bits);
+            code.push_back(m);
+            vreg_of[I] = m.d;
+            break;
+          }
+        }
+        MInst m;
+        m.op = op;
+        m.a = operand(x);
+        m.b = operand(y);
+        m.d = fresh();
+        code.push_back(m);
+        vreg_of[I] = m.d;
+        break;
+      }
+      case llvm::Instruction::Add: {
+        MInst m;
+        m.op = MOp::iadd;
+        m.a = operand(I->getOperand(0));
+        m.b = operand(I->getOperand(1));
+        m.d = fresh();
+        m.comment = "i32 add, wraps mod 2^32 (ALUSAT=0)";
+        code.push_back(m);
+        vreg_of[I] = m.d;
+        break;
+      }
+      case llvm::Instruction::Call: {
+        auto* C = llvm::cast<llvm::CallInst>(I);
+        const llvm::Function* callee = C->getCalledFunction();
+        if (!callee->isDeclaration()) {
+          lower_call(C, k.func_index(callee));
+          break;
+        }
+        MInst m;
+        m.op = MOp::mul_ssfr;
+        m.a = operand(C->getArgOperand(0));
+        m.b = operand(C->getArgOperand(1));
+        m.d = fresh();
+        m.comment = "1.31 fractional multiply, rounded";
+        code.push_back(m);
+        vreg_of[I] = m.d;
+        break;
+      }
+      case llvm::Instruction::FCmp:
+        break;  // emitted together with its select
+      case llvm::Instruction::Select: {
+        auto* S = llvm::cast<llvm::SelectInst>(I);
+        auto* F = llvm::cast<llvm::FCmpInst>(S->getCondition());
+        const Cond c = cond_of(F->getPredicate());
+        const llvm::Value* tv = S->getTrueValue();
+        const llvm::Value* fv = S->getFalseValue();
+        int ca = operand(F->getOperand(0));
+        int cb = operand(F->getOperand(1));
+        int t = operand(tv);
+        int f = operand(fv);
+        int base = f;
+        const bool f_reusable = llvm::isa<llvm::Instruction>(fv) && !llvm::isa<llvm::PHINode>(fv) && last_use_is(fv, S);
+        if (!f_reusable) {
+          MInst cp;
+          cp.op = MOp::fpass;
+          cp.d = fresh();
+          cp.a = f;
+          cp.comment = "copy false value (still live afterwards)";
+          code.push_back(cp);
+          base = cp.d;
+        }
+        MInst cmp;
+        cmp.op = MOp::fcomp;
+        cmp.a = ca;
+        cmp.b = cb;
+        cmp.comment = "fcmp " + std::string(llvm::CmpInst::getPredicateName(F->getPredicate()).str());
+        code.push_back(cmp);
+        MInst m;
+        m.op = MOp::cond_fpass;
+        m.cond = c;
+        m.d = fresh();
+        m.a = t;
+        m.tie_src = base;
+        m.tied_to_a = true;
+        m.comment = "select: true value if condition holds";
+        code.push_back(m);
+        vreg_of[I] = m.d;
+        break;
+      }
+      default:
+        error("internal: unexpected opcode in lowering");
+    }
+  }
+
+  void lower_call(const llvm::CallInst* C, int callee) {
+    MInst call;
+    call.op = MOp::call;
+    call.callee = callee;
+    const std::string name = C->getCalledFunction()->getName().str();
+    for (unsigned i = 0; i < C->arg_size(); ++i) {
+      MInst cp;
+      cp.op = MOp::copy;
+      cp.a = operand(C->getArgOperand(i));
+      cp.d = fresh();
+      cp.comment = "argument " + std::to_string(i) + " of @" + name;
+      code.push_back(cp);
+      call.uses.push_back(cp.d);
+    }
+    const int rv = fresh();
+    call.defs.push_back(rv);
+    call.comment = "call @" + name;
+    code.push_back(call);
+    MInst res;
+    res.op = MOp::copy;
+    res.a = rv;
+    res.d = fresh();
+    res.comment = "result of @" + name;
+    code.push_back(res);
+    vreg_of[C] = res.d;
+  }
+
+  void jump_to(const llvm::BasicBlock* bb, Cond c, const std::string& comment) {
+    MInst j;
+    j.op = MOp::jump;
+    j.cond = c;
+    j.label = block_label.at(bb);
+    j.comment = comment;
+    code.push_back(j);
+  }
+
+  // Copies into the phi registers of `succ` for the edge from `from`, in an
+  // order that reads every phi's old value before it is overwritten.
+  void phi_copies(const llvm::BasicBlock* from, const llvm::BasicBlock* succ) {
+    std::vector<const llvm::PHINode*> ps;
+    for (auto& I : *succ) {
+      auto* p = llvm::dyn_cast<llvm::PHINode>(&I);
+      if (!p) break;
+      if (cf.absorbed(p)) continue;
+      ps.push_back(p);
+    }
+    std::vector<const llvm::PHINode*> done;
+    while (done.size() < ps.size()) {
+      bool progress = false;
+      for (const llvm::PHINode* p : ps) {
+        if (std::find(done.begin(), done.end(), p) != done.end()) continue;
+        // p may be written once no pending phi still reads it.
+        bool blocked = false;
+        for (const llvm::PHINode* q : ps)
+          if (q != p && std::find(done.begin(), done.end(), q) == done.end() && q->getIncomingValueForBlock(from) == p)
+            blocked = true;
+        if (blocked) continue;
+        MInst cp;
+        cp.op = MOp::copy;
+        cp.a = operand(p->getIncomingValueForBlock(from));
+        cp.d = phi_vreg(p);
+        std::string pn;
+        llvm::raw_string_ostream os(pn);
+        p->printAsOperand(os, false);
+        cp.comment = "phi " + os.str();
+        code.push_back(cp);
+        done.push_back(p);
+        progress = true;
+      }
+      if (!progress) {
+        error("@" + cf.fn->getName().str() + ": phi nodes read each other in a cycle; a register swap is not "
+              "supported (IR-SUBSET-V7.md §1)");
+        return;
+      }
+    }
+  }
+
+  void lower_guard(const RangeGuard& g, bool in_next) {
+    // DOMAIN_V3 add_i32 flags: an = r[31], az = (r = 0), av = 0 here, af = 0,
+    // so LT/GE/LE conditions are in domain (D-020). x >= 0 is tested first,
+    // so x - lo and x - (hi + 1) cannot overflow.
+    const int x = operand(g.x);
+    const int out = block_label.at(g.out);
+    // All constants first, so each later test can become the ELSE compute
+    // of the previous out-of-range jump (Type 9 folding).
+    std::vector<std::uint32_t> addends{0u};
+    if (g.lo > 1) addends.push_back(0u - g.lo);
+    if (g.hi < 0x7fffffffu) addends.push_back(0u - (g.hi + 1u));
+    for (std::uint32_t a : addends) imm_vreg(a, "constant " + std::to_string(static_cast<std::int32_t>(a)));
+    auto test = [&](std::uint32_t addend, Cond fail_if, const std::string& what) {
+      const int c = imm_vreg(addend, "constant " + std::to_string(static_cast<std::int32_t>(addend)));
+      MInst add;
+      add.op = MOp::iadd;
+      add.a = x;
+      add.b = c;
+      add.d = fresh();
+      add.comment = "range test: flags of x " + what;
+      code.push_back(add);
+      MInst j;
+      j.op = MOp::jump;
+      j.cond = fail_if;
+      j.label = out;
+      j.comment = "out of range";
+      code.push_back(j);
+    };
+    if (g.lo >= 1) test(0u, Cond::le, "+ 0 (x <= 0)");
+    else test(0u, Cond::lt, "+ 0 (x < 0)");
+    if (g.lo > 1) test(0u - g.lo, Cond::lt, "- " + std::to_string(g.lo));
+    if (g.hi < 0x7fffffffu) test(0u - (g.hi + 1u), Cond::ge, "- " + std::to_string(g.hi + 1u));
+    if (!in_next) jump_to(g.in, Cond::always, "in range");
+  }
+
   void lower() {
-    for (const llvm::Instruction* I : k.body) {
-      switch (I->getOpcode()) {
-        case llvm::Instruction::Load: {
-          auto* L = llvm::cast<llvm::LoadInst>(I);
-          const Slot& s = slot(L->getPointerOperand());
-          MInst m;
-          m.op = (s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out) ? MOp::load_sync : MOp::load_abs;
-          m.d = fresh();
-          m.imm = s.addr;
-          m.comment = std::string("load ") + s.name + " (" + kind_name(s.kind) + ", " + scalar_name(s.type) + ")";
-          code.push_back(m);
-          vreg_of[I] = m.d;
-          break;
+    const bool helper = !cf.is_kernel;
+    for (std::size_t bi = 0; bi < cf.layout.size(); ++bi)
+      block_label[cf.layout[bi]] = labels.add(helper && bi == 0 ? prefix : prefix + "_b" + std::to_string(bi));
+    for (std::size_t li = 0; li < cf.loops.size(); ++li)
+      loop_label[static_cast<int>(li)] = labels.add(prefix + "_e" + std::to_string(li));
+    if (helper) {
+      MInst l;
+      l.op = MOp::label;
+      l.label = block_label.at(cf.layout[0]);
+      code.push_back(l);
+      MInst e;
+      e.op = MOp::fentry;
+      for (std::size_t i = 0; i < cf.fn->arg_size(); ++i) {
+        params.push_back(fresh());
+        e.defs.push_back(params.back());
+      }
+      e.comment = "entry of @" + cf.fn->getName().str();
+      code.push_back(e);
+    }
+    for (std::size_t bi = 0; bi < cf.layout.size(); ++bi) {
+      const llvm::BasicBlock* bb = cf.layout[bi];
+      const llvm::BasicBlock* next = bi + 1 < cf.layout.size() ? cf.layout[bi + 1] : nullptr;
+      if (bi > 0) {
+        MInst l;
+        l.op = MOp::label;
+        l.label = block_label.at(bb);
+        code.push_back(l);
+      }
+      const_vreg.clear();
+      cur_loop = outermost(bb);
+      for (auto& I : *bb) {
+        if (llvm::isa<llvm::PHINode>(&I) || I.isTerminator() || cf.absorbed(&I)) continue;
+        lower_inst(&I);
+      }
+      const llvm::Instruction* term = bb->getTerminator();
+      if (auto* r = llvm::dyn_cast<llvm::ReturnInst>(term)) {
+        if (helper) {
+          MInst rts;
+          rts.op = MOp::rts;
+          ret_vreg = operand(r->getReturnValue());
+          rts.uses.push_back(ret_vreg);
+          rts.comment = "return from @" + cf.fn->getName().str();
+          code.push_back(rts);
+        } else {
+          MInst e;
+          e.op = MOp::exit;
+          code.push_back(e);
         }
-        case llvm::Instruction::Store: {
-          auto* S = llvm::cast<llvm::StoreInst>(I);
-          const Slot& s = slot(S->getPointerOperand());
-          MInst m;
-          m.op = (s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out) ? MOp::store_sync : MOp::store_abs;
-          m.a = operand(S->getValueOperand());
-          m.imm = s.addr;
-          m.comment = std::string("store ") + s.name + " (" + kind_name(s.kind) + ", " + scalar_name(s.type) + ")";
-          code.push_back(m);
-          break;
-        }
-        case llvm::Instruction::FAdd:
-        case llvm::Instruction::FSub:
-        case llvm::Instruction::FMul: {
-          const llvm::Value* x = I->getOperand(0);
-          const llvm::Value* y = I->getOperand(1);
-          MOp op = I->getOpcode() == llvm::Instruction::FAdd ? MOp::fadd
-                   : I->getOpcode() == llvm::Instruction::FSub ? MOp::fsub : MOp::fmul;
-          std::string note;
-          // x + (-c) == x - c exactly (IEEE 754 defines subtraction as
-          // addition of the negated operand); lets 1.0 be shared.
-          if (op == MOp::fadd) {
-            auto neg_const = [](const llvm::Value* v) {
-              auto* c = llvm::dyn_cast<llvm::ConstantFP>(v);
-              return c && c->isNegative() && !c->isZero();
-            };
-            if (!neg_const(y) && neg_const(x)) std::swap(x, y);  // addition is commutative
-            if (neg_const(y)) {
-              auto* c = llvm::cast<llvm::ConstantFP>(y);
-              const float pos = -c->getValueAPF().convertToFloat();
-              MInst ld;
-              const std::uint32_t bits = std::bit_cast<std::uint32_t>(pos);
-              auto it = const_vreg.find(bits);
-              int cv;
-              if (it != const_vreg.end()) cv = it->second;
-              else {
-                ld.op = MOp::load_imm;
-                ld.d = fresh();
-                ld.imm = bits;
-                ld.comment = "constant " + float_text(bits) + "f";
-                code.push_back(ld);
-                const_vreg[bits] = ld.d;
-                cv = ld.d;
-              }
-              MInst m;
-              m.op = MOp::fsub;
-              m.a = operand(x);
-              m.b = cv;
-              m.d = fresh();
-              m.comment = "x + (" + float_text(std::bit_cast<std::uint32_t>(-pos)) + ") as x - " + float_text(bits);
-              code.push_back(m);
-              vreg_of[I] = m.d;
-              break;
-            }
+        continue;
+      }
+      auto* br = llvm::cast<llvm::BranchInst>(term);
+      // Latch of a counted loop: carried values, then the loop end.
+      int latch_of = -1;
+      for (std::size_t li = 0; li < cf.loops.size(); ++li)
+        if (cf.loops[li].latch == bb) latch_of = static_cast<int>(li);
+      if (latch_of >= 0) {
+        const CountedLoop& L = cf.loops[static_cast<std::size_t>(latch_of)];
+        phi_copies(bb, L.header);
+        MInst e;
+        e.op = MOp::loop_end;
+        e.label = loop_label.at(latch_of);
+        code.push_back(e);
+        cur_loop = L.parent >= 0 ? cur_loop : -1;
+        const_vreg.clear();
+        phi_copies(bb, L.exit);
+        if (L.exit != next) jump_to(L.exit, Cond::always, "after the loop");
+        continue;
+      }
+      if (!br->isConditional()) {
+        const llvm::BasicBlock* s = br->getSuccessor(0);
+        int pre_of = -1;
+        for (std::size_t li = 0; li < cf.loops.size(); ++li)
+          if (cf.loops[li].preheader == bb) pre_of = static_cast<int>(li);
+        if (pre_of >= 0) {
+          const CountedLoop& L = cf.loops[static_cast<std::size_t>(pre_of)];
+          if (L.parent < 0) {
+            hoist_point[pre_of] = code.size();
+            loop_consts[pre_of].clear();
           }
-          MInst m;
-          m.op = op;
-          m.a = operand(x);
-          m.b = operand(y);
-          m.d = fresh();
-          code.push_back(m);
-          vreg_of[I] = m.d;
-          break;
-        }
-        case llvm::Instruction::Add: {
-          MInst m;
-          m.op = MOp::iadd;
-          m.a = operand(I->getOperand(0));
-          m.b = operand(I->getOperand(1));
-          m.d = fresh();
-          m.comment = "i32 add, wraps mod 2^32 (ALUSAT=0)";
-          code.push_back(m);
-          vreg_of[I] = m.d;
-          break;
-        }
-        case llvm::Instruction::Call: {
-          auto* C = llvm::cast<llvm::CallInst>(I);
-          MInst m;
-          m.op = MOp::mul_ssfr;
-          m.a = operand(C->getArgOperand(0));
-          m.b = operand(C->getArgOperand(1));
-          m.d = fresh();
-          m.comment = "1.31 fractional multiply, rounded";
-          code.push_back(m);
-          vreg_of[I] = m.d;
-          break;
-        }
-        case llvm::Instruction::FCmp:
-          break;  // emitted together with its select
-        case llvm::Instruction::Select: {
-          auto* S = llvm::cast<llvm::SelectInst>(I);
-          auto* F = llvm::cast<llvm::FCmpInst>(S->getCondition());
-          const Cond c = cond_of(F->getPredicate());
-          const llvm::Value* tv = S->getTrueValue();
-          const llvm::Value* fv = S->getFalseValue();
-          int ca = operand(F->getOperand(0));
-          int cb = operand(F->getOperand(1));
-          int t = operand(tv);
-          int f = operand(fv);
-          int base = f;
-          const bool f_reusable = llvm::isa<llvm::Instruction>(fv) && last_use_is(fv, S);
-          if (!f_reusable) {
-            MInst cp;
-            cp.op = MOp::fpass;
-            cp.d = fresh();
-            cp.a = f;
-            cp.comment = "copy false value (still live afterwards)";
-            code.push_back(cp);
-            base = cp.d;
+          phi_copies(bb, s);
+          MInst d;
+          d.op = MOp::do_loop;
+          d.label = loop_label.at(pre_of);
+          if (L.const_count) {
+            d.imm = L.const_count;
+            d.comment = "counted loop, " + std::to_string(L.const_count) + " passes";
+          } else {
+            d.count_reg = true;
+            d.a = operand(L.count);
+            d.comment = "counted loop, trip count from a guarded register";
           }
-          MInst cmp;
-          cmp.op = MOp::fcomp;
-          cmp.a = ca;
-          cmp.b = cb;
-          cmp.comment = "fcmp " + std::string(llvm::CmpInst::getPredicateName(F->getPredicate()).str());
-          code.push_back(cmp);
-          MInst m;
-          m.op = MOp::cond_fpass;
-          m.cond = c;
-          m.d = fresh();
-          m.a = t;
-          m.tie_src = base;
-          m.tied_to_a = true;
-          m.comment = "select: true value if condition holds";
-          code.push_back(m);
-          vreg_of[I] = m.d;
-          break;
+          code.push_back(d);
+          continue;  // the header follows directly (checked)
         }
-        default:
-          diags.push_back({"error: internal: unexpected opcode in lowering"});
+        phi_copies(bb, s);
+        if (s != next) jump_to(s, Cond::always, "");
+        continue;
+      }
+      phi_copies(bb, br->getSuccessor(0));
+      phi_copies(bb, br->getSuccessor(1));
+      auto git = cf.guards.find(br);
+      if (git != cf.guards.end()) {
+        lower_guard(git->second, git->second.in == next);
+        continue;
+      }
+      auto* F = llvm::cast<llvm::FCmpInst>(br->getCondition());
+      const Cond c = cond_of(F->getPredicate());
+      MInst cmp;
+      cmp.op = MOp::fcomp;
+      cmp.a = operand(F->getOperand(0));
+      cmp.b = operand(F->getOperand(1));
+      cmp.comment = "branch on fcmp " + std::string(llvm::CmpInst::getPredicateName(F->getPredicate()).str());
+      code.push_back(cmp);
+      const llvm::BasicBlock* t = br->getSuccessor(0);
+      const llvm::BasicBlock* f = br->getSuccessor(1);
+      if (t == next) {
+        jump_to(f, negate(c), "branch: condition false");
+      } else {
+        jump_to(t, c, "branch: condition true");
+        if (f != next) jump_to(f, Cond::always, "");
       }
     }
   }
 };
 
-}  // namespace
+// ------------------------------------------------------ multifunction pairing
+// Pairs an fmul with an independent fadd/fsub (mf_mul_add/sub), an fadd and
+// fsub of the same operands (addsub), or both (mf_mul_addsub), inside
+// segments without labels, branches, loop boundaries, copies or flag
+// readers. Operand banks become register classes (DOMAIN_V4 table).
+struct Pairing {
+  std::vector<MInst>& code;
+  std::vector<std::uint16_t>& cls;  // per vreg allowed registers
+  unsigned pairs = 0;
+  Pairing(std::vector<MInst>& c, std::vector<std::uint16_t>& k) : code(c), cls(k) {}
 
-std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnostic>& diags) {
-  Lowering lw(k, diags);
-  lw.lower();
-  if (!diags.empty()) return std::nullopt;
-  std::vector<MInst>& code = lw.code;
-  const int nv = lw.next_vreg;
-  // Liveness (single block): def index and last use index per vreg.
-  std::vector<int> def(nv, -1), last(nv, -1);
-  for (int i = 0; i < static_cast<int>(code.size()); ++i) {
-    auto& m = code[i];
-    for (int u : {m.a, m.b, m.tie_src})
-      if (u >= 0) last[u] = std::max(last[u], i);
-    if (m.d >= 0) def[m.d] = i;
+  static bool barrier(const MInst& m) {
+    return is_pseudo(m.op) || is_branch(m.op) || m.op == MOp::do_loop || m.op == MOp::fcomp ||
+           m.op == MOp::cond_fpass || m.op == MOp::iadd;
   }
-  for (int v = 0; v < nv; ++v)
-    if (last[v] < def[v]) last[v] = def[v];
-  // Linear scan without spilling. A register is released only after the
-  // instruction holding the last use, so a destination never takes the
-  // register of an operand that dies in the same instruction (matches the
-  // G3 listing). Ties (cond_fpass) inherit the register of tie_src.
-  std::vector<int> phys(nv, -1);
-  std::vector<int> owner(16, -1);
-  unsigned high = 0;
-  const unsigned limit = k.abi.max_regs;
-  for (int i = 0; i < static_cast<int>(code.size()); ++i) {
-    for (unsigned r = 0; r < 16; ++r)
-      if (owner[r] >= 0 && last[owner[r]] < i) owner[r] = -1;
-    auto& m = code[i];
-    if (m.d < 0) continue;
-    if (m.op == MOp::cond_fpass) {
-      const int r = phys[m.tie_src];
-      owner[static_cast<unsigned>(r)] = m.d;
-      phys[m.d] = r;
-      continue;
+  static std::vector<int> uses_of(const MInst& m) {
+    std::vector<int> u;
+    for (int x : {m.a, m.b, m.a2, m.b2, m.tie_src})
+      if (x >= 0) u.push_back(x);
+    return u;
+  }
+  static std::vector<int> defs_of(const MInst& m) {
+    std::vector<int> d;
+    for (int x : {m.d, m.d2, m.d3})
+      if (x >= 0) d.push_back(x);
+    return d;
+  }
+  // Tries to constrain (x, y) to banks (bx, by); commutative allows a swap.
+  bool constrain(int& x, int& y, int bx, int by, bool commutative, std::map<int, std::uint16_t>& tmp) {
+    auto fits = [&](int v, int bank, std::map<int, std::uint16_t>& t) {
+      const std::uint16_t cur = t.count(v) ? t[v] : cls[static_cast<std::size_t>(v)];
+      const std::uint16_t nw = cur & kBank[bank];
+      if (!nw) return false;
+      t[v] = nw;
+      return true;
+    };
+    for (int sw = 0; sw < (commutative ? 2 : 1); ++sw) {
+      const int a = sw ? y : x, b = sw ? x : y;
+      if (a == b) continue;
+      std::map<int, std::uint16_t> t = tmp;
+      if (fits(a, bx, t) && fits(b, by, t)) {
+        x = a;
+        y = b;
+        tmp = t;
+        return true;
+      }
     }
-    int got = -1;
-    for (unsigned r = 0; r < limit; ++r)
-      if (owner[r] < 0) { got = static_cast<int>(r); break; }
-    if (got < 0) {
-      diags.push_back({"error: register pressure exceeds max_regs=" + std::to_string(limit) +
-                       " at machine instruction " + std::to_string(i) +
-                       "; spilling is not implemented in this prototype (IR-SUBSET.md §7)"});
-      return std::nullopt;
+    return false;
+  }
+
+  // Can s[i] and s[j] (i < j) execute together at position j (s[i] moves
+  // down) or at position i (s[j] moves up)? Returns 'j', 'i' or 0.
+  static char placement(const std::vector<MInst>& s, std::size_t i, std::size_t j) {
+    auto di = defs_of(s[i]);
+    auto uj = uses_of(s[j]);
+    for (int d : di)
+      if (std::find(uj.begin(), uj.end(), d) != uj.end()) return 0;  // dependent
+    bool down = true;
+    for (std::size_t t = i + 1; t < j && down; ++t)
+      for (int u : uses_of(s[t]))
+        if (std::find(di.begin(), di.end(), u) != di.end()) down = false;
+    if (down) return 'j';
+    for (std::size_t t = i; t < j; ++t)
+      for (int d : defs_of(s[t]))
+        if (std::find(uj.begin(), uj.end(), d) != uj.end()) return 0;
+    return 'i';
+  }
+
+  static void merge(std::vector<MInst>& s, std::size_t i, std::size_t j, char at, const MInst& combined) {
+    if (at == 'j') {
+      s[j] = combined;
+      s.erase(s.begin() + static_cast<long>(i));
+    } else {
+      s[i] = combined;
+      s.erase(s.begin() + static_cast<long>(j));
     }
-    owner[static_cast<unsigned>(got)] = m.d;
-    phys[m.d] = got;
-    high = std::max(high, static_cast<unsigned>(got) + 1);
   }
-  for (auto& m : code) {
-    if (m.d >= 0) m.d = phys[m.d];
-    if (m.a >= 0) m.a = phys[m.a];
-    if (m.b >= 0) m.b = phys[m.b];
-    if (m.tie_src >= 0) m.tie_src = phys[m.tie_src];
+
+  void segment(std::vector<MInst>& s) {
+    // 1. fadd x, y + fsub x, y -> addsub
+    for (std::size_t i = 0; i < s.size(); ++i) {
+      if (s[i].op != MOp::fadd && s[i].op != MOp::fsub) continue;
+      for (std::size_t j = i + 1; j < s.size(); ++j) {
+        if (s[j].op != MOp::fadd && s[j].op != MOp::fsub) continue;
+        const MInst& add = s[i].op == MOp::fadd ? s[i] : s[j];
+        const MInst& sub = s[i].op == MOp::fadd ? s[j] : s[i];
+        if (add.op == sub.op) continue;
+        const bool same = (sub.a == add.a && sub.b == add.b) || (sub.a == add.b && sub.b == add.a);
+        if (!same || sub.a == sub.b) continue;
+        const char at = placement(s, i, j);
+        if (!at) continue;
+        MInst m;
+        m.op = MOp::addsub;
+        m.d2 = add.d;
+        m.d3 = sub.d;
+        m.a2 = sub.a;
+        m.b2 = sub.b;
+        m.comment = "dual add/subtract";
+        merge(s, i, j, at, m);
+        ++pairs;
+        break;
+      }
+    }
+    // 2. fmul + independent fadd/fsub/addsub -> multifunction (banks)
+    auto alu = [](MOp op) { return op == MOp::fadd || op == MOp::fsub || op == MOp::addsub; };
+    for (std::size_t i = 0; i < s.size(); ++i) {
+      for (std::size_t j = i + 1; j < s.size(); ++j) {
+        const bool im = s[i].op == MOp::fmul, jm = s[j].op == MOp::fmul;
+        if (!((im && alu(s[j].op)) || (jm && alu(s[i].op)))) continue;
+        const MInst& mul = im ? s[i] : s[j];
+        const MInst& al = im ? s[j] : s[i];
+        const char at = placement(s, i, j);
+        if (!at) continue;
+        std::map<int, std::uint16_t> tmp;
+        int mx = mul.a, my = mul.b;
+        int ax = al.op == MOp::addsub ? al.a2 : al.a, ay = al.op == MOp::addsub ? al.b2 : al.b;
+        // A vreg can sit in only one bank: reject overlaps between the two halves.
+        if (mx == ax || mx == ay || my == ax || my == ay) continue;
+        if (!constrain(mx, my, 0, 1, true, tmp)) continue;
+        if (!constrain(ax, ay, 2, 3, al.op == MOp::fadd, tmp)) continue;
+        MInst m;
+        m.op = al.op == MOp::fadd ? MOp::mf_mul_add : al.op == MOp::fsub ? MOp::mf_mul_sub : MOp::mf_mul_addsub;
+        m.d = mul.d;
+        m.a = mx;
+        m.b = my;
+        if (al.op == MOp::addsub) {
+          m.d2 = al.d2;
+          m.d3 = al.d3;
+        } else {
+          m.d2 = al.d;
+        }
+        m.a2 = ax;
+        m.b2 = ay;
+        m.comment = "multifunction";
+        for (auto& [v, c] : tmp) cls[static_cast<std::size_t>(v)] = c;
+        merge(s, i, j, at, m);
+        ++pairs;
+        break;
+      }
+    }
   }
-  // Exit: JUMP ret_sync (DB) with its two delay slots filled from the end of
-  // the body (any non-branch instruction may occupy a slot; slots execute in
-  // program order before the target, contract v0.2 / UM 3-x delayed branch).
-  MachineKernel mk;
-  mk.body_len = static_cast<unsigned>(code.size());
-  mk.regs_used = high;
-  MInst j;
-  j.op = MOp::jump_db;
-  j.comment = "exit to ret_sync; two delay slots follow";
-  std::vector<MInst> out;
-  const std::size_t n = code.size();
-  const std::size_t in_slots = std::min<std::size_t>(2, n);
-  out.insert(out.end(), code.begin(), code.end() - static_cast<long>(in_slots));
-  out.push_back(j);
-  out.insert(out.end(), code.end() - static_cast<long>(in_slots), code.end());
-  for (std::size_t s = in_slots; s < 2; ++s) {
-    MInst nop;
-    nop.op = MOp::nop;
-    nop.comment = "unfilled delay slot";
-    out.push_back(nop);
-    mk.nops++;
+
+  void run() {
+    std::vector<MInst> out, seg;
+    for (const MInst& m : code) {
+      if (barrier(m)) {
+        segment(seg);
+        out.insert(out.end(), seg.begin(), seg.end());
+        seg.clear();
+        out.push_back(m);
+      } else {
+        seg.push_back(m);
+      }
+    }
+    segment(seg);
+    out.insert(out.end(), seg.begin(), seg.end());
+    code = std::move(out);
   }
-  for (std::size_t s = out.size() - 2; s < out.size(); ++s)
-    if (out[s].comment.empty()) out[s].comment = "delay slot";
-    else out[s].comment = "delay slot: " + out[s].comment;
-  mk.code = std::move(out);
-  return mk;
+};
+
+// ------------------------------------------------------ register allocation
+// Liveness over the instruction graph (jumps, loop back edges), tie and copy
+// coalescing, then greedy colouring in order of first occupancy. A register
+// is occupied from a definition through every instruction where the value is
+// live on entry, so a destination never takes the register of an operand
+// that dies in the same instruction (this keeps the v0.2/G3 allocation),
+// except where a copy is coalesced away (read-before-write, UM p. 2-10).
+struct Alloc {
+  const std::vector<MInst>& code;
+  int nv;
+  unsigned limit;
+  bool from_top;
+  std::vector<std::uint16_t> cls;
+  std::map<int, int> precolor;
+  std::map<std::size_t, std::uint16_t> clobber;  // call index -> clobbered registers
+  std::vector<int> color;
+  std::string err;
+
+  std::vector<std::vector<int>> defs, uses;
+  std::vector<std::vector<bool>> live_in, live_out;
+  std::vector<int> parent;
+
+  Alloc(const std::vector<MInst>& c, int n, unsigned lim, bool top) : code(c), nv(n), limit(lim), from_top(top) {}
+
+  int find(int v) {
+    while (parent[static_cast<std::size_t>(v)] != v) v = parent[static_cast<std::size_t>(v)];
+    return v;
+  }
+
+  void operands() {
+    const std::size_t n = code.size();
+    defs.assign(n, {});
+    uses.assign(n, {});
+    for (std::size_t i = 0; i < n; ++i) {
+      const MInst& m = code[i];
+      for (int x : {m.d, m.d2, m.d3})
+        if (x >= 0) defs[i].push_back(x);
+      for (int x : {m.a, m.b, m.a2, m.b2, m.tie_src})
+        if (x >= 0) uses[i].push_back(x);
+      for (int x : m.uses) uses[i].push_back(x);
+      for (int x : m.defs) defs[i].push_back(x);
+    }
+  }
+
+  std::vector<std::vector<std::size_t>> successors() const {
+    const std::size_t n = code.size();
+    std::map<int, std::size_t> label_at, body_at;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (code[i].op == MOp::label) label_at[code[i].label] = i;
+      if (code[i].op == MOp::do_loop) body_at[code[i].label] = i + 1;
+    }
+    std::vector<std::vector<std::size_t>> s(n);
+    for (std::size_t i = 0; i < n; ++i) {
+      const MInst& m = code[i];
+      const bool fall = !(m.op == MOp::rts || m.op == MOp::exit || (m.op == MOp::jump && m.cond == Cond::always));
+      if (fall && i + 1 < n) s[i].push_back(i + 1);
+      if (m.op == MOp::jump) s[i].push_back(label_at.at(m.label));
+      if (m.op == MOp::loop_end) s[i].push_back(body_at.at(m.label));
+    }
+    return s;
+  }
+
+  void liveness() {
+    const std::size_t n = code.size();
+    const auto succ = successors();
+    live_in.assign(n, std::vector<bool>(static_cast<std::size_t>(nv), false));
+    live_out = live_in;
+    bool changed = true;
+    while (changed) {
+      changed = false;
+      for (std::size_t ii = n; ii-- > 0;) {
+        std::vector<bool> out(static_cast<std::size_t>(nv), false);
+        for (std::size_t s : succ[ii])
+          for (std::size_t v = 0; v < out.size(); ++v)
+            if (live_in[s][v]) out[v] = true;
+        std::vector<bool> in = out;
+        for (int d : defs[ii]) in[static_cast<std::size_t>(d)] = false;
+        for (int u : uses[ii]) in[static_cast<std::size_t>(u)] = true;
+        if (out != live_out[ii] || in != live_in[ii]) {
+          live_out[ii] = out;
+          live_in[ii] = in;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  // Standard interference between two vreg sets: one is defined where the
+  // other is live afterwards, or both are defined together (the copy being
+  // coalesced is exempt).
+  bool interfere_std(const std::vector<int>& A, const std::vector<int>& B, std::size_t copy_at) const {
+    auto in = [](const std::vector<int>& S, int v) { return std::find(S.begin(), S.end(), v) != S.end(); };
+    for (std::size_t i = 0; i < code.size(); ++i) {
+      if (i == copy_at) continue;
+      for (int d : defs[i]) {
+        const bool da = in(A, d), db = in(B, d);
+        if (!da && !db) continue;
+        const std::vector<int>& other = da ? B : A;
+        for (int u : other) {
+          if (u == d) continue;
+          if (live_out[i][static_cast<std::size_t>(u)] || in(defs[i], u)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  bool run() {
+    operands();
+    liveness();
+    parent.resize(static_cast<std::size_t>(nv));
+    for (int v = 0; v < nv; ++v) parent[static_cast<std::size_t>(v)] = v;
+    auto members = [&](int r) {
+      std::vector<int> m;
+      for (int v = 0; v < nv; ++v)
+        if (find(v) == r) m.push_back(v);
+      return m;
+    };
+    auto node_mask = [&](int r) {
+      std::uint16_t m = kAll;
+      for (int v : members(r)) m &= cls[static_cast<std::size_t>(v)];
+      return m;
+    };
+    auto node_pre = [&](int r) {
+      int c = -1;
+      for (int v : members(r))
+        if (precolor.count(v)) c = precolor.at(v);
+      return c;
+    };
+    // Registers a value may not take because it is live across a call.
+    std::vector<std::uint16_t> vforbid(static_cast<std::size_t>(nv), 0);
+    for (auto& [ci, mask] : clobber)
+      for (int v = 0; v < nv; ++v)
+        if (live_out[ci][static_cast<std::size_t>(v)] &&
+            std::find(defs[ci].begin(), defs[ci].end(), v) == defs[ci].end())
+          vforbid[static_cast<std::size_t>(v)] |= mask;
+    auto node_forbid = [&](int r) {
+      std::uint16_t m = 0;
+      for (int v : members(r)) m |= vforbid[static_cast<std::size_t>(v)];
+      return m;
+    };
+    // Ties of conditional PASS: the result inherits the false value's register.
+    for (const MInst& m : code)
+      if (m.op == MOp::cond_fpass && m.tie_src >= 0 && find(m.d) != find(m.tie_src))
+        parent[static_cast<std::size_t>(find(m.d))] = find(m.tie_src);
+    // Copy coalescing (phi, argument and result copies).
+    for (std::size_t i = 0; i < code.size(); ++i) {
+      const MInst& m = code[i];
+      if (m.op != MOp::copy) continue;
+      const int rd = find(m.d), ra = find(m.a);
+      if (rd == ra) continue;
+      const int pd = node_pre(rd), pa = node_pre(ra);
+      if (pd >= 0 && pa >= 0 && pd != pa) continue;
+      const std::uint16_t mask =
+          static_cast<std::uint16_t>(node_mask(rd) & node_mask(ra) & ~(node_forbid(rd) | node_forbid(ra)));
+      const int pc = pd >= 0 ? pd : pa;
+      if (!mask || (pc >= 0 && !(mask >> pc & 1u))) continue;
+      if (interfere_std(members(rd), members(ra), i)) continue;
+      parent[static_cast<std::size_t>(rd)] = ra;
+    }
+    // Occupancy per node.
+    const std::size_t n = code.size();
+    std::map<int, std::vector<bool>> occ;
+    std::map<int, std::size_t> first;
+    for (std::size_t i = 0; i < n; ++i) {
+      // A call's result is written by the callee after the arguments were
+      // read, so it occupies its register only from the next instruction on.
+      std::vector<int> here = code[i].op == MOp::call ? std::vector<int>{} : defs[i];
+      for (int v = 0; v < nv; ++v)
+        if (live_in[i][static_cast<std::size_t>(v)]) here.push_back(v);
+      for (int v : here) {
+        const int r = find(v);
+        auto& o = occ[r];
+        if (o.empty()) o.assign(n, false);
+        o[i] = true;
+        if (!first.count(r)) first[r] = i;
+      }
+    }
+    std::map<int, std::uint16_t> forbid;
+    for (int v = 0; v < nv; ++v) forbid[find(v)] |= vforbid[static_cast<std::size_t>(v)];
+    std::vector<int> nodes;
+    for (auto& [r, o] : occ) nodes.push_back(r);
+    // Bank-constrained nodes (multifunction operands) are coloured first; the
+    // others then prefer registers of banks that fewer constrained nodes need.
+    // Without multifunction pairs this is the plain order of first occupancy.
+    std::map<int, std::uint16_t> nmask;
+    int demand[4] = {0, 0, 0, 0};
+    for (int r : nodes) {
+      nmask[r] = node_mask(r);
+      for (int b = 0; b < 4; ++b)
+        if (nmask[r] != kAll && (nmask[r] & kBank[b])) ++demand[b];
+    }
+    std::sort(nodes.begin(), nodes.end(), [&](int x, int y) {
+      const bool cx = nmask[x] != kAll, cy = nmask[y] != kAll;
+      if (cx != cy) return cx;
+      return first[x] != first[y] ? first[x] < first[y] : x < y;
+    });
+    std::vector<int> pref;
+    for (int t = 0; t < 16; ++t) pref.push_back(from_top ? 15 - t : t);
+    std::stable_sort(pref.begin(), pref.end(), [&](int x, int y) { return demand[x / 4] < demand[y / 4]; });
+    std::map<int, int> ncolor;
+    auto clash = [&](int x, int y) {
+      const auto& ox = occ[x];
+      const auto& oy = occ[y];
+      for (std::size_t i = 0; i < n; ++i)
+        if (ox[i] && oy[i]) return true;
+      return false;
+    };
+    for (int r : nodes)
+      if (node_pre(r) >= 0) ncolor[r] = node_pre(r);
+    for (int r : nodes) {
+      const int pre = node_pre(r);
+      std::uint16_t allowed = static_cast<std::uint16_t>(node_mask(r) & ~forbid[r]);
+      if (limit < 16) allowed &= static_cast<std::uint16_t>((1u << limit) - 1u);
+      std::uint16_t taken = 0;
+      for (auto& [o, c] : ncolor)
+        if (o != r && clash(o, r)) taken |= static_cast<std::uint16_t>(1u << c);
+      if (pre >= 0) {
+        if (!(allowed >> pre & 1u) || (taken >> pre & 1u)) {
+          err = "register allocation: fixed register R" + std::to_string(pre) +
+                " (call argument or result) is not available at machine instruction " + std::to_string(first[r]) +
+                "; spilling is not implemented in this prototype (IR-SUBSET-V7.md §4)";
+          return false;
+        }
+        continue;
+      }
+      int got = -1;
+      for (int c : pref)
+        if ((allowed >> c & 1u) && !(taken >> c & 1u)) { got = c; break; }
+      if (got < 0) {
+        err = "register pressure exceeds max_regs=" + std::to_string(limit) + " at machine instruction " +
+              std::to_string(first[r]) + "; spilling is not implemented in this prototype (IR-SUBSET.md §7)";
+        return false;
+      }
+      ncolor[r] = got;
+    }
+    color.assign(static_cast<std::size_t>(nv), -1);
+    for (int v = 0; v < nv; ++v) {
+      if (ncolor.count(find(v))) color[static_cast<std::size_t>(v)] = ncolor[find(v)];
+      else if (node_pre(find(v)) >= 0) color[static_cast<std::size_t>(v)] = node_pre(find(v));  // unused call result
+    }
+    return true;
+  }
+};
+
+struct FuncResult {
+  std::vector<MInst> code;  // physical registers, copies resolved
+  std::vector<int> param_color;
+  int ret_color = -1;
+  std::uint16_t clobber = 0;
+  int entry_label = -1;
+};
+
+MInst map_regs(const MInst& m, const std::vector<int>& col) {
+  MInst r = m;
+  auto f = [&](int& x) {
+    if (x >= 0) x = col.at(static_cast<std::size_t>(x));
+  };
+  f(r.d); f(r.a); f(r.b); f(r.d2); f(r.d3); f(r.a2); f(r.b2); f(r.tie_src);
+  for (int& x : r.uses) f(x);
+  for (int& x : r.defs) f(x);
+  return r;
 }
 
-static std::string inst_text(const MInst& m) {
+std::uint16_t written_regs(const MInst& m) {
+  std::uint16_t w = 0;
+  for (int x : {m.d, m.d2, m.d3})
+    if (x >= 0) w |= static_cast<std::uint16_t>(1u << x);
+  for (int x : m.defs) w |= static_cast<std::uint16_t>(1u << x);
+  for (const MInst& c : m.cop) w |= written_regs(c);
+  return w;
+}
+
+}  // namespace
+
+// --------------------------------------------------------------- compile
+std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnostic>& diags, const CompileOptions& opt) {
+  const std::size_t nf = k.funcs.size();
+  // Callee-first allocation order (the call graph is acyclic, checked).
+  std::vector<int> order;
+  std::function<void(int)> post = [&](int f) {
+    if (std::find(order.begin(), order.end(), f) != order.end()) return;
+    for (int c : k.funcs[static_cast<std::size_t>(f)].callees) post(c);
+    order.push_back(f);
+  };
+  post(0);
+  std::string last_err;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    const bool pair = opt.multifunction && attempt == 0;
+    Labels labels;
+    std::vector<std::unique_ptr<Lowering>> lw;
+    for (std::size_t f = 0; f < nf; ++f) {
+      const std::string prefix =
+          f == 0 ? k.abi.kernel : k.abi.kernel + "_" + k.funcs[f].fn->getName().str();
+      lw.push_back(std::make_unique<Lowering>(k, k.funcs[f], diags, labels, prefix));
+      lw.back()->lower();
+    }
+    if (!diags.empty()) return std::nullopt;
+    std::vector<FuncResult> res(nf);
+    for (std::size_t f = 0; f < nf; ++f) res[f].entry_label = lw[f]->block_label.at(k.funcs[f].layout[0]);
+    unsigned pairs = 0;
+    bool ok = true;
+    for (int fi : order) {
+      const std::size_t f = static_cast<std::size_t>(fi);
+      Lowering& L = *lw[f];
+      std::vector<std::uint16_t> cls(static_cast<std::size_t>(L.next_vreg), kAll);
+      if (pair) {
+        Pairing p(L.code, cls);
+        p.run();
+        pairs += p.pairs;
+      }
+      Alloc a(L.code, L.next_vreg, k.abi.max_regs, fi != 0);
+      a.cls = cls;
+      std::uint16_t clob = 0;
+      for (std::size_t i = 0; i < L.code.size(); ++i) {
+        MInst& m = L.code[i];
+        if (m.op != MOp::call) continue;
+        const FuncResult& cr = res[static_cast<std::size_t>(m.callee)];
+        for (std::size_t u = 0; u < m.uses.size(); ++u) a.precolor[m.uses[u]] = cr.param_color.at(u);
+        a.precolor[m.defs.at(0)] = cr.ret_color;
+        a.clobber[i] = cr.clobber;
+        clob |= cr.clobber;
+        m.label = cr.entry_label;
+      }
+      if (!a.run()) {
+        last_err = a.err;
+        ok = false;
+        break;
+      }
+      FuncResult& r = res[f];
+      for (int p : L.params) r.param_color.push_back(a.color.at(static_cast<std::size_t>(p)));
+      if (L.ret_vreg >= 0) r.ret_color = a.color.at(static_cast<std::size_t>(L.ret_vreg));
+      for (const MInst& m0 : L.code) {
+        MInst m = map_regs(m0, a.color);
+        if (m.op == MOp::copy) {
+          if (m.d == m.a) continue;  // coalesced
+          m.op = MOp::fpass;
+          m.comment = "copy: " + m.comment;
+        }
+        clob |= written_regs(m);
+        r.code.push_back(m);
+      }
+      for (int p : r.param_color) clob |= static_cast<std::uint16_t>(1u << p);
+      r.clobber = clob;
+    }
+    if (!ok) {
+      if (pair && pairs > 0) continue;  // retry without multifunction pairs
+      diags.push_back({"error: " + last_err});
+      return std::nullopt;
+    }
+
+    // ---- assemble the functions: kernel first, then helpers.
+    MachineKernel mk;
+    mk.labels = labels.names;
+    mk.pcrel = opt.pcrel;
+    std::vector<MInst> code;
+    for (std::size_t f = 0; f < nf; ++f) {
+      MachineFunction mf;
+      mf.name = f == 0 ? k.abi.kernel + "_sync" : mk.labels.at(static_cast<std::size_t>(res[f].entry_label));
+      mf.first = static_cast<unsigned>(code.size());
+      code.insert(code.end(), res[f].code.begin(), res[f].code.end());
+      mf.end = static_cast<unsigned>(code.size());
+      mk.funcs.push_back(mf);
+    }
+    auto insert_at = [&](std::size_t at, const MInst& m) { code.insert(code.begin() + static_cast<long>(at), m); };
+    auto nop = [](const std::string& c) {
+      MInst n;
+      n.op = MOp::nop;
+      n.comment = c;
+      return n;
+    };
+    // ---- loop bodies: at least one instruction; an inner loop ends at least
+    // three instructions before its outer loop's end (DOMAIN_V7 §2 nesting).
+    for (std::size_t i = 0; i < code.size(); ++i) {
+      if (code[i].op != MOp::loop_end) continue;
+      const int id = code[i].label;
+      std::size_t d = i;
+      while (d-- > 0)
+        if (code[d].op == MOp::do_loop && code[d].label == id) break;
+      unsigned body = 0;
+      std::size_t last_inner = d;
+      bool inner = false;
+      for (std::size_t t = d + 1; t < i; ++t) {
+        if (!is_pseudo(code[t].op)) ++body;
+        if (code[t].op == MOp::loop_end) { last_inner = t; inner = true; }
+      }
+      if (body == 0) {
+        insert_at(i, nop("loop body padding (empty body)"));
+        i = 0;  // rescan
+        continue;
+      }
+      if (inner) {
+        unsigned after = 0;
+        for (std::size_t t = last_inner + 1; t < i; ++t)
+          if (!is_pseudo(code[t].op)) ++after;
+        if (after < 3) {
+          insert_at(i, nop("nesting padding: the inner loop must end 3 instructions before the outer end (DOMAIN_V7)"));
+          i = 0;
+          continue;
+        }
+      }
+    }
+    // ---- exit: JUMP ret_sync (DB) with its two delay slots filled from the
+    // end of the exit block (any non-branch instruction after the last label
+    // may occupy a slot; slots execute in program order before the target,
+    // contract v0.2 / UM 3-x delayed branch).
+    {
+      std::size_t x = 0;
+      while (code[x].op != MOp::exit) ++x;
+      std::vector<std::size_t> movable;
+      std::size_t t = x;
+      while (t-- > 0 && movable.size() < 2) {
+        const MOp op = code[t].op;
+        if (is_pseudo(op) || is_branch(op) || op == MOp::do_loop) break;
+        movable.push_back(t);
+      }
+      std::vector<MInst> slots;
+      for (auto it = movable.rbegin(); it != movable.rend(); ++it) slots.push_back(code[*it]);
+      const std::size_t start = movable.empty() ? x : movable.back();
+      code.erase(code.begin() + static_cast<long>(start), code.begin() + static_cast<long>(x) + 1);
+      MInst j;
+      j.op = MOp::jump_db;
+      j.comment = "exit to ret_sync; two delay slots follow";
+      std::vector<MInst> seq{j};
+      for (auto& s : slots) seq.push_back(s);
+      while (seq.size() < 3) {
+        seq.push_back(nop("unfilled delay slot"));
+      }
+      for (std::size_t s = 1; s < seq.size(); ++s) {
+        if (seq[s].op == MOp::nop) continue;
+        seq[s].comment = seq[s].comment.empty() ? "delay slot" : "delay slot: " + seq[s].comment;
+      }
+      code.insert(code.begin() + static_cast<long>(start), seq.begin(), seq.end());
+    }
+    // ---- Type 9/11 folding: a compute joins the adjacent branch
+    // (DOMAIN_V6 §2). Before a jump/call/RTS the compute runs in parallel;
+    // after a conditional jump it becomes the ELSE compute of the
+    // fall-through path. Type 9 offsets must fit 6 bits, so folds whose
+    // branch ends up out of range are dropped until the layout is stable.
+    std::set<int> referenced;
+    for (const MInst& m : code)
+      if (m.op == MOp::jump || m.op == MOp::call) referenced.insert(m.label);
+    std::map<int, std::size_t> label_at;
+    auto index_labels = [&]() {
+      label_at.clear();
+      for (std::size_t i = 0; i < code.size(); ++i)
+        if (code[i].op == MOp::label) label_at[code[i].label] = i;
+    };
+    auto layout = [&]() {
+      mk.pm.assign(code.size(), 0);
+      std::uint32_t pc = k.abi.code_base;
+      for (std::size_t i = 0; i < code.size(); ++i) {
+        mk.pm[i] = pc;
+        if (!is_pseudo(code[i].op)) ++pc;
+      }
+      mk.size = pc - k.abi.code_base;
+    };
+    if (opt.short_branches) {
+      struct Fold { std::size_t branch, compute; bool else_side; bool type9; };
+      std::vector<Fold> folds;
+      std::set<std::size_t> claimed;
+      for (std::size_t i = 0; i < code.size(); ++i) {
+        const MInst& b = code[i];
+        const bool type9 = (b.op == MOp::jump || b.op == MOp::call) && opt.pcrel;
+        if (!(type9 || b.op == MOp::rts)) continue;
+        if (b.op == MOp::jump && b.cond != Cond::always) {
+          std::size_t t = i + 1;
+          while (t < code.size() && code[t].op == MOp::label && !referenced.count(code[t].label)) ++t;
+          if (t < code.size() && foldable(code[t]) && !claimed.count(t)) {
+            folds.push_back({i, t, true, true});
+            claimed.insert(t);
+          }
+          continue;
+        }
+        if (b.cond != Cond::always || i == 0 || !foldable(code[i - 1]) || claimed.count(i - 1)) continue;
+        folds.push_back({i, i - 1, false, type9});
+        claimed.insert(i - 1);
+      }
+      const std::vector<MInst> unfolded = code;
+      std::vector<bool> active(folds.size(), true);
+      for (int round = 0; round <= static_cast<int>(folds.size()); ++round) {
+        code.clear();
+        std::vector<std::size_t> where(folds.size(), 0);
+        std::map<std::size_t, std::size_t> fold_of_branch;
+        std::set<std::size_t> skip;
+        for (std::size_t f = 0; f < folds.size(); ++f)
+          if (active[f]) { fold_of_branch[folds[f].branch] = f; skip.insert(folds[f].compute); }
+        for (std::size_t i = 0; i < unfolded.size(); ++i) {
+          if (skip.count(i)) continue;
+          MInst m = unfolded[i];
+          auto it = fold_of_branch.find(i);
+          if (it != fold_of_branch.end()) {
+            m.cop.push_back(unfolded[folds[it->second].compute]);
+            m.else_compute = folds[it->second].else_side;
+            where[it->second] = code.size();
+          }
+          code.push_back(m);
+        }
+        layout();
+        index_labels();
+        bool dropped = false;
+        for (std::size_t f = 0; f < folds.size(); ++f) {
+          if (!active[f] || !folds[f].type9) continue;
+          const std::size_t i = where[f];
+          const std::int64_t rel =
+              static_cast<std::int64_t>(mk.pm[label_at.at(code[i].label)]) - static_cast<std::int64_t>(mk.pm[i]);
+          if (rel < -32 || rel > 31) { active[f] = false; dropped = true; }
+        }
+        if (!dropped) break;
+      }
+    }
+    layout();
+    index_labels();
+    // ---- statistics
+    for (const MInst& m : code) {
+      if (m.op == MOp::nop) ++mk.nops;
+    }
+    mk.body_len = mk.size - 1 - mk.nops;
+    unsigned high = 0;
+    std::function<void(const MInst&)> regs = [&](const MInst& m) {
+      for (int x : {m.d, m.a, m.b, m.d2, m.d3, m.a2, m.b2})
+        if (x >= 0) high = std::max(high, static_cast<unsigned>(x) + 1);
+      for (int x : m.uses) high = std::max(high, static_cast<unsigned>(x) + 1);
+      for (int x : m.defs) high = std::max(high, static_cast<unsigned>(x) + 1);
+      for (const MInst& c : m.cop) regs(c);
+    };
+    for (const MInst& m : code) regs(m);
+    mk.regs_used = high;
+    // function ranges in the final code
+    for (std::size_t f = 0; f < mk.funcs.size(); ++f) {
+      mk.funcs[f].first = 0;
+      for (std::size_t i = 0; f > 0 && i < code.size(); ++i)
+        if (code[i].op == MOp::label && mk.labels[static_cast<std::size_t>(code[i].label)] == mk.funcs[f].name) {
+          mk.funcs[f].first = static_cast<unsigned>(i);
+          break;
+        }
+    }
+    for (std::size_t f = 0; f < mk.funcs.size(); ++f)
+      mk.funcs[f].end = f + 1 < mk.funcs.size() ? mk.funcs[f + 1].first : static_cast<unsigned>(code.size());
+    mk.code = std::move(code);
+    return mk;
+  }
+  diags.push_back({"error: " + last_err});
+  return std::nullopt;
+}
+
+// --------------------------------------------------------------- emission
+static std::string compute_text(const MInst& m) {
   auto R = [](int r) { return "R" + std::to_string(r); };
   auto F = [](int r) { return "F" + std::to_string(r); };
+  switch (m.op) {
+    case MOp::fadd: return F(m.d) + " = " + F(m.a) + " + " + F(m.b);
+    case MOp::fsub: return F(m.d) + " = " + F(m.a) + " - " + F(m.b);
+    case MOp::fmul: return F(m.d) + " = " + F(m.a) + " * " + F(m.b);
+    case MOp::iadd: return R(m.d) + " = " + R(m.a) + " + " + R(m.b);
+    case MOp::mul_ssfr: return R(m.d) + " = " + R(m.a) + " * " + R(m.b) + " (SSFR)";
+    case MOp::fpass: return F(m.d) + " = PASS " + F(m.a);
+    case MOp::fcomp: return "COMP(" + F(m.a) + ", " + F(m.b) + ")";
+    case MOp::mf_mul_add: return F(m.d) + " = " + F(m.a) + " * " + F(m.b) + ", " + F(m.d2) + " = " + F(m.a2) + " + " + F(m.b2);
+    case MOp::mf_mul_sub: return F(m.d) + " = " + F(m.a) + " * " + F(m.b) + ", " + F(m.d2) + " = " + F(m.a2) + " - " + F(m.b2);
+    case MOp::addsub: return F(m.d2) + " = " + F(m.a2) + " + " + F(m.b2) + ", " + F(m.d3) + " = " + F(m.a2) + " - " + F(m.b2);
+    case MOp::mf_mul_addsub:
+      return F(m.d) + " = " + F(m.a) + " * " + F(m.b) + ", " + F(m.d2) + " = " + F(m.a2) + " + " + F(m.b2) + ", " + F(m.d3) +
+             " = " + F(m.a2) + " - " + F(m.b2);
+    default: return "?";
+  }
+}
+
+std::string inst_text(const MInst& m, const MachineKernel& mk) {
+  auto R = [](int r) { return "R" + std::to_string(r); };
+  auto F = [](int r) { return "F" + std::to_string(r); };
+  auto lbl = [&](int id) { return mk.labels.at(static_cast<std::size_t>(id)); };
+  auto with_cop = [&](std::string t) {
+    if (!m.cop.empty()) t += std::string(", ") + (m.else_compute ? "ELSE " : "") + compute_text(m.cop[0]);
+    return t + ";";
+  };
+  const std::string ifc = m.cond == Cond::always ? "" : std::string("IF ") + cond_name(m.cond) + " ";
   switch (m.op) {
     case MOp::load_sync: return R(m.d) + " = DM(" + hexaddr(m.imm) + ", I7);";
     case MOp::store_sync: return "DM(" + hexaddr(m.imm) + ", I7) = " + R(m.a) + ";";
     case MOp::load_abs: return R(m.d) + " = DM(" + hexaddr(m.imm) + ");";
     case MOp::store_abs: return "DM(" + hexaddr(m.imm) + ") = " + R(m.a) + ";";
     case MOp::load_imm: return R(m.d) + " = " + hex32(m.imm) + ";";
-    case MOp::fadd: return F(m.d) + " = " + F(m.a) + " + " + F(m.b) + ";";
-    case MOp::fsub: return F(m.d) + " = " + F(m.a) + " - " + F(m.b) + ";";
-    case MOp::fmul: return F(m.d) + " = " + F(m.a) + " * " + F(m.b) + ";";
-    case MOp::iadd: return R(m.d) + " = " + R(m.a) + " + " + R(m.b) + ";";
-    case MOp::mul_ssfr: return R(m.d) + " = " + R(m.a) + " * " + R(m.b) + " (SSFR);";
-    case MOp::fpass: return F(m.d) + " = PASS " + F(m.a) + ";";
-    case MOp::fcomp: return "COMP(" + F(m.a) + ", " + F(m.b) + ");";
     case MOp::cond_fpass: return std::string("IF ") + cond_name(m.cond) + " " + F(m.d) + " = PASS " + F(m.a) + ";";
     case MOp::jump_db: return "JUMP ret_sync (DB);";
     case MOp::nop: return "NOP;";
+    case MOp::jump: return with_cop(ifc + (mk.pcrel ? "JUMP (PC, " + lbl(m.label) + ")" : "JUMP " + lbl(m.label)));
+    case MOp::call: return with_cop(ifc + (mk.pcrel ? "CALL (PC, " + lbl(m.label) + ")" : "CALL " + lbl(m.label)));
+    case MOp::rts: return with_cop(ifc + "RTS");
+    case MOp::do_loop:
+      return "LCNTR = " + (m.count_reg ? R(m.a) : std::to_string(m.imm)) + ", DO " +
+             mk.labels.at(static_cast<std::size_t>(m.label) + 0) + " UNTIL LCE;";
+    case MOp::label: case MOp::loop_end: case MOp::fentry: case MOp::exit: case MOp::copy: return "";
+    default: return compute_text(m) + ";";
   }
-  return "?";
 }
 
-static const char* type_of(MOp op) {
-  switch (op) {
+static const char* type_of(const MInst& m, bool pcrel) {
+  switch (m.op) {
     case MOp::load_sync: case MOp::store_sync: return "T15";
     case MOp::load_abs: case MOp::store_abs: return "T14";
     case MOp::load_imm: return "T17";
     case MOp::jump_db: return "T8";
+    case MOp::jump: case MOp::call: return pcrel && !m.cop.empty() ? "T9" : "T8";
+    case MOp::rts: return "T11";
+    case MOp::do_loop: return "T12";
     case MOp::nop: return "T21";
     default: return "T2";
   }
@@ -393,14 +1369,39 @@ std::string emit_asm(const CheckedKernel& k, const MachineKernel& mk) {
     o << " *   arg " << s.arg << "  " << s.name << "  " << kind_name(s.kind) << "  " << scalar_name(s.type) << "  DM "
       << hexaddr(s.addr) << (pair ? " (+I7, double-buffered pair)" : " (single word)") << "\n";
   }
-  o << " * Instructions: " << mk.code.size() << " (body " << mk.body_len << ", jump 1, nop " << mk.nops
-    << "); registers R0-R" << (mk.regs_used ? mk.regs_used - 1 : 0) << "; cycle estimate " << mk.code.size()
-    << " (HYP: one cycle each, internal memory, no stalls)\n */\n";
+  o << " * Instructions: " << mk.size << " (body " << mk.body_len << ", jump 1, nop " << mk.nops
+    << "); registers R0-R" << (mk.regs_used ? mk.regs_used - 1 : 0);
+  if (k.uses_cfg)
+    o << "; cycles depend on the path and trip counts\n * (contract v0.4-v0.7 forms: branches, loops or calls; see experimental/llvm-sharc/IR-SUBSET-V7.md)\n */\n";
+  else
+    o << "; cycle estimate " << mk.size << " (HYP: one cycle each, internal memory, no stalls)\n */\n";
   o << ".SEGMENT /PM seg_sync;\n.EXTERN ret_sync;\n.GLOBAL " << name << "_sync;\n" << name << "_sync:\n";
-  for (auto& m : mk.code) {
-    std::string t = "        " + inst_text(m);
+  // Labels that are referenced, and DO end labels before each loop's last instruction.
+  std::set<int> referenced;
+  std::map<std::size_t, std::vector<int>> end_label_before;
+  for (std::size_t i = 0; i < mk.code.size(); ++i) {
+    const MInst& m = mk.code[i];
+    if (m.op == MOp::jump || m.op == MOp::call) referenced.insert(m.label);
+    if (m.op == MOp::loop_end) {
+      std::size_t t = i;
+      while (t-- > 0 && is_pseudo(mk.code[t].op)) {}
+      end_label_before[t].push_back(m.label);
+    }
+  }
+  for (std::size_t i = 0; i < mk.code.size(); ++i) {
+    const MInst& m = mk.code[i];
+    if (m.op == MOp::label) {
+      const std::string& ln = mk.labels.at(static_cast<std::size_t>(m.label));
+      bool entry = false;
+      for (std::size_t f = 1; f < mk.funcs.size(); ++f) entry |= mk.funcs[f].name == ln;
+      if (referenced.count(m.label) || entry) o << ln << ":\n";
+      continue;
+    }
+    if (is_pseudo(m.op)) continue;
+    for (int id : end_label_before[i]) o << mk.labels.at(static_cast<std::size_t>(id)) << ":\n";
+    std::string t = "        " + inst_text(m, mk);
     if (t.size() < 44) t.append(44 - t.size(), ' ');
-    o << t << "/* " << type_of(m.op) << (m.comment.empty() ? "" : " " + m.comment) << " */\n";
+    o << t << "/* " << type_of(m, mk.pcrel) << (m.comment.empty() ? "" : " " + m.comment) << " */\n";
   }
   o << ".ENDSEG;\n";
   return o.str();
@@ -409,11 +1410,12 @@ std::string emit_asm(const CheckedKernel& k, const MachineKernel& mk) {
 std::optional<std::vector<LogicalInst>> logical_listing(const CheckedKernel& k, const MachineKernel& mk,
                                                         std::string& why_not) {
   std::vector<LogicalInst> out;
-  std::uint32_t pm = k.abi.code_base;
-  for (auto& m : mk.code) {
+  for (std::size_t i = 0; i < mk.code.size(); ++i) {
+    const MInst& m = mk.code[i];
+    if (is_pseudo(m.op)) continue;
     LogicalInst l;
-    l.pm = pm++;
-    l.source = inst_text(m);
+    l.pm = mk.pm[i];
+    l.source = inst_text(m, mk);
     switch (m.op) {
       case MOp::load_sync:
         l.op = "dm_load"; l.rn = static_cast<unsigned>(m.d); l.ireg = 7; l.imm = m.imm; break;
@@ -425,10 +1427,13 @@ std::optional<std::vector<LogicalInst>> logical_listing(const CheckedKernel& k, 
         l.op = "mul_ssfr"; l.rn = static_cast<unsigned>(m.d); l.rx = static_cast<unsigned>(m.a); l.ry = static_cast<unsigned>(m.b); break;
       case MOp::jump_db:
         l.op = "jump"; l.imm = k.abi.ret_sync; l.delayed = true; break;
-      default:
-        why_not = "no contract v0.2 logical form for `" + inst_text(m) + "` (" + type_of(m.op) +
+      default: {
+        char t[8] = "T2";
+        std::snprintf(t, sizeof t, "%s", type_of(m, mk.pcrel));
+        why_not = "no contract v0.2 logical form for `" + inst_text(m, mk) + "` (" + t +
                   "); not emulator-verifiable until the lab contract grows";
         return std::nullopt;
+      }
     }
     out.push_back(l);
   }
@@ -449,6 +1454,121 @@ std::string listing_tsv(const std::vector<LogicalInst>& l) {
     o << (mem ? std::to_string(x.ireg) : "-") << '\t';
     std::snprintf(b, sizeof b, "%08x", x.imm);
     o << ((mem || x.op == "jump") ? std::string(b) : "-") << '\t' << (x.delayed ? 1 : 0) << '\t' << x.source << '\n';
+  }
+  return o.str();
+}
+
+// ------------------------------------------------------ contract v0.7 listing
+static const char* cond7(Cond c) {
+  switch (c) {
+    case Cond::eq: return "eq";
+    case Cond::ne: return "ne";
+    case Cond::lt: return "lt";
+    case Cond::ge: return "ge";
+    case Cond::le: return "le";
+    case Cond::gt: return "gt";
+    case Cond::always: return "always";
+  }
+  return "?";
+}
+
+// Fills the compute fields of a Type 2 compute op exactly as contract_v7.hpp
+// lists them for the standalone op (also used for cop).
+static std::string compute7(const MInst& m, LogicalInst7& l) {
+  auto u = [](int x) { return static_cast<unsigned>(x); };
+  switch (m.op) {
+    case MOp::fadd: l.rn = u(m.d); l.rx = u(m.a); l.ry = u(m.b); return "add_f32";
+    case MOp::fsub: l.rn = u(m.d); l.rx = u(m.a); l.ry = u(m.b); return "sub_f32";
+    case MOp::fmul: l.rn = u(m.d); l.rx = u(m.a); l.ry = u(m.b); return "mul_f32";
+    case MOp::iadd: l.rn = u(m.d); l.rx = u(m.a); l.ry = u(m.b); return "add_i32";
+    case MOp::mul_ssfr: l.rn = u(m.d); l.rx = u(m.a); l.ry = u(m.b); return "mul_ssfr";
+    case MOp::fpass: case MOp::cond_fpass: l.rn = u(m.d); l.rx = u(m.a); return "pass_f32";
+    case MOp::fcomp: l.rx = u(m.a); l.ry = u(m.b); return "comp_f32";
+    case MOp::mf_mul_add:
+    case MOp::mf_mul_sub:
+      l.rn = u(m.d); l.rx = u(m.a); l.ry = u(m.b); l.ra = u(m.d2); l.rxa = u(m.a2); l.rya = u(m.b2);
+      return m.op == MOp::mf_mul_add ? "mf_mul_add" : "mf_mul_sub";
+    case MOp::addsub: l.ra = u(m.d2); l.rs = u(m.d3); l.rxa = u(m.a2); l.rya = u(m.b2); return "addsub_f32";
+    case MOp::mf_mul_addsub:
+      l.rn = u(m.d); l.rx = u(m.a); l.ry = u(m.b); l.ra = u(m.d2); l.rs = u(m.d3); l.rxa = u(m.a2); l.rya = u(m.b2);
+      return "mf_mul_addsub";
+    default: return "";
+  }
+}
+
+std::vector<LogicalInst7> logical_listing7(const CheckedKernel& k, const MachineKernel& mk) {
+  std::vector<LogicalInst7> out;
+  std::map<int, std::uint32_t> label_pm, loop_end_pm;
+  for (std::size_t i = 0; i < mk.code.size(); ++i) {
+    if (mk.code[i].op == MOp::label) label_pm[mk.code[i].label] = mk.pm[i];
+    if (mk.code[i].op == MOp::loop_end) loop_end_pm[mk.code[i].label] = mk.pm[i] - 1;
+  }
+  for (std::size_t i = 0; i < mk.code.size(); ++i) {
+    const MInst& m = mk.code[i];
+    if (is_pseudo(m.op)) continue;
+    LogicalInst7 l;
+    l.pm = mk.pm[i];
+    l.source = inst_text(m, mk);
+    l.cond = cond7(m.cond);
+    auto u = [](int x) { return static_cast<unsigned>(x); };
+    auto rel = [&](std::uint32_t target, std::uint32_t mask) { return (target - l.pm) & mask; };
+    switch (m.op) {
+      case MOp::load_sync: l.op = "dm_load"; l.rn = u(m.d); l.ireg = 7; l.imm = m.imm; break;
+      case MOp::store_sync: l.op = "dm_store"; l.rn = u(m.a); l.ireg = 7; l.imm = m.imm; break;
+      case MOp::load_abs: l.op = "dm_load_abs"; l.rn = u(m.d); l.imm = m.imm; break;
+      case MOp::store_abs: l.op = "dm_store_abs"; l.rn = u(m.a); l.imm = m.imm; break;
+      case MOp::load_imm: l.op = "load_imm"; l.rn = u(m.d); l.imm = m.imm; break;
+      case MOp::nop: l.op = "nop"; break;
+      case MOp::jump_db: l.op = "jump"; l.imm = k.abi.ret_sync; l.delayed = true; break;
+      case MOp::jump:
+      case MOp::call: {
+        const std::uint32_t target = label_pm.at(m.label);
+        const bool j = m.op == MOp::jump;
+        if (!mk.pcrel) {
+          l.op = j ? "jump" : "call";
+          l.imm = target;
+        } else if (!m.cop.empty()) {
+          l.op = j ? "jump_pc6" : "call_pc6";
+          l.imm = rel(target, 0x3f);
+        } else {
+          l.op = j ? "jump_pc" : "call_pc";
+          l.imm = rel(target, 0xffffff);
+        }
+        break;
+      }
+      case MOp::rts: l.op = "rts"; break;
+      case MOp::do_loop:
+        l.op = m.count_reg ? "do_lce_r" : "do_lce";
+        l.imm = rel(loop_end_pm.at(m.label), 0xffffff);
+        if (m.count_reg) l.rx = u(m.a);
+        else l.count = m.imm;
+        l.cond = "always";
+        break;
+      default:
+        l.op = compute7(m, l);
+        break;
+    }
+    if (!m.cop.empty()) {
+      l.cop = compute7(m.cop[0], l);
+      l.else_compute = m.else_compute;
+    }
+    out.push_back(l);
+  }
+  return out;
+}
+
+std::string listing7_tsv(const std::vector<LogicalInst7>& l) {
+  std::ostringstream o;
+  o << "pm_addr\top\tcond\trn\trx\try\tireg\timm\tdelayed\tra\trs\trxa\trya\tcop\telse\tcount\tsource\n";
+  char b[32];
+  for (auto& x : l) {
+    std::snprintf(b, sizeof b, "%06x", x.pm);
+    o << b << '\t' << x.op << '\t' << x.cond << '\t' << x.rn << '\t' << x.rx << '\t' << x.ry << '\t' << x.ireg << '\t';
+    std::snprintf(b, sizeof b, "%08x", x.imm);
+    o << b << '\t' << (x.delayed ? 1 : 0) << '\t' << x.ra << '\t' << x.rs << '\t' << x.rxa << '\t' << x.rya << '\t' << x.cop
+      << '\t' << (x.else_compute ? 1 : 0) << '\t';
+    std::snprintf(b, sizeof b, "%08x", x.count);
+    o << b << '\t' << x.source << '\n';
   }
   return o.str();
 }

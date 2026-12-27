@@ -1,0 +1,5 @@
+# sharc-kc kernel ABI manifest v1 (negative case, contract v0.4-v0.7 rejection)
+kernel loop_two
+slot 0 s0 sync_in f32 0xC100
+slot 1 s1 param f32 0xC300
+slot 2 s2 sync_out f32 0xC104
