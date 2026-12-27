@@ -34,6 +34,7 @@ It exits 0 only if all 8 committed tables regenerate byte-identically (result 20
 - `asm21k_relocs.tsv`: 11 relocated rows (8 × `R_ADDR24`, 2 × `R_PCRLONG`, 1 CJUMP `R_ADDR24`).
 - `asm21k_linked9000.tsv`: all 268 rows linked by `ld21k` at PM 0x9000 (`fixtures/lab9000.ach`).
 - `a8_words.tsv` (84 rows), `a8_check.tsv`, `a8/` stub and `.ach`: see R9.
+- `v7_words.tsv` (47 rows), `v7_check.tsv`, `asm21k_words_v7.tsv` (176), `asm21k_relocs_v7.tsv` (29), `asm21k_linked_v7.tsv` (176), `tr_check_v7.tsv`, `asm21k_reject_v7.tsv` (56); inputs `v7/*.asm`, `f15_v7.asm` and `reject_v7.tsv`: see R13. `assemble_fixtures.sh` also skips `*_v7.asm`.
 - `v6_words.tsv` (51 rows), `v6_check.tsv`, `asm21k_words_v6.tsv` (126), `asm21k_relocs_v6.tsv` (10), `asm21k_linked_v6.tsv` (126), `tr_check_v6.tsv`, `asm21k_reject_v6.tsv` (60); inputs `v6/*.asm`, `f14_v6.asm` and `reject_v6.tsv`: see R12. `assemble_fixtures.sh` also skips `*_v6.asm`.
 - `v5_words.tsv` (29 rows), `v5_check.tsv`, `asm21k_words_v5.tsv` (76), `asm21k_relocs_v5.tsv` (17), `asm21k_linked_v5.tsv` (76), `tr_check_v5.tsv`, `asm21k_reject_v5.tsv` (45); inputs `v5/*.asm`, `f13_v5.asm` and `reject_v5.tsv`: see R11. `assemble_fixtures.sh` also skips `*_v5.asm`.
 - `v4_words.tsv` (78 rows), `v4_check.tsv`, `asm21k_words_v4.tsv` (57), `tr_check_v4.tsv`, `asm21k_reject_v4.tsv` (66), `pcrel_probe.tsv` (19); inputs `v4/*.asm`, `f12_v4.asm`, `reject_v4.tsv` and `pcrel/pcrel_probe.asm`: see R10. `f12_v4.asm` is not part of the 268-row v1 corpus. `assemble_fixtures.sh` skips `*_v4.asm`.
@@ -386,6 +387,44 @@ Rejected as expected: `CALL 0x9000 (LA)` and `(DB, LA)` ("The loop abort modifie
 TEST: 4/4 pass, using a scratch CMake project that adds the directory. They are not yet registered in the lab build, because the root component list is coordinator-owned (HANDOFF). Mutation check: changing loop6's RELADDR in `v6_words.tsv` makes `kernels` fail with the row named.
 
 **Not checked:** execution, return addresses, PC-stack depth and HV-par (machine/oracle lanes, hardware), and route 3 for the v0.6 tables.
+
+### R13. Contract v0.7 (D-025) through route 2 (main `d59c444`, 2026-12-27)
+
+**Repro:** `research/g21k/build/assemble_v7.sh <route-2 build> <fresh out dir>` (also the last step of `run_all.sh`). Same pipeline as R12, except the negatives: each text is followed by `neg_end: NOP;`, assembled with a 20 s timeout and, if it assembles, linked with `lab9000.ach` (P = 0x9000, `neg_end` = 0x9001), so label rows show the linked word (`build/v7_reject.py`). TEST, 2026-12-27: a second run reports all 7 tables "same" (exit 0).
+
+**1. The 4 V7 kernels, verbatim** (`fixtures/v7/<kernel>.asm`, same 5 wrapper lines).
+- **4/4 assembled and linked, 0 errors, 0 warnings. 47 words:** pow_loop 9, two_step 10, nest_acc 15, mf_loop 13.
+- **Relocations:** the 4 label-end DO rows and the 4 `JUMP (PC, ret_sync)` rows, all R_PCRLONG. `DO (PC, 3)` has none.
+- **TR meaning check (`v7_check.tsv`, `build/v7_tsv.py`): 47/47 agree.** The decoder adds Type 12 immediate and ureg (UREG must be R0–R15, bits 31:24 = 0), loop end = P + sext24(RELADDR).
+
+**2. Corpus `f15_v7.asm` → `asm21k_words_v7.tsv` (176 object words), `asm21k_relocs_v7.tsv` (29), `asm21k_linked_v7.tsv` (176), `tr_check_v7.tsv`: 176/176 agree, 0 warnings.**
+
+| Group | Rows |
+|---|---|
+| `LCNTR = n, DO (PC, m)`: n ∈ {1, 2, 3, 0x7FFF, 0xFFFF} × m ∈ {1, 2, 3, 0x1000, 0x7FFFFF, −1, −2, −0x800000}, plus 2 others | 42 |
+| `LCNTR = Rk, DO (PC, k+1)` for k = 0…15, plus R0/R7/R15/R12 with 0x7FFFFF, −1, −0x800000, 16 | 20 |
+| `LCNTR = n, DO lbl` (R_PCRLONG): counts 1, 2, 3 at +1, +2, +3, 0x7FFF at +1, 0xFFFF at +2, backward −1 and −127, far forward +46, `(PC, lbl)` +2 | 9 |
+| `LCNTR = Rk, DO lbl` for k = 0…15 (+1/+2/+3), plus backward −2, −128, far +45, `(PC, lbl)` −10 | 20 |
+| NOP body/padding | 85 |
+
+`tr_check.py` now builds Type 12 with a UREG count (000 01101, UREG 39:32), `(PC, n)`, `(PC, lbl)` and absolute numeric ends (converted to end − P per TR A-59), with DATA and RELADDR range checks, and marks UNTIL other than LCE, and R16-style names, as not-in-tr. The v1, v5 and v6 `tr_check` tables regenerate byte-identically.
+
+**3. Negatives (`reject_v7.tsv` → `asm21k_reject_v7.tsv`): 56 rows, 44 accepted (0 warnings), 11 rejected, 1 hang.** 30 accepted as expected (28 TR agree, 2 DISAGREE: the absolute numeric end is not converted, `DO 0x9005` → `0c0005009005`, `DO 0x8FFF` → `0d0400008fff`); 11 rejected as expected; `fmax` (undefined label) assembles but does not link, as expected; `DO (PC, 2) UNTIL LCE` (Type 13 with TERM LCE, `undefined`) accepted as `0e1e00000002`; **12 accepted although our TR reading rejects them**:
+- `UNTIL NOT LCE` (immediate and ureg) → same word as UNTIL LCE;
+- counts −1, 0xFFFFFFFF → DATA 0xFFFF; −32768 → 0x8000;
+- `LCNTR = TPERIOD` → UREG 0xDE; `LCNTR = R16` → immediate count 0 (symbol);
+- 5 out-of-range 24-bit `(PC, n)`: wrap modulo 2^24.
+- **Hang:** `LCNTR = 5, DO (PC, 2);` makes a21000 repeat its syntax error without end; the runner kills it after 20 s.
+
+**4. Offline CTests** (`tests/check_v7.py`, registered by `research/g21k/CMakeLists.txt`, now part of the root build): `research.g21k.v7.{kernels,corpus,reject,fields}`.
+- `kernels`: verbatim listing vs V7-KERNELS.md, re-decode, 5 DO rows.
+- `corpus`: TR builder on every linked word; label-end DO rows (only) carry R_PCRLONG; coverage of counts, offsets and R0–R15.
+- `reject`: row order, TR words, the 2 known disagreements pinned.
+- `fields`: 15 assertions on Type 12 bit positions, UREG codes, lbl − P, wrap and the silent acceptances.
+
+TEST: 4/4 pass inside `scripts/test.sh` (232/232); mutation check: changing nest_acc's inner DO RELADDR in `v7_words.tsv` makes `kernels` fail with the row named.
+
+**Not checked:** execution, loop sequencing, CURLCNTR timing, nesting limits (machine/oracle lanes, hardware), and route 3 for the v0.7 tables.
 
 ## Uncertainties
 
