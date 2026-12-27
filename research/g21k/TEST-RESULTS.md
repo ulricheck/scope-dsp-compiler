@@ -34,6 +34,7 @@ It exits 0 only if all 8 committed tables regenerate byte-identically (result 20
 - `asm21k_relocs.tsv`: 11 relocated rows (8 × `R_ADDR24`, 2 × `R_PCRLONG`, 1 CJUMP `R_ADDR24`).
 - `asm21k_linked9000.tsv`: all 268 rows linked by `ld21k` at PM 0x9000 (`fixtures/lab9000.ach`).
 - `a8_words.tsv` (84 rows), `a8_check.tsv`, `a8/` stub and `.ach`: see R9.
+- `v6_words.tsv` (51 rows), `v6_check.tsv`, `asm21k_words_v6.tsv` (126), `asm21k_relocs_v6.tsv` (10), `asm21k_linked_v6.tsv` (126), `tr_check_v6.tsv`, `asm21k_reject_v6.tsv` (60); inputs `v6/*.asm`, `f14_v6.asm` and `reject_v6.tsv`: see R12. `assemble_fixtures.sh` also skips `*_v6.asm`.
 - `v5_words.tsv` (29 rows), `v5_check.tsv`, `asm21k_words_v5.tsv` (76), `asm21k_relocs_v5.tsv` (17), `asm21k_linked_v5.tsv` (76), `tr_check_v5.tsv`, `asm21k_reject_v5.tsv` (45); inputs `v5/*.asm`, `f13_v5.asm` and `reject_v5.tsv`: see R11. `assemble_fixtures.sh` also skips `*_v5.asm`.
 - `v4_words.tsv` (78 rows), `v4_check.tsv`, `asm21k_words_v4.tsv` (57), `tr_check_v4.tsv`, `asm21k_reject_v4.tsv` (66), `pcrel_probe.tsv` (19); inputs `v4/*.asm`, `f12_v4.asm`, `reject_v4.tsv` and `pcrel/pcrel_probe.asm`: see R10. `f12_v4.asm` is not part of the 268-row v1 corpus. `assemble_fixtures.sh` skips `*_v4.asm`.
 - `asm21k_reject.tsv`, `tr_check.tsv`, `lane_compare.tsv`, `cc/kernels.{c,s}`, `cc/kernels_words.tsv`.
@@ -337,6 +338,54 @@ The 11 differences (g21k observations, OBS/TEST):
 - `JUMP (PC, 5) (LA, CI)` → `077e01000005` and `(DB, LA, CI)` → `077e05000005`: combinations the TR syntax does not list.
 
 **Not checked:** execution and step counts (machine and oracle lanes), route 3 for the v0.5 tables, and whether hardware adds RELADDR to the jump's own address (HV-pcrel; this lane shows only the assembler convention).
+
+### R12. Contract v0.6 (D-024) through route 2 (main `6f1a2a5`, 2026-12-27)
+
+**Repro:** `research/g21k/build/assemble_v6.sh <route-2 build> <fresh out dir>` (also the last step of `run_all.sh`). The pipeline and the 7 byte-for-byte table comparisons are the same as R11. TEST, 2026-12-27: a second run reports all 7 tables "same" (exit 0).
+
+**1. The 4 V6 kernels, verbatim** (`fixtures/v6/<kernel>.asm`, same 5 wrapper lines, so `line` = listing line + 5).
+- **4/4 assembled and linked, 0 errors, 0 warnings. 51 words:** call_gain 9, nest_db 17, loop6 11, cond_call 14. Entry 0x9000, `ret_sync` 0x8192.
+- **Relocations:** `CALL call_gain_mul` R_ADDR24. Every Type 8 `(PC, lbl)` (CALL and JUMP) is R_PCRLONG. Type 9 label rows have **no** relocation: the assembler resolves them (REPORT v0.5 finding 4).
+- **Listing vs object:** for Type 9 label rows the listing prints RELADDR (32:27) = 0, and the object holds the resolved field. `make_tsv.short_pcrel_pending` accepts exactly this difference. The v1, v4 and v5 tables regenerate unchanged with the relaxed check.
+- **TR meaning check (`v6_check.tsv`, `build/v6_tsv.py`): 51/51 agree.** The decoder adds Type 8 CALL (B = 1, direct and PC-relative), Type 9 PC-relative (target P + sext6) and Type 11 RTS with compute and ELSE. It requires A = CI = LR = 0 and the blank bits = 0.
+
+**2. Corpus `f14_v6.asm` → `asm21k_words_v6.tsv` (126 object words), `asm21k_relocs_v6.tsv` (10), `asm21k_linked_v6.tsv` (126, linked at 0x9000), `tr_check_v6.tsv`: 126/126 agree, 0 warnings.**
+
+| Group | Rows |
+|---|---|
+| `CALL <addr>` numeric, every v0.3 condition and IF TRUE, nondelayed and delayed (0, 0x8192, 0x9000…, 0xFFFFFF) | 15 |
+| `CALL lbl` (R_ADDR24), forward and backward, (DB) | 4 |
+| `CALL (PC, n)` numeric, every condition, (DB); 0, ±1…±3, ±4096, 0x7FFFFF, −0x800000, 0x123456, 32, −33 (Type 8) | 16 |
+| `CALL (PC, lbl)` Type 8, forward and backward, (DB) | 6 |
+| Type 9 `JUMP/CALL (PC, n), compute` (TRUE), delayed and nondelayed, 0, ±1, ±2, 31, −32 …; F mul/add/sub/PASS/COMP, R add, mul + add/sub, dual add/sub | 22 |
+| Type 9 `IF c JUMP/CALL (PC, n), ELSE compute`, EQ NE LT GE LE GT, delayed and nondelayed, 31 / −32 edges | 20 |
+| Type 9 with label targets (6 TRUE, 4 ELSE), backward and forward | 10 |
+| Type 11 `RTS`, `RTS (DB)`, every condition | 9 |
+| `RTS[ (DB)], compute` | 9 |
+| `IF c RTS[ (DB)], ELSE compute` | 9 |
+| NOP anchors | 6 |
+
+`tr_check.py` now covers Type 11 with compute or ELSE (E bit 25) and modifier lists such as `(DB, LR)`. The Type 9 indirect builder no longer sets E for a compute without ELSE (`JUMP (M8, I12), F0 = F1 + F2;` → `083f00081012`, E = 0); it was a checker gap. No committed v1–v5 table changes.
+
+**3. Negatives (`reject_v6.tsv` → `asm21k_reject_v6.tsv`, v4/v5 columns): 60 rows, 49 accepted (0 warnings), 11 rejected.** Results: 28 accepted as expected (all TR agree), 8 rejected as expected, 3 `undefined` rejected (NOP as compute: syntax error), and **21 accepted although our TR reading rejects them**:
+- 10 out-of-range 6-bit offsets: they wrap modulo 64 and stay Type 9 (32 → −32, −33 → +31, 0x20 → −32, 63 → −1, 64 → 0, 100 → −28);
+- 5 ELSE without a condition (JUMP, CALL, CALL (DB), RTS, RTS (DB)): COND = TRUE, E = 1;
+- 2 `IF TRUE … , ELSE …`, with the same words as without IF TRUE;
+- `RTI (LR)` → `0b3e01000000`;
+- Type 9 `CALL (PC, 2) (LA)` → `09fe10081012` and `(CI)` → `09be11081012`;
+- Type 8 direct `CALL 0x9000 (CI)` → `06be01009000`.
+
+Rejected as expected: `CALL 0x9000 (LA)` and `(DB, LA)` ("The loop abort modifier is illegal on call instructions"), `JUMP (M0, I0)`, a DM access in CALL or RTS compute (syntax error), multifunction operands outside Table B-9, and `RTS (DB) (DB)`.
+
+**4. Offline CTests** (`research/g21k/CMakeLists.txt`, `tests/check_v6.py`, no g21k needed): `research.g21k.v6.{kernels,corpus,reject,fields}`.
+- `kernels` checks the verbatim listing against V6-KERNELS.md and re-decodes the words.
+- `corpus` re-runs the TR builder.
+- `reject` checks row order and TR words.
+- `fields` asserts the Type 9/11 bit positions and the wrap behaviour.
+
+TEST: 4/4 pass, using a scratch CMake project that adds the directory. They are not yet registered in the lab build, because the root component list is coordinator-owned (HANDOFF). Mutation check: changing loop6's RELADDR in `v6_words.tsv` makes `kernels` fail with the row named.
+
+**Not checked:** execution, return addresses, PC-stack depth and HV-par (machine/oracle lanes, hardware), and route 3 for the v0.6 tables.
 
 ## Uncertainties
 

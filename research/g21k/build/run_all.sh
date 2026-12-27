@@ -39,4 +39,5 @@ chk "$O/out-cc/kernels.s" "$FIX/cc/kernels.s"
 chk "$O/out-cc/kernels_words.tsv" "$FIX/cc/kernels_words.tsv"
 rm -rf "$O/out-v4"; "$HERE/assemble_v4.sh" "$O/build-m32" "$O/out-v4" || { echo "DIFFERS: contract v0.4 tables (assemble_v4.sh)"; rc=1; }
 rm -rf "$O/out-v5"; "$HERE/assemble_v5.sh" "$O/build-m32" "$O/out-v5" || { echo "DIFFERS: contract v0.5 tables (assemble_v5.sh)"; rc=1; }
+rm -rf "$O/out-v6"; "$HERE/assemble_v6.sh" "$O/build-m32" "$O/out-v6" || { echo "DIFFERS: contract v0.6 tables (assemble_v6.sh)"; rc=1; }
 exit $rc

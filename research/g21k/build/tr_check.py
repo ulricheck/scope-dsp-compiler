@@ -20,7 +20,9 @@ at 0x9000 (asm21k_linked9000.tsv).
 2026-12-27 (contract v0.5): `(PC, lbl)` is built as lbl - the instruction's own
 address (TR A-47 "current PC", DOMAIN_V5 s.1); Types 9/10 PC-relative (6-bit
 RELADDR 32:27, TR A-50/A-53) were added, and modifier lists such as (DB, LA)
-are parsed for Type 8. Type 10 D uses the same read 0 /
+are parsed for Type 8. 2026-12-27 (contract v0.6): Type 11 RTS/RTI with a
+compute or ELSE compute clause (E bit 25, COMPUTE 22:0, TR A-55) and modifier
+lists such as (DB, LR). Type 10 D uses the same read 0 /
 write 1 reading as the other types; the TR field text gives no values.
 
 usage: tr_check.py WORDS.tsv LINKED.tsv RELOCS.tsv FIXDIR  -> TSV on stdout + summary on stderr
@@ -343,20 +345,33 @@ def build(text, pm_addr, labels):
         w = ((0x07 if rel else 0x06) << 40) | (b << 39) | (("LA" in mods) << 38) | (cond << 33) | \
             (("DB" in mods) << 26) | (("CI" in mods) << 24)
         return w | field
-    m = fm(r"(JUMP|CALL)\(M(\d+),I(\d+)\)((?:\((?:DB|LA|CI)\))*)(?:,ELSE(.*))?", t)
+    m = fm(r"(JUMP|CALL)\(M(\d+),I(\d+)\)((?:\((?:DB|LA|CI)\))*)(?:,(ELSE)?(.*))?", t)
     if m:  # Type 9 indirect: 000 01000 B A COND PMI(32:30) PMM(29:27) J(26) E(25) CI(24) COMPUTE
         mods = set(re.findall(r"DB|LA|CI", m.group(4)))
         mi, ii = int(m.group(2)), int(m.group(3))
         if mi < 8 or ii < 8:
             raise NotInTR("indirect jump uses DAG2 (PMI/PMM)")
-        comp = compute(m.group(5)) if m.group(5) else 0
+        comp = compute(m.group(6)) if m.group(6) else 0
+        if m.group(5) and cond == 31:
+            raise NotInTR("ELSE without a condition (TR A-48)")
         return (0x08 << 40) | ((m.group(1) == "CALL") << 39) | (("LA" in mods) << 38) | (cond << 33) | \
             ((ii & 7) << 30) | ((mi & 7) << 27) | (("DB" in mods) << 26) | ((m.group(5) is not None) << 25) | \
             (("CI" in mods) << 24) | comp
-    m = fm(r"(RTS|RTI)((?:\((?:DB|LR)\))*)", t)
-    if m:  # Type 11: 000 0101x COND J(26) E(25) LR(24)
+    m = fm(r"(RTS|RTI)((?:\((?:DB|LR)(?:,(?:DB|LR))*\))*)(?:,(ELSE)?(.+))?", t)
+    if m:  # Type 11: 000 0101x COND(37:33) J(26) E(25) LR(24) COMPUTE(22:0), TR A-55
         mods = set(re.findall(r"DB|LR", m.group(2)))
-        return ((0x0A if m.group(1) == "RTS" else 0x0B) << 40) | (cond << 33) | (("DB" in mods) << 26) | (("LR" in mods) << 24)
+        if m.group(1) == "RTI" and "LR" in mods:
+            raise NotInTR("LR is an RTS modifier only (TR A-55)")
+        els = m.group(3) is not None
+        if els and cond == 31:
+            raise NotInTR("ELSE without a condition (TR A-55)")
+        comp = 0
+        if m.group(4) is not None:
+            if re.search(r"(DM|PM)\(", m.group(4)):
+                raise NotInTR("Type 11 has no data access (TR A-55)")
+            comp = compute(m.group(4))
+        return ((0x0A if m.group(1) == "RTS" else 0x0B) << 40) | (cond << 33) | (("DB" in mods) << 26) | \
+            (els << 25) | (("LR" in mods) << 24) | comp
     m = fm(r"LCNTR=(0X[0-9A-F]+|\d+),DO([A-Z_]\w*)UNTILLCE", t)
     if m:  # Type 12: 000 01100 DATA16(39:24) RELADDR(23:0)
         return (0x0C << 40) | (num(m.group(1)) << 24) | ((label(labels, m.group(2)) - pm_addr) & 0xFFFFFF)

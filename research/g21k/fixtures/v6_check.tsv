@@ -1,0 +1,52 @@
+kernel	line	pm_addr	text	object_word	linked_word	reloc	tr_ref	tr_meaning	listing_meaning	verdict	asm_warnings
+call_gain	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+call_gain	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+call_gain	9	009002	CALL call_gain_mul;	06be00000007	06be00009007	R_ADDR24	T8	call abs 0x009007	call abs 0x009007	agree	-
+call_gain	10	009003	DM(0xC104, I7) = R0;	af000000c104	af000000c104	-	T15	DM[I7 + 0x0000c104] <- R0	DM[I7 + 0x0000c104] <- R0	agree	-
+call_gain	11	009004	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff18e	R_PCRLONG	T8pc	jump pc -3698 -> 0x008192 delayed	jump pc -3698 -> 0x008192 delayed	agree	-
+call_gain	12	009005	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+call_gain	13	009006	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+call_gain	15	009007	F0 = F0 * F1;	013e00130001	013e00130001	-	T2/B-62	F0 <- F0 *f F1	F0 <- F0 *f F1	agree	-
+call_gain	16	009008	RTS;	0a3e00000000	0a3e00000000	-	T11	rts	rts	agree	-
+nest_db	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+nest_db	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+nest_db	9	009002	R2 = DM(0xC302);	10020000c302	10020000c302	-	T14	R2 <- DM[abs 0x0000c302]	R2 <- DM[abs 0x0000c302]	agree	-
+nest_db	10	009003	CALL (PC, nest_db_outer) (DB);	07be0400000a	07be04000007	R_PCRLONG	T8pc	call pc +7 -> 0x00900a delayed	call pc +7 -> 0x00900a delayed	agree	-
+nest_db	11	009004	F0 = F0 * F1;	013e00130001	013e00130001	-	T2/B-62	F0 <- F0 *f F1	F0 <- F0 *f F1	agree	-
+nest_db	12	009005	F3 = PASS F2;	013e000a1320	013e000a1320	-	T2/B-1	F3 <- pass F2	F3 <- pass F2	agree	-
+nest_db	13	009006	DM(0xC104, I7) = R0;	af000000c104	af000000c104	-	T15	DM[I7 + 0x0000c104] <- R0	DM[I7 + 0x0000c104] <- R0	agree	-
+nest_db	14	009007	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff18b	R_PCRLONG	T8pc	jump pc -3701 -> 0x008192 delayed	jump pc -3701 -> 0x008192 delayed	agree	-
+nest_db	15	009008	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+nest_db	16	009009	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+nest_db	18	00900a	CALL (PC, nest_db_inner), F0 = F0 + F3;	09be20081003	09be20081003	-	T9pc	call pc6 +4 -> 0x00900e || F0 <- F0 +f F3	call pc6 +4 -> 0x00900e || F0 <- F0 +f F3	agree	-
+nest_db	19	00900b	RTS (DB), F0 = F0 * F1;	0a3e04130001	0a3e04130001	-	T11	rts delayed || F0 <- F0 *f F1	rts delayed || F0 <- F0 *f F1	agree	-
+nest_db	20	00900c	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+nest_db	21	00900d	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+nest_db	23	00900e	COMP(F0, F3);	013e0008a003	013e0008a003	-	T2/B-1	flags <- compare F0, F3	flags <- compare F0, F3	agree	-
+nest_db	24	00900f	IF GT RTS, ELSE F0 = PASS F3;	0a24020a1030	0a24020a1030	-	T11	if GT: rts else F0 <- pass F3	if GT: rts else F0 <- pass F3	agree	-
+nest_db	25	009010	RTS;	0a3e00000000	0a3e00000000	-	T11	rts	rts	agree	-
+loop6	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+loop6	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+loop6	9	009002	R2 = DM(0xC302);	10020000c302	10020000c302	-	T14	R2 <- DM[abs 0x0000c302]	R2 <- DM[abs 0x0000c302]	agree	-
+loop6	10	009003	R3 = 0xFFFFFFFF;	0f03ffffffff	0f03ffffffff	-	T17	R3 <- imm 0xffffffff	R3 <- imm 0xffffffff	agree	-
+loop6	12	009004	F0 = F0 * F1;	013e00130001	013e00130001	-	T2/B-62	F0 <- F0 *f F1	F0 <- F0 *f F1	agree	-
+loop6	13	009005	R2 = R2 + R3;	013e00001223	013e00001223	-	T2/B-1	R2 <- R2 +r R3	R2 <- R2 +r R3	agree	-
+loop6	14	009006	IF NE JUMP (PC, loop6_top), ELSE F0 = F0 + F1;	0921f2081001	0921f2081001	-	T9pc	if NE: jump pc6 -2 -> 0x009004 else F0 <- F0 +f F1	if NE: jump pc6 -2 -> 0x009004 else F0 <- F0 +f F1	agree	-
+loop6	15	009007	DM(0xC104, I7) = R0;	af000000c104	af000000c104	-	T15	DM[I7 + 0x0000c104] <- R0	DM[I7 + 0x0000c104] <- R0	agree	-
+loop6	16	009008	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff18a	R_PCRLONG	T8pc	jump pc -3702 -> 0x008192 delayed	jump pc -3702 -> 0x008192 delayed	agree	-
+loop6	17	009009	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+loop6	18	00900a	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+cond_call	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+cond_call	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+cond_call	9	009002	COMP(F0, F1);	013e0008a001	013e0008a001	-	T2/B-1	flags <- compare F0, F1	flags <- compare F0, F1	agree	-
+cond_call	10	009003	IF GT CALL (PC, cond_call_clip) (DB);	07a40400000a	07a404000007	R_PCRLONG	T8pc	if GT: call pc +7 -> 0x00900a delayed	if GT: call pc +7 -> 0x00900a delayed	agree	-
+cond_call	11	009004	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+cond_call	12	009005	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+cond_call	13	009006	DM(0xC104, I7) = R0;	af000000c104	af000000c104	-	T15	DM[I7 + 0x0000c104] <- R0	DM[I7 + 0x0000c104] <- R0	agree	-
+cond_call	14	009007	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff18b	R_PCRLONG	T8pc	jump pc -3701 -> 0x008192 delayed	jump pc -3701 -> 0x008192 delayed	agree	-
+cond_call	15	009008	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+cond_call	16	009009	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+cond_call	18	00900a	JUMP (PC, cond_call_ret) (DB), F0 = PASS F1;	093e1c0a1010	093e1c0a1010	-	T9pc	jump pc6 +3 -> 0x00900d delayed || F0 <- pass F1	jump pc6 +3 -> 0x00900d delayed || F0 <- pass F1	agree	-
+cond_call	19	00900b	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+cond_call	20	00900c	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+cond_call	22	00900d	RTS;	0a3e00000000	0a3e00000000	-	T11	rts	rts	agree	-

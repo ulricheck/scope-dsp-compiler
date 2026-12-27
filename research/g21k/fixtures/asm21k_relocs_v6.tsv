@@ -1,0 +1,11 @@
+source	line	text	word	r_type
+f14_v6.asm	25	CALL lb_far;	06be00000000	2
+f14_v6.asm	26	IF NE CALL lb_far (DB);	06a004000000	2
+f14_v6.asm	27	IF GT CALL lf_far;	06a40000007d	2
+f14_v6.asm	28	CALL lf_far (DB);	06be0400007d	2
+f14_v6.asm	50	CALL (PC, lb_c1);	07be00000025	6
+f14_v6.asm	51	IF EQ CALL (PC, lb_c2);	078000000024	6
+f14_v6.asm	52	IF NE CALL (PC, lb_far) (DB);	07a004000000	6
+f14_v6.asm	53	IF LT CALL (PC, lf_c1) (DB);	07820400002a	6
+f14_v6.asm	56	IF GE CALL (PC, lf_far);	07a20000007d	6
+f14_v6.asm	57	CALL (PC, lf_far) (DB);	07be0400007d	6
