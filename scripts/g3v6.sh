@@ -35,7 +35,8 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           integration.v6.ops integration.v6.kernels integration.v6.negative integration.v6.protocol
           integration.v6.v5-ops integration.v6.v5-jumps integration.v6.v5-kernels integration.v6.v5-negative
           integration.v6.v4-ops integration.v6.v4-jumps integration.v6.v4-kernels integration.v6.v3-ops
-          integration.v6.v3-cond integration.v6.v3-kernels)
+          integration.v6.v3-cond integration.v6.v3-kernels
+          research.g21k.v6.kernels research.g21k.v6.corpus research.g21k.v6.reject research.g21k.v6.fields)
 for cfg in Debug Release; do
   dir=build-g3e-${cfg,,}
   
