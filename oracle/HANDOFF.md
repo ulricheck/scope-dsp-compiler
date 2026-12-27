@@ -557,3 +557,107 @@ fixtures, so the oracle output has not yet been compared with the machine.
 - Coordinator: pin both hashes, run the linked V5 words in lab_machine v5
   for every kernel row with I7 ∈ {0, 1} and both start statuses, and run the
   ops rows through `exec` with registers chosen per `overlap`.
+
+# Oracle handoff (contract v0.6, D-024)
+
+- Base: lab/oracle b57eaff, fast-forwarded to main 6f1a2a5 (contract v0.6).
+  Paths (oracle/ only): v6_exact.py, generate_v6.py, tests/v6_second.py,
+  tests/common_v6.py, tests/test_v6_{ops,kernels,repeat,mutation}.py,
+  CMakeLists.txt (4 new CTests `oracle.v6.*`), ORACLE.md (v0.6 section),
+  HANDOFF.md. No earlier file changed.
+- Independence: written from DOMAIN_V6.md (+ V5/V4/V3.1), contract_v6.hpp,
+  V6-KERNELS.md, D-024 and the manuals. I did not read machine/, decoder/,
+  research/g21k/ or integration/*.py.
+- Dependencies: none beyond the Python 3.10+ stdlib.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v6.py --seed 21065 --count 1024 --mode ops     | sha256sum
+python3 -I -B oracle/generate_v6.py --seed 21065 --count 1024 --mode kernels | sha256sum
+CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+~~~
+
+## Results (TEST, 2026-12-27, GCC 13, root Python 3.11.15; same bytes with 3.12.3)
+
+- ops (lab.v6ops.v1): a05b382a07110e0739284b8cd9b0901da0bee2a178b4c575e07d2dcb86c6bfad,
+  1058 rows (34 fixed + 1024): 776 ok, 68 bad_sequence, 150 unsupported_state,
+  64 unsupported_number. Per op ok/bad_seq/state/number: rts 181/16/45/22,
+  jump_pc6 206/15/27/16, call_pc6 178/18/39/26, call 105/13/19/0,
+  call_pc 106/6/20/0.
+- kernels (lab.v6kernels.v1): f561a0a00ebf2379f26b3cd4d709c39bcb3178bde6498614ffe9f42290ba4fcc,
+  1040 rows (16 fixed + 1024): 809 ok, 231 rejected. call_gain 206/53;
+  nest_db 177/84 (16 steps 75, 17 steps 102); loop6 185/75 (n = 1..8:
+  31 14 29 20 18 26 21 26); cond_call 241/19 (taken 105, not taken 136).
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` on main 6f1a2a5 plus
+  this change (root Python 3.11.15): 195 tests, 0 failed; the 3 module.*
+  tests are skipped by design. oracle.v6.ops, .kernels, .repeat and
+  .mutation are new; oracle.v6.repeat re-pins the v1 to v5 hashes (9).
+
+## Ops schema keys (lab.v6ops.v1, in row order)
+
+Inputs: `op cond delayed else cop imm regs in status_in stack_in slots_in
+target_in pc`. Outcome: `status taken computed result written status_out
+stack_out next`, with `next = {pc, slots, target}`. Types and meanings in
+ORACLE.md ("lab.v6ops.v1 row"). Addresses: pc, imm, target_in and next.* as
+hex8 (uint32 like Machine::pc); stack entries hex6 (runner `stk=`).
+
+## Evidence
+
+- TEST, two methods: v6_exact (DOMAIN_V6 §3 order, dataflow kernels) and
+  v6_second (transactional CPU, decision table, explicit PC stack; the
+  listings parsed, labels resolved, Type 8 / Type 9 by the text convention,
+  fields assembled and decoded) agree on every row of ops seeds 21065 and 7
+  and kernels seeds 21065 and 3 (512).
+- TEST, mutations: 11, all caught by the second method and changing or
+  breaking the generator (list in ORACLE.md), including the six requested.
+- TEST, listing facts: fields call_gain 009007 / fff18e, nest_db 7 / 4,
+  loop6 3e, cond_call 7 / 3; max_depth 1 / 2 / 0 / (1 or 0); the stack is
+  empty at the end of every ok run.
+- DOC: TR pp. A-47, A-48, A-49, A-50, A-51, A-55, A-56; UM pp. 3-18, 3-19,
+  3-20, 3-22, 3-24, 3-54 (quotes in ORACLE.md). **No behavioural
+  disagreement with DOMAIN_V6.**
+
+## Notes for the coordinator
+
+1. Citation only: DOMAIN_V6 §3 cites UM p. 3-21 for "no branch in a delay
+   slot"; in the PDF the bullet "You cannot have a jump, call, or return after
+   a jump in a delay branch" is on p. 3-22 (PDF page 124), the list header on
+   p. 3-20.
+2. Citation only: DOMAIN_V6 §2 cites UM p. 2-10 for the condition reading the
+   old status; that page is about Register File read/write order. The rule
+   follows from TR pp. A-48/A-55 (ELSE compute "performed only if the
+   condition specified is false"), so no change is needed.
+3. Not stated in DOMAIN_V6: a not-taken branch (or any step) at
+   P = 0xffffff gives pc = 0x01000000; the oracle reports
+   `next.pc = "01000000"` (3 rows at seed 21065), e.g. `call_pc6 lt`, not
+   taken, `pc = 00ffffff`. Please confirm or exclude.
+4. Not stated: execute() on an out-of-scope Instruction (ELSE with TRUE or
+   with cop = nop, a compute without ELSE under a condition, or a compute on
+   call/call_pc). The oracle emits no such rows and its models raise
+   ValueError; the decoder side is `unsupported`.
+5. STKY PCFL/PCEM (UM p. 3-54) are outside the Status projection, so a
+   hardware STKY compare would differ on the first push/last pop. Note for
+   HV sessions.
+6. Schema choices to confirm: `delayed`/`else` as 0/1, `taken`/`computed` as
+   JSON booleans; `result` null and `written` {} when the compute did not
+   run; on error every outcome key except `status` is null; `regs` lists only
+   the fields cop uses.
+
+## Uncertainty
+
+- HV-pcrel (P as the branch's own address, now also for 6-bit RELADDR) and
+  HV-par stay open; the rows follow the contract.
+- Distributions are weighted toward edges and are not uniform.
+
+## Blockers
+
+None in the oracle lane. The oracle output has not been compared with the
+machine (no integration.v6 harness yet).
+
+## Next check
+
+- Coordinator: pin both hashes; run every ops row through `exec` with the
+  `in` registers, `stack`, pending state and pc set, compare the outcome
+  keys; run the linked V6 words for every kernel row with I7 ∈ {0, 1} and
+  both start statuses, comparing out, steps, statuses and max_depth.
