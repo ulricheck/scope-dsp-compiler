@@ -60,8 +60,11 @@ Let P be the address of the DO instruction.
 **Other errors:**
 - A DO in a delay slot is `bad_sequence` (UM pp. 3-20/3-21: "the loop is
   restricted inside the delay branch").
-- Field checks come before `bad_sequence`, as in v0.6: count ≥ 2¹⁶ or
-  imm ≥ 2²⁴ is `unsupported`, and rx > 15 is `bad_register`.
+- Field checks come before `bad_sequence`, as in v0.6.
+  - `unsupported`: count ≥ 2¹⁶ or imm ≥ 2²⁴; any other field not at its
+    default on a DO (cond ≠ always, delayed, cop ≠ nop, else_compute, and
+    for do_lce rx ≠ 0, for do_lce_r count ≠ 0); count ≠ 0 on any non-DO op.
+  - `bad_register`: rx > 15 on do_lce_r.
 
 DO has no condition and no compute, and it changes no register or status.
 
