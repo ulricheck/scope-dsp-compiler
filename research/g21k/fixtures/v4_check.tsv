@@ -1,0 +1,79 @@
+kernel	line	pm_addr	text	object_word	linked_word	reloc	tr_ref	tr_meaning	listing_meaning	verdict
+mf_mac3	7	009000	R1 = DM(0xC100, I7);	ae010000c100	ae010000c100	-	T15	R1 <- DM[I7 + 0x0000c100]	R1 <- DM[I7 + 0x0000c100]	agree
+mf_mac3	8	009001	R5 = DM(0xC102, I7);	ae050000c102	ae050000c102	-	T15	R5 <- DM[I7 + 0x0000c102]	R5 <- DM[I7 + 0x0000c102]	agree
+mf_mac3	9	009002	R0 = DM(0xC104, I7);	ae000000c104	ae000000c104	-	T15	R0 <- DM[I7 + 0x0000c104]	R0 <- DM[I7 + 0x0000c104]	agree
+mf_mac3	10	009003	R4 = DM(0xC106, I7);	ae040000c106	ae040000c106	-	T15	R4 <- DM[I7 + 0x0000c106]	R4 <- DM[I7 + 0x0000c106]	agree
+mf_mac3	11	009004	R12 = DM(0xC108, I7);	ae0c0000c108	ae0c0000c108	-	T15	R12 <- DM[I7 + 0x0000c108]	R12 <- DM[I7 + 0x0000c108]	agree
+mf_mac3	12	009005	F8 = F1 * F5;	013e00130815	013e00130815	-	T2/B-62	F8 <- F1 *f F5	F8 <- F1 *f F5	agree
+mf_mac3	13	009006	F2 = F0 * F4, F9 = F8 + F12;	013e00582900	013e00582900	-	T2/B-101	F2 <- F0 *f F4 || F9 <- F8 +f F12	F2 <- F0 *f F4 || F9 <- F8 +f F12	agree
+mf_mac3	14	009007	F3 = F9 + F2;	013e00081392	013e00081392	-	T2/B-1	F3 <- F9 +f F2	F3 <- F9 +f F2	agree
+mf_mac3	15	009008	JUMP ret_sync (DB);	063e04000000	063e04008192	R_ADDR24	T8	jump abs 0x008192 delayed	jump abs 0x008192 delayed	agree
+mf_mac3	16	009009	DM(0xC10A, I7) = R3;	af030000c10a	af030000c10a	-	T15	DM[I7 + 0x0000c10a] <- R3	DM[I7 + 0x0000c10a] <- R3	agree
+mf_mac3	17	00900a	NOP;	000000000000	000000000000	-	T21	nop	nop	agree
+mf_mac3_sub	7	009000	R1 = DM(0xC100, I7);	ae010000c100	ae010000c100	-	T15	R1 <- DM[I7 + 0x0000c100]	R1 <- DM[I7 + 0x0000c100]	agree
+mf_mac3_sub	8	009001	R5 = DM(0xC102, I7);	ae050000c102	ae050000c102	-	T15	R5 <- DM[I7 + 0x0000c102]	R5 <- DM[I7 + 0x0000c102]	agree
+mf_mac3_sub	9	009002	R0 = DM(0xC104, I7);	ae000000c104	ae000000c104	-	T15	R0 <- DM[I7 + 0x0000c104]	R0 <- DM[I7 + 0x0000c104]	agree
+mf_mac3_sub	10	009003	R4 = DM(0xC106, I7);	ae040000c106	ae040000c106	-	T15	R4 <- DM[I7 + 0x0000c106]	R4 <- DM[I7 + 0x0000c106]	agree
+mf_mac3_sub	11	009004	R12 = DM(0xC108, I7);	ae0c0000c108	ae0c0000c108	-	T15	R12 <- DM[I7 + 0x0000c108]	R12 <- DM[I7 + 0x0000c108]	agree
+mf_mac3_sub	12	009005	F8 = F1 * F5;	013e00130815	013e00130815	-	T2/B-62	F8 <- F1 *f F5	F8 <- F1 *f F5	agree
+mf_mac3_sub	13	009006	F2 = F0 * F4, F9 = F8 - F12;	013e00592900	013e00592900	-	T2/B-101	F2 <- F0 *f F4 || F9 <- F8 -f F12	F2 <- F0 *f F4 || F9 <- F8 -f F12	agree
+mf_mac3_sub	14	009007	F3 = F9 + F2;	013e00081392	013e00081392	-	T2/B-1	F3 <- F9 +f F2	F3 <- F9 +f F2	agree
+mf_mac3_sub	15	009008	JUMP ret_sync (DB);	063e04000000	063e04008192	R_ADDR24	T8	jump abs 0x008192 delayed	jump abs 0x008192 delayed	agree
+mf_mac3_sub	16	009009	DM(0xC10A, I7) = R3;	af030000c10a	af030000c10a	-	T15	DM[I7 + 0x0000c10a] <- R3	DM[I7 + 0x0000c10a] <- R3	agree
+mf_mac3_sub	17	00900a	NOP;	000000000000	000000000000	-	T21	nop	nop	agree
+midside	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree
+midside	8	009001	R1 = DM(0xC102, I7);	ae010000c102	ae010000c102	-	T15	R1 <- DM[I7 + 0x0000c102]	R1 <- DM[I7 + 0x0000c102]	agree
+midside	9	009002	F2 = F0 + F1, F3 = F0 - F1;	013e000f3201	013e000f3201	-	T2/B-98	F2 <- F0 +f F1 || F3 <- F0 -f F1	F2 <- F0 +f F1 || F3 <- F0 -f F1	agree
+midside	10	009003	JUMP ret_sync (DB);	063e04000000	063e04008192	R_ADDR24	T8	jump abs 0x008192 delayed	jump abs 0x008192 delayed	agree
+midside	11	009004	DM(0xC104, I7) = R2;	af020000c104	af020000c104	-	T15	DM[I7 + 0x0000c104] <- R2	DM[I7 + 0x0000c104] <- R2	agree
+midside	12	009005	DM(0xC106, I7) = R3;	af030000c106	af030000c106	-	T15	DM[I7 + 0x0000c106] <- R3	DM[I7 + 0x0000c106] <- R3	agree
+ms_gain	7	009000	R8 = DM(0xC100, I7);	ae080000c100	ae080000c100	-	T15	R8 <- DM[I7 + 0x0000c100]	R8 <- DM[I7 + 0x0000c100]	agree
+ms_gain	8	009001	R12 = DM(0xC102, I7);	ae0c0000c102	ae0c0000c102	-	T15	R12 <- DM[I7 + 0x0000c102]	R12 <- DM[I7 + 0x0000c102]	agree
+ms_gain	9	009002	R0 = DM(0xC104, I7);	ae000000c104	ae000000c104	-	T15	R0 <- DM[I7 + 0x0000c104]	R0 <- DM[I7 + 0x0000c104]	agree
+ms_gain	10	009003	R4 = DM(0xC300);	10040000c300	10040000c300	-	T14	R4 <- DM[abs 0x0000c300]	R4 <- DM[abs 0x0000c300]	agree
+ms_gain	11	009004	F1 = F0 * F4, F2 = F8 + F12, F3 = F8 - F12;	013e00731200	013e00731200	-	T2/B-104	F1 <- F0 *f F4 || F2 <- F8 +f F12 || F3 <- F8 -f F12	F1 <- F0 *f F4 || F2 <- F8 +f F12 || F3 <- F8 -f F12	agree
+ms_gain	12	009005	DM(0xC10A, I7) = R1;	af010000c10a	af010000c10a	-	T15	DM[I7 + 0x0000c10a] <- R1	DM[I7 + 0x0000c10a] <- R1	agree
+ms_gain	13	009006	JUMP ret_sync (DB);	063e04000000	063e04008192	R_ADDR24	T8	jump abs 0x008192 delayed	jump abs 0x008192 delayed	agree
+ms_gain	14	009007	DM(0xC106, I7) = R2;	af020000c106	af020000c106	-	T15	DM[I7 + 0x0000c106] <- R2	DM[I7 + 0x0000c106] <- R2	agree
+ms_gain	15	009008	DM(0xC108, I7) = R3;	af030000c108	af030000c108	-	T15	DM[I7 + 0x0000c108] <- R3	DM[I7 + 0x0000c108] <- R3	agree
+clip_hi	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree
+clip_hi	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree
+clip_hi	9	009002	COMP(F0, F1);	013e0008a001	013e0008a001	-	T2/B-1	flags <- compare F0, F1	flags <- compare F0, F1	agree
+clip_hi	10	009003	IF LE JUMP clip_hi_keep;	060400000005	060400009005	R_ADDR24	T8	if LE: jump abs 0x009005	if LE: jump abs 0x009005	agree
+clip_hi	11	009004	F0 = PASS F1;	013e000a1010	013e000a1010	-	T2/B-1	F0 <- pass F1	F0 <- pass F1	agree
+clip_hi	13	009005	DM(0xC104, I7) = R0;	af000000c104	af000000c104	-	T15	DM[I7 + 0x0000c104] <- R0	DM[I7 + 0x0000c104] <- R0	agree
+clip_hi	14	009006	JUMP ret_sync (DB);	063e04000000	063e04008192	R_ADDR24	T8	jump abs 0x008192 delayed	jump abs 0x008192 delayed	agree
+clip_hi	15	009007	NOP;	000000000000	000000000000	-	T21	nop	nop	agree
+clip_hi	16	009008	NOP;	000000000000	000000000000	-	T21	nop	nop	agree
+clip_lo_gain	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree
+clip_lo_gain	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree
+clip_lo_gain	9	009002	COMP(F0, F1);	013e0008a001	013e0008a001	-	T2/B-1	flags <- compare F0, F1	flags <- compare F0, F1	agree
+clip_lo_gain	10	009003	IF GE JUMP clip_lo_gain_done (DB);	062204000007	062204009007	R_ADDR24	T8	if GE: jump abs 0x009007 delayed	if GE: jump abs 0x009007 delayed	agree
+clip_lo_gain	11	009004	R2 = DM(0xC302);	10020000c302	10020000c302	-	T14	R2 <- DM[abs 0x0000c302]	R2 <- DM[abs 0x0000c302]	agree
+clip_lo_gain	12	009005	NOP;	000000000000	000000000000	-	T21	nop	nop	agree
+clip_lo_gain	13	009006	F0 = PASS F1;	013e000a1010	013e000a1010	-	T2/B-1	F0 <- pass F1	F0 <- pass F1	agree
+clip_lo_gain	15	009007	F3 = F0 * F2;	013e00130302	013e00130302	-	T2/B-62	F3 <- F0 *f F2	F3 <- F0 *f F2	agree
+clip_lo_gain	16	009008	JUMP ret_sync (DB);	063e04000000	063e04008192	R_ADDR24	T8	jump abs 0x008192 delayed	jump abs 0x008192 delayed	agree
+clip_lo_gain	17	009009	DM(0xC104, I7) = R3;	af030000c104	af030000c104	-	T15	DM[I7 + 0x0000c104] <- R3	DM[I7 + 0x0000c104] <- R3	agree
+clip_lo_gain	18	00900a	NOP;	000000000000	000000000000	-	T21	nop	nop	agree
+repeat_gain	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree
+repeat_gain	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree
+repeat_gain	9	009002	R2 = DM(0xC302);	10020000c302	10020000c302	-	T14	R2 <- DM[abs 0x0000c302]	R2 <- DM[abs 0x0000c302]	agree
+repeat_gain	10	009003	R3 = 0xFFFFFFFF;	0f03ffffffff	0f03ffffffff	-	T17	R3 <- imm 0xffffffff	R3 <- imm 0xffffffff	agree
+repeat_gain	12	009004	R2 = R2 + R3;	013e00001223	013e00001223	-	T2/B-1	R2 <- R2 +r R3	R2 <- R2 +r R3	agree
+repeat_gain	13	009005	IF NE JUMP repeat_gain_loop (DB);	062004000004	062004009004	R_ADDR24	T8	if NE: jump abs 0x009004 delayed	if NE: jump abs 0x009004 delayed	agree
+repeat_gain	14	009006	F0 = F0 * F1;	013e00130001	013e00130001	-	T2/B-62	F0 <- F0 *f F1	F0 <- F0 *f F1	agree
+repeat_gain	15	009007	NOP;	000000000000	000000000000	-	T21	nop	nop	agree
+repeat_gain	16	009008	JUMP ret_sync (DB);	063e04000000	063e04008192	R_ADDR24	T8	jump abs 0x008192 delayed	jump abs 0x008192 delayed	agree
+repeat_gain	17	009009	DM(0xC104, I7) = R0;	af000000c104	af000000c104	-	T15	DM[I7 + 0x0000c104] <- R0	DM[I7 + 0x0000c104] <- R0	agree
+repeat_gain	18	00900a	NOP;	000000000000	000000000000	-	T21	nop	nop	agree
+phase_wrap	7	009000	R0 = DM(0xC200);	10000000c200	10000000c200	-	T14	R0 <- DM[abs 0x0000c200]	R0 <- DM[abs 0x0000c200]	agree
+phase_wrap	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree
+phase_wrap	9	009002	F2 = F0 + F1;	013e00081201	013e00081201	-	T2/B-1	F2 <- F0 +f F1	F2 <- F0 +f F1	agree
+phase_wrap	10	009003	R3 = 0x3F800000;	0f033f800000	0f033f800000	-	T17	R3 <- imm 0x3f800000	R3 <- imm 0x3f800000	agree
+phase_wrap	11	009004	COMP(F2, F3);	013e0008a023	013e0008a023	-	T2/B-1	flags <- compare F2, F3	flags <- compare F2, F3	agree
+phase_wrap	12	009005	IF LT JUMP phase_wrap_store;	060200000007	060200009007	R_ADDR24	T8	if LT: jump abs 0x009007	if LT: jump abs 0x009007	agree
+phase_wrap	13	009006	F2 = F2 - F3;	013e00082223	013e00082223	-	T2/B-1	F2 <- F2 -f F3	F2 <- F2 -f F3	agree
+phase_wrap	15	009007	JUMP ret_sync (DB);	063e04000000	063e04008192	R_ADDR24	T8	jump abs 0x008192 delayed	jump abs 0x008192 delayed	agree
+phase_wrap	16	009008	DM(0xC200) = R2;	11020000c200	11020000c200	-	T14	DM[abs 0x0000c200] <- R2	DM[abs 0x0000c200] <- R2	agree
+phase_wrap	17	009009	DM(0xC104, I7) = R2;	af020000c104	af020000c104	-	T15	DM[I7 + 0x0000c104] <- R2	DM[I7 + 0x0000c104] <- R2	agree

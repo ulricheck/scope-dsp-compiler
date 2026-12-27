@@ -38,6 +38,7 @@ LAB_JOBS=4 ./build.sh "$SRC" /path/out/build-m32 m32       # route 2 (also: lega
 ./assemble_fixtures.sh m32 /path/out/build-m32 /path/out/out-m32
 ./build_gcc.sh "$SRC" /path/out/build-gcc && ./cc_fixture.sh /path/out/build-gcc /path/out/build-legacy /path/out/out-cc
 ./assemble_a8.sh /path/out/build-m32 ../../../experimental/llvm-sharc/expected /path/out/out-a8   # A8 output (TEST-RESULTS R9)
+./assemble_v4.sh /path/out/build-m32 /path/out/out-v4   # contract v0.4 kernels, f12 corpus, PC-relative probe (TEST-RESULTS R10)
 ```
 
 - The images need the network once, when they are built: `docker build -f Dockerfile.{multilib,i386,gcc}`. After that every step runs with `--network none`.

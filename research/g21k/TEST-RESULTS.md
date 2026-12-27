@@ -34,6 +34,7 @@ It exits 0 only if all 8 committed tables regenerate byte-identically (result 20
 - `asm21k_relocs.tsv`: 11 relocated rows (8 × `R_ADDR24`, 2 × `R_PCRLONG`, 1 CJUMP `R_ADDR24`).
 - `asm21k_linked9000.tsv`: all 268 rows linked by `ld21k` at PM 0x9000 (`fixtures/lab9000.ach`).
 - `a8_words.tsv` (84 rows), `a8_check.tsv`, `a8/` stub and `.ach`: see R9.
+- `v4_words.tsv` (78 rows), `v4_check.tsv`, `asm21k_words_v4.tsv` (57), `tr_check_v4.tsv`, `asm21k_reject_v4.tsv` (66), `pcrel_probe.tsv` (19); inputs `v4/*.asm`, `f12_v4.asm`, `reject_v4.tsv` and `pcrel/pcrel_probe.asm`: see R10. `f12_v4.asm` is not part of the 268-row v1 corpus. `assemble_fixtures.sh` skips `*_v4.asm`.
 - `asm21k_reject.tsv`, `tr_check.tsv`, `lane_compare.tsv`, `cc/kernels.{c,s}`, `cc/kernels_words.tsv`.
 
 Extraction uses our own COFF reader (`build/coff21k.py`). `make_tsv.py` fails unless the following all match for every row:
@@ -215,9 +216,79 @@ The two encoders are independent: ADI's from the 1990s and ours from the TR in 2
 
 These are A8 and machine-lane questions.
 
+### R10. Contract v0.4 (D-022) through route 2 (main `9335a85`, 2026-12-27)
+
+**Repro:** `research/g21k/build/assemble_v4.sh <route-2 build> <fresh out dir>`. This is also the last step of `run_all.sh`. It runs one `--network none` container, then host Python with `-I`, and compares all 6 tables byte for byte with `fixtures/`. TEST, 2026-12-27: all 6 were the same on a second run.
+
+**1. The 8 V4 kernels, verbatim.**
+- **Sources.** `fixtures/v4/<kernel>.asm`. Each file has 5 wrapper lines of ours (2 comments, `.SEGMENT /PM seg_sync;`, `.GLOBAL <kernel>;`, `.EXTERN ret_sync;`), then the V4-KERNELS.md listing unchanged, then `.ENDSEG;`. In the TSVs, `line` is the line in this file, so listing line n (label = line 1) is file line n + 5.
+- **mf_mac3_sub.** V4-KERNELS.md gives no full listing for it, only "As mf_mac3, with line 7 replaced by `F2 = F0 * F4, F9 = F8 - F12;`". We read that as: replace the one line of the form `F2 = F0 * F4, F9 = F8 + F12;`, and use the label `mf_mac3_sub:`. Counting the label as line 1, line 7 is `F8 = F1 * F5;`; "line 7" fits only if instructions are counted without the label. The replacement text itself is unambiguous.
+- **Pipeline.** As R9: `asm21k -pp` (rc 134 double free tolerated, line-for-line check), then `a21000 -adsp21060 -l`, `cdump`, and `ld21k -a fixtures/a8/a8_lab.ach K.obj a8_ret_sync.obj`.
+- **Result.** **8/8 assembled and linked, 0 errors, 0 warnings.** Each kernel starts at PM 0x9000, and `ret_sync` is the NOP at 0x8192.
+- **Relocations.** These are exactly the JUMP rows, all `R_ADDR24`. The object holds the section-relative target for local labels and 0 for `ret_sync`. The linked word holds the absolute address, e.g. `IF LE JUMP clip_hi_keep;` → `060400009005`.
+- **Unrelocated words** are unchanged by linking.
+
+| kernel | words | kernel | words |
+|---|---|---|---|
+| mf_mac3 | 11 | clip_hi | 9 |
+| mf_mac3_sub | 11 | clip_lo_gain | 11 |
+| midside | 6 | repeat_gain | 11 |
+| ms_gain | 9 | phase_wrap | 10 |
+
+Total: 78 words.
+
+**TR meaning check (`v4_check.tsv`, `build/v4_tsv.py`).**
+- Each linked word is decoded with TR field layouts written in this lane: A-46 Type 8 (B, A, COND, J, CI must be as stated), A-32 Type 2, B-1 ALU, B-62, B-98 dual add/sub, B-101/B-103 Table B-9/B-10 (011000/011001) and B-104 (1 11 FS FM FA).
+- The multifunction operand registers are reconstructed from the 2-bit selectors with the Table B-9 banks (Fxm = sel, Fym = 4 + sel, Fxa = 8 + sel, Fya = 12 + sel).
+- The decoded meaning is compared with the meaning parsed from the listing text, with labels resolved from the source.
+- **Result: 78/78 agree, 0 mismatches. No listing line was rejected, and no encoding differs from TR A-45..A-47 or B-94..B-104.** Examples:
+  - `F2 = F0 * F4, F9 = F8 + F12;` → `013e00582900` (opcode 011000, FM 2, FA 9, selectors 0/0/0/0).
+  - `F2 = F0 + F1, F3 = F0 - F1;` → `013e000f3201`.
+  - `F1 = F0 * F4, F2 = F8 + F12, F3 = F8 - F12;` → `013e00731200`.
+  - `IF GE JUMP clip_lo_gain_done (DB);` → `062204009007` (COND 17, J = 1).
+  - `IF NE JUMP repeat_gain_loop (DB);` → `062004009004` (backward).
+
+**2. Corpus `f12_v4.asm` → `asm21k_words_v4.tsv` (57 rows, 0 relocations), `tr_check_v4.tsv`: 57/57 agree.**
+
+| Group | Rows |
+|---|---|
+| `IF c JUMP <addr>` for EQ NE LT GE LE GT TRUE, nondelayed and delayed, at the 24-bit edges (0x000000, 0x800000, 0xFFFFFF) and ordinary addresses; plus plain `JUMP` | 16 |
+| `Fm = Fxm * Fym, Fa = Fxa ± Fya`. For each of + and −, every bank index occurs in every operand position, with destinations F0–F15 | 16 |
+| `Fa = Fx + Fy, Fs = Fx - Fy`, including registers above 7, Fx = Fy, and destinations equal to sources | 10 |
+| `Fm = .., Fa = .., Fs = ..` with all bank indices | 8 |
+| Conditional multifunction (NE EQ LT GE LE GT on all three forms) | 7 |
+
+All 57 rows pass the object = cdump = listing check (make_tsv.py) and are unchanged by linking at 0x9000.
+
+**3. Negative and out-of-contract forms (`reject_v4.tsv` → `asm21k_reject_v4.tsv`): 66 rows, 48 accepted, 18 rejected.**
+- `expect` is our TR reading: accept, reject or undefined.
+- Every accepted row also carries the word that `tr_check.py` builds from the TR. All rows that tr_check covers agree with it.
+
+| Result | Rows |
+|---|---|
+| TR form accepted, as expected | 37. CALL (DB/cond), JUMP (LA)/(CI)/(DB,LA)/(DB,CI), PC-relative jump/call, Type 9 indirect, conditions AV AC MV MS SV SZ FLAG0_IN TF BM NOT AV/AC/LCE and FOREVER, fixed multifunction (SSFR add/sub/average, MRF±, 3-part, dual add/sub), float FLOAT-BY, `R8 = FIX .. BY`, ABS, MIN, MAX, and multifunction with a move (Type 3) |
+| TR-invalid form rejected, as expected | 17. `CALL (LA)`, `IF LCE JUMP`, fixed `Rm=` without (SSFR), FLOAT without BY, float/fixed mixes, each of the 4 operand banks violated, dual add/sub operands that differ between + and −, reversed order, and Type 1 with IF |
+| **Differs from our TR reading** | **3** (below) |
+| TR gives no rule | 9. Coincident destinations and float average, all accepted. **Only ra = rs draws a warning:** "Destination register in dual add/subtract is the same." rn = ra and rn = rs are silent |
+
+The 3 differences, as g21k observations rather than lab defects:
+- `CALL 0x9000 (CI);` is accepted as `06be01009000`, with CI bit 24 set on a call. TR A-45 lists only (DB) for CALL and says "For calls, A and CI are ignored". g21k rejects (LA) on CALL but not (CI).
+- `JUMP 0x9000 (LA, CI);` is accepted as `067e01009000`. The TR syntax lists (DB, LA) and (DB, CI) but not (LA, CI).
+- `F0 = F3 * F7, F8 = FIX F11 BY R15;`, spelled as in TR Table B-10 ("Fa = FIX F11-8 by R15-12"), is **rejected**: "Illegal register operands in FIX instruction." The `R8 = FIX F11 BY R15` spelling is accepted as `013e005b08ff` (opcode 011011). FIX gives a fixed-point result, so this is a TR text slip, not a g21k error.
+- Related: `F8 = (F11 + F15)/2` in multifunction is accepted with opcode **011100**. That row is **absent from TR Table B-10**, checked on the rendered page B-103. It is outside v0.4 anyway.
+
+**4. PC-relative probe (`pcrel_probe.tsv`): 19 rows.**
+- 15 label rows match "RELADDR = target − address of the jump itself", and 0 match "− (address + 1)".
+- 3 numeric or backward-difference rows encode the constant.
+- 1 forward label difference is wrong: a new silent g21k defect.
+- Details and source references: REPORT.md, "Contract v0.5 research".
+
+**Not checked:** execution and step counts (machine and oracle lanes), and route 3 for the v0.4 tables. Route 3 was byte-identical for every earlier table.
+
 ## Uncertainties
 
 - U1. TR figures were read from pdftotext layout, not rendered pages. Field positions agree with g21k and with the earlier rendered-page derivations (GAIN.md), but Type 6 DATAEX (bits 30:27) and Type 19 I (34:32) were inferred from text column alignment. Their agreement with g21k is TEST; their TR reading is HYP.
 - U2. `tr_check.py` covers the forms present in the fixtures, not the whole ISA.
 - U4. R9's TR decoder (`a8_tsv.py`) covers only the 10 forms A8 emits. It shares field readings with `tr_check.py` but is separate code.
+- U5. `v4_tsv.py` decodes only the forms in the 8 V4 kernels, and `tr_check.py`'s multifunction support covers the float rows used here. The fixed-point and FLOAT/FIX/ABS/MIN/MAX rows in `asm21k_reject_v4.tsv` are compared with tr_check where it covers them, and are otherwise marked `uncovered`.
 - U3. Agreement with g21k shows consistency with a 1997 21020/2106x tool. That tool never targeted the 21065L (A-1).

@@ -12,7 +12,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROUTE=$1; B=$(cd "$2" && pwd); OUT=$3; FIX=$(cd "${4:-$HERE/../fixtures}" && pwd)
 case "$OUT" in */sharc-lab/*|*/sharc-lab-workers/*) echo "OUT must be outside lab checkouts" >&2; exit 1;; esac
 rm -rf "$OUT"; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
-cp "$FIX"/*.asm "$FIX"/reject.tsv "$FIX"/lab9000.ach "$OUT"/
+# f12_v4.asm (contract v0.4 corpus) has its own tables and is assembled by assemble_v4.sh.
+for f in "$FIX"/*.asm; do case $f in *_v4.asm) ;; *) cp "$f" "$OUT"/ ;; esac; done
+cp "$FIX"/reject.tsv "$FIX"/lab9000.ach "$OUT"/
 cat > "$OUT/run.sh" <<'IN'
 #!/bin/sh
 # runs inside the container (or on the host for route native); cwd = results dir
@@ -43,7 +45,7 @@ case "$ROUTE" in
   native) ( cd "$OUT" && NO_LINK=1 ./run.sh "$B" ) ;;   # ld21k is not LP64-safe (BUILD.md)
   *) echo "unknown route" >&2; exit 2 ;;
 esac
-python3 -I "$HERE/make_tsv.py" "$FIX" "$OUT" "$OUT/words.tsv" "$OUT/relocs.tsv"
+python3 -I "$HERE/make_tsv.py" "$OUT" "$OUT" "$OUT/words.tsv" "$OUT/relocs.tsv"
 [[ $ROUTE == native ]] || python3 -I "$HERE/link_tsv.py" "$OUT/words.tsv" "$OUT" 0x9000 "$OUT/linked9000.tsv"
 bad=$(awk -F'\t' '$1!=$2' "$OUT/reject.out" | wc -l)
 echo "reject cases: $(wc -l < "$OUT/reject.out") expectation mismatches: $bad"
