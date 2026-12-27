@@ -438,7 +438,7 @@ def oracle_ops(ctx: Ctx) -> list:
         e = blank(op)
         e["cond"] = r["cond"]
         for f in ("rn", "rx", "ry"):
-            e[f] = int(r[f]) if f in fields(op) else 0
+            e[f] = int(r[f])                             # unused fields too: execute() ignores them (DOMAIN_V8 §1)
         regs = [next(g) & M32 for _ in range(16)]
         for name, val in r["in"].items():
             regs[int(name[1:])] = h8(val)
