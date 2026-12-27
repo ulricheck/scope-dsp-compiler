@@ -52,7 +52,9 @@ Let P be the address of the DO instruction.
   must satisfy e ≤ e_out − 3 and P ≥ b_out, where b_out is the outer loop's
   top-of-loop address (the PC stack entry pushed with it). The new loop must
   also not begin among the outer loop's last three instructions: P ≤ e_out − 3.
-  The UM requires different end addresses (General Restrictions, pp. 3-26/3-27) and keeps branches out of
+  (Given e > P, the last rule is implied by e ≤ e_out − 3; it is kept for
+  clarity.) The UM requires different end addresses (General Restrictions,
+  p. 3-27) and keeps branches out of
   a loop's last three instructions. The contract also keeps the inner loop
   and its DO out of those three positions, so the outer loop's counter test
   never interacts with an inner loop.
@@ -86,10 +88,16 @@ slot is pending:
 - Otherwise pc advances as in v0.6.
 - Only the innermost loop is tested. The nesting rules make an outer end
   unreachable while an inner loop is active.
+- **Address bound (amends the v0.4 step rule):** when the instruction at pc is
+  the innermost loop end, step() determines the next pc by the loop rule
+  first. It returns `bad_address`, Machine unchanged, only if that next pc
+  is ≥ 2²⁴. A loop-back from e = 0xFFFFFF is therefore fine; the last pass
+  of a loop ending at 0xFFFFFF is `bad_address`. Elsewhere the v0.4 rule is
+  unchanged.
 
 **Representation:** `remaining` counts the passes left including the current
 one. On hardware CURLCNTR is decremented when e − 2 executes and pops the loop stacks two instructions before the end of the last pass
-(UM pp. 3-34/3-35). This difference is not observable in v0.7, because no in-scope instruction
+(UM pp. 3-33/3-34). This difference is not observable in v0.7, because no in-scope instruction
 reads LCNTR, CURLCNTR or the loop stacks. A hardware comparison must not
 compare these registers mid-loop (HV-lcnt).
 
@@ -97,7 +105,7 @@ compare these registers mid-loop (HV-lcnt).
 call, call_pc, rts, jump_pc6, call_pc6) is `unsupported_state` when executed
 (checked after `bad_sequence`, before the condition).
 
-The UM forbids branches only in the last three instructions (pp. 3-26/3-27).
+The UM forbids branches only in the last three instructions (p. 3-27).
 Elsewhere in the body, a taken branch interacts with the e − 2 counter
 decrement in ways the manual does not describe: a delayed jump whose slot is
 e − 2, a jump out of the loop without (LA), or a call into code that contains
@@ -125,4 +133,5 @@ these additions:
   Also loop-step rows, `"op": "step_end"`: a machine at pc = e with a given
   loop stack, after a NOP at e executes, giving `loops_out stack_out next`.
 - **Oracle kernels schema `lab.v7kernels.v1`:** lab.v6kernels.v1 plus
-  `"max_loops"` (the deepest loop nesting reached).
+  `"max_loops"` (the deepest loop nesting reached); `max_depth` is the
+  deepest PC stack, so it counts DO pushes too.
