@@ -40,3 +40,10 @@ foreach(t IN ITEMS ops kernels repeat mutation)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v6_${t}.py)
   set_tests_properties(oracle.v6.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
 endforeach()
+
+# Contract v0.7 (D-025): counter-based DO UNTIL LCE loops, loop stack, 4 V7 kernels.
+foreach(t IN ITEMS ops kernels repeat mutation)
+  add_test(NAME oracle.v7.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v7_${t}.py)
+  set_tests_properties(oracle.v7.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
+endforeach()

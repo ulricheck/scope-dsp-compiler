@@ -661,3 +661,117 @@ machine (no integration.v6 harness yet).
   `in` registers, `stack`, pending state and pc set, compare the outcome
   keys; run the linked V6 words for every kernel row with I7 ∈ {0, 1} and
   both start statuses, comparing out, steps, statuses and max_depth.
+
+# Oracle handoff (contract v0.7, D-025)
+
+Base: main 82f47d9 (contract v0.7 d59c444 plus the DOMAIN_V7 §2 field-check
+amendment), merged into lab/oracle at b8fb179 by fast-forward. Computed only
+from include/lab/DOMAIN_V7.md (and V6..V3.1 through it),
+include/lab/contract_v7.hpp, integration/kernels/V7-KERNELS.md and the
+manuals. Nothing in decoder/, machine/, research/g21k/ or integration/*.py
+was read.
+
+## Paths changed
+
+oracle/v7_exact.py, oracle/generate_v7.py, oracle/tests/v7_second.py,
+oracle/tests/common_v7.py, oracle/tests/test_v7_{ops,kernels,repeat,mutation}.py,
+oracle/CMakeLists.txt, oracle/ORACLE.md, oracle/HANDOFF.md.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v7.py --seed 21065 --count 1024 --mode ops     | sha256sum
+python3 -I -B oracle/generate_v7.py --seed 21065 --count 1024 --mode kernels | sha256sum
+CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+~~~
+
+## Results (TEST, 2026-12-27, GCC 13, root Python 3.11.15; same bytes with 3.12.3)
+
+- ops (lab.v7ops.v1): e56aa39358d49a83a3e68469fbffcedd07975179e060c1d5d05386d94ace4bd3,
+  1069 rows (45 fixed + 1024): 521 ok, 22 unsupported, 6 bad_register,
+  53 bad_sequence, 467 unsupported_state. Per op: do_lce 159 ok / 13 / 0 / 28 / 237,
+  do_lce_r 148 / 9 / 6 / 25 / 230, step_end 214 ok.
+- kernels (lab.v7kernels.v1): d6e0ebe0072e39bf956a9828a7fb67154165ca2e8b3217bbbe228eba1d931486,
+  1041 rows (17 fixed + 1024): 734 ok, 236 unsupported_number,
+  71 unsupported_state. pow_loop 170/47/46 (n = 1..8: 28 18 30 11 25 21 26 11);
+  two_step 197/61/0; nest_acc 177/59/25 (m = 1..6: 36 33 27 28 22 31);
+  mf_loop 190/69/0.
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` on main 82f47d9 plus
+  this change (root Python 3.11.15): 232 tests, 0 failed; the 3 module.*
+  tests are skipped by design. oracle.v7.ops, .kernels, .repeat and
+  .mutation are new; oracle.v7.repeat re-pins the v1 to v6 hashes (11).
+
+## Ops schema keys (lab.v7ops.v1, in row order)
+
+Inputs: `op imm count rx in pc stack_in loops_in slots_in`. Outcome:
+`status stack_out loops_out next`, with `next = {pc, slots, target}` (slots
+always 0, target null). imm, count, pc and next.pc are hex8; stack entries
+hex6 (bottom first); loops `{"end": hex6, "remaining": hex8}`, outermost
+first; rx an int; `in` = `{"R<rx>": hex8}` for do_lce_r, else `{}`. On error
+every outcome key except `status` is null. step_end rows use imm = count =
+`00000000`, rx 0, in `{}`, slots_in 0, pc = the innermost end. Full table in
+ORACLE.md ("lab.v7ops.v1 row").
+
+## Evidence
+
+- TEST, two methods: v7_exact (§2 check order, §3 loop test, dataflow
+  kernels) and v7_second (loop records reading the top-of-loop from the PC
+  stack, transactional DO, interval nesting test; listings parsed, RELADDR
+  assembled and decoded, explicit PC and loop stacks) agree on every row of
+  ops seeds 21065 and 7 and kernels seeds 21065 and 3 (512).
+- TEST, mutations: 15, all caught by the second method and changing or
+  breaking the generator, including the requested ones (n + 1 / n − 1
+  passes, end = P + 1 + rel, inner pop pops outer, nesting limit off by one,
+  count 0 accepted).
+- TEST, listing facts: RELADDR fields pow_loop 1, two_step 2, nest_acc 5 / 1,
+  mf_loop 3; both stacks empty at the end of every ok run.
+- DOC: TR pp. A-58, A-59; UM pp. 3-21, 3-24…3-29, 3-31…3-37 (quotes in
+  ORACLE.md). **No behavioural disagreement with DOMAIN_V7.**
+
+## Notes for the coordinator
+
+1. Redundant rule (no row can isolate it): with e > P, the nesting rule
+   e ≤ e_out − 3 already implies P ≤ e_out − 4, so "P ≤ e_out − 3" never
+   decides a row. Minimal example: outer loop b_out = 0x201, e_out = 0x220;
+   `do_lce` at P = 0x21d (= e_out − 3, the P limit) needs e ≥ 0x21e, which
+   breaks e ≤ 0x21d. Rows at P = e_out − 3 are present and rejected (by the
+   e rule). A mutation dropping the P rule would not be caught by any input.
+2. `max_depth` in lab.v7kernels.v1 counts the PC stack entries the DOs push
+   (pow_loop 1, two_step 1, nest_acc 2, mf_loop 1), since Machine::pc_stack
+   holds them. V7-KERNELS.md states only max_loops; please confirm.
+3. As in v0.6 note 3: step_end at e = 0xffffff on the last pass gives
+   `next.pc = "01000000"` (one fixed row); the following step would be
+   bad_address. Please confirm or exclude.
+4. Citations only: the General Restrictions DOMAIN_V7 cites as UM
+   pp. 3-26/3-27 are on p. 3-27 in this PDF; the loop address stack pop "two
+   instructions before the end of the last loop iteration" is on p. 3-33
+   (DOMAIN cites pp. 3-34/3-35, where the counter-stack version is).
+5. UM p. 3-21 actually describes the hardware result of a DO in a delay slot
+   (the loop runs and the jump target is lost); bad_sequence is the right
+   lab exclusion, but this is a defined hardware behaviour, not an undefined
+   one, should an HV session ever test it.
+6. The amendment in 82f47d9 (all other DO fields at their defaults) needs no
+   rows: the oracle emits only cond = always, no delay, no compute and
+   rx = 0 on do_lce / count = 0 on do_lce_r. The few field rows kept (imm ≥
+   2^24, DATA ≥ 2^16, rx 16–31, also inside a delay slot) test the "fields
+   before bad_sequence" order.
+
+## Uncertainty
+
+- HV-lcnt (CURLCNTR and the loop stack change at e − 2 on hardware) and
+  HV-pcrel stay open; the rows follow the contract model.
+- Distributions are weighted toward edges and are not uniform; ops rows
+  are 49% ok.
+
+## Blockers
+
+None in the oracle lane. Not yet compared with the machine (the G3f harness
+draft on main was not read).
+
+## Next check
+
+- Coordinator: pin both hashes; for each ops row set `stack`, `loops`,
+  pending slots, pc and the `in` register, then `exec` the DO (or a NOP at pc
+  for step_end) and compare status, stk, lstk and pc; run the linked V7 words
+  for every kernel row with I7 ∈ {0, 1} and both start statuses, comparing
+  out, steps, statuses, max_depth, max_loops and the error class.
