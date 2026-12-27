@@ -52,3 +52,29 @@ add_test(NAME machine.v2.branch COMMAND machine_v2_branch_test)
 add_test(NAME machine.v2.kernel COMMAND machine_v2_kernel_test)
 add_test(NAME machine.v2.atomic COMMAND machine_v2_atomic_test 21065 50000)
 add_test(NAME machine.v2.random COMMAND machine_v2_random_v2_test 21065 200000)
+
+# ---- G3b: contract v0.3 (lab::v3::execute/step/run) --------------------------
+# execute_v3.cpp references lab::v3::decode as an external symbol (decoder lane).
+target_sources(lab_machine PRIVATE execute_v3.cpp)
+
+# TEST-ONLY v3 stub decoder (table of logical instructions behind made-up words).
+add_library(machine_stub_decoder_v3 STATIC tests/stub_decoder_v3.cpp)
+target_link_libraries(machine_stub_decoder_v3 PUBLIC lab_contract)
+set_target_properties(machine_stub_decoder_v3 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder_v3 PRIVATE ${LAB_MACHINE_WARNINGS})
+
+foreach(t IN ITEMS float flags cond memory kernels atomic random)
+  add_executable(machine_v3_${t}_test tests/${t}_v3.cpp)
+  target_link_libraries(machine_v3_${t}_test PRIVATE lab_machine machine_stub_decoder_v3)
+  set_target_properties(machine_v3_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v3_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v3_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+
+add_test(NAME machine.v3.float COMMAND machine_v3_float_test 21065 100000)
+add_test(NAME machine.v3.flags COMMAND machine_v3_flags_test)
+add_test(NAME machine.v3.cond COMMAND machine_v3_cond_test)
+add_test(NAME machine.v3.memory COMMAND machine_v3_memory_test)
+add_test(NAME machine.v3.kernels COMMAND machine_v3_kernels_test 21065 300)
+add_test(NAME machine.v3.atomic COMMAND machine_v3_atomic_test 21065 40000)
+add_test(NAME machine.v3.random COMMAND machine_v3_random_test 21065 200000)

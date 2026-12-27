@@ -1,0 +1,341 @@
+// lab::v3::execute / step / run for contract v0.3 (machine lane, G3b).
+//
+// Binding semantics: include/lab/DOMAIN_V3.md. Manual confirmations, error
+// precedence and disagreements: machine/NOTES_V3.md.
+//
+// References lab::v3::decode (decoder lane) as an external symbol only; kept
+// in its own object so v0.1/v0.2 users of lab_machine never pull it in.
+// No host floating-point operation is used: binary32 results are computed with
+// exact integer significand/exponent arithmetic and explicit rounding.
+//
+// Atomicity: every path validates into locals first, then performs writes that
+// cannot fail (std::map allocation aside). Errors leave the Machine identical.
+#include "lab/contract_v3.hpp"
+
+#include <cstdint>
+
+namespace lab::v3 {
+namespace {
+
+constexpr unsigned n_r = 16;
+constexpr unsigned n_i = 8;
+constexpr std::uint32_t pc_limit = std::uint32_t{1} << 24;
+
+// ---- binary32 in N0 ---------------------------------------------------------
+constexpr std::uint32_t sign_bit = 0x80000000u;
+constexpr unsigned bexp(std::uint32_t b) { return (b >> 23) & 0xffu; }
+constexpr bool is_normal(std::uint32_t b) { return bexp(b) >= 1u && bexp(b) <= 254u; }
+constexpr bool in_n0(std::uint32_t b) { return b == 0u || is_normal(b); }
+constexpr std::uint64_t sig(std::uint32_t b) { return (b & 0x007fffffu) | 0x00800000u; }
+
+struct F32 { bool ok; std::uint32_t bits; };
+
+constexpr unsigned bit_length(std::uint64_t v) {
+  unsigned n = 0;
+  while (v != 0u) { ++n; v >>= 1; }
+  return n;
+}
+
+// Round mag * 2^(ebase - 150) (mag > 0) to nearest binary32 with sign `neg`,
+// applying DOMAIN_V3 exclusions 3-5 (tiny before rounding, overflow, tie).
+// Precondition: mag < 2^63.
+constexpr F32 round_rn(bool neg, std::uint64_t mag, int ebase) {
+  const unsigned n = bit_length(mag);
+  std::uint64_t q = 0;
+  int er = 0;
+  if (n <= 24u) {
+    q = mag << (24u - n);  // exact
+    er = ebase - static_cast<int>(24u - n);
+    if (er < 1) return {false, 0u};  // tiny
+  } else {
+    const unsigned k = n - 24u;
+    q = mag >> k;                                   // in [2^23, 2^24)
+    const std::uint64_t rem = mag & ((std::uint64_t{1} << k) - 1u);
+    const std::uint64_t half = std::uint64_t{1} << (k - 1u);
+    er = ebase + static_cast<int>(k);
+    if (er < 1) return {false, 0u};                 // tiny (|e| < 2^-126), before rounding
+    if (rem == half) return {false, 0u};            // exact tie
+    if (rem > half) {
+      ++q;
+      if (q == (std::uint64_t{1} << 24)) { q >>= 1; ++er; }
+    }
+  }
+  if (er > 254) return {false, 0u};                 // |r| > max finite
+  return {true, (neg ? sign_bit : 0u) | (static_cast<std::uint32_t>(er) << 23) |
+                    (static_cast<std::uint32_t>(q) & 0x007fffffu)};
+}
+
+constexpr F32 f32_mul(std::uint32_t x, std::uint32_t y) {
+  if (!in_n0(x) || !in_n0(y)) return {false, 0u};
+  if (x == 0u || y == 0u) return {false, 0u};       // e = 0
+  // |x*y| = Sx*Sy * 2^(ex+ey-300) = P * 2^(ebase-150)
+  const int ebase = static_cast<int>(bexp(x)) + static_cast<int>(bexp(y)) - 150;
+  return round_rn(((x ^ y) & sign_bit) != 0u, sig(x) * sig(y), ebase);
+}
+
+constexpr F32 f32_add(std::uint32_t x, std::uint32_t y) {
+  if (!in_n0(x) || !in_n0(y)) return {false, 0u};
+  if (x == 0u && y == 0u) return {false, 0u};       // e = 0
+  if (x == 0u) return {true, y};                    // exact, y in N
+  if (y == 0u) return {true, x};
+  // Order by exponent: a has the larger (or equal) biased exponent.
+  std::uint32_t a = x, b = y;
+  if (bexp(b) > bexp(a)) { a = y; b = x; }
+  unsigned d = bexp(a) - bexp(b);
+  // Clamp: for d > 38, b's value is below 2^-14 ulp(a). Any such b gives the
+  // same rounding, sign, tie (none) and zero (none) classification, so the
+  // value 2^-(d-38) times smaller is an exact stand-in (NOTES_V3.md).
+  if (d > 38u) d = 38u;
+  const std::uint64_t ma = sig(a) << d;             // < 2^62
+  const std::uint64_t mb = sig(b);
+  const int ebase = static_cast<int>(bexp(a)) - static_cast<int>(d);
+  const bool sa = (a & sign_bit) != 0u, sb = (b & sign_bit) != 0u;
+  if (sa == sb) return round_rn(sa, ma + mb, ebase);
+  if (ma == mb) return {false, 0u};                 // e = 0
+  return ma > mb ? round_rn(sa, ma - mb, ebase) : round_rn(sb, mb - ma, ebase);
+}
+
+constexpr F32 f32_sub(std::uint32_t x, std::uint32_t y) {
+  if (!in_n0(x) || !in_n0(y)) return {false, 0u};
+  if (y == 0u) return f32_add(x, 0u);
+  return f32_add(x, y ^ sign_bit);                  // y in N, so -y in N
+}
+
+// Numeric order on N0 (no -0, so sign-magnitude order is total).
+constexpr bool f32_less(std::uint32_t x, std::uint32_t y) {
+  const bool nx = (x & sign_bit) != 0u, ny = (y & sign_bit) != 0u;
+  if (nx != ny) return nx;
+  return nx ? (x & ~sign_bit) > (y & ~sign_bit) : x < y;
+}
+
+static_assert(f32_mul(0x3f800000u, 0x3f000000u).bits == 0x3f000000u);
+static_assert(f32_add(0x3f800000u, 0x3f800000u).bits == 0x40000000u);
+static_assert(f32_add(0x3f800000u, 0x33800000u).ok == false);  // 1 + 2^-24: tie
+static_assert(f32_add(0x3f800000u, 0x33800001u).bits == 0x3f800001u);
+static_assert(f32_sub(0x3f800000u, 0x3f800000u).ok == false);  // zero
+static_assert(f32_mul(0x3f800001u, 0x3f800001u).bits == 0x3f800002u);
+static_assert(f32_add(0x7f7fffffu, 0x73000000u).ok == false);  // max + half ulp (2^103): tie
+static_assert(f32_add(0x7f7fffffu, 0x72ffffffu).bits == 0x7f7fffffu);
+static_assert(f32_add(0x7f7fffffu, 0x73000001u).ok == false);  // overflow
+static_assert(f32_less(0xbf800000u, 0x00000000u) && !f32_less(0x3f800000u, 0x3f800000u));
+
+// ---- Rn = Rx * Ry (SSFR): DOMAIN_V2 rule, same derivation as execute_v2.cpp.
+struct Ssfr { bool ok; std::uint32_t r; };
+constexpr Ssfr ssfr(std::uint32_t xb, std::uint32_t yb) {
+  if (xb == 0x80000000u && yb == 0x80000000u) return {false, 0u};          // (a)
+  const std::int64_t p = std::int64_t{static_cast<std::int32_t>(xb)} *
+                         std::int64_t{static_cast<std::int32_t>(yb)};
+  const std::uint64_t m = static_cast<std::uint64_t>(p) << 1;
+  const std::uint32_t f = static_cast<std::uint32_t>(m & 0xffffffffu);
+  const std::uint32_t t = static_cast<std::uint32_t>(m >> 32);
+  if (f == 0x80000000u) return {false, 0u};                                // (b)
+  if ((t == 0u || t == 0xffffffffu) && f != 0u) return {false, 0u};        // (c)
+  return {true, t + (f > 0x80000000u ? 1u : 0u)};
+}
+static_assert(ssfr(0x7fffffffu, 0x7fffffffu).r == 0x7ffffffeu);
+
+bool known_op(Op op) {
+  switch (op) {
+    case Op::mul_f32: case Op::mul_ssfr: case Op::add_f32: case Op::sub_f32: case Op::pass_f32:
+    case Op::comp_f32: case Op::add_i32: case Op::dm_load: case Op::dm_store:
+    case Op::dm_load_abs: case Op::dm_store_abs: case Op::load_imm: case Op::jump: case Op::nop:
+      return true;
+  }
+  return false;
+}
+bool known_cond(Cond c) {
+  switch (c) {
+    case Cond::always: case Cond::eq: case Cond::ne: case Cond::lt: case Cond::ge:
+    case Cond::le: case Cond::gt:
+      return true;
+  }
+  return false;
+}
+bool is_compute(Op op) {
+  return op == Op::mul_f32 || op == Op::mul_ssfr || op == Op::add_f32 || op == Op::sub_f32 ||
+         op == Op::pass_f32 || op == Op::comp_f32 || op == Op::add_i32;
+}
+
+// Registers used by each op (DOMAIN_V3 field table); unused fields are ignored.
+bool registers_ok(const Instruction& ins) {
+  switch (ins.op) {
+    case Op::mul_f32: case Op::mul_ssfr: case Op::add_f32: case Op::sub_f32: case Op::add_i32:
+      return ins.rn < n_r && ins.rx < n_r && ins.ry < n_r;
+    case Op::pass_f32: return ins.rn < n_r && ins.rx < n_r;
+    case Op::comp_f32: return ins.rx < n_r && ins.ry < n_r;
+    case Op::dm_load: case Op::dm_store: return ins.rn < n_r && ins.ireg < n_i;
+    case Op::dm_load_abs: case Op::dm_store_abs: case Op::load_imm: return ins.rn < n_r;
+    case Op::jump: case Op::nop: return true;
+  }
+  return false;
+}
+
+enum class CondResult { taken, skipped, unknown };
+CondResult evaluate(Cond c, const Status& s) {
+  switch (c) {
+    case Cond::always: return CondResult::taken;
+    case Cond::eq: return s.az ? CondResult::taken : CondResult::skipped;
+    case Cond::ne: return s.az ? CondResult::skipped : CondResult::taken;
+    default: break;
+  }
+  if (s.az && s.an) return CondResult::unknown;  // Table 3-4 readings disagree
+  bool t = false;
+  switch (c) {
+    case Cond::lt: t = s.an; break;
+    case Cond::ge: t = !s.an; break;
+    case Cond::le: t = s.an || s.az; break;
+    case Cond::gt: t = !(s.an || s.az); break;
+    default: break;
+  }
+  return t ? CondResult::taken : CondResult::skipped;
+}
+
+void set_alu_float(Status& s, bool az, bool an) {
+  s.az = az; s.an = an;
+  s.av = s.ac = s.as = s.ai = false;
+  s.af = true;
+}
+
+Error memory(Machine& m, bool load, std::uint32_t a, unsigned rn) {
+  bool allowed = false;
+  for (const Region& g : m.regions)
+    if (g.first <= a && a <= g.last && (load ? g.readable : g.writable)) allowed = true;
+  if (!allowed) return Error::bad_address;
+  if (load) {
+    const auto it = m.dm.find(a);
+    if (it == m.dm.end()) return Error::bad_address;
+    m.r[rn] = it->second;
+  } else {
+    m.dm[a] = m.r[rn];
+  }
+  return Error::ok;
+}
+
+}  // namespace
+
+Error execute(Machine& m, const Instruction& ins) {
+  // Precedence (NOTES_V3.md):
+  //  1 unsupported (unknown op/cond; cond on a non-compute op; delayed != (op == jump);
+  //    jump target >= 2^24)
+  //  2 bad_register (indices the op uses)
+  //  3 condition: az&&an for LT/GE/LE/GT -> unsupported_state; false -> ok, no change
+  //  4 bad_sequence (jump while pending)
+  //  5 unsupported_state (L[ireg] != 0)
+  //  6 bad_address
+  //  7 unsupported_number
+  if (!known_op(ins.op) || !known_cond(ins.cond)) return Error::unsupported;
+  if (ins.cond != Cond::always && !is_compute(ins.op)) return Error::unsupported;
+  if (ins.delayed != (ins.op == Op::jump)) return Error::unsupported;
+  if (ins.op == Op::jump && ins.imm >= pc_limit) return Error::unsupported;
+  if (!registers_ok(ins)) return Error::bad_register;
+  const CondResult c = evaluate(ins.cond, m.status);
+  if (c == CondResult::unknown) return Error::unsupported_state;
+  if (c == CondResult::skipped) return Error::ok;
+
+  switch (ins.op) {
+    case Op::mul_f32: {
+      const F32 p = f32_mul(m.r[ins.rx], m.r[ins.ry]);
+      if (!p.ok) return Error::unsupported_number;
+      m.r[ins.rn] = p.bits;
+      m.status.mn = (p.bits & sign_bit) != 0u;
+      m.status.mv = m.status.mu = m.status.mi = false;
+      return Error::ok;
+    }
+    case Op::mul_ssfr: {
+      const Ssfr p = ssfr(m.r[ins.rx], m.r[ins.ry]);
+      if (!p.ok) return Error::unsupported_number;
+      m.r[ins.rn] = p.r;
+      m.status.mn = (p.r & sign_bit) != 0u;
+      m.status.mv = m.status.mu = m.status.mi = false;
+      return Error::ok;
+    }
+    case Op::add_f32:
+    case Op::sub_f32: {
+      const std::uint32_t x = m.r[ins.rx], y = m.r[ins.ry];
+      const F32 p = ins.op == Op::add_f32 ? f32_add(x, y) : f32_sub(x, y);
+      if (!p.ok) return Error::unsupported_number;
+      m.r[ins.rn] = p.bits;
+      set_alu_float(m.status, false, (p.bits & sign_bit) != 0u);
+      return Error::ok;
+    }
+    case Op::pass_f32: {
+      const std::uint32_t x = m.r[ins.rx];
+      if (!in_n0(x)) return Error::unsupported_number;
+      m.r[ins.rn] = x;
+      set_alu_float(m.status, x == 0u, (x & sign_bit) != 0u);
+      return Error::ok;
+    }
+    case Op::comp_f32: {
+      const std::uint32_t x = m.r[ins.rx], y = m.r[ins.ry];
+      if (!in_n0(x) || !in_n0(y)) return Error::unsupported_number;
+      set_alu_float(m.status, x == y, f32_less(x, y));
+      return Error::ok;
+    }
+    case Op::add_i32: {
+      const std::uint32_t x = m.r[ins.rx], y = m.r[ins.ry];
+      const std::uint32_t r = x + y;  // mod 2^32, ALUSAT = 0
+      const bool carry = r < x;
+      const bool ovf = ((~(x ^ y) & (x ^ r)) & sign_bit) != 0u;  // same-sign inputs, sign flips
+      m.r[ins.rn] = r;
+      Status& s = m.status;
+      s.az = r == 0u; s.an = (r & sign_bit) != 0u; s.av = ovf; s.ac = carry;
+      s.as = s.ai = s.af = false;
+      if (ovf) s.aos = true;
+      return Error::ok;
+    }
+    case Op::dm_load:
+    case Op::dm_store: {
+      if (m.l[ins.ireg] != 0u) return Error::unsupported_state;
+      return memory(m, ins.op == Op::dm_load, m.i[ins.ireg] + ins.imm, ins.rn);
+    }
+    case Op::dm_load_abs:
+    case Op::dm_store_abs:
+      return memory(m, ins.op == Op::dm_load_abs, ins.imm, ins.rn);
+    case Op::load_imm:
+      m.r[ins.rn] = ins.imm;
+      return Error::ok;
+    case Op::jump:
+      if (m.pending_slots != 0u) return Error::bad_sequence;
+      m.pending_slots = 2;
+      m.pending_target = ins.imm;
+      return Error::ok;
+    case Op::nop:
+      return Error::ok;
+  }
+  return Error::unsupported;
+}
+
+// step/run: v0.2 rules unchanged (DOMAIN_V2 "Memory and flow"; NOTES_V2.md).
+Error step(Machine& m) {
+  if (m.pc >= pc_limit) return Error::bad_address;
+  const auto it = m.pm.find(m.pc);
+  if (it == m.pm.end()) return Error::bad_address;
+  const Decoded d = decode(it->second);
+  if (d.error != Error::ok) return d.error;
+  if (!d.instruction) return Error::unsupported;
+  const bool began_pending = m.pending_slots > 0u;
+  const bool to_target = began_pending && m.pending_slots == 1u;
+  if (!to_target && m.pc + 1u >= pc_limit) return Error::bad_address;
+  const Error e = execute(m, *d.instruction);
+  if (e != Error::ok) return e;
+  if (began_pending) {
+    --m.pending_slots;
+    m.pc = m.pending_slots == 0u ? m.pending_target : m.pc + 1u;
+  } else {
+    m.pc = m.pc + 1u;
+  }
+  return Error::ok;
+}
+
+RunResult run(Machine& m, std::uint32_t stop_pc, std::uint64_t max_steps) {
+  std::uint64_t steps = 0;
+  for (;;) {
+    if (m.pc == stop_pc && m.pending_slots == 0u) return {Error::ok, steps, m.pc};
+    if (steps == max_steps) return {Error::step_limit, steps, m.pc};
+    const Error e = step(m);
+    if (e != Error::ok) return {e, steps, m.pc};
+    ++steps;
+  }
+}
+
+}  // namespace lab::v3
