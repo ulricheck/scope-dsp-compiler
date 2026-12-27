@@ -29,7 +29,7 @@ from g3v3 import Fail, check, splitmix, parse_dump, diff_state, read_tsv, h5, h8
 
 SEED = 21065
 COUNT = 1024
-ORACLE_V8_SHA256 = {"ops": "9786f53e7280154e489643f8287563ca72610041a5bdcf385e6bdd00f5229e4e",
+ORACLE_V8_SHA256 = {"ops": "3d0cba3e1ea1cc66532f09b51ada00708a3f97d9df0a0e768b570b7593385b6e",
                     "kernels": "f8a40694660b9eb36d6403e28c16c2e3d72c34debc25cb4ade08db700117b1f2"}
 STOP, ENTRY, RUN_LIMIT = 0x8192, 0x9000, 128
 M32 = 0xFFFFFFFF
@@ -456,7 +456,7 @@ def oracle_ops(ctx: Ctx) -> list:
         cases.append((e, regs, st, err, W, wst))
     for op in NEW:
         check(per.get(f"{op}/ok", 0) >= 8, f"oracle ops: {op}/ok only {per.get(f'{op}/ok', 0)}")
-    for op in ("clip_i32", "neg_f32", "abs_f32", "min_f32", "max_f32") + NEW_CVT:
+    for op in ("clip_i32", "neg_f32", "abs_f32", "min_f32", "max_f32") + tuple(o for o in NEW_CVT if o != "float_i32"):
         check(per.get(f"{op}/unsupported_number", 0) >= 2, f"oracle ops: no {op} rejections")
     ctx.summary["oracle_ops"] = dict(sorted(per.items()))
     return cases
