@@ -107,3 +107,31 @@ add_test(NAME machine.v4.random COMMAND machine_v4_random_test 21065 200000)
 add_test(NAME machine.v4.program COMMAND machine_v4_program_test 21065 20000)
 add_test(NAME machine.v4.atomic COMMAND machine_v4_atomic_test 21065 40000)
 add_test(NAME machine.v4.v3same COMMAND machine_v4_v3same_test 21065 200000)
+
+# ---- G3d: contract v0.5 (lab::v5::execute/step/run, D-023) -------------------
+# execute_v5.cpp references lab::v5::decode as an external symbol (decoder lane).
+target_sources(lab_machine PRIVATE execute_v5.cpp)
+
+# TEST-ONLY v5 stub decoder (table of logical instructions behind made-up words,
+# tag 0xD8). Never linked into lab_machine; integration links lab_decoder.
+add_library(machine_stub_decoder_v5 STATIC tests/stub_decoder_v5.cpp)
+target_link_libraries(machine_stub_decoder_v5 PUBLIC lab_contract)
+set_target_properties(machine_stub_decoder_v5 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder_v5 PRIVATE ${LAB_MACHINE_WARNINGS})
+
+foreach(t IN ITEMS jumppc overlap random program atomic v4same)
+  add_executable(machine_v5_${t}_test tests/${t}_v5.cpp)
+  target_link_libraries(machine_v5_${t}_test PRIVATE lab_machine machine_stub_decoder_v5)
+  set_target_properties(machine_v5_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v5_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v5_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+# v4same also runs lab::v4::execute/step, whose object references lab::v4::decode.
+target_link_libraries(machine_v5_v4same_test PRIVATE machine_stub_decoder_v4)
+
+add_test(NAME machine.v5.jumppc COMMAND machine_v5_jumppc_test)
+add_test(NAME machine.v5.overlap COMMAND machine_v5_overlap_test)
+add_test(NAME machine.v5.random COMMAND machine_v5_random_test 21065 200000)
+add_test(NAME machine.v5.program COMMAND machine_v5_program_test 21065 20000)
+add_test(NAME machine.v5.atomic COMMAND machine_v5_atomic_test 21065 40000)
+add_test(NAME machine.v5.v4same COMMAND machine_v5_v4same_test 21065 200000)
