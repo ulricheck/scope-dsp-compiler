@@ -2,7 +2,86 @@
 
 - **Branch:** lab/assembler
 - **Worktree:** /home/ecku/projects/sharc-lab-workers/assembler
-- **Base commit:** 9a722dd (main)
+- **Base commit:** e6f28f0 (main, contract v0.9), fast-forwarded from 1691348
+
+## v0.9 update (D-029, this commit)
+
+- **Encoder** moved to `lab::v9::Instruction`. New forms: Type 3 `dm_load_post/pre`,
+  `dm_store_post/pre` (TR A-33/A-34), Type 4 `dm_*_post6/pre6` (A-35/A-36), Type 17 `dag_load_imm`
+  (A-69) and Type 14 `dag_load_abs/dag_store_abs` (A-63), with the DAG1 ureg codes from Table A-9
+  (A-26). U/D/G come from Table A-5 (A-20 to A-22). The Type 3 and Type 4 fields were read from
+  the page renders (PNG of PDF pp. 54 and 56). Tables A-5 and A-9 (PDF pp. 40-42 and 46) were
+  read from the extracted text. The Type 14/17 layouts are the v0.8 ones; only the UREG value is new.
+- **v0.8 kept byte-identical:** `encode(const lab::v8::Instruction&)` remains, as a field-for-field
+  copy into v9. It keeps `integration.asm.roundtrip` building unchanged. All v1 to v8 corpus, kernel,
+  A8, sharc-kc and reject results are unchanged, apart from the 9 new v1 rows below.
+- **Text assembler:** accepts the DOMAIN_V9 s.6 spellings and rejects every DOMAIN_V9 exclusion with a
+  diagnostic: COND != TRUE on Types 3/4 (A9-6), PM/DAG2, MODIFY/BITREV, compute + move, other uregs,
+  Type 4 immediates outside -32..31, and Type 16.
+- **Type 4/15 overlap:** the assembler chooses **Type 15** for `DM(<n>, Ia)`, also for small n, and
+  never Type 4 premodify. The `research/g21k/fixtures/v9_*.tsv` tables were not on main (e6f28f0).
+  The choice therefore rests on the TR plus asm21k words that are already in the fixtures (OBS):
+  - `F0 = DM(0x4, I5)` -> `aa0000000004`
+  - `DM(0x0, I3) = R8` -> `a70800000000`
+  - cc `r5=dm(-2,i6)` -> `ac05fffffffe`
+
+  asm21k emits Type 4 premodify only together with a compute, which is outside v0.9. See ENCODING.md.
+  The corpus, reject and kernels tests pick up `asm21k_words_v9.tsv`, `asm21k_linked_v9.tsv`,
+  `asm21k_reject_v9.tsv` and `v9_words.tsv` automatically when they land, and print `SKIP` until then.
+- **`lab-asm --encode`** takes 17 fields: the 15 v0.8 fields plus `mreg dag`.
+- **Evidence for the new fields:** 9 v1 corpus rows that v0.8 rejected are now accepted and match
+  asm21k bit for bit (TEST):
+  - f05_memory.asm 16-19: Type 3 pre/post, load/store;
+  - f05_memory.asm 22, 23: Type 4 post +3 and -1;
+  - f05_memory.asm 26: F0 via Type 3;
+  - f01_moves.asm 14 and 16: `L7 = 0`, `I0 = 0x9000`.
+
+  The Type 4 premodify, Type 14 DAG and B/M Type 17 words have no asm21k row yet. They are DOC only
+  (TR fields) until `v9_*.tsv` lands.
+
+### v0.9 results
+
+`CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 338/338 tests passed (3 module.* tests skipped as on main) with no compiler warnings (-Werror). integration.asm.roundtrip (the v8 overload) also passes.
+
+- `assembler.unit`: 294 checks, including 17 v0.9 encoder words, 18 v0.9 encoder rejections, 3 v8
+  overload checks, 22 v0.9 text spellings and 38 v0.9 text rejections, all with page citations.
+- `assembler.roundtrip`: seed 21065, 200000 instructions over all 59 ops. It has new Type 3/4/DAG
+  structural checks and checks that the Type 4 premodify text selects Type 15. Results: 159833
+  distinct words, 197711 text round trips, 200000 unused-field mutants rejected (`mreg`, `dag`, `rx`,
+  `cond` on the v9 ops), 0 failures. Seeds 1, 2 and 3 (50000 each) also pass.
+- `assembler.corpus`: 2739 rows, 2337 accepted and bit-exact. The v1 pins went from 102 to 111. v9
+  tables: SKIP (not on main).
+- `assembler.reject`: all v1 to v8 tables are unchanged, and 31/31 DOMAIN_V9 exclusion probes are
+  rejected with the expected diagnostic. `asm21k_reject_v9.tsv`: SKIP.
+- `assembler.kernels`: the 3 V9-KERNELS.md listings assemble (13 + 19 + 26 = 58 words), with 17
+  TR-derived v0.9 words pinned. The v0.9 `--encode` path has 7 lines. The V4 to V8, A8, sharc-kc and
+  pcrel results are unchanged. V9 against asm21k: SKIP (`v9_words.tsv` is not on main).
+- **Mutation check** (scratch only: `/tmp/claude-1000/s/467824994861/scratchpad/assembler-v9/mutate.py`,
+  restored in try/finally): 21 hand-written mutants of the v0.9 code in `encode.cpp` and
+  `assemble.cpp`. They cover:
+  - Type 3/4 field shifts, the U/D swap, G and the opcode;
+  - the DAG ureg nibble and Type 14 D;
+  - the range and register checks, and the `mreg`/`dag` unused checks;
+  - the v8 overload range;
+  - the assembler DAG class, Type 4/15 choice, COND rule, Type 4 range, DAG-only-with-Type 14 rule,
+    DAG2 index and pre/post swap.
+
+  All 21 were killed.
+
+### v0.9 uncertainty and next check
+
+- **Type 4/15 choice:** if `v9_words.tsv` or `asm21k_words_v9.tsv` shows asm21k picking Type 4 for a
+  standalone `DM(<small>, Ia)`, the corpus or kernel check fails on that row. Then change the rule in
+  `parse_dm` / `set_dm` and the echo4 word-15 pin.
+- **`IF TRUE` on Types 3/4:** accepted, because COND = TRUE. On Types 14/15/17, which have no COND
+  field, it is still rejected as before.
+- **Type 4 immediate:** read as a signed value as written. `DM(I0, 0x3F)` is rejected rather than
+  taken as a raw -1, and asm21k's behaviour for this case is unknown.
+- **Next check:** when the g21k v9 tables land, rerun `assembler.corpus`, `assembler.reject` and
+  `assembler.kernels`, then pin their counts.
+
+## Earlier (v0.3 to v0.8) handoff
+
 
 ## Paths changed (assembler/ only)
 

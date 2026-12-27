@@ -1,4 +1,4 @@
-# SHARC Lab assembler lane (D-028): lab encoder (lab::v8::Instruction -> 48-bit word) and the
+# SHARC Lab assembler lane (D-028): lab encoder (lab::v9::Instruction -> 48-bit word) and the
 # lab-asm text assembler. Owned by lab/assembler. C++20, no new dependencies, no downloads.
 # Independent of the decoder lane: no decoder sources, tables or libraries are used.
 set(LAB_ASM_WARNINGS

@@ -8,12 +8,15 @@
 namespace lab::assembler {
 namespace {
 
-using lab::v8::Cond;
-using lab::v8::Instruction;
-using lab::v8::Op;
+using lab::v9::Cond;
+using lab::v9::Dag;
+using lab::v9::Instruction;
+using lab::v9::Op;
 using u64 = std::uint64_t;
 
-constexpr int kOpCount = static_cast<int>(Op::float_by_i32) + 1;
+constexpr int kOpCount = static_cast<int>(Op::dag_store_abs) + 1;
+constexpr int kV8OpCount = static_cast<int>(lab::v8::Op::float_by_i32) + 1;
+static_assert(kV8OpCount == static_cast<int>(Op::float_by_i32) + 1, "v0.9 Op must extend v0.8 Op");
 
 constexpr std::array<const char*, kOpCount> kOpNames = {
     "mul_f32",      "mul_ssfr",     "add_f32",      "sub_f32",     "pass_f32",   "comp_f32",
@@ -23,18 +26,21 @@ constexpr std::array<const char*, kOpCount> kOpNames = {
     "do_lce",       "do_lce_r",     "sub_i32",      "add_ci_i32",  "sub_ci_i32", "pass_i32",
     "comp_i32",     "and_i32",      "or_i32",       "xor_i32",     "not_i32",    "min_i32",
     "max_i32",      "clip_i32",     "abs_f32",      "neg_f32",     "min_f32",    "max_f32",
-    "fix_f32",      "trunc_f32",    "fix_by_f32",   "trunc_by_f32", "float_i32", "float_by_i32"};
+    "fix_f32",      "trunc_f32",    "fix_by_f32",   "trunc_by_f32", "float_i32", "float_by_i32",
+    "dm_load_post", "dm_store_post", "dm_load_pre", "dm_store_pre", "dm_load_post6", "dm_store_post6",
+    "dm_load_pre6", "dm_store_pre6", "dag_load_imm", "dag_load_abs", "dag_store_abs"};
+constexpr std::array<const char*, 5> kDagNames = {"none", "i", "m", "l", "b"};
 
 // COND codes: UM Table 3-4 (pp. 3-13..3-15). TR Table A-2 (pp. A-13/A-14) gives the names only.
 // TRUE = 31, EQ = 0, LT = 1, LE = 2, NE = 16, GE = 17, GT = 18.
 constexpr std::array<unsigned, 7> kCondCode = {31, 0, 16, 1, 17, 2, 18};
 constexpr std::array<const char*, 7> kCondNames = {"always", "eq", "ne", "lt", "ge", "le", "gt"};
 
-// Field-usage classes (contract_v8.hpp "Field usage").
+// Field-usage classes (contract_v9.hpp "Field usage").
 enum Use : unsigned {
   U_RN = 1u << 0, U_RX = 1u << 1, U_RY = 1u << 2, U_IREG = 1u << 3, U_IMM = 1u << 4,
   U_DELAYED = 1u << 5, U_RA = 1u << 6, U_RS = 1u << 7, U_RXA = 1u << 8, U_RYA = 1u << 9,
-  U_COP = 1u << 10, U_COUNT = 1u << 11, U_COND = 1u << 12,
+  U_COP = 1u << 10, U_COUNT = 1u << 11, U_COND = 1u << 12, U_MREG = 1u << 13, U_DAG = 1u << 14,
 };
 
 // Single-function compute: CU (bits 21-20) and OPCODE (bits 19-12), TR p. B-2.
@@ -125,6 +131,8 @@ Encoded check_unused(const Instruction& i, unsigned use) {
   if (!(use & U_COP) && i.else_compute) return fail(EncodeError::bad_else, "else_compute is only allowed on rts, jump_pc6 and call_pc6");
   if (!(use & U_COUNT) && i.count != 0) return bad("count");
   if (!(use & U_COND) && i.cond != Cond::always) return fail(EncodeError::bad_cond, "this op takes no condition");
+  if (!(use & U_MREG) && i.mreg != 0) return bad("mreg");
+  if (!(use & U_DAG) && i.dag != Dag::none) return bad("dag");
   return ok(0);
 }
 
@@ -220,6 +228,17 @@ const char* cond_name(Cond c) {
 std::optional<Cond> cond_from_name(const std::string& name) {
   for (int i = 0; i < 7; ++i)
     if (name == kCondNames[static_cast<std::size_t>(i)]) return static_cast<Cond>(i);
+  return std::nullopt;
+}
+
+const char* dag_name(Dag d) {
+  const int v = static_cast<int>(d);
+  return (v >= 0 && v < 5) ? kDagNames[static_cast<std::size_t>(v)] : "?";
+}
+
+std::optional<Dag> dag_from_name(const std::string& name) {
+  for (int i = 0; i < 5; ++i)
+    if (name == kDagNames[static_cast<std::size_t>(i)]) return static_cast<Dag>(i);
   return std::nullopt;
 }
 
@@ -343,9 +362,75 @@ Encoded encode(const Instruction& i) {
       return ok((u64{0x0D} << 40) | (u64{i.rx} << 32) | u64{i.imm});
     }
 
+    case Op::dm_load_post:
+    case Op::dm_store_post:
+    case Op::dm_load_pre:
+    case Op::dm_store_pre: {
+      // Type 3, TR p. A-34: 47-45 = 010, U 44 (1 = postmodify with update, 0 = premodify;
+      // TR Table A-5 p. A-22), I 43-41, M 40-38, COND 37-33, G 32 (0 = DM, p. A-21), D 31
+      // (0 read, 1 write, p. A-20), UREG 30-23 (R0-R15 = 0x00-0x0F, p. A-26), COMPUTE 22-0.
+      // v0.9 (DOMAIN_V9 s.1): COND = TRUE, G = 0, COMPUTE = 0, UREG in R0-R15.
+      if (auto r = check_unused(i, U_RN | U_IREG | U_MREG); r.error != EncodeError::ok) return r;
+      if (i.rn > 15) return fail(EncodeError::bad_register, "rn > 15 (v0.9 Type 3 moves R0-R15 only)");
+      if (i.ireg > 7) return fail(EncodeError::bad_register, "ireg > 7 (DM uses DAG1 I0-I7)");
+      if (i.mreg > 7) return fail(EncodeError::bad_register, "mreg > 7 (DM uses DAG1 M0-M7)");
+      const u64 u = (i.op == Op::dm_load_post || i.op == Op::dm_store_post) ? 1 : 0;
+      const u64 d = (i.op == Op::dm_store_post || i.op == Op::dm_store_pre) ? 1 : 0;
+      return ok((u64{0x2} << 45) | (u << 44) | (u64{i.ireg} << 41) | (u64{i.mreg} << 38) | cond | (d << 31) |
+                (u64{i.rn} << 23));
+    }
+
+    case Op::dm_load_post6:
+    case Op::dm_store_post6:
+    case Op::dm_load_pre6:
+    case Op::dm_store_pre6: {
+      // Type 4, TR p. A-36: 47-45 = 011, 44 = 0, I 43-41, G 40 (0 = DM), D 39, U 38, COND 37-33,
+      // DATA 32-27 (6-bit two's-complement modify), DREG 26-23, COMPUTE 22-0.
+      if (auto r = check_unused(i, U_RN | U_IREG | U_IMM); r.error != EncodeError::ok) return r;
+      if (i.rn > 15) return fail(EncodeError::bad_register, "rn > 15");
+      if (i.ireg > 7) return fail(EncodeError::bad_register, "ireg > 7 (DM uses DAG1 I0-I7)");
+      if (i.imm >= 64) return fail(EncodeError::bad_range, "imm >= 64 (6-bit DATA field)");
+      const u64 u = (i.op == Op::dm_load_post6 || i.op == Op::dm_store_post6) ? 1 : 0;
+      const u64 d = (i.op == Op::dm_store_post6 || i.op == Op::dm_store_pre6) ? 1 : 0;
+      return ok((u64{0x3} << 45) | (u64{i.ireg} << 41) | (d << 39) | (u << 38) | cond | (u64{i.imm} << 27) |
+                (u64{i.rn} << 23));
+    }
+
+    case Op::dag_load_imm:
+    case Op::dag_load_abs:
+    case Op::dag_store_abs: {
+      // DAG1 universal registers, TR Table A-9 p. A-26: I0-I7 = 0x10-0x17, M0-M7 = 0x20-0x27,
+      // L0-L7 = 0x30-0x37, B0-B7 = 0x40-0x47 (bits 7-4 = class, bits 3-0 = index).
+      // Type 17 (p. A-69): 47-40 = 000 01111, UREG 39-32, DATA 31-0.
+      // Type 14 (p. A-63): 47-42 = 000 100, G 41 = 0 (DM), D 40, UREG 39-32, ADDR 31-0.
+      if (auto r = check_unused(i, U_IREG | U_IMM | U_DAG); r.error != EncodeError::ok) return r;
+      const int dv = static_cast<int>(i.dag);
+      if (dv < 1 || dv > 4) return fail(EncodeError::bad_field, "dag must be i, m, l or b");
+      if (i.ireg > 7) return fail(EncodeError::bad_register, "ireg > 7 (v0.9 dag ops use DAG1 registers 0-7)");
+      const u64 ureg = (u64(static_cast<unsigned>(dv)) << 4) | u64{i.ireg};
+      if (i.op == Op::dag_load_imm) return ok((u64{0x0F} << 40) | (ureg << 32) | u64{i.imm});
+      const u64 d = (i.op == Op::dag_store_abs) ? 1 : 0;
+      return ok((u64{0x4} << 42) | (d << 40) | (ureg << 32) | u64{i.imm});
+    }
+
     default: break;
   }
   return fail(EncodeError::bad_op, "unhandled op");
+}
+
+Encoded encode(const lab::v8::Instruction& v) {
+  // Only op needs the v0.8 range: a cop value in the v0.9-only range is not a compute op, so the
+  // v9 path rejects it exactly as an out-of-range cop (bad_cop).
+  if (static_cast<int>(v.op) < 0 || static_cast<int>(v.op) >= kV8OpCount)
+    return fail(EncodeError::bad_op, "op value out of range");
+  Instruction i{};
+  i.op = static_cast<Op>(static_cast<int>(v.op));
+  i.cond = static_cast<Cond>(static_cast<int>(v.cond));
+  i.rn = v.rn; i.rx = v.rx; i.ry = v.ry; i.ireg = v.ireg; i.imm = v.imm; i.delayed = v.delayed;
+  i.ra = v.ra; i.rs = v.rs; i.rxa = v.rxa; i.rya = v.rya;
+  i.cop = static_cast<Op>(static_cast<int>(v.cop));
+  i.else_compute = v.else_compute; i.count = v.count;
+  return encode(i);
 }
 
 }  // namespace lab::assembler

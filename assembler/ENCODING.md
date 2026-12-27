@@ -23,9 +23,16 @@ Word = 48 bits. Bit 47 is the MSB. Fields not listed are 0.
 | `dm_load_abs` / `dm_store_abs` | Type 14, p. A-63 | 47-42 = `000 100`, G 41 = 0 (DM), D 40 (0 read, 1 write), UREG 39-32, ADDR 31-0 |
 | `dm_load` / `dm_store` | Type 15, p. A-66 | 47-45 = `101`, G 44 = 0, I 43-41, D 40, UREG 39-32, DATA 31-0 |
 | `load_imm` | Type 17, p. A-69 | 47-40 = `000 01111`, UREG 39-32, DATA 31-0 |
+| `dm_load_post` / `dm_store_post` / `dm_load_pre` / `dm_store_pre` (v0.9) | Type 3, p. A-34 (syntax A-33) | 47-45 = `010`, U 44 (1 = postmodify with update, 0 = premodify), I 43-41, M 40-38, COND 37-33 = TRUE, G 32 = 0, D 31, UREG 30-23 (R0-R15), COMPUTE 22-0 = 0 |
+| `dm_load_post6` / `dm_store_post6` / `dm_load_pre6` / `dm_store_pre6` (v0.9) | Type 4, p. A-36 (syntax A-35) | 47-45 = `011`, 44 = 0, I 43-41, G 40 = 0, D 39, U 38, COND 37-33 = TRUE, DATA 32-27 (6-bit two's complement), DREG 26-23, COMPUTE 22-0 = 0 |
+| `dag_load_imm` (v0.9) | Type 17, p. A-69 | as `load_imm`, UREG = DAG1 I/M/L/B register |
+| `dag_load_abs` / `dag_store_abs` (v0.9) | Type 14, p. A-63 | as `dm_load_abs` / `dm_store_abs`, UREG = DAG1 I/M/L/B register |
 | `nop` | Type 21, p. A-77 | all 0 |
 
-D and G come from TR Table A-5 (p. A-20). The UREG codes for R0-R15 are 0x00-0x0F (TR Table A-9, p. A-26).
+D and G come from TR Table A-5 (pp. A-20/A-21: DMD/D 0 = read, 1 = write; G 0 = DAG1 / data memory). U comes
+from Table A-5 p. A-22 (0 = premodify, no update; 1 = postmodify with update). The UREG codes come from
+TR Table A-9 (p. A-26): R0-R15 = 0x00-0x0F, I0-I7 = 0x10-0x17, M0-M7 = 0x20-0x27, L0-L7 = 0x30-0x37,
+B0-B7 = 0x40-0x47 (bits 7-4 select the column, bits 3-0 the row). Logical `dag` i/m/l/b = column 1/2/3/4.
 F and R name the same universal register, so `F1 = DM(...)` and `R1 = DM(...)` give the same word.
 
 COND (UM Table 3-4, pp. 3-13 to 3-15; the TR condition names are on pp. A-13/A-14): EQ 0, LT 1, LE 2, NE 16, GE 17, GT 18,
@@ -72,9 +79,18 @@ Table B-9 p. B-101, Table B-11 p. B-105). The encoder rejects registers outside 
 
 ## Encoder domain (`lab_assembler::encode`)
 
+- `encode(const lab::v9::Instruction&)` is the encoder. `encode(const lab::v8::Instruction&)` copies the
+  fields into a v9 Instruction (`mreg = 0`, `dag = none`) and returns the same result as the v0.8 encoder;
+  an op value outside `lab::v8::Op` stays `bad_op` there.
+- v0.9 (DOMAIN_V9 s.1): Type 3/4 take `cond = always` only (`bad_cond` otherwise, A9-6) and never a
+  `cop` (`bad_cop`; COMPUTE = 0). `ireg` and `mreg` > 7 (DAG2) and `rn` > 15 are `bad_register`. Type 4
+  `imm` >= 64 is `bad_range`. The dag ops need `dag` in i/m/l/b (`bad_field` for `none` or an
+  out-of-range value) and `ireg` <= 7. `mreg` and `dag` must stay at their defaults on every other op.
+- `dm_load_pre6` / `dm_store_pre6` are encodable (Type 4, U = 0), but the text assembler never selects
+  them (see the Type 4/15 overlap below).
 - Every field that an op does not use must hold its default value. Otherwise the encoder returns
   `bad_field`, or `bad_cop`, `bad_else` or `bad_cond` for those fields. The used fields per op are
-  the ones listed in `include/lab/contract_v8.hpp`.
+  the ones listed in `include/lab/contract_v9.hpp`.
 - Registers > 15 give `bad_register`, and `ireg` > 7 does too. `jump`, `call`, `*_pc` and DO
   `imm` must be < 2^24. `jump_pc6` and `call_pc6` `imm` must be < 64. `count` must be < 2^16.
   All of these give `bad_range`.
@@ -94,6 +110,10 @@ Accepted syntax, case-insensitive, with optional spaces:
 - `IF <cond>` where cond is one of EQ, NE, LT, GE, LE, GT or TRUE. `IF TRUE` gives the same word as no condition.
 - the compute forms in the table above. `Fn = -Fx` and `Fn = - Fx` are accepted.
 - `Rn = DM(<addr>, Ik)`, `DM(<addr>, Ik) = Rn`, `Rn = DM(<addr>)` and `DM(<addr>) = Rn`. Fn is accepted in place of Rn.
+- v0.9: `Rn = DM(Ia, Mb)`, `Rn = DM(Mb, Ia)` and their stores (Type 3); `Rn = DM(Ia, <-32..31>)` and its
+  store (Type 4 postmodify); `Ia|Ma|La|Ba = <int>` (Type 17, 32-bit, negative allowed); `Ia|Ma|La|Ba =
+  DM(<addr>)` and `DM(<addr>) = Ia|Ma|La|Ba` (Type 14). a, b = 0-7. `IF TRUE` is accepted on Types 3/4
+  (COND = TRUE); any other condition is rejected.
 - `Rn = <int>` (32-bit, negative values allowed, e.g. `R2 = -31`) and `Fn = <float literal>`.
   The float literal must be exactly representable in binary32.
 - `[IF c] JUMP|CALL <addr|label> [(DB)]` (Type 8 absolute), `[IF c] JUMP|CALL (PC, <n|label>) [(DB)]` (Type 8 relative).
@@ -106,6 +126,23 @@ Frame: the default base is 0x9000 and the default `ret_sync` is 0x8192 (external
 (abs24, pcrel24 or pcrel6). References to externals are flagged as external. `--object` gives
 the asm21k object convention: base 0, externals 0, and Type 8 `(PC, label)` and Type 12 `DO label`
 fields hold the raw label value, as in the asm21k `.21k` relocation tables.
+
+### Type 4 / Type 15 overlap: `DM(<n>, Ia)` (DOMAIN_V9 s.1, s.6)
+
+`Rn = DM(<n>, Ia)` and `DM(<n>, Ia) = Rn` always assemble as **Type 15** (`dm_load` / `dm_store`, DATA =
+the 32-bit value of n), also when n fits in 6 bits. The text assembler never selects Type 4 premodify.
+Evidence (OBS, asm21k words already on main; the g21k lane's `v9_*.tsv` tables were not on main when
+this was written):
+- `asm21k_words.tsv` f05_memory.asm:15 `F0 = DM(0x4, I5);` -> `aa0000000004` (Type 15), and
+  f05_memory.asm:8 `DM(0x0, I3) = R8;` -> `a70800000000` (Type 15);
+- `cc/kernels_words.tsv` `r5=dm(-2,i6);` -> `ac05fffffffe` (Type 15, decimal negative modifier);
+- the only Type 4 premodify asm21k emits in these tables is with a parallel compute
+  (`r2=pass r4,r4=dm(1,i6);` -> `6c3e0a021240`), which is outside v0.9.
+So for every in-contract (standalone) move the choice equals asm21k's. `assembler.corpus`,
+`assembler.reject` and `assembler.kernels` read `asm21k_words_v9.tsv`, `asm21k_linked_v9.tsv`,
+`asm21k_reject_v9.tsv` and `v9_words.tsv` as soon as they exist; if asm21k picks otherwise there, those
+checks fail and this rule must change. The kernel pin `echo4` word 15 `R4 = DM(2, I5)` = `aa0400000002`
+records the current choice.
 
 ### Decisions where the TR, asm21k and the contract differ
 
@@ -137,6 +174,14 @@ with a diagnostic.
 | fixed multiply without `(SSFR)` | rejects in multifunction | rejected. Only `(SSFR)` is in the contract. |
 | `Fn = 3` (integer into F), `Rn = 1.5` | n/a | rejected as ambiguous |
 | `Fn = 0.1` (not exact in binary32) | n/a | rejected. The literal must equal its binary32 value. |
+| `IF c Rn = DM(Ia, Mb)`, `IF c DM(Ia, <n>) = Rn` (c != TRUE) | accepts (corpus `IF EQ R0 = DM(I0, M0);` -> `500000000000`) | rejected: DOMAIN_V9 s.1, A9-6 |
+| compute plus move (`R0 = R1 + R2, DM(I1, M1) = R3;`), Type 1 dual moves | accepts (TR A-33, A-35) | rejected: COMPUTE = 0 in v0.9 |
+| PM / DAG2 (`R0 = PM(I8, M8)`, `DM(I8, M0)`, `I12 = 0`, `DM(0x10) = B15`) | accepts PM forms | rejected (G = 0 and DAG1 only, DOMAIN_V9 s.1) |
+| `MODIFY (I0, M1)`, `MODIFY (I2, 5)`, `BITREV` | accepts | rejected (Types 7/19 out of scope, A9-3) |
+| other uregs in Types 3/14/15/17 (`I0 = DM(0x1, I1)`, `I0 = DM(I1, M1)`, `ASTAT = DM(I0, M0)`, `MODE1 = DM(0x2)`, `USTAT1 = 0x1`) | accepts | rejected: DOMAIN_V9 s.1 allows R0-R15 in Types 3/4/15, and DAG1 I/M/L/B0-7 in Types 14/17 only |
+| `DM(Ia, <n>)` with n outside -32..31, e.g. `DM(I0, 0x3F)` | n/a | rejected (TR p. A-36: 6-bit two's complement; the value is read as written, not as a raw field) |
+| `DM(Ia, Mb) = <data>` | accepts (Type 16) | rejected (Type 16 out of scope) |
 
-The 2319 accepted corpus rows match the TR-derived words bit for bit. Every disagreement with
+The 2337 accepted corpus rows match the TR-derived words bit for bit (2319 before v0.9; the 9 new v1
+rows per table are the Type 3/4/17 rows of f05_memory.asm and f01_moves.asm). Every disagreement with
 asm21k is a row that is rejected on purpose and listed above.

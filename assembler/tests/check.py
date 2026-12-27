@@ -5,10 +5,14 @@ usage: check.py <repo root> <lab-asm binary> corpus|reject|kernels
 
 corpus   every research/g21k/fixtures corpus table (words = unlinked object, linked = PM 0x9000):
          an accepted statement must reproduce the asm21k word bit for bit; the accepted/rejected
-         counts per table are pinned (each rejection was reviewed as outside contract v0.8).
-reject   every row of asm21k_reject{,_v4..v8}.tsv as a probe "<text> / neg_end: NOP;" at 0x9000:
-         expected rejections are rejected, accepted rows equal the TR word.
-kernels  V4..V8 kernel .asm files and integration/kernels V*-KERNELS.md listings, the 11 A8
+         counts per table are pinned (each rejection was reviewed as outside contract v0.9).
+         The v0.9 tables (asm21k_words_v9.tsv, asm21k_linked_v9.tsv) are checked when present and
+         skipped with a message when they are not on this branch yet.
+reject   every row of asm21k_reject{,_v4..v9}.tsv as a probe "<text> / neg_end: NOP;" at 0x9000:
+         expected rejections are rejected, accepted rows equal the TR word (v9: when present);
+         plus the DOMAIN_V9 exclusion probes (V9_REJECT), each rejected with a diagnostic.
+kernels  V4..V9 kernel .asm files and integration/kernels V*-KERNELS.md listings (V9 words only
+         when research/g21k/fixtures/v9_words.tsv exists; the V9 listings must assemble always), the 11 A8
          .s bodies (a8_words / a8_check) and the 17 sharc-kc programs (asm21k_words.tsv), plus
          the encoder path: sharc-kc logical fields (*.v7.tsv) -> lab-asm --encode -> same words.
 
@@ -93,19 +97,29 @@ CORPUS = [
     ("v8 linked", "asm21k_linked_v8.tsv", False, True),
 ]
 PINNED: dict[str, tuple[int, int]] = {
-    "v1 words": (268, 102), "v1 linked": (268, 102), "v4 words": (57, 57),
+    # v1: v0.9 accepts 9 more rows (f05_memory.asm 16-19, 22, 23, 26: Types 3/4; f01_moves.asm 14, 16:
+    # Type 17 L7/I0), all bit-exact against asm21k.
+    "v1 words": (268, 111), "v1 linked": (268, 111), "v4 words": (57, 57),
     "v5 words": (76, 76), "v5 linked": (76, 76), "v6 words": (126, 126), "v6 linked": (126, 126),
     "v7 words": (176, 176), "v7 linked": (176, 176),
     # v8: the 44 rejected rows are the conditional branch + parallel compute (no ELSE) probes, HV-par.
     "v8 words": (695, 651), "v8 linked": (695, 651),
 }
+# Optional v0.9 corpus tables from the g21k lane (no pins until they land and are reviewed).
+CORPUS_V9 = [("v9 words", "asm21k_words_v9.tsv", True, False), ("v9 linked", "asm21k_linked_v9.tsv", False, True)]
 RELOCS = ["asm21k_relocs.tsv", "asm21k_relocs_v5.tsv", "asm21k_relocs_v6.tsv", "asm21k_relocs_v7.tsv", "asm21k_relocs_v8.tsv"]
 
 
 def check_corpus(verbose: bool) -> None:
     cache: dict[tuple[str, bool], dict[int, dict[str, str]]] = {}
     total_acc = total_rows = 0
-    for label, table, obj, has_addr in CORPUS:
+    corpus = list(CORPUS)
+    for entry in CORPUS_V9:
+        if (FIX / entry[1]).exists():
+            corpus.append(entry)
+        else:
+            print(f"SKIP {entry[0]}: research/g21k/fixtures/{entry[1]} is not on this branch yet")
+    for label, table, obj, has_addr in corpus:
         acc = rej = 0
         reasons: dict[str, int] = {}
         trows = rows(FIX / table)
@@ -160,7 +174,42 @@ def check_corpus(verbose: bool) -> None:
 
 # ------------------------------------------------------------------ reject
 REJECT_TABLES = ["asm21k_reject.tsv", "asm21k_reject_v4.tsv", "asm21k_reject_v5.tsv", "asm21k_reject_v6.tsv",
-                 "asm21k_reject_v7.tsv", "asm21k_reject_v8.tsv"]
+                 "asm21k_reject_v7.tsv", "asm21k_reject_v8.tsv", "asm21k_reject_v9.tsv"]
+OPTIONAL_REJECT = {"asm21k_reject_v9.tsv"}  # checked when present, without a pin
+# DOMAIN_V9 s.1 exclusions: (probe, expected diagnostic substring, source).
+V9_REJECT = [
+    ("IF EQ R0 = DM(I0, M0);", "COND != TRUE", "DOMAIN_V9 s.1 A9-6, TR p. A-33"),
+    ("IF LT DM(M2, I1) = R3;", "COND != TRUE", "A9-6, TR p. A-33"),
+    ("IF GE R1 = DM(I2, -4);", "COND != TRUE", "A9-6, TR p. A-35"),
+    ("R0 = PM(I8, M8);", "PM data", "G = 1, TR p. A-33"),
+    ("PM(M9, I9) = R1;", "PM data", "G = 1, TR p. A-33"),
+    ("R0 = PM(I8, 1);", "PM data", "G = 1, TR p. A-35"),
+    ("R0 = DM(I8, M8);", "DAG2", "TR p. A-20/A-22 DMI/DMM 0-7"),
+    ("R0 = DM(I3, M12);", "DAG2", "TR p. A-22"),
+    ("R0 = DM(I9, 2);", "DAG2", "TR p. A-35"),
+    ("MODIFY (I0, M1);", "MODIFY", "Type 7, A9-3"),
+    ("MODIFY (I2, 5);", "MODIFY", "Type 19, A9-3"),
+    ("BITREV (I1, 5);", "BITREV", "DOMAIN_V9 out of scope"),
+    ("F0 = F1 * F2, F3 = DM(I0, M0);", "parallel data move", "COMPUTE = 0, TR p. A-33"),
+    ("R0 = R1 + R2, DM(I1, 3) = R3;", "parallel data move", "COMPUTE = 0, TR p. A-35"),
+    ("R0 = DM(I0, M0), R1 = PM(I8, M8);", "parallel data move", "Type 1"),
+    ("I0 = DM(I1, M1);", "Type 3 move of I0", "ureg class, DOMAIN_V9 s.1"),
+    ("DM(M0, I0) = B1;", "Type 3 move of B1", "ureg class"),
+    ("ASTAT = DM(I0, M0);", "not in the contract", "ureg class"),
+    ("DM(I0, M0) = MODE1;", "not in the contract", "ureg class"),
+    ("I0 = DM(0x1, I1);", "Type 15 move of I0", "ureg class"),
+    ("MODE1 = DM(0x2, I2);", "not in the contract", "ureg class"),
+    ("USTAT1 = 0x1;", "DAG1 I/M/L/B0-7 only", "Type 17 ureg class"),
+    ("I12 = 0x10;", "DAG2", "Type 17, DAG1 only"),
+    ("L8 = DM(0xC000);", "DAG2", "Type 14, DAG1 only"),
+    ("DM(0xC000) = B15;", "DAG2", "Type 14, DAG1 only"),
+    ("MODE1 = DM(0xC000);", "not in the contract", "Type 14 ureg class"),
+    ("R0 = DM(I0, 32);", "-32..31", "Type 4 DATA, TR p. A-36"),
+    ("DM(I0, -33) = R0;", "-32..31", "Type 4 DATA, TR p. A-36"),
+    ("DM(I0, M0) = 0x55AA;", "Type 16", "Type 16 out of scope"),
+    ("I0 = M1;", "not in the contract", "Type 5 out of scope"),
+    ("IF EQ I0 = 1;", "no condition field", "Type 17, TR p. A-69"),
+]
 # asm21k_reject.tsv (v1) has no TR word column; accepted rows there are pinned to the TR word
 # worked out by hand (TR p. B-101 / Table B-10: 1 011000 FM=0000 FA=0100 11 11 11 11).
 V1_ACCEPT = {"F0 = F3 * F7, F4 = F11 + F15;": "013e005804ff"}
@@ -171,6 +220,9 @@ REJECT_PINNED = {"asm21k_reject.tsv": (12, 1), "asm21k_reject_v4.tsv": (66, 10),
 
 def check_reject(verbose: bool) -> None:
     for table in REJECT_TABLES:
+        if table in OPTIONAL_REJECT and not (FIX / table).exists():
+            print(f"SKIP {table}: not on this branch yet")
+            continue
         n = {"rejected": 0, "accepted": 0, "expect_reject_ok": 0}
         for r in rows(FIX / table):
             probe = f"{r['text']}\nneg_end: NOP;\n"
@@ -205,8 +257,24 @@ def check_reject(verbose: bool) -> None:
         total = n["rejected"] + n["accepted"]
         print(f"{table:22s} rows {total:3d}: accepted {n['accepted']:3d} (word = TR word), rejected {n['rejected']:3d} "
               f"(incl. all {n['expect_reject_ok']} expected rejections)")
-        if REJECT_PINNED.get(table) != (total, n["accepted"]):
+        if table not in OPTIONAL_REJECT and REJECT_PINNED.get(table) != (total, n["accepted"]):
             fail(f"{table}: pinned (rows, accepted) {REJECT_PINNED.get(table)}, got {(total, n['accepted'])}")
+
+
+def check_v9_reject(verbose: bool) -> None:
+    n = 0
+    for text, want, src in V9_REJECT:
+        items = run_asm(f"{text}\nneg_end: NOP;\n", base=0x9000)
+        it = items[0] if items else {"word": "-", "error": "no statement"}
+        if it["word"] != "-":
+            fail(f"V9_REJECT {text} ({src}) accepted as {it['word']}")
+        elif want not in it["error"]:
+            fail(f"V9_REJECT {text} ({src}) diagnostic {it['error']!r} lacks {want!r}")
+        else:
+            n += 1
+            if verbose:
+                print(f"  reject {text}  -- {it['error']}")
+    print(f"DOMAIN_V9 exclusion probes: {n}/{len(V9_REJECT)} rejected with the expected diagnostic")
 
 
 # ------------------------------------------------------------------ kernels
@@ -235,8 +303,38 @@ def md_listings(path: Path) -> dict[str, str]:
 
 
 def check_kernels(verbose: bool) -> None:
-    # 1. g21k kernel sources and V*-KERNELS.md listings vs v4..v8_words.tsv (linked at 0x9000).
-    for v in (4, 5, 6, 7, 8):
+    # 0. V9-KERNELS.md listings must assemble (spellings of DOMAIN_V9 s.6) with the pinned word
+    #    counts and the TR-derived v0.9 words below (Type 3 A-34, Type 4 A-36, Type 14 A-63, Type 17
+    #    A-69, Table A-9 A-26). `R4 = DM(2, I5)` is Type 15 (asm21k choice, see ENCODING.md).
+    v9 = md_listings(KER / "V9-KERNELS.md")
+    v9_counts = {"delay4": 13, "fir4": 19, "echo4": 26}
+    v9_words = {
+        "delay4": {0: "0f400000c220", 1: "0f3000000004", 2: "10100000c210", 3: "0f2000000001", 6: "407e00800000",
+                   7: "503e80000000", 8: "11100000c210"},
+        "fir4": {8: "543e80000000", 10: "543e00800000", 11: "627e09000000", 14: "11120000c211"},
+        "echo4": {3: "0f23ffffffff", 8: "56fe80000000", 11: "593e00800000", 15: "aa0400000002", 21: "11340000c214",
+                  22: "11230000c215"},
+    }
+    if sorted(v9) != sorted(v9_counts):
+        fail(f"V9-KERNELS.md listings {sorted(v9)}, expected {sorted(v9_counts)}")
+    for k, src in v9.items():
+        got = run_asm(src, keep=True)
+        bad = [x for x in got if x["word"] == "-"]
+        if bad:
+            fail(f"V9-KERNELS.md {k}: rejected {[(x['text'], x['error']) for x in bad]}")
+        if len(got) != v9_counts.get(k, -1):
+            fail(f"V9-KERNELS.md {k}: {len(got)} words, pinned {v9_counts.get(k)}")
+        for idx, w in v9_words.get(k, {}).items():
+            if idx >= len(got) or got[idx]["word"] != w:
+                fail(f"V9-KERNELS.md {k} word {idx}: {got[idx]['text'] if idx < len(got) else '-'} -> "
+                     f"{got[idx]['word'] if idx < len(got) else '-'}, TR word {w}")
+    print(f"V9-KERNELS.md: {len(v9)} listings assemble ({sum(v9_counts.values())} words, TR-derived v0.9 words pinned)")
+
+    # 1. g21k kernel sources and V*-KERNELS.md listings vs v4..v9_words.tsv (linked at 0x9000).
+    for v in (4, 5, 6, 7, 8, 9):
+        if v == 9 and not (FIX / "v9_words.tsv").exists():
+            print("SKIP V9 kernels vs asm21k: research/g21k/fixtures/v9_words.tsv is not on this branch yet")
+            continue
         table = rows(FIX / f"v{v}_words.tsv")
         listings = md_listings(KER / f"V{v}-KERNELS.md")
         kernels = sorted({r["kernel"] for r in table})
@@ -329,10 +427,32 @@ def check_kernels(verbose: bool) -> None:
             fail(f"encode {key[0]}@{key[1]} {key[2]}: fields '{line}' -> {got}, asm21k {words[(key[0], key[1])]}")
     print(f"encoder path: {len(lines)} logical instructions from sharc-kc *.v7.tsv encode to the asm21k words")
 
+    # 5. Encoder path for v0.9 fields (17-field --encode lines: ... count mreg dag): delay4 words.
+    v9_enc = [
+        ("dm_load_pre always 1 0 0 0 0 0 0 0 0 0 nop 0 0 1 none", "407e00800000"),   # R1 = DM(M1, I0)
+        ("dm_store_post always 0 0 0 0 0 0 0 0 0 0 nop 0 0 0 none", "503e80000000"),  # DM(I0, M0) = R0
+        ("dm_load_post6 always 2 0 0 1 1 0 0 0 0 0 nop 0 0 0 none", "627e09000000"),  # R2 = DM(I1, 1)
+        ("dag_load_imm always 0 0 0 0 c220 0 0 0 0 0 nop 0 0 0 b", "0f400000c220"),   # B0 = 0xC220
+        ("dag_store_abs always 0 0 0 0 c210 0 0 0 0 0 nop 0 0 0 i", "11100000c210"),  # DM(0xC210) = I0
+        ("dm_load_pre always 1 0 0 0 0 0 0 0 0 0 nop 0 0 8 none", "error bad_register"),
+        ("dm_load_pre eq 1 0 0 0 0 0 0 0 0 0 nop 0 0 1 none", "error bad_cond"),
+    ]
+    p = subprocess.run([ASM, "--encode"], input="\n".join(x for x, _ in v9_enc) + "\n", capture_output=True, text=True,
+                       timeout=60)
+    out = p.stdout.splitlines()
+    for (line, want), got in zip(v9_enc, out + [""] * len(v9_enc)):
+        if not got.startswith(want):
+            fail(f"encode v0.9 '{line}' -> {got!r}, want {want}")
+    print(f"encoder path: {len(v9_enc)} v0.9 field lines (mreg, dag) encode / reject as expected")
+
 
 def main() -> int:
     verbose = "-v" in sys.argv[4:]
-    {"corpus": check_corpus, "reject": check_reject, "kernels": check_kernels}[MODE](verbose)
+    if MODE == "reject":
+        check_reject(verbose)
+        check_v9_reject(verbose)
+    else:
+        {"corpus": check_corpus, "kernels": check_kernels}[MODE](verbose)
     for f in failures[:60]:
         print("FAIL", f)
     if failures:

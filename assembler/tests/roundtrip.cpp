@@ -1,4 +1,4 @@
-// assembler.roundtrip: random valid lab::v8::Instructions (seeded) -> encode(). Checks, without any
+// assembler.roundtrip: random valid lab::v9::Instructions (seeded) -> encode(). Checks, without any
 // decoder: (1) every valid instruction encodes; (2) structural fields of the word (type code,
 // COND, register nibbles, immediates) sit where the TR figures put them, written out here
 // independently of encode.cpp; (3) injectivity: two different instructions never share a word;
@@ -17,9 +17,10 @@
 #include "lab_assembler/encode.hpp"
 
 namespace la = lab::assembler;
-using lab::v8::Cond;
-using lab::v8::Instruction;
-using lab::v8::Op;
+using lab::v9::Cond;
+using lab::v9::Dag;
+using lab::v9::Instruction;
+using lab::v9::Op;
 using u64 = std::uint64_t;
 
 namespace {
@@ -35,7 +36,7 @@ constexpr Op kComputeOps[] = {Op::mul_f32, Op::mul_ssfr, Op::add_f32, Op::sub_f3
                               Op::min_f32, Op::max_f32, Op::fix_f32, Op::trunc_f32, Op::fix_by_f32, Op::trunc_by_f32,
                               Op::float_i32, Op::float_by_i32};
 constexpr unsigned kNumCompute = sizeof kComputeOps / sizeof kComputeOps[0];
-constexpr unsigned kCondCode[] = {31, 0, 16, 1, 17, 2, 18};  // UM Table 3-4, in lab::v8::Cond order
+constexpr unsigned kCondCode[] = {31, 0, 16, 1, 17, 2, 18};  // UM Table 3-4, in lab::v9::Cond order
 constexpr const char* kCondText[] = {"TRUE", "EQ", "NE", "LT", "GE", "LE", "GT"};
 
 bool is_compute(Op op) {
@@ -50,6 +51,17 @@ bool one_operand(Op op) {
 bool is_comp(Op op) { return op == Op::comp_f32 || op == Op::comp_i32; }
 bool is_multi(Op op) { return op == Op::mf_mul_add || op == Op::mf_mul_sub || op == Op::addsub_f32 || op == Op::mf_mul_addsub; }
 bool branch_with_compute(Op op) { return op == Op::rts || op == Op::jump_pc6 || op == Op::call_pc6; }
+bool is_t3(Op op) { return op == Op::dm_load_post || op == Op::dm_store_post || op == Op::dm_load_pre || op == Op::dm_store_pre; }
+bool is_t4(Op op) {
+  return op == Op::dm_load_post6 || op == Op::dm_store_post6 || op == Op::dm_load_pre6 || op == Op::dm_store_pre6;
+}
+bool is_dag(Op op) { return op == Op::dag_load_imm || op == Op::dag_load_abs || op == Op::dag_store_abs; }
+bool is_v9(Op op) { return is_t3(op) || is_t4(op) || is_dag(op); }
+bool is_store(Op op) {
+  return op == Op::dm_store_post || op == Op::dm_store_pre || op == Op::dm_store_post6 || op == Op::dm_store_pre6 ||
+         op == Op::dag_store_abs;
+}
+bool is_post(Op op) { return op == Op::dm_load_post || op == Op::dm_store_post || op == Op::dm_load_post6 || op == Op::dm_store_post6; }
 
 void gen_compute(Instruction& i, Op op) {
   if (op == Op::mf_mul_add || op == Op::mf_mul_sub || op == Op::mf_mul_addsub) {
@@ -70,7 +82,7 @@ void gen_compute(Instruction& i, Op op) {
 
 Instruction gen() {
   Instruction i{};
-  i.op = static_cast<Op>(rnd(48));
+  i.op = static_cast<Op>(rnd(59));
   const Op op = i.op;
   if (is_compute(op)) {
     gen_compute(i, op);
@@ -104,6 +116,12 @@ Instruction gen() {
     }
     case Op::do_lce: i.imm = static_cast<std::uint32_t>(rng() & 0xFFFFFF); i.count = rnd(65536); break;
     case Op::do_lce_r: i.imm = static_cast<std::uint32_t>(rng() & 0xFFFFFF); i.rx = rnd(16); break;
+    case Op::dm_load_post: case Op::dm_store_post: case Op::dm_load_pre: case Op::dm_store_pre:
+      i.rn = rnd(16); i.ireg = rnd(8); i.mreg = rnd(8); break;
+    case Op::dm_load_post6: case Op::dm_store_post6: case Op::dm_load_pre6: case Op::dm_store_pre6:
+      i.rn = rnd(16); i.ireg = rnd(8); i.imm = rnd(64); break;
+    case Op::dag_load_imm: case Op::dag_load_abs: case Op::dag_store_abs:
+      i.dag = static_cast<Dag>(1 + rnd(4)); i.ireg = rnd(8); i.imm = static_cast<std::uint32_t>(rng()); break;
     default: break;  // nop
   }
   return i;
@@ -123,6 +141,11 @@ unsigned type_code(Op op) {  // bits 47-40; 0x100 = Type 15 (fields in 44-40)
     case Op::jump_pc6: case Op::call_pc6: return 0x09;  // A-50
     case Op::do_lce: return 0x0C;                     // A-58
     case Op::do_lce_r: return 0x0D;                   // A-59
+    case Op::dag_load_imm: return 0x0F;               // A-69
+    case Op::dag_load_abs: return 0x10;               // A-63
+    case Op::dag_store_abs: return 0x11;
+    case Op::dm_load_post: case Op::dm_store_post: case Op::dm_load_pre: case Op::dm_store_pre: return 0x200;  // A-34
+    case Op::dm_load_post6: case Op::dm_store_post6: case Op::dm_load_pre6: case Op::dm_store_pre6: return 0x300;  // A-36
     default: return 0x01;                             // A-32
   }
 }
@@ -140,7 +163,20 @@ bool structural(const Instruction& i, u64 w) {
     return need(bits(47, 45) == 5 && bits(44, 44) == 0 && bits(43, 41) == i.ireg && bits(40, 40) == b(i.op == Op::dm_store) &&
                     bits(39, 32) == i.rn && bits(31, 0) == i.imm,
                 "Type 15 fields");
+  if (tc == 0x200)  // A-34: 010 U I(43-41) M(40-38) COND(37-33)=TRUE G=0 D UREG(30-23) COMPUTE=0
+    return need(bits(47, 45) == 2 && bits(44, 44) == b(is_post(i.op)) && bits(43, 41) == i.ireg && bits(40, 38) == i.mreg &&
+                    bits(37, 33) == 31 && bits(32, 32) == 0 && bits(31, 31) == b(is_store(i.op)) && bits(30, 23) == i.rn &&
+                    bits(22, 0) == 0,
+                "Type 3 fields");
+  if (tc == 0x300)  // A-36: 011 0 I(43-41) G=0 D U COND=TRUE DATA(32-27) DREG(26-23) COMPUTE=0
+    return need(bits(47, 45) == 3 && bits(44, 44) == 0 && bits(43, 41) == i.ireg && bits(40, 40) == 0 &&
+                    bits(39, 39) == b(is_store(i.op)) && bits(38, 38) == b(is_post(i.op)) && bits(37, 33) == 31 &&
+                    bits(32, 27) == i.imm && bits(26, 23) == i.rn && bits(22, 0) == 0,
+                "Type 4 fields");
   if (!need(bits(47, 40) == tc, "type code")) return false;
+  if (is_dag(i.op))  // Table A-9 p. A-26: class nibble I 1, M 2, L 3, B 4
+    return need(bits(39, 36) == static_cast<unsigned>(i.dag) && bits(35, 32) == i.ireg && bits(31, 0) == i.imm,
+                "DAG ureg fields");
   const unsigned cc = kCondCode[static_cast<int>(i.cond)];
   switch (i.op) {
     case Op::nop: return need(w == 0, "nop");
@@ -272,6 +308,25 @@ bool text_of(const Instruction& i, std::string& t) {
       t = "LCNTR = " + std::to_string(i.count) + ", DO (PC, " + std::to_string(s24(i.imm)) + ") UNTIL LCE";
       return true;
     case Op::do_lce_r: t = "LCNTR = " + R(i.rx) + ", DO (PC, " + std::to_string(s24(i.imm)) + ") UNTIL LCE"; return true;
+    case Op::dm_load_post: case Op::dm_store_post: case Op::dm_load_pre: case Op::dm_store_pre: {
+      const std::string ir = "I" + std::to_string(i.ireg), mr = "M" + std::to_string(i.mreg);
+      const std::string a = is_post(i.op) ? "DM(" + ir + ", " + mr + ")" : "DM(" + mr + ", " + ir + ")";
+      t = ifc + (is_store(i.op) ? a + " = " + (rnd(2) ? R(i.rn) : F(i.rn)) : (rnd(2) ? R(i.rn) : F(i.rn)) + " = " + a);
+      return true;
+    }
+    case Op::dm_load_post6: case Op::dm_store_post6: {
+      const std::string a = "DM(I" + std::to_string(i.ireg) + ", " + std::to_string(s6(i.imm)) + ")";
+      t = ifc + (is_store(i.op) ? a + " = " + R(i.rn) : R(i.rn) + " = " + a);
+      return true;
+    }
+    case Op::dm_load_pre6: case Op::dm_store_pre6: return false;  // DM(<n>, Ia) selects Type 15 (ENCODING.md)
+    case Op::dag_load_imm: case Op::dag_load_abs: case Op::dag_store_abs: {
+      const std::string reg = std::string(1, "?IMLB"[static_cast<int>(i.dag)]) + std::to_string(i.ireg);
+      if (i.op == Op::dag_load_imm) t = reg + " = " + hex(i.imm);
+      else if (i.op == Op::dag_load_abs) t = reg + " = DM(" + hex(i.imm) + ")";
+      else t = "DM(" + hex(i.imm) + ") = " + reg;
+      return true;
+    }
     default: t = ifc + compute_text(i, i.op); return true;
   }
 }
@@ -298,31 +353,35 @@ bool mutate_unused(Instruction& i) {
   const bool regless = regs == Op::nop || regs == Op::jump || regs == Op::call || regs == Op::jump_pc || regs == Op::call_pc ||
                        regs == Op::do_lce;
   for (int tries = 0; tries < 30; ++tries) {
-    switch (rnd(12)) {
-      case 0: if (i.op != Op::dm_load && i.op != Op::dm_store) { i.ireg = 1 + rnd(7); return true; } break;
+    switch (rnd(15)) {
+      case 0: if (i.op != Op::dm_load && i.op != Op::dm_store && !is_v9(i.op)) { i.ireg = 1 + rnd(7); return true; } break;
       case 1: if (i.op != Op::do_lce) { i.count = 1 + rnd(100); return true; } break;
       case 2: if (tc != 0x06 && tc != 0x07 && !bwc) { i.delayed = true; return true; } break;
       case 3: if (!bwc) { i.cop = Op::add_f32; return true; } break;
       case 4: if (!bwc) { i.else_compute = true; return true; } break;
-      case 5: if (i.op == Op::rts || i.op == Op::nop || tc == 0x01) { i.imm = 1 + rnd(1000); return true; } break;
+      case 5: if (i.op == Op::rts || i.op == Op::nop || tc == 0x01 || is_t3(i.op)) { i.imm = 1 + rnd(1000); return true; } break;
       case 6:
         if (i.op == Op::dm_load || i.op == Op::dm_store || i.op == Op::dm_load_abs || i.op == Op::dm_store_abs ||
-            i.op == Op::load_imm || i.op == Op::nop || i.op == Op::do_lce || i.op == Op::do_lce_r) {
-          i.cond = Cond::eq;
+            i.op == Op::load_imm || i.op == Op::nop || i.op == Op::do_lce || i.op == Op::do_lce_r || is_v9(i.op)) {
+          i.cond = static_cast<Cond>(1 + rnd(6));
           return true;
         }
         break;
       case 7: if (regs != Op::addsub_f32 && regs != Op::mf_mul_addsub) { i.rs = 1 + rnd(15); return true; } break;
       case 8: if (!is_multi(regs)) { i.ra = 1 + rnd(15); return true; } break;
       case 9: if (!is_multi(regs)) { i.rya = 1 + rnd(15); return true; } break;
-      case 10: if (is_comp(regs) || regs == Op::addsub_f32 || regless || i.op == Op::do_lce_r) { i.rn = 1 + rnd(15); return true; } break;
+      case 10: if (is_comp(regs) || regs == Op::addsub_f32 || regless || i.op == Op::do_lce_r || is_dag(i.op)) { i.rn = 1 + rnd(15); return true; } break;
       case 11:
         if (one_operand(regs) || regs == Op::addsub_f32 || regless || i.op == Op::dm_load || i.op == Op::dm_store ||
-            i.op == Op::dm_load_abs || i.op == Op::dm_store_abs || i.op == Op::load_imm || i.op == Op::do_lce_r) {
+            i.op == Op::dm_load_abs || i.op == Op::dm_store_abs || i.op == Op::load_imm || i.op == Op::do_lce_r ||
+            is_v9(i.op)) {
           i.ry = 1 + rnd(15);
           return true;
         }
         break;
+      case 12: if (!is_t3(i.op)) { i.mreg = 1 + rnd(7); return true; } break;
+      case 13: if (!is_dag(i.op)) { i.dag = static_cast<Dag>(1 + rnd(4)); return true; } break;
+      case 14: if (is_v9(i.op)) { i.rx = 1 + rnd(15); return true; } break;
     }
   }
   return false;
@@ -364,6 +423,22 @@ int main(int argc, char** argv) {
         ++failures;
         std::printf("FAIL seed %llu #%ld: text '%s' -> %s %s, encode %s\n", seed, n, s.c_str(),
                     a.ok ? la::hex12(a.word).c_str() : "-", a.error.c_str(), la::hex12(w).c_str());
+      }
+    }
+    if (i.op == Op::dm_load_pre6 || i.op == Op::dm_store_pre6) {
+      // Type 4/15 overlap: the premodify text DM(<n>, Ia) selects Type 15 with DATA = sext(n).
+      Instruction t15{};
+      t15.op = (i.op == Op::dm_load_pre6) ? Op::dm_load : Op::dm_store;
+      t15.rn = i.rn; t15.ireg = i.ireg; t15.imm = static_cast<std::uint32_t>(s6(i.imm));
+      const std::string a = "DM(" + std::to_string(s6(i.imm)) + ", I" + std::to_string(i.ireg) + ")";
+      const std::string s = scramble(i.op == Op::dm_load_pre6 ? R(i.rn) + " = " + a : a + " = " + R(i.rn));
+      const la::Item ot = la::assemble_statement(s, 0x9000);
+      const la::Encoded te = la::encode(t15);
+      ++texts;
+      if (!ot.ok || !te.word || ot.word != *te.word || ot.ins.op != t15.op) {
+        ++failures;
+        std::printf("FAIL seed %llu #%ld: overlap text '%s' -> %s, want Type 15 %s\n", seed, n, s.c_str(),
+                    ot.ok ? la::hex12(ot.word).c_str() : ot.error.c_str(), te.word ? la::hex12(*te.word).c_str() : "-");
       }
     }
     Instruction m = i;

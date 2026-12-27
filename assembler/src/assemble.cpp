@@ -1,5 +1,5 @@
 // SHARC Lab assembler lane (D-028): text assembler. Syntax from the TR instruction pages
-// (Appendix A/B) restricted to contract v0.3-v0.8; spellings as used by the V-kernel listings,
+// (Appendix A/B) restricted to contract v0.3-v0.9; spellings as used by the V-kernel listings,
 // sharc-kc and the g21k corpora. Every rejection carries a diagnostic (assembler/ENCODING.md).
 #include "lab_assembler/assemble.hpp"
 
@@ -20,9 +20,10 @@
 namespace lab::assembler {
 namespace {
 
-using lab::v8::Cond;
-using lab::v8::Instruction;
-using lab::v8::Op;
+using lab::v9::Cond;
+using lab::v9::Dag;
+using lab::v9::Instruction;
+using lab::v9::Op;
 
 struct AsmError : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -537,7 +538,7 @@ Instruction compute_instruction(const std::vector<std::vector<Tok>>& clauses, st
     const auto& cl = clauses[k];
     if (!cl.empty() && (cl[0].up == "DM" || cl[0].up == "PM" ||
                         (cl.size() >= 3 && cl[1].up == "=" && (cl[2].up == "DM" || cl[2].up == "PM"))))
-      fail("compute with a parallel data move (Types 1/3/4/10) is outside the contract");
+      fail("compute with a parallel data move (Types 1/3/4/10) is outside the contract (DOMAIN_V9 s.1: COMPUTE = 0)");
     if (!cl.empty() && cl[0].up == "ELSE") fail("ELSE must come directly after the branch clause");
     if (!cl.empty() && cl[0].up == "NOP") fail("NOP is not a compute; omit the clause");
     t.push_back(parse_term(cl));
@@ -822,15 +823,77 @@ Parsed parse_do(const std::vector<std::vector<Tok>>& clauses) {
   return r;
 }
 
-// DM(<addr32>) or DM(<data32>, Ia). Returns {is_indexed, ireg, value}.
-struct DmAddr { bool indexed = false; unsigned ireg = 0; std::uint32_t value = 0; };
+// DAG register token I0-I15 / M0-M15 / L0-L15 / B0-B15 (TR Table A-9, p. A-26).
+struct DagReg { char cls = 'I'; unsigned n = 0; };
+std::optional<DagReg> dag_reg_of(const Tok& t) {
+  if (t.kind != Tok::ident || t.up.size() < 2 || t.up.size() > 3 || !other_uregs().count(t.up)) return std::nullopt;
+  const char c = t.up[0];
+  if (c != 'I' && c != 'M' && c != 'L' && c != 'B') return std::nullopt;
+  for (std::size_t k = 1; k < t.up.size(); ++k)
+    if (!std::isdigit(static_cast<unsigned char>(t.up[k]))) return std::nullopt;
+  return DagReg{c, unsigned(std::stoul(t.up.substr(1)))};
+}
+
+Dag dag_class(char c) {
+  switch (c) {
+    case 'I': return Dag::i;
+    case 'M': return Dag::m;
+    case 'L': return Dag::l;
+    default: return Dag::b;
+  }
+}
+
+// A DAG1 register (index 0-7) of class `cls` used in a DM address; DAG2 registers address PM.
+unsigned dag1_index(const Tok& t, char cls, const char* page) {
+  auto d = dag_reg_of(t);
+  if (!d || d->cls != cls) fail(std::string("expected an ") + cls + " register, got '" + t.raw + "'");
+  if (d->n > 7)
+    fail("DM addressing uses DAG1 " + std::string(1, cls) + "0-" + std::string(1, cls) + "7 (TR p. " + page + "); " + t.raw +
+         " is a DAG2 register (PM, outside contract v0.9)");
+  return d->n;
+}
+
+// DM address forms (DOMAIN_V9 s.1):
+//   abs    DM(<addr32>)          Type 14        t15    DM(<data32>, Ia)   Type 15
+//   post_m DM(Ia, Mb)            Type 3, U = 1  pre_m  DM(Mb, Ia)         Type 3, U = 0
+//   post6  DM(Ia, <data6>)       Type 4, U = 1
+// DM(<n>, Ia) is always Type 15 (as asm21k does for a standalone move, see ENCODING.md), so the
+// text assembler never selects Type 4 premodify (dm_*_pre6).
+enum class DmKind { abs, t15, post_m, pre_m, post6 };
+struct DmAddr { DmKind kind = DmKind::abs; unsigned ireg = 0; unsigned mreg = 0; std::uint32_t value = 0; };
 
 DmAddr parse_dm(Cursor& c) {
   DmAddr a;
   c.expect("(", "'(' after DM");
   const Tok& f = c.peek();
-  if (f.kind == Tok::ident && other_uregs().count(f.up) && (f.up[0] == 'I' || f.up[0] == 'M'))
-    fail("DM(" + f.raw + ", ...) post-modify / M-register addressing (Types 1/3/4) is outside the contract");
+  if (auto d = dag_reg_of(f)) {
+    if (d->cls == 'I') {
+      a.ireg = dag1_index(c.next(), 'I', "A-33");
+      c.expect(",", "',' after the I register (DM(Ia, Mb) or DM(Ia, <data6>))");
+      if (auto m = dag_reg_of(c.peek()); m && m->cls == 'M') {
+        a.mreg = dag1_index(c.next(), 'M', "A-33");
+        a.kind = DmKind::post_m;
+      } else if (auto v = int_literal(c)) {
+        // Type 4 DATA: 6-bit two's-complement modify value (TR p. A-36).
+        if (*v < -32 || *v > 31)
+          fail("DM(I" + std::to_string(a.ireg) + ", " + std::to_string(*v) +
+               ") postmodify immediate outside -32..31 (Type 4, TR p. A-36); load an M register instead");
+        a.kind = DmKind::post6;
+        a.value = static_cast<std::uint32_t>(*v) & 0x3Fu;
+      } else {
+        fail("expected an M register or a 6-bit modifier after DM(I" + std::to_string(a.ireg) + ", ...");
+      }
+    } else if (d->cls == 'M') {
+      a.mreg = dag1_index(c.next(), 'M', "A-33");
+      c.expect(",", "',' after the M register (DM(Mb, Ia))");
+      a.ireg = dag1_index(c.next(), 'I', "A-33");
+      a.kind = DmKind::pre_m;
+    } else {
+      fail("DM(" + f.raw + ", ...): an L or B register is not an address operand (TR pp. A-33, A-65)");
+    }
+    c.expect(")", "')' after the DM address");
+    return a;
+  }
   auto v = int_literal(c);
   if (!v) {
     if (is_symbol(c.peek())) fail("symbolic DM addresses are not supported (no DM segments in this assembler)");
@@ -838,13 +901,13 @@ DmAddr parse_dm(Cursor& c) {
   }
   if (c.accept(",")) {
     const Tok& ir = c.next();
-    if (!(ir.kind == Tok::ident && ir.up.size() >= 2 && ir.up[0] == 'I' && other_uregs().count(ir.up)))
-      fail("expected an I register after the DM modifier");
-    const unsigned k = unsigned(std::stoul(ir.up.substr(1)));
-    if (k > 7) fail("Type 15 DM access uses DAG1 I0-I7 (TR p. A-65), got " + ir.raw);
+    auto d = dag_reg_of(ir);
+    if (d && d->cls == 'M') fail("DM(<data>, " + ir.raw + "): the immediate premodify needs an I register (TR p. A-65)");
+    if (!d || d->cls != 'I') fail("expected an I register after the DM modifier");
+    if (d->n > 7) fail("Type 15 DM access uses DAG1 I0-I7 (TR p. A-65), got " + ir.raw);
     if (*v < -0x80000000LL || *v > 0xFFFFFFFFLL) fail("DM modifier " + hexs(*v) + " does not fit in 32 bits");
-    a.indexed = true;
-    a.ireg = k;
+    a.kind = DmKind::t15;
+    a.ireg = d->n;
     a.value = static_cast<std::uint32_t>(*v);
   } else {
     if (*v < 0 || *v > 0xFFFFFFFFLL) fail("DM address " + hexs(*v) + " outside 0..0xFFFFFFFF (TR p. A-63)");
@@ -852,6 +915,46 @@ DmAddr parse_dm(Cursor& c) {
   }
   c.expect(")", "')' after the DM address");
   return a;
+}
+
+const char* dm_type_name(DmKind k) {
+  switch (k) {
+    case DmKind::abs: return "Type 14";
+    case DmKind::t15: return "Type 15";
+    case DmKind::post6: return "Type 4";
+    default: return "Type 3";
+  }
+}
+
+// Fills op/rn/ireg/mreg/imm for a DM access with an R0-R15 data register.
+void set_dm(Instruction& i, const DmAddr& a, bool store, unsigned rn) {
+  switch (a.kind) {
+    case DmKind::abs: i.op = store ? Op::dm_store_abs : Op::dm_load_abs; break;
+    case DmKind::t15: i.op = store ? Op::dm_store : Op::dm_load; break;
+    case DmKind::post_m: i.op = store ? Op::dm_store_post : Op::dm_load_post; break;
+    case DmKind::pre_m: i.op = store ? Op::dm_store_pre : Op::dm_load_pre; break;
+    case DmKind::post6: i.op = store ? Op::dm_store_post6 : Op::dm_load_post6; break;
+  }
+  i.rn = rn;
+  i.ireg = (a.kind == DmKind::abs) ? 0 : a.ireg;
+  i.mreg = (a.kind == DmKind::post_m || a.kind == DmKind::pre_m) ? a.mreg : 0;
+  i.imm = (a.kind == DmKind::post_m || a.kind == DmKind::pre_m) ? 0 : a.value;
+}
+
+// A DAG register as the ureg of a DM access: only DAG1 I/M/L/B0-7 with DM(<addr32>) (Type 14).
+// Returns false if `t` is not a DAG register at all.
+bool set_dag_dm(Instruction& i, const DmAddr& a, bool store, const Tok& t) {
+  auto d = dag_reg_of(t);
+  if (!d) return false;
+  if (d->n > 7) fail(t.raw + " is a DAG2 register; contract v0.9 moves DAG1 I/M/L/B0-7 only (DOMAIN_V9 s.1)");
+  if (a.kind != DmKind::abs)
+    fail(std::string(dm_type_name(a.kind)) + " move of " + t.raw +
+         " is outside contract v0.9 (DAG registers move only with DM(<addr32>), Type 14; DOMAIN_V9 s.1)");
+  i.op = store ? Op::dag_store_abs : Op::dag_load_abs;
+  i.dag = dag_class(d->cls);
+  i.ireg = d->n;
+  i.imm = a.value;
+  return true;
 }
 
 Reg data_register(const Tok& t, const char* role) {
@@ -881,8 +984,17 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
   auto no_cond = [&](const char* what) {
     if (explicit_if) fail(std::string(what) + " has no condition field; IF is not allowed");
   };
+  // Types 3 and 4 have a COND field, but v0.9 requires COND = TRUE (DOMAIN_V9 s.1, A9-6).
+  auto move_cond = [&](DmKind k) {
+    if (k == DmKind::abs || k == DmKind::t15) {
+      no_cond(dm_type_name(k));
+    } else if (cond != Cond::always) {
+      fail(std::string("conditional ") + dm_type_name(k) +
+           " move (COND != TRUE) is outside contract v0.9 (DOMAIN_V9 s.1, A9-6)");
+    }
+  };
   if (clauses.size() == 1) {
-    // DM(...) = Rn
+    // DM(...) = Rn / DM(<addr32>) = Ia|Ma|La|Ba
     if (c0[0].up == "DM" || c0[0].up == "PM") {
       if (c0[0].up == "PM") fail("PM data accesses are outside the contract");
       Cursor c(c0);
@@ -892,13 +1004,12 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
       if (c.end()) fail("missing source register");
       const Tok& s = c.peek();
       if (s.kind == Tok::num || s.up == "-") fail("immediate store DM(...) = <data> (Type 16) is outside the contract");
-      Reg reg = data_register(c.next(), "store source");
+      const Tok& src = c.next();
       c.expect_end("after the store source register");
-      no_cond(a.indexed ? "Type 15" : "Type 14");
-      i.op = a.indexed ? Op::dm_store : Op::dm_store_abs;
-      i.rn = reg.n;
-      i.ireg = a.ireg;
-      i.imm = a.value;
+      move_cond(a.kind);
+      if (set_dag_dm(i, a, true, src)) return r;
+      Reg reg = data_register(src, "store source");
+      set_dm(i, a, true, reg.n);
       return r;
     }
     // Rn = DM(...) / Rn = <literal>
@@ -906,21 +1017,37 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
       const Tok& rhs = c0[2];
       if (rhs.up == "DM" || rhs.up == "PM") {
         if (rhs.up == "PM") fail("PM data accesses are outside the contract");
-        Reg reg = data_register(c0[0], "load destination");
         Cursor c(c0);
         c.p = 3;
         DmAddr a = parse_dm(c);
         c.expect_end("after DM(...)");
-        no_cond(a.indexed ? "Type 15" : "Type 14");
-        i.op = a.indexed ? Op::dm_load : Op::dm_load_abs;
-        i.rn = reg.n;
-        i.ireg = a.ireg;
-        i.imm = a.value;
+        move_cond(a.kind);
+        if (set_dag_dm(i, a, false, c0[0])) return r;
+        Reg reg = data_register(c0[0], "load destination");
+        set_dm(i, a, false, reg.n);
         return r;
       }
       const bool neg = rhs.up == "-";
       const Tok* lit = neg ? (c0.size() >= 4 ? &c0[3] : nullptr) : &rhs;
       if (lit && (lit->kind == Tok::num || lit->kind == Tok::flt) && c0.size() == (neg ? 4u : 3u)) {
+        if (auto d = dag_reg_of(c0[0])) {
+          // Type 17 with a DAG1 ureg (TR p. A-69, Table A-9 p. A-26; DOMAIN_V9 s.1).
+          if (d->n > 7) fail(c0[0].raw + " is a DAG2 register; contract v0.9 loads DAG1 I/M/L/B0-7 only (DOMAIN_V9 s.1)");
+          if (lit->kind == Tok::flt) fail("float literal loaded into " + c0[0].raw + "; DAG registers take a 32-bit integer");
+          no_cond("Type 17");
+          if (lit->big) fail("immediate " + lit->raw + " does not fit in 32 bits");
+          const std::int64_t v = neg ? -static_cast<std::int64_t>(lit->val) : static_cast<std::int64_t>(lit->val);
+          if (v < -0x80000000LL || v > 0xFFFFFFFFLL) fail("immediate " + hexs(v) + " does not fit in 32 bits (TR p. A-69)");
+          i.op = Op::dag_load_imm;
+          i.dag = dag_class(d->cls);
+          i.ireg = d->n;
+          i.imm = static_cast<std::uint32_t>(v);
+          return r;
+        }
+      }
+      if (lit && (lit->kind == Tok::num || lit->kind == Tok::flt) && c0.size() == (neg ? 4u : 3u)) {
+        if (other_uregs().count(c0[0].up))
+          fail("immediate load of " + c0[0].raw + " is outside the contract (Type 17 writes R0-R15 and DAG1 I/M/L/B0-7 only)");
         Reg reg = data_register(c0[0], "load_imm destination");
         no_cond("Type 17");
         i.op = Op::load_imm;
@@ -938,7 +1065,7 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
         return r;
       }
       if (other_uregs().count(c0[0].up) && (lit && (lit->kind == Tok::num || lit->kind == Tok::flt)))
-        fail("immediate load of " + c0[0].raw + " is outside the contract (load_imm writes R0-R15 only)");
+        fail("immediate load of " + c0[0].raw + " is outside the contract (Type 17 writes R0-R15 and DAG1 I/M/L/B0-7 only)");
     }
   }
   Instruction comp = compute_instruction(clauses, 0);

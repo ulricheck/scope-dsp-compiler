@@ -2,15 +2,17 @@
 // (ADSP-21065L SHARC DSP Technical Reference; UM = User's Manual). Expected words were worked out
 // from the TR bit fields; most also occur in the asm21k corpora.
 #include <cstdio>
+#include <optional>
 #include <string>
 
 #include "lab_assembler/assemble.hpp"
 #include "lab_assembler/encode.hpp"
 
 namespace la = lab::assembler;
-using lab::v8::Cond;
-using lab::v8::Instruction;
-using lab::v8::Op;
+using lab::v9::Cond;
+using lab::v9::Dag;
+using lab::v9::Instruction;
+using lab::v9::Op;
 
 static int failures = 0, checks = 0;
 
@@ -53,6 +55,22 @@ static void expect_text_error(const char* text, const char* substring) {
   }
 }
 
+static Instruction T3(Op op, unsigned rn, unsigned ireg, unsigned mreg) {
+  Instruction i{};
+  i.op = op; i.rn = rn; i.ireg = ireg; i.mreg = mreg;
+  return i;
+}
+static Instruction T4(Op op, unsigned rn, unsigned ireg, std::uint32_t imm) {
+  Instruction i{};
+  i.op = op; i.rn = rn; i.ireg = ireg; i.imm = imm;
+  return i;
+}
+static Instruction DG(Op op, Dag d, unsigned k, std::uint32_t imm) {
+  Instruction i{};
+  i.op = op; i.dag = d; i.ireg = k; i.imm = imm;
+  return i;
+}
+
 static Instruction I(Op op) {
   Instruction i{};
   i.op = op;
@@ -62,6 +80,146 @@ static Instruction R3(Op op, unsigned rn, unsigned rx, unsigned ry, Cond c = Con
   Instruction i = I(op);
   i.rn = rn; i.rx = rx; i.ry = ry; i.cond = c;
   return i;
+}
+
+// Contract v0.9 (DOMAIN_V9 s.1). Words worked out from the TR bit fields; the ones marked
+// "corpus" are also asm21k words in research/g21k/fixtures/asm21k_words.tsv (f05_memory.asm,
+// f01_moves.asm), which the v0.8 assembler rejected.
+static void v9_encoder_cases() {
+  // Type 3 (TR p. A-34): 010 U(44) I(43-41) M(40-38) COND(37-33) G(32) D(31) UREG(30-23) COMPUTE.
+  // U: 1 = postmodify with update, 0 = premodify (TR Table A-5 p. A-22). D: 1 = write (p. A-20).
+  expect_word("R5 = DM(I0, M0) (A-34 U = 1; corpus)", T3(Op::dm_load_post, 5, 0, 0), 0x503e02800000);
+  expect_word("DM(I1, M2) = R3 (A-34 D = 1; corpus)", T3(Op::dm_store_post, 3, 1, 2), 0x52be81800000);
+  expect_word("R4 = DM(M3, I4) (A-34 U = 0; corpus)", T3(Op::dm_load_pre, 4, 4, 3), 0x48fe02000000);
+  expect_word("DM(M5, I6) = R6 (A-34; corpus)", T3(Op::dm_store_pre, 6, 6, 5), 0x4d7e83000000);
+  expect_word("R15 = DM(I7, M7) (A-34 all-ones fields)", T3(Op::dm_load_post, 15, 7, 7), 0x5ffe07800000);
+  // Type 4 (TR p. A-36): 011 0 I(43-41) G(40) D(39) U(38) COND(37-33) DATA(32-27) DREG(26-23) COMPUTE.
+  expect_word("R6 = DM(I5, 3) (A-36 U = 1; corpus)", T4(Op::dm_load_post6, 6, 5, 3), 0x6a7e1b000000);
+  expect_word("DM(I6, -1) = R7 (A-36 DATA = 111111; corpus)", T4(Op::dm_store_post6, 7, 6, 0x3F), 0x6cfffb800000);
+  expect_word("R4 = DM(2, I5) as Type 4 (A-36 U = 0)", T4(Op::dm_load_pre6, 4, 5, 2), 0x6a3e12000000);
+  expect_word("DM(-32, I7) = R15 as Type 4 (A-36 DATA = 100000)", T4(Op::dm_store_pre6, 15, 7, 0x20), 0x6ebf07800000);
+  // Type 17 (p. A-69) and Type 14 (p. A-63) with DAG1 uregs (Table A-9 p. A-26: I 0x1k, M 0x2k,
+  // L 0x3k, B 0x4k).
+  expect_word("L7 = 0 (A-69, ureg 0x37; corpus)", DG(Op::dag_load_imm, Dag::l, 7, 0), 0x0f3700000000);
+  expect_word("I0 = 0x9000 (A-69, ureg 0x10; corpus)", DG(Op::dag_load_imm, Dag::i, 0, 0x9000), 0x0f1000009000);
+  expect_word("M3 = 0xFFFFFFFF (A-69, ureg 0x23)", DG(Op::dag_load_imm, Dag::m, 3, 0xFFFFFFFF), 0x0f23ffffffff);
+  expect_word("B0 = 0xC220 (A-69, ureg 0x40)", DG(Op::dag_load_imm, Dag::b, 0, 0xC220), 0x0f400000c220);
+  expect_word("I0 = DM(0xC210) (A-63 D = 0, ureg 0x10)", DG(Op::dag_load_abs, Dag::i, 0, 0xC210), 0x10100000c210);
+  expect_word("DM(0xC214) = L4 (A-63 D = 1, ureg 0x34)", DG(Op::dag_store_abs, Dag::l, 4, 0xC214), 0x11340000c214);
+  expect_word("DM(0xC215) = M3 (A-63, ureg 0x23)", DG(Op::dag_store_abs, Dag::m, 3, 0xC215), 0x11230000c215);
+  expect_word("B7 = DM(0xFFFFFFFF) (A-63, ureg 0x47)", DG(Op::dag_load_abs, Dag::b, 7, 0xFFFFFFFF), 0x1047ffffffff);
+
+  // Rejections (DOMAIN_V9 s.1: COND = TRUE, G = 0, COMPUTE = 0, DAG1, R0-R15, defaults elsewhere).
+  Instruction bad = T3(Op::dm_load_post, 1, 1, 1);
+  bad.cond = Cond::eq;
+  expect_error("Type 3 with COND != TRUE (A9-6)", bad, la::EncodeError::bad_cond);
+  bad = T4(Op::dm_store_pre6, 1, 1, 1); bad.cond = Cond::ne;
+  expect_error("Type 4 with COND != TRUE (A9-6)", bad, la::EncodeError::bad_cond);
+  expect_error("Type 3 mreg 8 (DAG2)", T3(Op::dm_load_pre, 1, 1, 8), la::EncodeError::bad_register);
+  expect_error("Type 3 ireg 8 (DAG2)", T3(Op::dm_store_post, 1, 8, 1), la::EncodeError::bad_register);
+  expect_error("Type 3 rn 16", T3(Op::dm_store_post, 16, 1, 1), la::EncodeError::bad_register);
+  expect_error("Type 4 imm 64", T4(Op::dm_load_post6, 1, 1, 64), la::EncodeError::bad_range);
+  expect_error("Type 4 ireg 8", T4(Op::dm_load_post6, 1, 8, 1), la::EncodeError::bad_register);
+  bad = T3(Op::dm_load_post, 1, 1, 1); bad.imm = 1;
+  expect_error("Type 3 with imm", bad, la::EncodeError::bad_field);
+  bad = T4(Op::dm_load_pre6, 1, 1, 1); bad.mreg = 1;
+  expect_error("Type 4 with mreg", bad, la::EncodeError::bad_field);
+  bad = T3(Op::dm_load_post, 1, 1, 1); bad.cop = Op::add_f32;
+  expect_error("Type 3 with a compute (COMPUTE = 0)", bad, la::EncodeError::bad_cop);
+  bad = T3(Op::dm_load_post, 1, 1, 1); bad.dag = Dag::i;
+  expect_error("Type 3 with dag", bad, la::EncodeError::bad_field);
+  expect_error("dag_load_imm with dag none", DG(Op::dag_load_imm, Dag::none, 0, 1), la::EncodeError::bad_field);
+  expect_error("dag_load_abs ireg 8 (DAG2)", DG(Op::dag_load_abs, Dag::i, 8, 1), la::EncodeError::bad_register);
+  expect_error("dag_store_abs dag out of range", DG(Op::dag_store_abs, static_cast<Dag>(5), 0, 1), la::EncodeError::bad_field);
+  bad = DG(Op::dag_load_imm, Dag::m, 1, 1); bad.rn = 2;
+  expect_error("dag_load_imm with rn", bad, la::EncodeError::bad_field);
+  bad = DG(Op::dag_load_imm, Dag::m, 1, 1); bad.cond = Cond::gt;
+  expect_error("dag_load_imm with a condition", bad, la::EncodeError::bad_cond);
+  bad = I(Op::dm_load); bad.mreg = 1;
+  expect_error("v0.8 dm_load with mreg", bad, la::EncodeError::bad_field);
+  bad = I(Op::load_imm); bad.dag = Dag::i;
+  expect_error("v0.8 load_imm with dag", bad, la::EncodeError::bad_field);
+
+  // v0.8 overload: field-for-field copy, byte-identical; v0.9-only op values are bad_op.
+  lab::v8::Instruction v8{};
+  v8.op = lab::v8::Op::dm_load; v8.rn = 1; v8.ireg = 7; v8.imm = 0xC102;
+  ++checks;
+  if (la::encode(v8).word != std::optional<std::uint64_t>(0xae010000c102)) { ++failures; std::printf("FAIL v8 overload dm_load\n"); }
+  v8 = {}; v8.op = static_cast<lab::v8::Op>(static_cast<int>(Op::dm_load_post));
+  ++checks;
+  if (la::encode(v8).error != la::EncodeError::bad_op) { ++failures; std::printf("FAIL v8 overload accepts a v0.9 op value\n"); }
+  v8 = {}; v8.op = lab::v8::Op::rts; v8.cop = static_cast<lab::v8::Op>(static_cast<int>(Op::dm_load_post));
+  ++checks;
+  if (la::encode(v8).error != la::EncodeError::bad_cop) { ++failures; std::printf("FAIL v8 overload cop out of range\n"); }
+}
+
+static void v9_text_cases() {
+  // Accepted spellings (DOMAIN_V9 s.6, V9-KERNELS.md) and the asm21k corpus rows.
+  expect_text("R5 = DM(I0, M0);", 0x503e02800000);
+  expect_text("dm(i1,m2)=r3;", 0x52be81800000);
+  expect_text("R4 = DM(M3, I4);", 0x48fe02000000);
+  expect_text("DM(M5, I6) = R6;", 0x4d7e83000000);
+  expect_text("F0 = DM(I0, M0);", 0x503e00000000);
+  expect_text("IF TRUE R5 = DM(I0, M0);", 0x503e02800000);
+  expect_text("R6 = DM(I5, 3);", 0x6a7e1b000000);
+  expect_text("DM(I6, -1) = R7;", 0x6cfffb800000);
+  expect_text("R2 = DM(I1, 1);", 0x627e09000000);
+  expect_text("R0 = DM(I0, 31);", 0x607ef8000000);
+  expect_text("R0 = DM(I0, -32);", 0x607f00000000);
+  // Type 4 / Type 15 overlap: DM(<n>, Ia) is Type 15, as asm21k does for a standalone move
+  // (asm21k_words.tsv f05_memory.asm:15 F0 = DM(0x4, I5) -> aa0000000004; cc/kernels_words.tsv
+  // r5=dm(-2,i6) -> ac05fffffffe).
+  expect_text("R4 = DM(2, I5);", 0xaa0400000002);
+  expect_text("r5=dm(-2,i6);", 0xac05fffffffe);
+  expect_text("DM(0, I3) = R8;", 0xa70800000000);
+  expect_text("L7 = 0;", 0x0f3700000000);
+  expect_text("I0 = 0x9000;", 0x0f1000009000);
+  expect_text("M3 = 0xFFFFFFFF;", 0x0f23ffffffff);
+  expect_text("M3 = -1;", 0x0f23ffffffff);
+  expect_text("b0 = 0xc220;", 0x0f400000c220);
+  expect_text("I0 = DM(0xC210);", 0x10100000c210);
+  expect_text("DM(0xC214) = L4;", 0x11340000c214);
+  expect_text("DM(0xC215) = M3;", 0x11230000c215);
+
+  // DOMAIN_V9 exclusions, each with a diagnostic.
+  expect_text_error("IF EQ R0 = DM(I0, M0);", "COND != TRUE");
+  expect_text_error("IF NE DM(M1, I0) = R0;", "COND != TRUE");
+  expect_text_error("IF EQ DM(I0, 1) = R0;", "COND != TRUE");
+  expect_text_error("IF EQ I0 = 1;", "no condition field");
+  expect_text_error("IF EQ I0 = DM(0xC210);", "no condition field");
+  expect_text_error("R0 = PM(I8, M8);", "PM data accesses");
+  expect_text_error("PM(I9, M9) = R1;", "PM data accesses");
+  expect_text_error("R0 = DM(I8, M0);", "DAG2");
+  expect_text_error("R0 = DM(I0, M8);", "DAG2");
+  expect_text_error("R0 = DM(M9, I0);", "DAG2");
+  expect_text_error("R0 = DM(I0, 32);", "-32..31");
+  expect_text_error("R0 = DM(I0, -33);", "-32..31");
+  expect_text_error("R0 = DM(I0, 0x3F);", "-32..31");
+  expect_text_error("R0 = DM(M0, M1);", "expected an I register");
+  expect_text_error("R0 = DM(I0, I1);", "expected an M register");
+  expect_text_error("R0 = DM(L0, M0);", "L or B register");
+  expect_text_error("R0 = DM(3, M1);", "needs an I register");
+  expect_text_error("MODIFY (I0, M1);", "MODIFY");
+  expect_text_error("MODIFY (I2, 5);", "MODIFY");
+  expect_text_error("R0 = R1 + R2, DM(I1, M1) = R3;", "parallel data move");
+  expect_text_error("F0 = F1 * F2, F3 = DM(I0, M0);", "parallel data move");
+  expect_text_error("R0 = DM(I0, M0), R1 = PM(I8, M8);", "parallel data move");
+  expect_text_error("I0 = DM(I1, M1);", "Type 3 move of I0");
+  expect_text_error("DM(I0, M0) = M1;", "Type 3 move of M1");
+  expect_text_error("L0 = DM(I0, 1);", "Type 4 move of L0");
+  expect_text_error("I0 = DM(0x1, I1);", "Type 15 move of I0");
+  expect_text_error("DM(0x3, I4) = B2;", "Type 15 move of B2");
+  expect_text_error("ASTAT = DM(I0, M0);", "not in the contract");
+  expect_text_error("MODE1 = DM(0x2);", "not in the contract");
+  expect_text_error("DM(I0, M0) = 0x55AA;", "Type 16");
+  expect_text_error("I8 = 0;", "DAG2");
+  expect_text_error("B9 = DM(0x10);", "DAG2");
+  expect_text_error("DM(0x10) = M12;", "DAG2");
+  expect_text_error("I0 = 1.5;", "float literal");
+  expect_text_error("I0 = 0x100000000;", "32 bits");
+  expect_text_error("I0 = M1;", "not in the contract");
+  expect_text_error("USTAT1 = 0x1;", "DAG1 I/M/L/B0-7 only");
+  expect_text_error("R0 = DM(I0);", "expected ','");
 }
 
 static void encoder_cases() {
@@ -267,10 +425,13 @@ static void encoder_cases() {
   expect_error("add_f32 with rya", bad, la::EncodeError::bad_field);
   bad = I(Op::jump); bad.cond = static_cast<Cond>(7);
   expect_error("jump cond 7 (one past GT)", bad, la::EncodeError::bad_cond);
-  expect_error("op 48 (one past float_by_i32)", I(static_cast<Op>(48)), la::EncodeError::bad_op);
+  expect_error("op 59 (one past dag_store_abs)", I(static_cast<Op>(59)), la::EncodeError::bad_op);
   ++checks;
   if (la::op_from_name("bogus") || la::cond_from_name("bogus") || la::op_from_name("float_by_i32") != Op::float_by_i32 ||
-      la::cond_from_name(la::cond_name(Cond::gt)) != Cond::gt || std::string(la::op_name(static_cast<Op>(48))) != "?") {
+      la::cond_from_name(la::cond_name(Cond::gt)) != Cond::gt || std::string(la::op_name(static_cast<Op>(59))) != "?" ||
+      la::op_from_name("dag_store_abs") != Op::dag_store_abs || la::op_from_name("dm_load_pre6") != Op::dm_load_pre6 ||
+      la::dag_from_name("b") != Dag::b || la::dag_from_name(la::dag_name(Dag::l)) != Dag::l || la::dag_from_name("x") ||
+      std::string(la::dag_name(static_cast<Dag>(5))) != "?") {
     ++failures;
     std::printf("FAIL op/cond name lookup\n");
   }
@@ -356,7 +517,6 @@ static void text_cases() {
   expect_text_error("R1 = 0x100000000;", "32 bits");
   expect_text_error("IF EQ R0 = DM(0xC100, I7);", "no condition field");
   expect_text_error("R0 = DM(0xC100, I8);", "I0-I7");
-  expect_text_error("R0 = DM(I0, M0);", "post-modify");
   expect_text_error("JUMP (M8, I8);", "indirect");
   expect_text_error("JUMP (PC, 2), NOP;", "NOP is not a compute");
   expect_text_error("JUMP fmax;", "undefined label");
@@ -446,6 +606,8 @@ static void program_cases() {
 int main() {
   encoder_cases();
   text_cases();
+  v9_encoder_cases();
+  v9_text_cases();
   program_cases();
   std::printf("assembler.unit: %d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;

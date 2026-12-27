@@ -3,7 +3,8 @@
 //   lab-asm [--base ADDR] [--extern SYM=ADDR]... [--object] [--keep-going]
 //           [--format listing|words|tsv|relocs] FILE|-
 //   lab-asm --encode            (stdin: one logical instruction per line, runner field order
-//                                op cond rn rx ry ireg imm8 delayed ra rs rxa rya cop else count8)
+//                                op cond rn rx ry ireg imm8 delayed ra rs rxa rya cop else count8
+//                                [mreg dag]; the two v0.9 fields are optional, default 0 none)
 //
 // Exit status: 0 on success, 1 if any statement is rejected, 2 on usage errors.
 #include <cstdio>
@@ -52,12 +53,12 @@ int encode_mode() {
     std::istringstream in(line);
     std::vector<std::string> f{std::istream_iterator<std::string>(in), std::istream_iterator<std::string>()};
     if (f.empty() || f[0][0] == '#') continue;
-    if (f.size() != 15) {
-      std::cout << "error usage expected 15 fields\n";
+    if (f.size() != 15 && f.size() != 17) {
+      std::cout << "error usage expected 15 or 17 fields\n";
       ++bad;
       continue;
     }
-    lab::v8::Instruction i{};
+    lab::v9::Instruction i{};
     auto op = la::op_from_name(f[0]);
     auto cond = la::cond_from_name(f[1]);
     auto cop = la::op_from_name(f[12]);
@@ -72,6 +73,17 @@ int encode_mode() {
     }
     i.op = *op; i.cond = *cond; i.rn = rn; i.rx = rx; i.ry = ry; i.ireg = ireg; i.imm = imm; i.delayed = del != 0;
     i.ra = ra; i.rs = rs; i.rxa = rxa; i.rya = rya; i.cop = *cop; i.else_compute = el != 0; i.count = count;
+    if (f.size() == 17) {
+      unsigned mreg;
+      auto dag = la::dag_from_name(f[16]);
+      if (!parse_field(f[15], mreg) || !dag) {
+        std::cout << "error usage malformed fields\n";
+        ++bad;
+        continue;
+      }
+      i.mreg = mreg;
+      i.dag = *dag;
+    }
     const la::Encoded e = la::encode(i);
     if (e.error == la::EncodeError::ok) {
       std::cout << la::hex12(*e.word) << "\n";

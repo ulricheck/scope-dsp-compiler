@@ -1,6 +1,6 @@
 #pragma once
-// SHARC Lab assembler lane (D-028): text assembler for the contract v0.3-v0.8 spellings used by
-// integration/kernels/V3..V8-KERNELS.md, sharc-kc .s output and the research/g21k corpora.
+// SHARC Lab assembler lane (D-028): text assembler for the contract v0.3-v0.9 spellings used by
+// integration/kernels/V3..V9-KERNELS.md, sharc-kc .s output and the research/g21k corpora.
 // One statement (terminated by ';') is one 48-bit PM word. See assembler/ENCODING.md for the
 // accepted syntax and every rejection decision.
 #include <cstdint>
@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-#include "lab/contract_v8.hpp"
+#include "lab/contract_v9.hpp"
 
 namespace lab::assembler {
 
@@ -53,7 +53,7 @@ struct Item {
   int line = 0;             // 1-based source line of the statement's first token
   std::string text;         // statement text, whitespace-normalised, with ';'
   std::string error;        // diagnostic when !ok
-  lab::v8::Instruction ins{};
+  lab::v9::Instruction ins{};
 };
 
 struct Diagnostic {
