@@ -225,3 +225,24 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   conservative.
 - **Interface:** unchanged. `lab::v3::contract_patch = 1`.
 
+
+**D-022 · 2026-12-27 · Contract v0.4 (G3c): conditional jumps and float multifunction.**
+- Owner instruction: "go ahead with the next contract step".
+- Interface: `include/lab/contract_v4.hpp` (lab::v4). Domain: `DOMAIN_V4.md`,
+  which builds on DOMAIN_V3 v0.3.1. Kernels: `integration/kernels/V4-KERNELS.md`,
+  8 original listings written by the coordinator.
+- **In scope:**
+  - Type 8 direct jumps with the v0.3 conditions, delayed or nondelayed. A taken
+    nondelayed jump is one step; the suppressed instructions are not executed.
+  - mf_mul_add, mf_mul_sub, addsub_f32 and mf_mul_addsub (float), with the TR
+    B-9 operand banks. Reads come before writes (UM p. 2-10). Dual ALU flags are
+    ORed (UM p. 2-50).
+- **Excluded:**
+  - PC-relative jumps, because the "current PC" reference point is not stated
+    (UM p. 3-17). The g21k lane collects assembler evidence for v0.5.
+  - CALL, LA, CI and indirect jumps.
+  - Fixed-point and other multifunction forms.
+  - Coincident destinations. UM p. 2-10 precedence covers ALU over MUL only;
+    this is a candidate for later.
+- **Kernel steps:** step counts become part of the oracle schema, so
+  jump timing is checked independently.
