@@ -288,3 +288,163 @@ Output bytes: `{"schema":"<schema>","mode":"<mode>","rows":[` + LF, rows
 `["xxxxxxxx","yyyyyyyy","rrrrrrrr","ss"]` joined by `,` LF, then `]}` LF.
 All scripts run under `python3 -I` (integration style). `oracle.v2.repeat` pins
 all three hashes.
+
+## Contract v0.3 (D-019): float/int ops and the 11 V3 kernels
+
+Binding sources: include/lab/DOMAIN_V3.md (with "Text encodings") and
+integration/kernels/V3-KERNELS.md. Nothing in machine/, decoder/,
+experimental/llvm-sharc/ or the asm21k/A8 fixtures was read. The v1 and v2
+outputs are unchanged, and `oracle.v3.repeat` re-pins all three of their hashes.
+
+### Files
+
+|Path|Purpose|
+|---|---|
+|v3_exact.py|Primary model: Fraction values, RN to binary32, status bitmask rules, the 11 kernels|
+|generate_v3.py|`--seed S --count N --mode ops|kernels` -> lab.v3ops.v1 / lab.v3kernels.v1|
+|make_rejected_v3.py, rejected_v3.json|60 lab.reject.v3 rows `[op, x, y, "unsupported_number", class]`|
+|tests/v3_second.py|Second method: integer significand/exponent with shifts, flag-name sets, MR emulation|
+|tests/test_v3_{exact,repeat,kernels}.py|CTest `oracle.v3.exact`, `oracle.v3.repeat`, `oracle.v3.kernels`|
+
+### Canonical outputs (TEST, Python 3.11.15 and 3.12.3)
+
+~~~bash
+python3 oracle/generate_v3.py --seed 21065 --count 1024 --mode ops     | sha256sum
+# 01892e8fc7d22323c96419432d8cb2e0f774443d8d35c31c333392e29d158746  (1148 rows: 124 fixed + 1024)
+python3 oracle/generate_v3.py --seed 21065 --count 1024 --mode kernels | sha256sum
+# c0d7da26d7078f7a55298ae123a35737a786f303b3ba179fcc8e977e3d1a34b3  (1059 rows: 35 fixed + 1024)
+python3 oracle/make_rejected_v3.py --check
+~~~
+
+Bytes: `{"schema":"<schema>","mode":"v3-ops|v3-kernels","rows":[` LF, one compact
+JSON object per row joined by `,` LF, `]}` LF.
+
+**ops row:** `{"op","x","y","status_in","result","status_out"}`.
+- y is `"-"` for pass_f32; result is `"-"` for an accepted comp_f32.
+- A rejected row has result = status_out = null plus `"error":"unsupported_number"`.
+- Values are 8 hex digits; statuses are 5 hex digits (the DOMAIN_V3 19-bit mask).
+
+**kernels row:** `{"kernel","inputs":{slot: hex8},"out","state","status_out_00000","status_out_7ffff"}`.
+- Slots are listed in V3-KERNELS.md order.
+- state is the new state word for onepole, phase_acc, phase_u32 and
+  graph_fb_comb, and null for the others.
+- A rejected row has every result null plus `"error"`.
+
+### Method
+
+- **Floats.** Operand ∉ N0 → operand. e is computed exactly as a Fraction;
+  RN works on the exact value with an unbounded exponent.
+  - Rejection classes, in order: zero, tiny (|e| < 2^-126, before rounding),
+    overflow if even the lower neighbour exceeds MAX, tie, overflow after
+    rounding.
+  - A tie at MAX + 2^103 is classed tie.
+- **Status (primary).** The rules are applied as bit masks exactly per the
+  DOMAIN_V3 table; mul_ssfr reuses ssfr_exact (v0.2).
+- **Kernels.** The ops run in the V3-KERNELS.md executed order, threading the
+  status, once from `00000` and once from `7ffff`.
+  - phase_acc: load_imm leaves the status unchanged. PASS runs iff LT on the
+    status after COMP. az ∧ an would be `unsupported_state`, but it cannot
+    occur.
+  - The model asserts that the domain and the data do not depend on the start
+    status.
+- **Second method (tests/v3_second.py).** It shares no code with the primary
+  model.
+  - Floats are (sign, 24-bit significand, exponent) integers. Addends are
+    aligned by left shifts to the smaller exponent, then rounded by shifting
+    with remainder/half comparison.
+  - COMP uses a sign-magnitude ordering key.
+  - add_i32 uses bitwise carry and overflow formulas.
+  - Status is a set of flag names.
+  - SSFR uses the 80-bit MR emulation.
+  - The kernels are rewritten independently from V3-KERNELS.md.
+- **Third path (mul and add/sub only).** Host binary64 is used where it is
+  exact (mul always; add/sub when exponents differ by ≤ 29), packed by
+  `struct`, on accepted rows.
+- **Agreement and mutation checks (TEST).**
+  - All rows of seeds 21065 and 11 (ops) and 21065 and 5 (kernels) agree, as
+    do all 60 rejected_v3 rows.
+  - Mutations checked in a scratch copy: tie → round, inverted COMP an,
+    missing AOS, inverted phase_acc condition, tiny checked at 2^-127. Each is
+    caught by oracle.v3.exact and/or oracle.v3.kernels.
+
+### Drawing (PRNG as G1/G2)
+
+**ops.** Per row: op = OP_NAMES[below(7)]. status_in = 00000, 7ffff or
+below(2^19), each chosen with probability 1/4, 1/4, 1/2.
+- Float operand: 1/32 +0, 1/32 invalid (subnormal, ±0x80000000, inf, NaN),
+  1/8 exponent in [-8, 8], else exponent in [-126, 127], with random mantissa
+  and sign.
+- mul: half independent pairs. 1/8 are near-tie constructions:
+  a·b ≡ 2^23 + e (mod 2^24) with b = target·a⁻¹, where e = 0 (an exact tie)
+  with probability 1/8. 1/4 sit on the tiny/overflow exponent boundary
+  (ex + ey in [-129, -124] or [125, 129]). 1/8 pair a special operand with a
+  random one.
+- add/sub: half independent pairs. 1/4 add y = (2^23 + d)·2^(Ex-47), about
+  half an ulp of x (d = 0 is a tie). 1/8 are cancellations (same exponent,
+  mantissas within ±3). 1/8 have both exponents in [125, 127].
+- comp: 1/4 x = y, 1/8 adjacent values.
+- add_i32: uniform pairs, the signed-overflow boundary, the carry boundary,
+  x + (-x), and small values.
+- mul_ssfr: generate_v2.draw_row (ssfr).
+- Rejected candidates are kept as rejected rows. Duplicate (op, x, y,
+  status_in) tuples are redrawn.
+
+Fixed rows (`FIXED_OPS`, 62, each emitted with 00000 and 7ffff; hand-derived
+expected result or class, asserted every run) cover:
+- near-ties above and below, exact ties;
+- tiny before rounding, including 3f7ffffe·00800001 = 2^-126(1-2^-46), which
+  RN would round up to 2^-126;
+- exactly 2^-126;
+- MAX·1, MAX·2, MAX(1+u);
+- MAX + 2^102 (accepted, rounds down), MAX + 2^103 (tie), MAX + 2^103(1+u)
+  (overflow);
+- +0 operands (mul → zero; add/sub accepted);
+- -0, subnormal, inf, NaN;
+- x = y for COMP;
+- add_i32 overflow, carry and both;
+- SSFR a/b/c.
+
+**kernels.** Kernels are generated round-robin (row j uses kernel j mod 11).
+Realistic VCV ranges:
+- signals: ±10 V (+0, ±1, ±5, ±10, 0.5, or exponent -20..3 capped at 10);
+- coefficients: (0, 1), signed for attenuators, gains and the comb g;
+- dp: (0, 0.1); phase: [0, 1);
+- gain_q31: in from the v0.2 draw, vol in [0, 2^31-1];
+- phase_u32: dp < 0.1·2^32.
+
+phase_acc: half the rows draw phase = floor_f32(1 - dp·u), u ∈ (0, 1], so the
+wrap path is taken. Seed 21065 gives 43 wrap, 50 no-wrap and 5 rejected rows.
+Half the phase_u32 rows are near the 2^32 wrap; 33 of 96 carry.
+
+Fixed kernel rows (`FIXED_KERNELS`, 35) give each kernel accepted and rejected
+edges. Examples: phase_acc s = 1.0 (t = 0, rejected); the wrap
+3f7fffff + 3dcccccd → 3dccccc0; graph_fb_comb with z = +0 (rejected, see
+HANDOFF).
+
+### Manual confirmations (DOC; UM sha256 f13a9673…, TR Rev 2.0 sha256 2395faeb…)
+
+- **Ties-to-even statement found** (UM p.2-8, "Rounding Modes",
+  Round-Toward-Nearest): "If the result before rounding is exactly halfway
+  between two numbers in the destination format (differing by an LSB), the
+  processor rounds the result to the number that has an LSB equal to 0." The
+  same paragraph says "a result that is halfway between the maximum
+  floating-point value and Infinity rounds to Infinity". TR p.B-26/B-27 say
+  "Rounding is to nearest (IEEE)". Ties are still rejected, as DOMAIN_V3
+  requires.
+- **Float ALU flags.**
+  - add/sub, TR p.B-26/B-27: AZ only for a denormal or zero post-rounded
+    result, AN = negative, AV only for overflow, AC and AS cleared, AI only for
+    NaN or inf. So in-domain az = 0, an = sign, av = ac = as = ai = 0.
+  - AF = 1 for floating-point ALU ops and 0 for fixed-point ones (UM p.2-19,
+    Table 2-3 p.2-16).
+- **PASS**, TR p.B-34: AZ if ±Zero, AN if negative, AV, AC and AS cleared.
+  **COMP**, TR p.B-31: AZ if Fx = Fy, AN if Fx < Fy, AV, AC and AS cleared.
+  UM p.2-18: AC is cleared for PASS and COMP.
+- **add_i32**, TR p.B-6: AZ = all 0s, AN = MSB, AV = XOR of the carries of the
+  two MS stages (signed overflow), AC = carry out, AS and AI cleared.
+  UM p.2-18 sets AOS with AV; UM p.2-19 clears AF for fixed-point ops.
+- **mul_f32**, TR p.B-62: MN = negative, MV only if exponent > 127, MU only if
+  < -126, MI only for NaN or inf·0, so in-domain mv = mu = mi = 0. The sticky
+  bits MVS/MUS/MIS go with MV/MU/MI (UM p.2-35/2-36).
+- **Sticky bits** are only ever set (UM p.2-16 for the ALU, p.2-34 for the
+  multiplier).

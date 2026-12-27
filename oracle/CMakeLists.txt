@@ -12,3 +12,10 @@ foreach(t IN ITEMS exact repeat rejected)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v2_${t}.py)
   set_tests_properties(oracle.v2.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
 endforeach()
+
+# Contract v0.3 (D-019): float/int ops and the 11 V3 kernels.
+foreach(t IN ITEMS exact repeat kernels)
+  add_test(NAME oracle.v3.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v3_${t}.py)
+  set_tests_properties(oracle.v3.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
+endforeach()
