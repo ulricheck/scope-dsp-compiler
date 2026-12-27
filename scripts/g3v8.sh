@@ -50,7 +50,8 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           research.g21k.v7.corpus research.g21k.v7.fields research.g21k.v7.kernels research.g21k.v7.reject
           contract.v8 integration.v8.selftest integration.v8.tsv integration.v8.asm integration.v8.ops integration.v8.kernels integration.v8.negative integration.v8.protocol integration.v8.v7-loops integration.v8.v7-ops integration.v8.v7-kernels integration.v8.v7-negative integration.v8.v6-ops integration.v8.v6-branches integration.v8.v6-kernels integration.v8.v6-negative integration.v8.v5-ops integration.v8.v5-jumps integration.v8.v5-kernels integration.v8.v5-negative integration.v8.v4-ops integration.v8.v4-jumps integration.v8.v4-kernels integration.v8.v3-ops integration.v8.v3-cond integration.v8.v3-kernels
           decoder.v8.invalid decoder.v8.sweep decoder.v8.v7_equiv decoder.v8.valid machine.v8.alu machine.v8.cop machine.v8.fields machine.v8.random machine.v8.v7same oracle.v8.kernels oracle.v8.mutation oracle.v8.ops oracle.v8.repeat research.g21k.v8.corpus research.g21k.v8.fields research.g21k.v8.kernels research.g21k.v8.reject
-          integration.asm.roundtrip assembler.unit assembler.roundtrip assembler.corpus assembler.reject assembler.kernels)
+          integration.asm.roundtrip assembler.unit assembler.roundtrip assembler.corpus assembler.reject assembler.kernels
+          integration.a8.threeway oracle.a8.rows oracle.a8.second oracle.a8.mutation)
 for cfg in Debug Release; do
   dir=build-g3g-${cfg,,}
   

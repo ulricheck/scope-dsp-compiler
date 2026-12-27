@@ -246,3 +246,13 @@ if(TARGET lab_assembler AND TARGET lab_decoder)
   add_test(NAME integration.asm.roundtrip COMMAND integration_asm_roundtrip
            ${_d}/cases_v3.tsv ${_d}/cases_v4.tsv ${_d}/cases_v5.tsv ${_d}/cases_v6.tsv ${_d}/cases_v7.tsv ${_d}/cases_v8.tsv)
 endif()
+
+# A8 three-way check: lab assembler vs lab machine vs oracle rows (coordinator).
+if(TARGET lab-asm AND TARGET lab_machine AND TARGET lab_decoder AND EXISTS "${PROJECT_SOURCE_DIR}/oracle/a8/quant.tsv")
+  add_executable(integration_a8_threeway a8_threeway.cpp)
+  target_link_libraries(integration_a8_threeway PRIVATE lab_machine lab_decoder lab_contract)
+  target_compile_options(integration_a8_threeway PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME integration.a8.threeway
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/a8_threeway.py
+                   ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_a8_threeway>)
+endif()
