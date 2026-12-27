@@ -921,3 +921,230 @@ absorbed by y); invalid x or y; a tie in s1. Fixed rows: the 7 clip_hi and
   `mf_mul_add m=a xm=bf800000 ym=00000000 xa=3f800000 ya=3f800000` is rejected
   here (−0 product), whereas "discarded products are not checked" would give
   a = 40000000.
+
+## Contract v0.6 (D-024): calls, returns, PC stack, Type 9/11 branch with compute, 4 V6 kernels
+
+Binding sources: include/lab/DOMAIN_V6.md (and V5/V4/V3.1 through it),
+include/lab/contract_v6.hpp, integration/kernels/V6-KERNELS.md, D-024.
+Nothing in machine/, decoder/, research/g21k/ or integration/*.py was read.
+The v1 to v5 outputs are unchanged; `oracle.v6.repeat` re-pins all nine of
+their hashes.
+
+### Files
+
+|Path|Purpose|
+|---|---|
+|v6_exact.py|Primary model: `compute` (COMPUTE field as the standalone op, v0.5 written map), `execute` (one branch op in the DOMAIN_V6 §3 order of checks plus step() bookkeeping), the 4 kernels from the V6-KERNELS.md dataflow/step formulas|
+|generate_v6.py|`--seed S --count N --mode ops|kernels` -> lab.v6ops.v1 / lab.v6kernels.v1|
+|tests/v6_second.py|Second method: transactional CPU (deep copy, commit on success), decision table, explicit PC stack; V6-KERNELS.md parser (labels, Type 8 vs Type 9 by the text convention, assembler-style field encode/decode) and step interpreter|
+|tests/common_v6.py, tests/test_v6_{ops,kernels,repeat,mutation}.py|CTest `oracle.v6.ops`, `oracle.v6.kernels`, `oracle.v6.repeat`, `oracle.v6.mutation`|
+
+### Canonical outputs (TEST, Python 3.11.15 and 3.12.3, byte-identical)
+
+~~~bash
+python3 -I -B oracle/generate_v6.py --seed 21065 --count 1024 --mode ops     | sha256sum
+# a05b382a07110e0739284b8cd9b0901da0bee2a178b4c575e07d2dcb86c6bfad  (1058 rows: 34 fixed + 1024)
+python3 -I -B oracle/generate_v6.py --seed 21065 --count 1024 --mode kernels | sha256sum
+# f561a0a00ebf2379f26b3cd4d709c39bcb3178bde6498614ffe9f42290ba4fcc  (1040 rows: 16 fixed + 1024)
+~~~
+
+Bytes as v5, with `"mode":"v6-ops"|"v6-kernels"`.
+
+### lab.v6ops.v1 row (exact keys, in this order)
+
+Inputs (the Instruction and the Machine before the step):
+
+|key|type|meaning|
+|---|---|---|
+|`op`|string|`rts`, `jump_pc6`, `call_pc6`, `call`, `call_pc`|
+|`cond`|string|contract Cond name: `always` (TRUE), `eq`, `ne`, `lt`, `ge`, `le`, `gt`|
+|`delayed`|0/1|Instruction::delayed|
+|`else`|0/1|Instruction::else_compute|
+|`cop`|string|compute op name or `nop`; always `nop` for call and call_pc|
+|`imm`|hex8|Instruction::imm: absolute target (call), raw 24-bit RELADDR (call_pc), raw 6-bit RELADDR (jump_pc6, call_pc6), 0 (rts)|
+|`regs`|object|the register fields cop uses, as integers, in contract order (`rn rx ry ra rs rxa rya`, only those used: e.g. pass_f32 `{rn, rx}`, comp_f32 `{rx, ry}`, mf_mul_add `{rn, rx, ry, ra, rxa, rya}`); `{}` for nop|
+|`in`|object|`"R<k>"` -> hex8: the value of every source register of cop (distinct registers); every other register is unconstrained|
+|`status_in`|hex5|status before|
+|`stack_in`|list of hex6|Machine::pc_stack, bottom first, top last (as runner `stk=`)|
+|`slots_in`|int 0/1/2|Machine::pending_slots|
+|`target_in`|hex8|Machine::pending_target (`00000000` when slots_in = 0)|
+|`pc`|hex8|P = Machine::pc|
+
+Outcome (after execute() and the step() bookkeeping):
+
+|key|ok row|error row|
+|---|---|---|
+|`status`|`"ok"`|`"bad_sequence"`, `"unsupported_state"` or `"unsupported_number"`|
+|`taken`|bool: the condition (old status) was true|null|
+|`computed`|bool: the compute executed (parallel with TRUE, or ELSE with a false condition)|null|
+|`result`|as lab.v5ops.v1 when computed: `{"r"}` for mul_f32/mul_ssfr/add_f32/sub_f32/pass_f32/add_i32, `{}` for comp_f32, `{"m","a"[,"s"]}` / `{"a","s"}` for multifunction; null when not computed|null|
+|`written`|as lab.v5ops.v1 when computed (multifunction without `m` when rn = ra or rn = rs); `{}` when not computed|null|
+|`status_out`|hex5|null|
+|`stack_out`|list of hex6, top last|null|
+|`next`|`{"pc": hex8, "slots": 0 or 2, "target": hex8 or null}`: pc after step(); for a taken delayed branch pc = P + 1, slots 2, target = the branch target; otherwise slots 0 and target null|null|
+
+Any error leaves the Machine unchanged, so every outcome key except `status`
+is null. Rows carry only the in-scope forms: ELSE only with a condition and
+a compute; a compute without ELSE only with `always` (HV-par); call and
+call_pc never carry a compute.
+
+### lab.v6kernels.v1 row
+
+`{"kernel","inputs","out","state","steps","max_depth","status_out_00000","status_out_7ffff"[,"error"]}`:
+lab.v5kernels.v1 with `max_depth` (largest PC stack depth of the run, an
+integer) after `steps`; null in a rejected row. Slots: call_gain `x, g`;
+nest_db `x, g, c`; loop6 `x, g, n`; cond_call `x, lim`; output `out`, state
+`{}`. steps: call_gain 9; nest_db 16 (u > c) / 17; loop6 4 + 3n + 4; cond_call
+14 (x > lim) / 10. max_depth: 1, 2, 0, 1 (taken) / 0.
+
+### Method
+
+- **Primary (v6_exact.execute).** bad_sequence if slots ≠ 0; condition on the
+  old status (v0.3/D-020 rules); computed = (cop ≠ nop) ∧ (¬else ∨ ¬taken);
+  the compute through the v3/v5 ops; if taken: target (imm, P + s24(imm),
+  P + s6(imm), or the stack top), return address P + 3 (delayed) / P + 1,
+  target range, return-address range (calls), depth ≥ 28 (calls) or empty
+  (rts) → unsupported_state; commit: push/pop, then pc = target or the
+  pending state. Kernels from the dataflow: call_gain y = x ⊗ g; nest_db
+  t = x ⊗ g, F3 = PASS c, u = t ⊕ c, COMP(u, c), w = u if GT else PASS c,
+  v = w ⊗ g; loop6 n × (y ⊗ g, count − 1), then the ELSE y ⊕ g; cond_call
+  COMP(x, lim), then PASS lim if GT.
+- **Second (tests/v6_second.py)**, no code shared with v3/v4/v5/v6_exact:
+  - transactional CPU: each branch works on a deep copy that replaces the
+    state only on success;
+  - a decision table (clause none / par / else × condition) gives taken and
+    computed;
+  - the return address is "the instruction after the delay slots", the
+    capacity test is "the push would make more than 28 entries", fields are
+    sign-extended with xor/subtract;
+  - compute through v3_second/v4_second ops and the v5_second write
+    precedence;
+  - kernels: the listings are parsed; `JUMP/CALL (PC, lbl)` with a compute
+    clause is Type 9 (6-bit field, assembly fails if lbl − P is outside
+    [−32, 31]), without it Type 8 (24-bit), `CALL lbl` Type 8 direct; a
+    conditional branch with a parallel compute, ELSE without IF and any
+    direct JUMP are parse errors. Runs from 0x9000 to 0x8192 with I7 ∈ {0, 1}
+    × both start statuses; the stack must be empty at `ok`.
+- **Facts checked through the interpreter (`oracle.v6.kernels`):** fields
+  call_gain 009007 (direct), fff18e (ret_sync); nest_db 7 (Type 8) and 4
+  (Type 9); loop6 3e (−2); cond_call 7 and 3. nest_db's not-GT path runs the
+  ELSE PASS without returning and returns at the next RTS. loop6 with n = 0
+  ends step_limit at 128.
+- **Agreement (TEST):** every row of ops seeds 21065 and 7 (1024 each) and
+  kernels seeds 21065 (1024) and 3 (512) agrees with the second method in
+  every outcome key (ops) and in out, state, steps, max_depth and both
+  statuses (kernels).
+- **Mutations (`oracle.v6.mutation`, TEST), 11, all caught:** return address
+  P + 1 for delayed; ELSE compute running when the condition is true;
+  parallel compute skipped; stack limit off by one (> 28); pop order (bottom
+  instead of top); condition re-read after the compute flags; no target range
+  check; slot check only for taken branches; loop6 ELSE compute skipped;
+  nest_db ELSE keeps u; cond_call max_depth 0.
+
+### Drawing
+
+PRNG SplitMix64(seed XOR 0x5636000000000000).
+
+**ops.** Round robin over `rts jump_pc6 call_pc6 rts jump_pc6 call_pc6 call
+call_pc`. Per row: the clause (compute ops: 2/8 none, 3/8 parallel, 3/8
+ELSE; calls: none); cond (none: any of 7; parallel: always; ELSE: one of the
+6 others); status = random 19 bits with (az, an, af, av) forced to one of 9
+defined combinations, or (1/12) one of 5 unsupported_state combinations;
+delayed 1/2; cop uniform over the 11 compute ops with registers drawn per
+op (mf banks; rn = ra 1/3, or for mf_mul_addsub rn = ra / rs 1/4 each;
+ra ≠ rs; distinct sources) and values from the v0.3/v0.4 drawers
+(`draw_mul`, `draw_addsub`, `draw_f32`, `draw_comp`, `draw_i32`, the v0.2
+SSFR draw, `generate_v4.draw_op`); stack depth 0 (3/16), 27 (2/16), 28 (2/16),
+26, 1–4 (5/16) or 5–25 with random 24-bit entries; pc/imm bucket of 8:
+ordinary (5), pc < 40, pc > 2^24 − 41, exact edges (target −1, 0, 2^24 − 1,
+2^24 by solving pc; return address P + 1/P + 3 at 2^24 − 1 or 2^24; rts top
+0 or 2^24 − 1); slots_in 1 or 2 with probability 1/32 each. Duplicate inputs
+are redrawn. Fixed rows first: 34 hand-derived rows (FIXED_OPS) for every
+edge in this section, asserted on (status, taken, computed, next pc, slots,
+stack_out).
+
+**kernels.** Round robin over the 4 kernels after 16 fixed rows
+(FIXED_KERNELS: hand values for out, steps, max_depth and both statuses,
+including rejections). call_gain: signal × signed coefficient, −0 / overflow / tiny /
+invalid / tie buckets. nest_db: t ≤ 0 and t > 0 buckets (both GT outcomes),
+u = 0 (c = −t), c = +0, t overflow, invalid, +0 · negative g, a tie in u.
+loop6: n uniform in 1..8, gain 2^±k toward overflow / tiny within or after n,
+ELSE sum zero (y_n = −g), x = +0 (−0 products when g < 0), invalid. cond_call:
+the v4 clip_hi buckets (ordered, equal, +0, invalid).
+
+### Seed 21065 counts (TEST, fixed rows included)
+
+| op | ok | bad_sequence | unsupported_state | unsupported_number |
+|---|---|---|---|---|
+| rts | 181 | 16 | 45 | 22 |
+| jump_pc6 | 206 | 15 | 27 | 16 |
+| call_pc6 | 178 | 18 | 39 | 26 |
+| call | 105 | 13 | 19 | 0 |
+| call_pc | 106 | 6 | 20 | 0 |
+
+ok rows by clause: none taken 186 / not 181, parallel 194, ELSE taken 112 /
+not (compute ran) 103; computed 297; rejected by the compute: parallel 43,
+ELSE 21. Taken delayed 249. Depth 27 taken call ok 29; depth 28 call
+rejected 38, not taken 21; rts at depth 0 rejected 36, not taken 14. Exact
+target edges among taken or rejected rows: −1 → unsupported_state 9, 0 ok 15,
+2^24 − 1 ok 19, 2^24 → unsupported_state 6; return address 2^24 − 1 ok 11,
+2^24 → unsupported_state 7.
+
+| kernel | ok | rejected | detail (ok rows) |
+|---|---|---|---|
+| call_gain | 206 | 53 | steps 9 |
+| nest_db | 177 | 84 | u > c (16 steps) 75, else (17) 102 |
+| loop6 | 185 | 75 | n = 1..8: 31 14 29 20 18 26 21 26 |
+| cond_call | 241 | 19 | taken (14) 105, not taken (10) 136 |
+
+### Manual confirmations (DOC; same UM and TR files as v0.4)
+
+- **TR p. A-47 (Type 8):** "B Selects the branch type, jump or call. For
+  calls, A and CI are ignored." The contract requires A = CI = 0 (D-004
+  policy). Agree.
+- **TR p. A-48 (Type 9 function):** "If a compute operation is specified
+  without the ELSE, it is performed in parallel with the jump or call. If a
+  compute operation is specified with the ELSE, it is performed only if the
+  condition specified is false. Note that a condition must be specified if an
+  ELSE compute clause is specified." The parallel-with-false-condition case is
+  not stated: exclusion (HV-par) agrees. Example on p. A-49:
+  `IF EQ CALL(PC,17)(DB) , ELSE R6=R6-1;`.
+- **TR pp. A-50/A-51 (Type 9 PC-relative):** opcode `000 01001 B A COND
+  RELADDR J E CI`, COMPUTE in bits 22–0; "RELADDR Holds a 6-bit, twos-complement
+  value that is added to the current PC value". Agree (P as HV-pcrel).
+- **TR p. A-55 (Type 11):** "A return causes the processor to branch to the
+  address stored at the top of the PC stack." and the same parallel / ELSE
+  sentences as Type 9. Opcode on p. A-56: `000 01010 COND J E LR`, COMPUTE
+  22–0. Agree.
+- **UM p. 3-18 (Table 3-5):** "For a call, the decode address (the address of
+  the instruction after the call) is the return address"; "for call, n+1
+  pushed on PC stack". Table 3-6: nondelayed return, r popped. Agree (P + 1).
+- **UM p. 3-19 (Table 3-7):** "In the case of a call, the return address is
+  the third address after the branch instruction"; "For call, n+3 pushed on PC
+  stack". Agree (P + 3). Table 3-8 (p. 3-20): delayed return, r popped in
+  CLK2.
+- **UM p. 3-24:** "You can read the PC stack or PC stack pointer immediately
+  after a delayed call or return, but the result will indicate that the
+  return address on the PC stack has been pushed or popped, even though the
+  branch has not actually occurred." Supports push/pop in the branch's own
+  execute(). "The PC stack is thirty locations deep by 24-bits wide"; "A PC
+  stack interrupt occurs when twenty-nine locations in the PC stack are
+  filled". With interrupts not modelled, at most 28 entries: agree. 24 bits
+  wide also supports rejecting a return address ≥ 2^24.
+- **UM pp. 3-20 and 3-22:** "None of the following instructions can occupy
+  the two locations immediately following a delayed branch instruction"
+  (p. 3-20); "You cannot have a jump, call, or return after a jump in a delay
+  branch" (p. 3-22). Agree (bad_sequence). Citation note: DOMAIN_V6 §3 cites
+  p. 3-21; in this PDF the branch bullet is on p. 3-22 (PDF page 124), the
+  list header on p. 3-20.
+- **UM p. 2-10** (cited by DOMAIN_V6 §2 for the condition timing) is about
+  Register File read/write order, not ASTAT. The rule "the compute's flags
+  never affect the branch decision" follows instead from TR pp. A-48/A-55: the
+  ELSE compute is "performed only if the condition specified is false", so the
+  condition is decided before the compute; for the parallel form COND is
+  TRUE. Not a behavioural disagreement.
+- **UM p. 3-54 (Table 3-21):** STKY bits 21 PCFL and 22 PCEM (PC stack full /
+  empty, not sticky) are not in the lab Status projection, so status_out
+  never shows a push or pop. Not a disagreement; a note for hardware
+  comparisons.
+- **No behavioural disagreement with DOMAIN_V6.**

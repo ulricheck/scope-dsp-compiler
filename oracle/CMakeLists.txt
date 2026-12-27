@@ -33,3 +33,10 @@ foreach(t IN ITEMS ops kernels repeat mutation)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v5_${t}.py)
   set_tests_properties(oracle.v5.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
 endforeach()
+
+# Contract v0.6 (D-024): calls, returns, PC stack, Type 9/11 branch with compute, 4 V6 kernels.
+foreach(t IN ITEMS ops kernels repeat mutation)
+  add_test(NAME oracle.v6.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v6_${t}.py)
+  set_tests_properties(oracle.v6.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
+endforeach()
