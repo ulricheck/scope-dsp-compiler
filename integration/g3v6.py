@@ -26,7 +26,8 @@ from g3v3 import B, Fail, check, splitmix, parse_dump, diff_state, read_tsv, h5,
 
 SEED = 21065
 COUNT = 1024
-ORACLE_V6_SHA256 = {"ops": None, "kernels": None}
+ORACLE_V6_SHA256 = {"ops": "a05b382a07110e0739284b8cd9b0901da0bee2a178b4c575e07d2dcb86c6bfad",
+                    "kernels": "f561a0a00ebf2379f26b3cd4d709c39bcb3178bde6498614ffe9f42290ba4fcc"}
 STOP, ENTRY, RUN_LIMIT = 0x8192, 0x9000, 128
 MF = v4.MF
 BRANCH = ("jump", "jump_pc", "call", "call_pc", "rts", "jump_pc6", "call_pc6")
@@ -544,8 +545,79 @@ def cmd_branches(ctx: Ctx) -> None:
     ctx.summary.update(branch_execs=len(meta), branch_outcomes=len(seen))
 
 
+WKEY = {"r": "rn", "m": "rn", "a": "ra", "s": "rs"}
+
+
+def oracle_ops(ctx: Ctx) -> list[dict]:
+    """lab.v6ops.v1 rows (oracle b8fb179, ORACLE.md) checked against branch_model; returns (e, S, err, W) cases."""
+    cases, per = [], {}
+    g = splitmix(SEED * 37)
+    for k, r in enumerate(ctx.oracle("ops")["rows"]):
+        op = r["op"]
+        check(op in NEW and r["cond"] in CONDS and r["cop"] in ("nop",) + tuple(sorted(COMPUTE)), f"op row {k}: {op}")
+        e = blank(op)
+        e.update(cond=r["cond"], delayed=int(r["delayed"]), cop=r["cop"], imm=h8(r["imm"]), **{"else": int(r["else"])})
+        for f, v in r["regs"].items():
+            check(f in ("rn", "rx", "ry", "ra", "rs", "rxa", "rya"), f"op row {k}: field {f}")
+            e[f] = int(v)
+        regs = [next(g) & 0xFFFFFFFF for _ in range(16)]
+        for name, v in r["in"].items():
+            regs[int(name[1:])] = h8(v)
+        P = h8(r["pc"])
+        S = dict(r=regs, st=h5(r["status_in"]), pc=P, pend=(int(r["slots_in"]), h8(r["target_in"])),
+                 stk=[int(x, 16) for x in r["stack_in"]])
+        err, W = branch_model(e, S)
+        where = f"op row {k} {exec_e(e)} pc={P:06x}"
+        check(r["status"] == err, f"{where}: oracle {r['status']} != model {err}")
+        c = per.setdefault(f"{op}/{err}", 0)
+        per[f"{op}/{err}"] = c + 1
+        if err != "ok":
+            check(all(r[x] is None for x in ("taken", "computed", "result", "written", "status_out", "stack_out",
+                                             "next")), f"{where}: error row format")
+        else:
+            want_r = list(regs)
+            for key, v in (r["written"] or {}).items():
+                want_r[e[WKEY[key]]] = h8(v)
+            check(want_r == W["r"], f"{where}: oracle written {r['written']} != model registers")
+            cv = v3.cond_model(e["cond"], S["st"])
+            check(r["taken"] is cv, f"{where}: taken {r['taken']} != condition {cv}")
+            check(r["computed"] is (e["cop"] != "nop" and cv != bool(e["else"])), f"{where}: computed {r['computed']}")
+            check(h5(r["status_out"]) == W["st"], f"{where}: status {r['status_out']} != {W['st']:05x}")
+            check([int(x, 16) for x in r["stack_out"]] == W["stk"], f"{where}: stack_out")
+            n = r["next"]
+            if n["slots"] == 2:
+                check(W["pend"] == (2, h8(n["target"])) and W["pc"] == P and h8(n["pc"]) == P + 1, f"{where}: delayed next")
+            elif r["taken"]:
+                check(W["pc"] == h8(n["pc"]) and W["pend"] == S["pend"], f"{where}: taken next {n} vs pc {W['pc']:06x}")
+            else:
+                check(W["pc"] == P and W["pend"] == S["pend"] and h8(n["pc"]) == P + 1, f"{where}: not-taken next")
+        cases.append((e, S, err, W))
+    for op in NEW:
+        for err in ("ok", "bad_sequence", "unsupported_state"):
+            check(per.get(f"{op}/{err}", 0) >= 4, f"oracle ops: {op}/{err} only {per.get(f'{op}/{err}', 0)}")
+    for op in WITH_COMPUTE:
+        check(per.get(f"{op}/unsupported_number", 0) >= 4, f"oracle ops: {op} compute rejections")
+    ctx.summary["oracle_ops"] = dict(sorted(per.items()))
+    return cases
+
+
 def cmd_ops(ctx: Ctx) -> None:
-    raise Fail("ops: lab.v6ops.v1 row check not written yet (waiting for the oracle lane's key list)")
+    cases = oracle_ops(ctx)
+    L, meta = [], []
+    for e, S, err, W in cases:
+        L += ["reset"] + [f"reg r {n} {v:08x}" for n, v in enumerate(S["r"])]
+        L += [f"status {S['st']:05x}", f"pc {S['pc']:06x}", f"pending {S['pend'][0]} {S['pend'][1]:06x}",
+              "stack " + (",".join(f"{x:06x}" for x in S["stk"]) or "-"), exec_e(e), "dump"]
+        meta.append((len(L) - 2, e, S, err, W))
+    out = ctx.runner.run(L)
+    for idx, e, S, err, W in meta:
+        where = f"ops {exec_e(e)} pc={S['pc']:06x}"
+        check(out[idx] == f"exec {err}", f"{where}: {out[idx]} != exec {err}")
+        got = parse_dump(out[idx + 1])
+        for key in ("r", "st", "pc", "pend"):
+            check(got[key] == W[key], f"{where}: {key} {got[key]} != {W[key]}")
+        check(parse_stack(out[idx + 1]) == W["stk"], f"{where}: stack")
+    ctx.summary["ops_execs"] = len(meta)
 
 
 def cmd_kernels(ctx: Ctx) -> None:

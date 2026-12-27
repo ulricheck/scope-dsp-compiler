@@ -46,9 +46,10 @@ compute clause is specified."
   conditional branch + parallel compute is `unsupported` in v0.6
   (HARDWARE-VALIDATION HV-par).
 - E = 1 with TRUE, or E = 1 with cop = nop, is `unsupported`.
-- The condition is evaluated on the status before the instruction, as for
-  every conditional instruction (UM p. 2-10: reads in the first half-cycle).
-  The compute's own flag updates never affect the branch decision.
+- The condition is evaluated on the status before the instruction: the TR
+  ties the ELSE compute to the condition being false (TR pp. A-48, A-55), so
+  the decision precedes the compute. The compute's own flag updates never
+  affect the branch decision.
 
 ## 3. Branch semantics
 
@@ -72,10 +73,15 @@ Let P be the address of the branch instruction (m.pc in execute()).
   slots with pending_target = target; nondelayed sets pc = target. The push
   (call) or pop (rts) happens in the same execute() call. Every branch op
   (jump, jump_pc, call, call_pc, rts, jump_pc6, call_pc6) in a delay slot is
-  `bad_sequence` (UM p. 3-21; the mutually exclusive EQ/NE exception stays
+  `bad_sequence` (UM pp. 3-20…3-22, delayed-branch restriction list; the mutually exclusive EQ/NE exception stays
   excluded, as in D-022).
 - step() treats every branch op as jump: pc + 1 except after a taken
-  nondelayed branch.
+  nondelayed branch. execute() never advances pc for a branch that is not
+  taken; at P = 0xFFFFFF the following step() reports `bad_address` under the
+  v0.4 rule (oracle `next.pc` = P + 1 describes that step, not execute()).
+- The PC stack full/empty sticky flags (STKY, UM p. 3-54) are not modelled;
+  in-domain runs never reach them except PCEM, which a hardware comparison
+  must mask.
 
 **Order of checks in execute():**
 0. field checks, as in v0.5 (fields before `bad_sequence`): an Instruction the
