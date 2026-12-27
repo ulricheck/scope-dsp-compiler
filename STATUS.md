@@ -951,3 +951,57 @@ Merged through `integration/g2` into main at this commit.
   - C-UB inputs are not drawn.
 - **Consequence:** every A8 kernel now has an independent compiler →
   assembler → machine → oracle chain.
+
+## 2026-12-28 · G3h (contract v0.9: DAG1 addressing and circular buffers, D-029): ACCEPTED
+
+| Lane | Commit | Evidence |
+|---|---|---|
+| decoder | 7a1f07c | Fields confirmed from the TR page renders. cases_v9 has 2460 rows. valid/invalid/sweep (37.7 M)/v8_equiv (56.5 M). 78/78 lane mutants killed |
+| machine | f1989a6 | dag/random (200k, plus 1M with seeds 1 and 7)/v8same/seq/fields. 47/48 lane mutants killed; the survivor `mod >= 0` → `> 0` is equivalent at M = 0. NOTES_V9 cites a page for every rule |
+| oracle | 3802cab | lab.v9ops.v1 1121 rows, lab.v9kernels.v1 1048 rows. A second method agrees on 2 seeds per file. 33/33 mutants caught. Earlier hashes unchanged |
+| g21k | f70c830 | 3 kernels, 58 words, verbatim. 800-row corpus, all equal to the TR word. 89 probes. OBS: a plain `DM(n, Ia)` is Type 15; Type 4 premodify is produced only by `IF TRUE`/compute spellings |
+| assembler | 4ef6fcc + 2c54f94 | All v0.9 forms. The `IF TRUE` → Type 4 choice and the unary `+` rejection were found by the coordinator check and fixed |
+
+- **Gate:** `LAB_JOBS=4 bash scripts/g3v9.sh`: Debug 359/359 and Release
+  359/359, clean trees, GCC 13 (TEST). The 3 module.* tests skip by design.
+- **Coordinator three-way checks (integration/v9probe + g3v9.py, TEST):**
+  - **asm:** every statement-level asm21k word from v4 to v9. The lab
+    assembler word equals the asm21k word, lab::v9::decode accepts it, and
+    the decoded fields equal the assembler's Instruction. Counts:
+    - v9: 733 agree, 67 rejected by both;
+    - v8: 585 / 22;
+    - v7: 85, v6: 48, v5: 31, v4: 57;
+    - V9 kernels: 54;
+    - 306 label rows are covered elsewhere.
+  - **ops:** all 1121 oracle rows through lab::v9::execute, with the full
+    machine state compared (ok 734, bad_address 171, unsupported_state 150,
+    bad_register 49, unsupported 17).
+  - **kernels:** 1048 rows × (I7 0/1 × status 00000/7ffff) on the asm21k
+    words. Compared: outputs, state, steps, status, and the rejection class
+    and PC.
+  - Each check has a built-in negative control.
+- **Coordinator mutation check:** 21/21 caught at run time, with the
+  machine's static_asserts removed (scratchpad/mutc9):
+  - machine (13): B → I, L → I, I7 post, imm6 wrap, both wrap edges,
+    |M| = L, B + L, premodify update, post address, the Type 15 relaxation,
+    atomicity, sext6;
+  - decoder (5): U polarity, D bit, L/B class, M width, Type 4 COND;
+  - assembler (3): D/U bits, the Type 4/15 choice, U inversion.
+- **Contract amendments during G3h:**
+  - O9-1: a `dag` value on a non-dag op is unsupported, and the other unused
+    fields are ignored;
+  - O9-2: citation fix.
+- **Narrowing against the proposal:** A9-6, COND = TRUE only.
+- **Readings still to confirm on hardware (owner-gated):** HV-circ,
+  HV-imm6wrap, HV-modwrap, HV-cb7, HV-lwrite, HV-premod, HV-condmove.
+- **asm21k quirks recorded (g21k REPORT):**
+  - 6-bit values 32..63 wrap with a warning;
+  - 32-bit overflow is clamped;
+  - Type 3 premodify and Type 15 same-DAG reads are accepted, although the
+    TR forbids them.
+
+  The lab assembler rejects all three.
+- **Next:**
+  - A8: v0.9 addressing emission (pointer increments in loops, circular
+    buffers via an explicit builtin);
+  - then the shifter, or the G4 packaging of lab-asm output.
