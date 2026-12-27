@@ -579,8 +579,8 @@ def cmd_ops(ctx: Ctx) -> None:
         op = NEW[rnd(len(NEW))]
         e = blank(op)
         e["cond"] = v3.CONDS[rnd(len(v3.CONDS))] if rnd(3) == 0 else "always"
-        for f in fields(op):
-            e[f] = rnd(16)
+        for f in ("rn", "rx", "ry"):
+            e[f] = rnd(16) if f in fields(op) else (rnd(32) if rnd(4) == 0 else 0)   # unused: ignored
         regs = [interesting[rnd(len(interesting))] if rnd(2) else next(g) & M32 for _ in range(16)]
         st = next(g) & 0x7FFFF
         err, W, wst, _ = compute_exec_model(e, regs, st)
