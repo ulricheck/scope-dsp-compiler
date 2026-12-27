@@ -23,7 +23,8 @@ from g3v3 import B, Fail, check, splitmix, parse_dump, diff_state, read_tsv, h5,
 
 SEED = 21065
 COUNT = 1024
-ORACLE_V5_SHA256 = {"ops": None, "kernels": None}
+ORACLE_V5_SHA256 = {"ops": "723ce5949d55254883831bcffee75f4282871bb7fe56919c70b35f1193183474",
+                    "kernels": "8018e41f783d739b3633307b4bb57f983b0f17145319dfd9c05bf90aed5a5b1d"}
 STOP, ENTRY, RUN_LIMIT = 0x8192, 0x9000, 128
 MF = v4.MF
 OPS = v4.OPS + ("jump_pc",)

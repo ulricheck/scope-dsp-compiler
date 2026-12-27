@@ -82,6 +82,11 @@ interpreter alone.
   program distinguishes the two readings.
 - **HV-prec (D-023, DOC):** `F8 = F0 * F4, F8 = F8 + F12` should leave the sum
   in F8 while MN reflects the product.
+  The manuals do not say whether the discarded, lower-precedence product is
+  still checked and still sets flags; the contract assumes it is. Minimal
+  example (oracle lane): F0 = −1, F4 = +0, F8 = F12 = 1.0. The contract
+  rejects this (−0 product). If the hardware ignores discarded products,
+  F8 = 2.0.
 - **Still excluded, a candidate for a later trace:** the sign and AZ/AN of
   x + (−x), and of x × (+0) with x < 0.
 
