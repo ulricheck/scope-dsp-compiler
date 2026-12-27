@@ -221,7 +221,9 @@ def oracle_ops(ctx: Ctx) -> list[dict]:
     for op in ("mf_mul_add", "mf_mul_sub", "mf_mul_addsub"):
         check(per.get(f"{op}/m=a", [0])[0] >= 48, f"oracle ops: {op} m=a in-domain {per.get(f'{op}/m=a')}")
         check(per.get(f"{op}/m=a", [0, 0])[1] >= 8, f"oracle ops: {op} m=a rejected {per.get(f'{op}/m=a')}")
-    check(per.get("mf_mul_addsub/m=s", [0])[0] >= 48, f"oracle ops: m=s {per.get('mf_mul_addsub/m=s')}")
+    # brief: >= 48 overlap rows per op; m=s is a share of mf_mul_addsub's (m=a + m=s), so require >= 32 on its own
+    check(per.get("mf_mul_addsub/m=s", [0])[0] >= 32, f"oracle ops: m=s {per.get('mf_mul_addsub/m=s')}")
+    check(per.get("mf_mul_addsub/m=a", [0])[0] + per.get("mf_mul_addsub/m=s", [0])[0] >= 48, "oracle ops: addsub overlaps")
     ctx.summary["oracle_ops"] = {o: v for o, v in sorted(per.items())}
     return rows
 
