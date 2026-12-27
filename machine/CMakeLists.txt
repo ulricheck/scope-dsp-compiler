@@ -219,3 +219,32 @@ add_test(NAME machine.v8.cop COMMAND machine_v8_cop_test)
 add_test(NAME machine.v8.fields COMMAND machine_v8_fields_test)
 add_test(NAME machine.v8.random COMMAND machine_v8_random_test 21065 200000)
 add_test(NAME machine.v8.v7same COMMAND machine_v8_v7same_test 21065 200000)
+
+# ---- G3h: contract v0.9 (lab::v9::execute/step/run, D-029) -------------------
+# execute_v9.cpp references lab::v9::decode as an external symbol (decoder lane).
+target_sources(lab_machine PRIVATE execute_v9.cpp)
+
+# TEST-ONLY v9 stub decoder (table of logical instructions behind made-up words,
+# tag 0xDC). Never linked into lab_machine; integration links lab_decoder.
+add_library(machine_stub_decoder_v9 STATIC tests/stub_decoder_v9.cpp)
+target_link_libraries(machine_stub_decoder_v9 PUBLIC lab_contract)
+set_target_properties(machine_stub_decoder_v9 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder_v9 PRIVATE ${LAB_MACHINE_WARNINGS})
+
+foreach(t IN ITEMS dag random v8same seq fields)
+  add_executable(machine_v9_${t}_test tests/${t}_v9.cpp)
+  target_link_libraries(machine_v9_${t}_test PRIVATE lab_machine machine_stub_decoder_v9)
+  set_target_properties(machine_v9_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v9_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v9_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+# random (through ref_v8) and v8same also run lab::v8 / v7 code paths whose
+# objects reference lab::v8::decode / lab::v7::decode.
+target_link_libraries(machine_v9_random_test PRIVATE machine_stub_decoder_v8 machine_stub_decoder_v7)
+target_link_libraries(machine_v9_v8same_test PRIVATE machine_stub_decoder_v8 machine_stub_decoder_v7)
+
+add_test(NAME machine.v9.dag COMMAND machine_v9_dag_test)
+add_test(NAME machine.v9.random COMMAND machine_v9_random_test 21065 200000)
+add_test(NAME machine.v9.v8same COMMAND machine_v9_v8same_test 21065 200000)
+add_test(NAME machine.v9.seq COMMAND machine_v9_seq_test)
+add_test(NAME machine.v9.fields COMMAND machine_v9_fields_test)

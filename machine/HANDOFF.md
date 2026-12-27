@@ -1282,3 +1282,135 @@ Observations only, each with a minimal example in NOTES_V7.md:
   lab::v8::execute with the real decoder. Expect bit-identical results,
   and unsupported_number exactly on the rows the oracle rejects (including
   TRUNC −1 < v < 0 and scale-first).
+
+# Machine lane handoff (contract v0.9, D-029)
+
+- Branch: lab/machine. Base commit: e6f28f0 (main: contract v0.9,
+  contract_v9.hpp, DOMAIN_V9.md), fast-forwarded.
+- Paths changed (machine/ only): CMakeLists.txt, execute_v9.cpp,
+  NOTES_V9.md, HANDOFF.md, tests/check_v9.hpp, tests/gen_v9.hpp,
+  tests/ref_v9.hpp, tests/stub9.hpp, tests/stub_decoder_v9.cpp,
+  tests/dag_v9.cpp, tests/random_v9.cpp, tests/v8same_v9.cpp,
+  tests/seq_v9.cpp, tests/fields_v9.cpp.
+- Provides: `lab::v9::execute`, `step` and `run` in lab_machine. The object
+  references `lab::v9::decode` (decoder lane) as an external symbol only.
+  The test stub (`machine_stub_decoder_v9`, made-up tag 0xDC) is never
+  linked into lab_machine. It does not use decoder code or the V9 kernels
+  file. No new dependencies.
+- CTest names: machine.v9.dag, machine.v9.random, machine.v9.v8same,
+  machine.v9.seq, machine.v9.fields.
+- v0.1 to v0.8 sources and tests are unchanged.
+
+## What changed
+
+- `execute_v9.cpp` is `execute_v8.cpp` in `lab::v9`, plus the 11 D-029
+  moves in `dag_move()`:
+  - Type 3 / Type 4 pre- and postmodify;
+  - the UM p. 4-10 circular update in exact int64, inside the DOMAIN_V9 §3
+    domain;
+  - I7 postmodify and Type 4 postmodify with L ≠ 0 → unsupported_state;
+  - dag_load_imm / dag_load_abs / dag_store_abs, where a B write also sets
+    I and an L write changes only L.
+- Type 15 dm_load / dm_store no longer reject L ≠ 0. This is the only v0.8
+  behaviour change.
+- Order of checks (DOMAIN_V9 §4): unsupported → bad_register →
+  unsupported_state (§3 order) → bad_address. I and the access are
+  committed together, after all checks.
+- Manual table, observations O9-1…O9-6 and the reference design:
+  NOTES_V9.md.
+
+## Commands
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+    CC=gcc-13 CXX=g++-13 cmake -S . -B <fresh-dir> -DCMAKE_BUILD_TYPE=Release
+    cmake --build <fresh-dir> --parallel 4 && ctest --test-dir <fresh-dir> --parallel 4
+    ./build/machine/machine_v9_random_test <seed> <count>
+    ./build/machine/machine_v9_v8same_test <seed> <count>
+
+## Results (TEST, 2026-12-28, Ubuntu 24.04, GCC 13.3.0, g++-13)
+
+- Debug (scripts/test.sh, at e6f28f0 plus this work): 343/343 passed
+  (module.* skipped as before), 0 compiler warnings.
+- Release (fresh tree in the scratchpad, -O3 -DNDEBUG): 343/343 passed,
+  0 warnings.
+- machine.v9.dag: hand cases with page citations, all passed. They cover:
+  - 22 circular update cases, including every wrap edge in the task list;
+  - Figure 4-4 forwards and backwards;
+  - 14 circular rejections × load/store;
+  - every I7 / Type 4 L ≠ 0 / bad_address / precedence case;
+  - unused fields;
+  - all dag ops × classes.
+- machine.v9.random, seed 21065, 200k: 0 mismatches.
+  - For each new op: ≥ 1457 ok, ≥ 1022 unsupported, ≥ 179 bad_register,
+    ≥ 321 bad_address (where possible), ≥ 5001 unsupported_state for the
+    postmodify ops, and 0 for the others.
+  - 4487 circular ok, of which 981 wrapped up and 901 wrapped down.
+  - 4161 B writes and 141 Type 15 ok cases with L ≠ 0.
+  - Seeds 1 and 7 with 1M cases each passed (Release).
+- machine.v9.v8same, seed 21065, 200k: v9 = v8 on every case. Outcomes:
+  ok 86 382, unsupported 9054, bad_register 7987, unsupported_number
+  14 927, bad_address 1017, unsupported_state 61 322, bad_sequence 19 311.
+  753 relaxed Type 15 cases, of which v8 rejects 712. Seeds 1 and 7 with
+  1M cases each passed.
+- machine.v9.seq: all passed.
+- machine.v9.fields: 190 464 sweep cases, all passed.
+
+## Mutation check (scratch copy only, not committed)
+
+- The script is in the scratchpad (machine-v9/mutate.py). It restores
+  execute_v9.cpp in try/finally and checks it with cmp: "restored, cmp
+  clean: True". The post_index static_asserts are disabled in every
+  mutant, so the tests have to do the killing.
+- **48 mutants, 47 killed, 1 equivalent survivor.**
+  - Killed: every circular bound (L, B + L, I < B, I ≥ B + L, |M| < L and
+    its removal), both wrap comparisons and both wrap signs, L ≤ 1 treated
+    as linear, the linear sign, and Type 4 wrapping.
+  - Also killed: the B→I rule (removed, L→I, I→B), dag register
+    selection, I7 (removed, moved to I6, extended to premodify), I updated
+    before the access check, premodify ignoring M or wrapping, the
+    postmodify address, sext6 (bit and width), M read as unsigned, the
+    Type 4 imm check (removed, > 64), the dag-field checks, the mreg / rn /
+    ireg register checks, the Type 15 L check put back (killed by v8same,
+    dag, random and seq), the access rw check, dag_store_abs storing I,
+    dag_abs checked as a load, store_post6 as a premodify, load_pre6 as a
+    store, M read from ireg, B read from mreg, dag_load_imm to I only, and
+    status touched by a move.
+  - The first attempt at "Type 4 wraps" (deleting the `!circ` line) was
+    killed by -Werror (unused parameter). A compiling variant
+    (`!circ && l == 0xffffffff`) was killed by dag, random and seq.
+  - The survivor is `mod >= 0` → `mod > 0`. It is equivalent inside the
+    domain (O9-4).
+
+## Evidence
+
+- TEST: the commands above at this commit.
+- DOC: UM pp. 4-2, 4-6, 4-7, 4-9 (Figure 4-4), 4-10, 4-11 and 4-12; TR
+  pp. A-33…A-36, A-63 and A-69. Each rule is confirmed in the NOTES_V9.md
+  table.
+- HYP, kept as in DOMAIN_V9: L writes change neither I nor B (HV-lwrite).
+  The domain restrictions B + L ≤ 2³² and B ≤ I < B + L are lab choices,
+  narrower than UM p. 4-9.
+
+## Uncertainty
+
+- The HV-* rows in DOMAIN_V9 §6 are excluded or HYP; this lane did not
+  measure them.
+- O9-1 (a dag field on a non-dag op → unsupported; mreg and Type 3 imm are
+  ignored) is my reading of "leave every other field at its default".
+  Integration cannot observe it, because the decoder only emits defaults.
+
+## Blockers / requests for the coordinator
+
+- None blocking.
+- Citation nit (O9-2): DOMAIN_V9 §3 cites UM 4-2 for L ≤ 2³¹ − 1. The bound
+  is printed on UM p. 4-11.
+- Optional: confirm O9-1, or ask for "ignore dag on non-dag ops". The
+  minimal example is `{op = dm_load, dag = Dag::b}`: today it returns
+  unsupported.
+
+## Next check
+
+- Integration: link lab_machine with the real lab::v9 decoder, run the V9
+  kernels and the A9 oracle rows, and expect bit-identical I/M/L/B, R and
+  DM. Rows with a circular postmodify outside the domain should map to
+  unsupported_state here.
