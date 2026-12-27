@@ -460,8 +460,9 @@ is no integration.v4 test in this tree.
 
 # Oracle handoff (contract v0.5, D-023)
 
-- Base: lab/oracle d96a7ed, merged with main d2e7644 (`git merge --no-edit
-  main`). Paths (oracle/ only): v5_exact.py, generate_v5.py,
+- Base: lab/oracle d96a7ed, merged with main d2e7644 (fast-forward), and
+  after the v0.5 commit merged again with main a1be53d (G3d harness; no
+  contract file changed). Paths (oracle/ only): v5_exact.py, generate_v5.py,
   tests/v5_second.py, tests/common_v5.py,
   tests/test_v5_{ops,kernels,repeat,mutation}.py, CMakeLists.txt (4 new
   CTests `oracle.v5.*`), ORACLE.md (v0.5 section), HANDOFF.md. No earlier
@@ -500,8 +501,10 @@ CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
   - mf_overlap 200/154: rejected by the discarded product only 50;
     t < 0 ≤ d 32 and d < 0 ≤ t 40 (an-OR); product +0/neg/pos 21/79/100;
     d ≠ x by rounding 82; steps 9.
-- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 166 tests,
-  0 failed; the 3 module.* tests are skipped by design. oracle.v5.ops,
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` on the merged tree
+  (main a1be53d): 167 tests, 0 failed; the 3 module.* tests are skipped by
+  design. integration.v5 configures as blocked (missing decoder/machine/g21k
+  v5 files), so only integration.v5.selftest runs. oracle.v5.ops,
   .kernels, .repeat and .mutation are new.
 
 ## Evidence
@@ -545,7 +548,9 @@ CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
 
 ## Blockers
 
-None. There is no integration.v5 test in this tree yet.
+None in the oracle lane. integration G3d is blocked on decoder/cases_v5.tsv,
+decoder/src/decode_v5.cpp, machine/NOTES_V5.md and the research/g21k v5
+fixtures, so the oracle output has not yet been compared with the machine.
 
 ## Next check
 
