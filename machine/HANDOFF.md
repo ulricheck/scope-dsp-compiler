@@ -823,3 +823,164 @@ Observations only, each with a minimal example in NOTES_V5.md:
   lab.v5ops.v1 rows (`overlap`, `written`) and the lab.v5kernels.v1 rows
   (clip_hi_pc, repeat_gain_pc, mf_overlap), including `steps`. A jump_pc
   through the runner `exec` must use the runner's pc as P.
+
+# Machine lane handoff (contract v0.6, D-024)
+
+- Branch: lab/machine. Base commit: 3c40d55 (main, contract v0.6 D-024 plus
+  the DOMAIN_V6 step 0 field-check amendment), merged by fast-forward from
+  e2d1116.
+- Paths changed (machine/ only): CMakeLists.txt, execute_v6.cpp,
+  NOTES_V6.md, HANDOFF.md, tests/check_v6.hpp, tests/gen_v6.hpp,
+  tests/ref_v6.hpp, tests/stub6.hpp, tests/stub_decoder_v6.cpp,
+  tests/call_v6.cpp, tests/fields_v6.cpp, tests/random_v6.cpp,
+  tests/program_v6.cpp, tests/atomic_v6.cpp, tests/v5same_v6.cpp.
+- Provides: `lab::v6::execute`, `step` and `run` in lab_machine. The object
+  references `lab::v6::decode` (decoder lane) as an external symbol only.
+  The test stub (`machine_stub_decoder_v6`, made-up tag 0xD9) is never
+  linked into lab_machine. No new dependencies.
+- CTest names: machine.v6.call, machine.v6.fields, machine.v6.random,
+  machine.v6.program, machine.v6.atomic, machine.v6.v5same.
+- v0.1 to v0.5 sources and tests are unchanged.
+
+## What changed
+
+- execute_v6.cpp = execute_v5.cpp in `lab::v6`, plus:
+  - call, call_pc, rts, jump_pc6 and call_pc6 with the PC stack (≤ 28
+    entries), return address P + 1 nondelayed and P + 3 delayed;
+  - Type 9/11 compute through the same `compute()` function as the
+    standalone ops, run on local copies and committed atomically;
+  - every branch op in a delay slot is bad_sequence; step() treats every
+    branch op as jump.
+- The order of checks, the step rules and the manual table are in
+  NOTES_V6.md.
+
+## Commands
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+    CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B <fresh-dir> -DCMAKE_BUILD_TYPE=Release
+    cmake --build <fresh-dir> --parallel 4 && ctest --test-dir <fresh-dir> --parallel 4
+    ./build/machine/machine_v6_random_test <seed> <count>
+    ./build/machine/machine_v6_program_test <seed> <count>
+    ./build/machine/machine_v6_atomic_test <seed> <count>
+    ./build/machine/machine_v6_v5same_test <seed> <count>
+
+## Results (TEST, 2026-12-27, Ubuntu 24.04, GCC 13.3.0, /usr/bin/g++-13)
+
+- Debug (scripts/test.sh): 197/197 passed (3 module.* tests skipped as
+  before), including the 6 new machine.v6.* tests. 0 warnings.
+- Release (fresh tree, -O3 -DNDEBUG): 197/197 passed, 0 warnings.
+- machine.v6.random, seed 21065, 200k cases. Outcomes per op (ok /
+  unsupported / bad_register / unsupported_number / unsupported_state /
+  bad_sequence):
+  - call 10737 / 727 / 0 / 0 / 5052 / 5207;
+  - call_pc 8051 / 744 / 0 / 0 / 7918 / 5290;
+  - rts 7487 / 1210 / 1836 / 1512 / 5204 / 4662;
+  - jump_pc6 8642 / 1177 / 1846 / 1465 / 3904 / 4702;
+  - call_pc6 7292 / 1176 / 1795 / 1490 / 5399 / 4779;
+  - 17334 pushes, 5226 pops, 5211 calls rejected at depth 28, 2906 rts
+    on empty, 1819 return addresses ≥ 2²⁴, 6712 parallel and 3601 ELSE
+    computes that changed the machine, 4467 rejected computes, and 20198
+    taken nondelayed branches;
+  - execute() and step() match ref_v6 on the whole machine.
+- machine.v6.program, seed 21065, 20k programs: ok 1356, step_limit 2139,
+  unsupported_state 3308, bad_sequence 6418, bad_address 4690, and the
+  other classes. 116945 steps in total. 4409 runs reached depth ≥ 3, 1697
+  reached depth 28, and 479 ended ok after returning to their starting
+  depth. All equal to the reference run loop.
+- machine.v6.atomic, seed 21065, 40k cases: every execute and step error
+  class was reached, including every class of the new ops, and the
+  machine was identical on every error.
+- machine.v6.v5same, seed 21065, 200k v0.5 instructions: v6 equals v5
+  through execute() and step(), and the PC stack stayed untouched.
+- Seeds 1, 2 and 3 in Release: random 10⁶, program 10⁵, atomic 10⁵ and
+  v5same 5·10⁵ cases all passed.
+- Mutation check (manual; script in scratch, not committed; static_asserts
+  stripped; Release tree; machine.v6.* only): **61 of 63 mutants of
+  execute_v6.cpp killed. Both survivors are equivalent.**
+  - return address ±1 or swapped; stack limit 27, 29, or `>`; no stack,
+    return-address or empty check; return range off by one;
+  - rts reading front(); no pop, or a pop only when nondelayed; no push;
+    pushing the target; pushing at the front;
+  - 6-bit sign extension as 7 bits, none, or 24 bits; the wrong sign bit;
+    relative to P + 1; call_pc treated as absolute; call_pc6 or call not
+    treated as a call;
+  - each step 0 rule dropped or loosened: the imm bounds of call/call_pc,
+    pc6 (also 64 → 65) and rts; any cop allowed; ELSE with TRUE or with
+    nop; a parallel compute under a condition; cop or else on other ops;
+  - ELSE inverted, always computing, or never doing the parallel compute;
+    the compute not committed on either path, or committed without
+    registers; a compute error ignored; cop registers unchecked or taken
+    from the wrong fields;
+  - the unknown condition state ignored; the condition re-read after the
+    compute; the stack checked before the compute;
+  - bad_sequence only for jumps, not for rts, only in slot 2, or before
+    bad_register;
+  - step() bound only for jumps; the target range low-only or high-only;
+    delayed and nondelayed swapped; pending_slots = 1; pc_set lost;
+  - v0.5 regressions: D-020 row dropped, multiplier winning an overlap,
+    standalone compute under a false condition.
+  - Equivalent survivors: masking the target with 0xFFFFFF after the
+    range check, and copying the branch condition into the cop
+    instruction (compute() never reads it).
+  - One mutant (pc_set lost) first failed to build (unused parameter under
+    -Werror). Rewritten as `pc_set = false`, it was killed.
+  - The source was restored and checked with `cmp`.
+
+## Evidence
+
+- DOC (full table in NOTES_V6.md):
+  - UM pp. 3-18/3-19 and Tables 3-5…3-8: return address n + 1 / n + 3,
+    push and pop in the branch's own cycle;
+  - UM p. 3-24: the PC stack holds 30 entries of 24 bits, with an
+    interrupt at 29; a read right after a delayed call/return shows the
+    push or pop;
+  - UM p. 3-22: no jump, call or return in a delay slot;
+  - TR pp. A-45…A-51 and A-55/A-56: Types 8, 9 and 11; 6-bit
+    two's-complement RELADDR; ELSE semantics; "a condition must be
+    specified if an ELSE compute clause is specified".
+- TEST: the commands above at the reported commit.
+
+## Manual check: no disagreement with DOMAIN_V6
+
+Observations only, each with a minimal example in NOTES_V6.md:
+- O6-1: UM p. 3-22 names branches in the delay slots of a jump only. The
+  contract excludes them after a delayed call or rts too
+  (`CALL 0x40 (DB); RTS; NOP` → bad_sequence). This is conservative.
+- O6-2: an rts target ≥ 2²⁴ can only come from a Machine built with such
+  an entry (the hardware stack is 24 bits wide). The lane reports
+  unsupported_state.
+- O6-3: a delayed call at 0xFFFFFF gives bad_address through step() (the
+  pc + 1 bound comes first) and unsupported_state through execute(). This
+  is the lane's v0.4 rule, as O5-3.
+- O6-4: the unused register fields of call/call_pc, and of Type 9/11 with
+  cop = nop, are ignored, as for jump in v0.5.
+- O6-5: the TR examples `IF EQ CALL(PC,17)(DB), ELSE R6=R6-1;` and
+  `IF SZ RTS, ELSE R0=LSHIFT R1 BY R15;` are outside the compute scope,
+  so they are unsupported words.
+
+## Uncertainty
+
+- HV-par (a parallel compute under a false condition) stays open; the form
+  is excluded.
+- The 28-entry bound is a contract choice below the hardware's 29/30.
+- The PC-relative reference point (HV-pcrel) now also covers Type 9.
+- There is still no hardware observation of call/return timing (HV-call
+  is DOC only).
+
+## Blockers
+
+- None.
+- Note for the coordinator: the shared scratchpad has a directory named
+  `mut6/` that another worker is using. My first mutation attempt wrote
+  `mut6/result.txt` there, which may have overwritten that worker's file.
+  The file now holds a one-line "can't open file" message and `done`. I
+  moved all my scratch work to `machine-lane-v6/` and touched nothing
+  else in `mut6/`.
+
+## Next check
+
+- Integration v6: link lab_machine with the real lab_decoder and replay
+  the lab.v6ops.v1 rows (`taken`, `computed`, `stack_in`/`stack_out`,
+  `next`) and the lab.v6kernels.v1 rows (call_gain, nest_db, loop6,
+  cond_call), including `steps` and `max_depth`. The runner's `stack`
+  command must map to Machine::pc_stack, top last.
