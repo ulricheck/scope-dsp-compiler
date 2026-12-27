@@ -87,6 +87,13 @@ interpreter alone.
   example (oracle lane): F0 = −1, F4 = +0, F8 = F12 = 1.0. The contract
   rejects this (−0 product). If the hardware ignores discarded products,
   F8 = 2.0.
+- **HV-call (D-024, DOC):** a nondelayed `CALL` at P returns to P + 1 and a
+  delayed one to P + 3. Marker stores at P + 1…P + 3 distinguish them.
+- **HV-par (D-024, open):** `IF EQ JUMP (PC, 2), R1 = R1 + R2;` with EQ false.
+  Does the parallel compute execute? The contract excludes this form until a
+  trace decides it.
+- **HV-stk (D-024, DOC):** the contract stops at 28 PC stack entries. No
+  hardware check is needed unless kernels need deeper nesting.
 - **Still excluded, a candidate for a later trace:** the sign and AZ/AN of
   x + (−x), and of x × (+0) with x < 0.
 

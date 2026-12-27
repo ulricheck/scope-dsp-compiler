@@ -265,3 +265,23 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   excluded.
 - Unchanged: Types 9/10 PC-relative, CALL, LA, CI, and other multifunction
   forms.
+
+**D-024 · 2026-12-27 · Contract v0.6 (G3e): calls, returns, PC stack, Type 9/11 branch with compute.**
+- Owner instruction: "go ahead with v0.6".
+- Interface: `include/lab/contract_v6.hpp` (lab::v6; new ops `call`,
+  `call_pc`, `rts`, `jump_pc6`, `call_pc6`; Instruction gains `cop` and
+  `else_compute`; Machine gains `pc_stack`). Domain: `DOMAIN_V6.md`.
+  Kernels: `V6-KERNELS.md` (call_gain, nest_db, loop6, cond_call).
+- **Return address:** P + 1 nondelayed, P + 3 delayed (DOC: UM pp. 3-18/3-19).
+- **PC stack:** at most 28 entries in domain, so the almost-full interrupt
+  at 29 (UM p. 3-24) is never reached; a call at depth 28 or an RTS on an
+  empty stack is `unsupported_state`.
+- **Branch with compute:** ELSE compute executes exactly when the condition
+  is false (DOC: TR Types 9/11). Conditional branch + parallel compute
+  without ELSE is excluded, because the TR does not say whether that compute
+  runs under a false condition (HV-par). Stop rather than invent.
+- **Type 9 RELADDR:** 6-bit two's complement, measured from the branch's own
+  address, the D-023 reading (HV-pcrel covers it).
+- Every branch op in a delay slot stays `bad_sequence` (UM p. 3-21).
+- Unchanged exclusions: RTI, RTS (LR), LA, CI, indirect branches, Type 10,
+  DO loops.
