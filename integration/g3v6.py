@@ -681,7 +681,7 @@ def cmd_negative(ctx: Ctx) -> None:
 
     # 1. RTS on an empty stack: start at call_gain_mul
     mul = _addr(cg, "F0 = F0 * F1")
-    L += run("call_gain", {"x": half, "g": two}, SEED + 1, extra=[f"pc {mul['addr']:06x}"])
+    L += run("call_gain", {"x": half, "g": two}, SEED + 1, extra=[f"pc {mul['addr']:06x}", f"reg r 0 {half:08x}", f"reg r 1 {two:08x}"])
     meta.append(("empty_rts", len(L) - 2, mul["addr"] + 1))
     # 2. CALL with 28 entries already on the stack
     stk = ",".join(f"{0x100 + k:06x}" for k in range(STACK_MAX))
