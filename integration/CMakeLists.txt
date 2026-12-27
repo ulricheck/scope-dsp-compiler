@@ -151,3 +151,31 @@ else()
     add_test(NAME integration.v5.${_c} COMMAND ${_g3v5} ${_c})
   endforeach()
 endif()
+
+# ---------------------------------------------------------------- G3e (contract v0.6, D-024)
+add_test(NAME integration.v6.selftest
+         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/g3v6.py selftest)
+set(_lab_v6_missing "")
+foreach(_f IN ITEMS decoder/cases_v6.tsv decoder/src/decode_v6.cpp machine/NOTES_V6.md
+                    oracle/generate_v6.py research/g21k/fixtures/v6_words.tsv
+                    research/g21k/fixtures/asm21k_linked_v6.tsv research/g21k/fixtures/asm21k_reject_v6.tsv)
+  if(NOT EXISTS "${PROJECT_SOURCE_DIR}/${_f}")
+    list(APPEND _lab_v6_missing ${_f})
+  endif()
+endforeach()
+if(_lab_v6_missing)
+  message(STATUS "integration: G3e (v0.6) blocked, missing: ${_lab_v6_missing}")
+else()
+  add_executable(lab_runner_v6 runner_v6.cpp)
+  target_link_libraries(lab_runner_v6 PRIVATE lab_contract lab_decoder lab_machine)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(lab_runner_v6 PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  set(_g3v6 ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/g3v6.py
+          --runner $<TARGET_FILE:lab_runner_v6> --root ${PROJECT_SOURCE_DIR}
+          --work ${CMAKE_CURRENT_BINARY_DIR}/g3v6-work)
+  foreach(_c IN ITEMS tsv asm branches ops kernels negative protocol v5-ops v5-jumps v5-kernels v5-negative
+                      v4-ops v4-jumps v4-kernels v3-ops v3-cond v3-kernels)
+    add_test(NAME integration.v6.${_c} COMMAND ${_g3v6} ${_c})
+  endforeach()
+endif()
