@@ -78,6 +78,13 @@ Let P be the address of the branch instruction (m.pc in execute()).
   nondelayed branch.
 
 **Order of checks in execute():**
+0. field checks, as in v0.5 (fields before `bad_sequence`): an Instruction the
+   decoder could never produce is `unsupported`. That covers cop ≠ nop or
+   else_compute on an op other than rts/jump_pc6/call_pc6, cop outside the
+   in-scope compute ops, the ELSE/TRUE rules of §2, imm ≥ 2²⁴ (call,
+   call_pc) or imm ≥ 64 (jump_pc6, call_pc6), and imm ≠ 0 on rts. Register
+   fields of cop out of range or in the wrong bank are `bad_register`, as
+   for the standalone op;
 1. `bad_sequence` if pending_slots ≠ 0 (any branch op);
 2. evaluate the condition (old status);
 3. if the compute executes (no ELSE and TRUE, or ELSE and false): compute it
