@@ -21,6 +21,7 @@ Lane lab/g21k, worker report, 2026-12-26.
   - It silently wraps out-of-range PC-relative offsets.
 - **Contract v0.4 (D-022, 2026-12-27).** All 8 V4 kernels assemble and link verbatim (78 words). The TR meaning matches the listing for 78/78 words. The f12 corpus has 57/57 TR agree. For v0.5, g21k encodes `(PC, lbl)` as lbl − address of the jump itself (OBS; section below and TEST-RESULTS R10).
 - **Contract v0.7 (D-025, 2026-12-27).** All 4 V7 kernels assemble and link verbatim (47 words, 47/47 TR agree). Type 12 fields as emitted agree with TR A-58/A-59 (DATA 39:24, UREG 39:32, RELADDR 23:0); a label end encodes lbl − DO address. g21k does not convert a numeric absolute end address (TR A-59 says it should), accepts `UNTIL NOT LCE`, negative counts and `R16` silently, and hangs on a DO without UNTIL (section below).
+- **Contract v0.8 (D-027, 2026-12-27).** All 4 V8 kernels assemble and link verbatim (58 words, 58/58 TR agree; no listing amendment needed). 695 corpus words (22 ops × R0–R15 × 7 conditions × Type 2/9/11) and 48 accepted negatives equal the TR Table B-1/B-2 words; min_f32 = 0xE1, max_f32 = 0xE2. g21k rejects F/R mixtures, still accepts ELSE without a condition and `(PC, 32)`, and hangs on `Rn = Rx - Ry + CI` (section below).
 - **Licence.** The binutils are GPL-2.0-or-later per the README and Makefiles. Two unused headers are "All Rights Reserved". The compiler backend is GPL-1.0-or-later. The lab ran the tools and committed only original material.
 - **Historical archives** (Task 5). The original ADI archives (`sharcdebug.zip`, `g21k-3.3-src.tar.Z`), and with them the ADI debugger and emulator sources, are not publicly retrievable today.
 
@@ -306,6 +307,61 @@ instruction address" and DOMAIN_V7 §2 (e = P + s24(imm)). A numeric `(PC, n)` e
 Nothing disagrees with the TR field layout. Across 176 corpus rows, 47 kernel words and 30
 accepted negative rows with TR words, every word equals the TR-built word except the two rows
 of finding 1.
+
+## Contract v0.8 research: ALU computes and conversions (OBS/TEST, 2026-12-27)
+
+Inputs: main `cc84bde` (D-027), `include/lab/DOMAIN_V8.md`, `integration/kernels/V8-KERNELS.md`,
+TR Table B-1 (pp. B-3/B-4) and Table B-2 (pp. B-4/B-5), TR pp. B-47/B-48 (MIN/MAX), TR A-32
+(Type 2). Repro: `build/assemble_v8.sh` (TEST-RESULTS R14). Assembler convention, not hardware.
+
+**Kernels.** cvt_gain, clamp_i, carry64 and rect_lim assemble and link verbatim (0 errors,
+0 warnings) into 58 words (`fixtures/v8_words.tsv`: 11, 16, 14, 17), same frame as v0.7
+(entry 0x9000, `ret_sync` at 0x8192, `line` = listing line + 5). 58/58 TR-decoded meanings
+match the listing. **No listing line needs an amendment**: `R2 = 0xFFFFFFE1;` assembles as
+Type 17 `0f02ffffffe1` (the same word as `R2 = -31;`), and `F3 = -F2;` as `013e000a2320`.
+
+**Opcode table used by the TR-only decode** (`build/tr_check.py` `TABLE_B1_B2`, copied from the
+TR tables as printed; compute field bit 22 = 0, CU 21:20 = 00, OPCODE 19:12, RN 11:8, RX 7:4,
+RY 3:0):
+
+| op | opcode | op | opcode |
+|---|---|---|---|
+| sub_i32 | 0x02 | neg_f32 | 0xA2 |
+| add_ci_i32 | 0x05 | abs_f32 | 0xB0 |
+| sub_ci_i32 | 0x06 | **min_f32** | **0xE1** (1110 0001) |
+| comp_i32 | 0x0A | **max_f32** | **0xE2** (1110 0010) |
+| pass_i32 | 0x21 | fix_f32 / fix_by_f32 | 0xC9 / 0xD9 |
+| and / or / xor_i32 | 0x40 / 0x41 / 0x42 | trunc_f32 / trunc_by_f32 | 0xCD / 0xDD |
+| not_i32 | 0x43 | float_i32 / float_by_i32 | 0xCA / 0xDA |
+| min_i32 / max_i32 / clip_i32 | 0x61 / 0x62 / 0x63 | | |
+
+The excluded neighbours decode with the same table: −Rx 0x22, ABS Rx 0x30, Rx+1 0x29, Rx−1 0x2A,
+Rx+CI 0x25, Rx+CI−1 0x26, (Rx+Ry)/2 0x09, ABS(Fx+Fy) 0x91, ABS(Fx−Fy) 0x92, (Fx+Fy)/2 0x89,
+RND 0xA5, SCALB 0xBD, MANT 0xAD, LOGB 0xC1, RECIPS 0xC4, RSQRTS 0xC5, COPYSIGN 0xE0, CLIP F 0xE3.
+TR typos read through: Table B-2 prints `Fn = COMP(Fx, Fy)` (no Fn is written; g21k leaves RN = 0)
+and `FN = MAX(Fx, Fy)`.
+
+**Findings (TEST):**
+1. **No word disagrees with the TR.** 695 corpus words, 58 kernel words and 48 accepted
+   negatives equal the TR-built word; the TR-only field decode gives back the text of all 695
+   corpus words and of the 29 accepted Type 2 ALU negatives.
+2. **Unused register fields are 0** in every g21k word: RN for COMP (fixed and float), RY for
+   PASS, NOT, −Fx, ABS Fx, FIX, TRUNC, FLOAT without BY (DOMAIN_V8 §1 / FIELDS_V3 U2).
+3. **Prefixes decide the opcode and must agree**: g21k rejects every F/R mixture ("Float and
+   scalar registers cannot be mixed", "Illegal register usage in alu max instruction" — also
+   printed for MIN), FIX/TRUNC with an F result or R operand, FLOAT the other way, a float
+   scale register, and float AND/NOT/carry forms. The fixed/float pairs (COMP, PASS, MIN, MAX)
+   differ only in the opcode (0x0A/0x8A, 0x21/0xA1, 0x61/0xE1, 0x62/0xE2).
+4. **Spellings**: case-insensitive; spaces optional (`R3=MIN(R1,R2)`, `MIN (`, `COMP (`,
+   `- F2`, `CI -1`); explicit `IF TRUE` gives COND 11111, the same word as no condition.
+   `R2 = -31` and `R2 = 0xFFFFFFE1` give the same Type 17 word.
+5. **Assembler quirks**: `R3 = R1 - R2 + CI;` (TR has no such form) **hangs** a21000 (error
+   repeated without end; killed after 20 s). ELSE without a condition is still accepted on
+   Type 9 and Type 11 (E = 1, COND = TRUE), and `(PC, 32)` still wraps to −32 (as v0.5/v0.6).
+   `Rx + CI + Ry`, `Rx + Ry + CI - 1`, `Rx - Ry - 1`, immediate FIX scales and CLIP operands
+   are rejected as syntax errors.
+6. **Branch-with-compute**: in all 154 Type 9 / Type 11 rows the COMPUTE field 22:0 is exactly
+   the Type 2 compute of the same text; E (bit 25) = ELSE and J (bit 26) = (DB).
 
 ## Remaining uncertainty
 

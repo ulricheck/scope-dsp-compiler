@@ -1,0 +1,59 @@
+kernel	line	pm_addr	text	object_word	linked_word	reloc	tr_ref	tr_meaning	listing_meaning	verdict	asm_warnings
+cvt_gain	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+cvt_gain	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+cvt_gain	9	009002	R2 = 0xFFFFFFE1;	0f02ffffffe1	0f02ffffffe1	-	T17	R2 <- imm 0xffffffe1	R2 <- imm 0xffffffe1	agree	-
+cvt_gain	10	009003	F3 = FLOAT R0 BY R2;	013e000da302	013e000da302	-	T2	float_by_i32: F3 = FLOAT R0 BY R2	float_by_i32: F3 = FLOAT R0 BY R2	agree	-
+cvt_gain	11	009004	F3 = F3 * F1;	013e00130331	013e00130331	-	T2	F3 <- F3 *f F1	F3 <- F3 *f F1	agree	-
+cvt_gain	12	009005	R4 = 31;	0f040000001f	0f040000001f	-	T17	R4 <- imm 0x0000001f	R4 <- imm 0x0000001f	agree	-
+cvt_gain	13	009006	R5 = FIX F3 BY R4;	013e000d9534	013e000d9534	-	T2	fix_by_f32: R5 = FIX F3 BY R4	fix_by_f32: R5 = FIX F3 BY R4	agree	-
+cvt_gain	14	009007	DM(0xC104, I7) = R5;	af050000c104	af050000c104	-	T15	DM[I7 + 0x0000c104] <- R5	DM[I7 + 0x0000c104] <- R5	agree	-
+cvt_gain	15	009008	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff18a	R_PCRLONG	T8pc	jump pc -3702 -> 0x008192 delayed	jump pc -3702 -> 0x008192 delayed	agree	-
+cvt_gain	16	009009	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+cvt_gain	17	00900a	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+clamp_i	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+clamp_i	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+clamp_i	9	009002	R2 = DM(0xC302);	10020000c302	10020000c302	-	T14	R2 <- DM[abs 0x0000c302]	R2 <- DM[abs 0x0000c302]	agree	-
+clamp_i	10	009003	R3 = DM(0xC304);	10030000c304	10030000c304	-	T14	R3 <- DM[abs 0x0000c304]	R3 <- DM[abs 0x0000c304]	agree	-
+clamp_i	11	009004	R0 = MAX(R0, R1);	013e00062001	013e00062001	-	T2	max_i32: R0 = MAX(R0, R1)	max_i32: R0 = MAX(R0, R1)	agree	-
+clamp_i	12	009005	R0 = MIN(R0, R2);	013e00061002	013e00061002	-	T2	min_i32: R0 = MIN(R0, R2)	min_i32: R0 = MIN(R0, R2)	agree	-
+clamp_i	13	009006	R4 = R0 AND R3;	013e00040403	013e00040403	-	T2	and_i32: R4 = R0 AND R3	and_i32: R4 = R0 AND R3	agree	-
+clamp_i	14	009007	R5 = R0 XOR R3;	013e00042503	013e00042503	-	T2	xor_i32: R5 = R0 XOR R3	xor_i32: R5 = R0 XOR R3	agree	-
+clamp_i	15	009008	R5 = NOT R5;	013e00043550	013e00043550	-	T2	not_i32: R5 = NOT R5	not_i32: R5 = NOT R5	agree	-
+clamp_i	16	009009	R4 = R4 OR R5;	013e00041445	013e00041445	-	T2	or_i32: R4 = R4 OR R5	or_i32: R4 = R4 OR R5	agree	-
+clamp_i	17	00900a	R6 = CLIP R0 BY R3;	013e00063603	013e00063603	-	T2	clip_i32: R6 = CLIP R0 BY R3	clip_i32: R6 = CLIP R0 BY R3	agree	-
+clamp_i	18	00900b	DM(0xC104, I7) = R4;	af040000c104	af040000c104	-	T15	DM[I7 + 0x0000c104] <- R4	DM[I7 + 0x0000c104] <- R4	agree	-
+clamp_i	19	00900c	DM(0xC106, I7) = R6;	af060000c106	af060000c106	-	T15	DM[I7 + 0x0000c106] <- R6	DM[I7 + 0x0000c106] <- R6	agree	-
+clamp_i	20	00900d	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff185	R_PCRLONG	T8pc	jump pc -3707 -> 0x008192 delayed	jump pc -3707 -> 0x008192 delayed	agree	-
+clamp_i	21	00900e	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+clamp_i	22	00900f	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+carry64	7	009000	R0 = DM(0xC200);	10000000c200	10000000c200	-	T14	R0 <- DM[abs 0x0000c200]	R0 <- DM[abs 0x0000c200]	agree	-
+carry64	8	009001	R1 = DM(0xC202);	10010000c202	10010000c202	-	T14	R1 <- DM[abs 0x0000c202]	R1 <- DM[abs 0x0000c202]	agree	-
+carry64	9	009002	R2 = DM(0xC100, I7);	ae020000c100	ae020000c100	-	T15	R2 <- DM[I7 + 0x0000c100]	R2 <- DM[I7 + 0x0000c100]	agree	-
+carry64	10	009003	R3 = DM(0xC300);	10030000c300	10030000c300	-	T14	R3 <- DM[abs 0x0000c300]	R3 <- DM[abs 0x0000c300]	agree	-
+carry64	11	009004	R0 = R0 + R2;	013e00001002	013e00001002	-	T2	add_i32: R0 = R0 + R2	add_i32: R0 = R0 + R2	agree	-
+carry64	12	009005	R1 = R1 + R3 + CI;	013e00005113	013e00005113	-	T2	add_ci_i32: R1 = R1 + R3 + CI	add_ci_i32: R1 = R1 + R3 + CI	agree	-
+carry64	13	009006	DM(0xC200) = R0;	11000000c200	11000000c200	-	T14	DM[abs 0x0000c200] <- R0	DM[abs 0x0000c200] <- R0	agree	-
+carry64	14	009007	DM(0xC202) = R1;	11010000c202	11010000c202	-	T14	DM[abs 0x0000c202] <- R1	DM[abs 0x0000c202] <- R1	agree	-
+carry64	15	009008	R4 = R0 - R2;	013e00002402	013e00002402	-	T2	sub_i32: R4 = R0 - R2	sub_i32: R4 = R0 - R2	agree	-
+carry64	16	009009	R5 = R1 - R3 + CI - 1;	013e00006513	013e00006513	-	T2	sub_ci_i32: R5 = R1 - R3 + CI - 1	sub_ci_i32: R5 = R1 - R3 + CI - 1	agree	-
+carry64	17	00900a	DM(0xC104, I7) = R5;	af050000c104	af050000c104	-	T15	DM[I7 + 0x0000c104] <- R5	DM[I7 + 0x0000c104] <- R5	agree	-
+carry64	18	00900b	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff187	R_PCRLONG	T8pc	jump pc -3705 -> 0x008192 delayed	jump pc -3705 -> 0x008192 delayed	agree	-
+carry64	19	00900c	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+carry64	20	00900d	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+rect_lim	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+rect_lim	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+rect_lim	9	009002	R5 = DM(0xC302);	10050000c302	10050000c302	-	T14	R5 <- DM[abs 0x0000c302]	R5 <- DM[abs 0x0000c302]	agree	-
+rect_lim	10	009003	F2 = ABS F0;	013e000b0200	013e000b0200	-	T2	abs_f32: F2 = ABS F0	abs_f32: F2 = ABS F0	agree	-
+rect_lim	11	009004	F2 = MIN(F2, F1);	013e000e1221	013e000e1221	-	T2	min_f32: F2 = MIN(F2, F1)	min_f32: F2 = MIN(F2, F1)	agree	-
+rect_lim	12	009005	F3 = -F2;	013e000a2320	013e000a2320	-	T2	neg_f32: F3 = -F2	neg_f32: F3 = -F2	agree	-
+rect_lim	13	009006	F3 = MAX(F3, F0);	013e000e2330	013e000e2330	-	T2	max_f32: F3 = MAX(F3, F0)	max_f32: F3 = MAX(F3, F0)	agree	-
+rect_lim	14	009007	COMP(F0, F1);	013e0008a001	013e0008a001	-	T2	comp_f32: COMP(F0, F1)	comp_f32: COMP(F0, F1)	agree	-
+rect_lim	15	009008	IF GT F3 = PASS F2;	0124000a1320	0124000a1320	-	T2	if GT: pass_f32: F3 = PASS F2	if GT: pass_f32: F3 = PASS F2	agree	-
+rect_lim	16	009009	R4 = TRUNC F3 BY R5;	013e000dd435	013e000dd435	-	T2	trunc_by_f32: R4 = TRUNC F3 BY R5	trunc_by_f32: R4 = TRUNC F3 BY R5	agree	-
+rect_lim	17	00900a	F6 = FLOAT R4;	013e000ca640	013e000ca640	-	T2	float_i32: F6 = FLOAT R4	float_i32: F6 = FLOAT R4	agree	-
+rect_lim	18	00900b	DM(0xC104, I7) = R3;	af030000c104	af030000c104	-	T15	DM[I7 + 0x0000c104] <- R3	DM[I7 + 0x0000c104] <- R3	agree	-
+rect_lim	19	00900c	DM(0xC106, I7) = R4;	af040000c106	af040000c106	-	T15	DM[I7 + 0x0000c106] <- R4	DM[I7 + 0x0000c106] <- R4	agree	-
+rect_lim	20	00900d	DM(0xC108, I7) = R6;	af060000c108	af060000c108	-	T15	DM[I7 + 0x0000c108] <- R6	DM[I7 + 0x0000c108] <- R6	agree	-
+rect_lim	21	00900e	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff184	R_PCRLONG	T8pc	jump pc -3708 -> 0x008192 delayed	jump pc -3708 -> 0x008192 delayed	agree	-
+rect_lim	22	00900f	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+rect_lim	23	009010	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-

@@ -1,0 +1,86 @@
+expect	got	match	word	tr_word	tr_verdict	text	message	reason
+accept	accept	as expected	013e00022320	013e00022320	agree	R3 = -R2;	-	TR B-1 0010 0010; DOMAIN_V8 s.1 unsupported (carry of 0 - Rx not stated)
+accept	accept	as expected	013e00030320	013e00030320	agree	R3 = ABS R2;	-	TR B-1 0011 0000; DOMAIN_V8 s.1 unsupported (AC: TR B-17 vs UM 2-18)
+accept	accept	as expected	013e00029320	013e00029320	agree	R3 = R2 + 1;	-	TR B-1 0010 1001; DOMAIN_V8 s.1 unsupported
+accept	accept	as expected	013e0002a320	013e0002a320	agree	R3 = R2 - 1;	-	TR B-1 0010 1010; DOMAIN_V8 s.1 unsupported
+accept	accept	as expected	013e00025320	013e00025320	agree	R3 = R2 + CI;	-	TR B-1 0010 0101; DOMAIN_V8 s.1 unsupported
+accept	accept	as expected	013e00026320	013e00026320	agree	R3 = R2 + CI - 1;	-	TR B-1 0010 0110; DOMAIN_V8 s.1 unsupported
+accept	accept	as expected	013e00009312	013e00009312	agree	R3 = (R1 + R2)/2;	-	TR B-1 0000 1001; DOMAIN_V8 s.1 unsupported (depends on TRUNC)
+accept	accept	as expected	013e000e3312	013e000e3312	agree	F3 = CLIP F1 BY F2;	-	TR B-2 1110 0011; float CLIP unsupported
+accept	accept	as expected	013e000a5310	013e000a5310	agree	F3 = RND F1;	-	TR B-2 1010 0101; unsupported
+accept	accept	as expected	013e000bd312	013e000bd312	agree	F3 = SCALB F1 BY R2;	-	TR B-2 1011 1101; unsupported
+accept	accept	as expected	013e000ad310	013e000ad310	agree	R3 = MANT F1;	-	TR B-2 1010 1101; unsupported
+accept	accept	as expected	013e000c1310	013e000c1310	agree	R3 = LOGB F1;	-	TR B-2 1100 0001; unsupported
+accept	accept	as expected	013e000c4310	013e000c4310	agree	F3 = RECIPS F1;	-	TR B-2 1100 0100; unsupported
+accept	accept	as expected	013e000c5310	013e000c5310	agree	F3 = RSQRTS F1;	-	TR B-2 1100 0101; unsupported
+accept	accept	as expected	013e000e0312	013e000e0312	agree	F3 = F1 COPYSIGN F2;	-	TR B-2 1110 0000; unsupported
+accept	accept	as expected	013e00091312	013e00091312	agree	F3 = ABS (F1 + F2);	-	TR B-2 1001 0001; unsupported
+accept	accept	as expected	013e00092312	013e00092312	agree	F3 = ABS (F1 - F2);	-	TR B-2 1001 0010; unsupported
+accept	accept	as expected	013e00089312	013e00089312	agree	F3 = (F1 + F2)/2;	-	TR B-2 1000 1001; unsupported
+accept	accept	as expected	013e00200312	013e00200312	agree	R3 = LSHIFT R1 BY R2;	-	shifter (TR Table B-6); unsupported
+accept	accept	as expected	013e00204312	013e00204312	agree	R3 = ASHIFT R1 BY R2;	-	shifter; unsupported
+accept	accept	as expected	013e00208312	013e00208312	agree	R3 = ROT R1 BY R2;	-	shifter; unsupported
+accept	accept	as expected	013e002c0312	013e002c0312	agree	R3 = BSET R1 BY R2;	-	shifter; unsupported
+accept	accept	as expected	013e002c4312	013e002c4312	agree	R3 = BCLR R1 BY R2;	-	shifter; unsupported
+accept	accept	as expected	013e002c8312	013e002c8312	agree	R3 = BTGL R1 BY R2;	-	shifter; unsupported
+accept	accept	as expected	013e002cc012	013e002cc012	agree	BTST R1 BY R2;	-	shifter; unsupported
+accept	accept	as expected	013e00240312	013e00240312	agree	R3 = FEXT R1 BY R2;	-	shifter; unsupported
+accept	accept	as expected	013e00244312	013e00244312	agree	R3 = FDEP R1 BY R2;	-	shifter; unsupported
+accept	accept	as expected	013e00280310	013e00280310	agree	R3 = EXP R1;	-	shifter; unsupported
+accept	accept	as expected	013e00288310	013e00288310	agree	R3 = LEFTZ R1;	-	shifter; unsupported
+accept	accept	as expected	013e0028c310	013e0028c310	agree	R3 = LEFTO R1;	-	shifter; unsupported
+accept	accept	as expected	013e00290310	013e00290310	agree	R3 = FPACK F1;	-	shifter; unsupported
+accept	accept	as expected	013e00294310	013e00294310	agree	F3 = FUNPACK R1;	-	shifter; unsupported
+accept	accept	as expected	023e00000431	023e00000431	agree (DATAEX bits 30:27 masked)	R3 = LSHIFT R1 BY 4;	-	Type 6 immediate shift; unsupported
+accept	accept	as expected	023e00310331	023e00310331	agree (DATAEX bits 30:27 masked)	R3 = BCLR R1 BY 3;	-	Type 6 immediate bit op; unsupported
+accept	accept	as expected	0f02ffffffe1	0f02ffffffe1	agree	R2 = -31;	-	kernel cvt_gain spelling check: same Type 17 word as R2 = 0xFFFFFFE1
+accept	accept	as expected	0f02ffffffe1	0f02ffffffe1	agree	R2 = 0xFFFFFFE1;	-	kernel cvt_gain line, assembled alone
+accept	accept	as expected	013e00061312	013e00061312	agree	r3 = min(r1, r2);	-	odd spelling: lower case (TR B-2 note: case-insensitive)
+accept	accept	as expected	013e000b0310	013e000b0310	agree	f3 = abs f1;	-	odd spelling: lower case float
+accept	accept	as expected	013e00061312	013e00061312	agree	R3=MIN(R1,R2);	-	odd spelling: no spaces
+accept	accept	as expected	013e00061312	013e00061312	agree	R3 = MIN (R1, R2);	-	odd spelling: space before parenthesis
+accept	accept	as expected	013e000e2312	013e000e2312	agree	F3 = MAX (F1, F2);	-	odd spelling: space before parenthesis, float
+accept	accept	as expected	013e0000a012	013e0000a012	agree	COMP (R1, R2);	-	odd spelling: space after COMP
+accept	accept	as expected	013e000a2320	013e000a2320	agree	F3 = - F2;	-	odd spelling: space after unary minus
+accept	accept	as expected	013e00006312	013e00006312	agree	R3 = R1 - R2 + CI -1;	-	odd spelling: -1 without space
+accept	accept	as expected	013e00002312	013e00002312	agree	R3 = R1 -R2;	-	odd spelling: no space after minus
+accept	accept	as expected	013e000da312	013e000da312	agree	F3=FLOAT R1 BY R2;	-	odd spelling: no spaces around =
+accept	accept	as expected	013e00002123	013e00002123	agree	IF TRUE R1 = R2 - R3;	-	explicit IF TRUE (COND 11111)
+accept	accept	as expected	093e18002123	093e18002123	agree	IF TRUE JUMP (PC, 3), R1 = R2 - R3;	-	explicit IF TRUE on Type 9 with compute
+reject	accept	DIFFERS	093e1a002123	-	not-in-tr: ELSE without a condition (TR A-48)	JUMP (PC, 3), ELSE R1 = R2 - R3;	-	ELSE without a condition (TR A-48)
+reject	accept	DIFFERS	0a3e02002123	-	not-in-tr: ELSE without a condition (TR A-55)	RTS, ELSE R1 = R2 - R3;	-	ELSE without a condition (TR A-55)
+reject	accept	DIFFERS	092102063123	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	IF NE JUMP (PC, 32), ELSE R1 = CLIP R2 BY R3;	-	6-bit RELADDR out of range (TR A-51)
+reject	reject	as expected	-	-	-	IF NOT EQ R1 = R2 - R3;	%asm21000 - neg.asm, line 2: Syntax Error IF NOT EQ R1 = R2 - R3; -------^--------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	no NOT EQ condition mnemonic (UM Table 3-4 has NE)
+reject	reject	as expected	-	-	-	R3 = R1 + CI + R2;	%asm21000 - neg.asm, line 2: Syntax Error R3 = R1 + CI + R2; -------------^---- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	not a TR B-1 spelling
+reject	reject	as expected	-	-	-	R3 = CI + R1 + R2;	%asm21000 - neg.asm, line 2: Syntax Error R3 = CI + R1 + R2; -----^------------ Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	not a TR B-1 spelling
+reject	reject	as expected	-	-	-	R3 = R1 + R2 + CI - 1;	%asm21000 - neg.asm, line 2: Syntax Error R3 = R1 + R2 + CI - 1; ------------------^--- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	not a TR B-1 form
+reject	reject	as expected	-	-	-	R3 = R1 - R2 - 1;	%asm21000 - neg.asm, line 2: Syntax Error R3 = R1 - R2 - 1; -------------^--- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	not a TR B-1 form
+reject	reject	as expected	-	-	-	R3 = FIX F1 BY 3;	%asm21000 - neg.asm, line 2: Syntax Error R3 = FIX F1 BY 3; ---------------^- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	no immediate scale in TR B-2 (BY Ry only)
+reject	reject	as expected	-	-	-	R3 = CLIP R1 BY 5;	%asm21000 - neg.asm, line 2: Syntax Error R3 = CLIP R1 BY 5; ----------------^- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	no immediate CLIP operand in TR B-1
+reject	reject	as expected	-	-	-	F3 = MIN(F1, F2, F4);	%asm21000 - neg.asm, line 2: Syntax Error F3 = MIN(F1, F2, F4); ---------------^----- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	three operands
+reject	reject	as expected	-	-	-	R3 = R1 NAND R2;	%asm21000 - neg.asm, line 2: Syntax Error R3 = R1 NAND R2; --------^------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	no NAND
+reject	reject	as expected	-	-	-	R3 = PASS R16;	%asm21000 - neg.asm, line 2: Syntax Error R3 = PASS R16; ----------^--- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	no register R16 (TR Table A-9)
+reject	reject	as expected	-	-	-	R3 = TRUNC F1 BY R16;	%asm21000 - neg.asm, line 2: Syntax Error R3 = TRUNC F1 BY R16; -----------------^--- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	no register R16
+reject	reject	as expected	-	-	-	F3 = ABS F1 BY R2;	%asm21000 - neg.asm, line 2: Syntax Error F3 = ABS F1 BY R2; ------------^----- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	no ABS ... BY form
+reject	reject	as expected	-	-	-	F3 = PASS R2;	%asm21000 - neg.asm, line 2: User Error F3 = PASS R2; Float and scalar registers cannot be mixed. No object code or listing file has been produced.	mixed F/R prefixes
+reject	reject	as expected	-	-	-	R3 = PASS F2;	%asm21000 - neg.asm, line 2: User Error R3 = PASS F2; Float and scalar registers cannot be mixed. No object code or listing file has been produced.	mixed F/R prefixes
+reject	reject	as expected	-	-	-	F3 = MIN(R1, R2);	%asm21000 - neg.asm, line 2: User Error F3 = MIN(R1, R2); Illegal register usage in alu max instruction. No object code or listing file has been produced.	mixed F/R prefixes
+reject	reject	as expected	-	-	-	R3 = MIN(F1, F2);	%asm21000 - neg.asm, line 2: User Error R3 = MIN(F1, F2); Illegal register usage in alu max instruction. No object code or listing file has been produced.	mixed F/R prefixes
+reject	reject	as expected	-	-	-	F3 = -R2;	%asm21000 - neg.asm, line 2: User Error F3 = -R2; Float and scalar register cannot be mixed. No object code or listing file has been produced.	mixed F/R prefixes
+reject	reject	as expected	-	-	-	R3 = -F2;	%asm21000 - neg.asm, line 2: User Error R3 = -F2; Float and scalar register cannot be mixed. No object code or listing file has been produced.	mixed F/R prefixes
+reject	reject	as expected	-	-	-	F3 = ABS R2;	%asm21000 - neg.asm, line 2: User Error F3 = ABS R2; Float and scalar registers cannot be mixed. No object code or listing file has been produced.	mixed F/R prefixes
+reject	reject	as expected	-	-	-	COMP(R1, F2);	%asm21000 - neg.asm, line 2: User Error COMP(R1, F2); Illegal register usage in compare instruction. No object code or listing file has been produced.	mixed F/R prefixes
+reject	reject	as expected	-	-	-	F5 = FIX F3;	%asm21000 - neg.asm, line 2: User Error F5 = FIX F3; Illegal operands in FIX instruction. No object code or listing file has been produced.	FIX result is Rn (TR B-2)
+reject	reject	as expected	-	-	-	R5 = FIX R3;	%asm21000 - neg.asm, line 2: User Error R5 = FIX R3; Illegal operands in FIX instruction. No object code or listing file has been produced.	FIX operand is Fx
+reject	reject	as expected	-	-	-	F5 = FLOAT F3;	%asm21000 - neg.asm, line 2: User Error F5 = FLOAT F3; Illegal operands in FLOAT instruction. No object code or listing file has been produced.	FLOAT operand is Rx
+reject	reject	as expected	-	-	-	R6 = FLOAT R4;	%asm21000 - neg.asm, line 2: User Error R6 = FLOAT R4; Illegal operands in FLOAT instruction. No object code or listing file has been produced.	FLOAT result is Fn
+reject	reject	as expected	-	-	-	F3 = FLOAT R2 BY F4;	%asm21000 - neg.asm, line 2: User Error F3 = FLOAT R2 BY F4; Illegal register operands in FLOAT instruction. No object code or listing file has been produced.	scale is Ry
+reject	reject	as expected	-	-	-	R3 = FIX F2 BY F4;	%asm21000 - neg.asm, line 2: User Error R3 = FIX F2 BY F4; Illegal register operands in FIX instruction. No object code or listing file has been produced.	scale is Ry
+reject	reject	as expected	-	-	-	F3 = F1 AND F2;	%asm21000 - neg.asm, line 2: User Error F3 = F1 AND F2; Illegal operands in AND instruction No object code or listing file has been produced.	no float AND in TR B-2
+reject	reject	as expected	-	-	-	F3 = NOT F1;	%asm21000 - neg.asm, line 2: User Error F3 = NOT F1; Illegal operands in NOT instruction No object code or listing file has been produced.	no float NOT
+reject	reject	as expected	-	-	-	F3 = F1 + F2 + CI;	%asm21000 - neg.asm, line 2: User Error F3 = F1 + F2 + CI; Illegal operands in ADD with carry operation. No object code or listing file has been produced.	no float add with carry
+reject	reject	as expected	-	-	-	F3 = F1 - F2 + CI - 1;	%asm21000 - neg.asm, line 2: User Error F3 = F1 - F2 + CI - 1; Illegal operands in ADD with carry operation. No object code or listing file has been produced.	no float subtract with borrow
+reject	reject	as expected	-	-	-	F3 = CLIP F1 BY R2;	%asm21000 - neg.asm, line 2: User Error F3 = CLIP F1 BY R2; Illegal register usage in clip instruction. No object code or listing file has been produced.	float CLIP takes Fy
+reject	reject	as expected	-	-	-	R3 = CLIP R1 BY F2;	%asm21000 - neg.asm, line 2: User Error R3 = CLIP R1 BY F2; Illegal register usage in clip instruction. No object code or listing file has been produced.	fixed CLIP takes Ry
+reject	reject	as expected	-	-	-	R3 = R1 - R2 + CI - 1, R4 = R5 + R6;	%asm21000 - neg.asm, line 2: User Error R3 = R1 - R2 + CI - 1, R4 = R5 + R6; Illegal alu instruction. No object code or listing file has been produced.	no multifunction ALU+ALU with SUB with borrow
+reject	hang	assembler hang	-	-	-	R3 = R1 - R2 + CI;	 %asm21000 - neg.asm, line 2: Syntax Error R3 = R1 - R2 + CI; -----------------^----------------- [a21000 killed after 20 s, error output repeating]	not a TR B-1 form (Rx - Ry + CI without -1)
