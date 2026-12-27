@@ -69,6 +69,14 @@ interpreter alone.
   do not.
 - **HV-tie (D-021, DOC):** `F2 = F0 + F1` with 1.0 + 2⁻²⁴ should give
   3f800000 (to even), and 1.0 + 2⁻²³ + 2⁻²⁴ should give 3f800002.
+- **HV-mfor (D-022, DOC reading):** `F1 = F0 * F4, F2 = F8 + F12, F3 = F8 - F12`
+  with F8 = −1 and F12 = −2 gives sum −3 and difference +1. The contract
+  predicts AN = 1, because the flags are ORed as for dual add/sub (UM
+  p. 2-50); TR p. B-104 gives no flag list for this form (machine lane O4-2).
+- **HV-nd (D-022, lab abstraction):** for a taken nondelayed jump, the lab
+  never decodes the two following words. On hardware they are fetched and
+  decoded but not executed (UM p. 3-18). Only the timing differs; the
+  contract models no cycles.
 - **Still excluded, a candidate for a later trace:** the sign and AZ/AN of
   x + (−x), and of x × (+0) with x < 0.
 

@@ -524,3 +524,60 @@ Merged through `integration/g2` into main at this commit.
   - The zero-sum sign has no manual statement, so onepole at rest and mixer2
     with a = −b stay rejected.
 
+## 2026-12-27 · G3c, contract v0.4 (D-022): ACCEPTED
+
+- **Owner instruction:** "go ahead with the next contract step".
+- **Contract:**
+  - 9335a85, with dedcdd8 adding the execute()/step() split for nondelayed
+    jumps.
+  - Scope: conditional jumps (7 conditions, delayed and nondelayed) and
+    mf_mul_add, mf_mul_sub, addsub_f32 and mf_mul_addsub.
+  - Excluded: PC-relative, CALL, LA, CI, fixed-point and other multifunction
+    forms, and coincident destinations.
+- **Lanes** (each touched only its own folder; none disagreed with the
+  contract):
+
+  | Lane | Commit | Result |
+  |---|---|---|
+  | g21k | 82ffc2f | 8 kernels, 78 words assembled verbatim, all matching the TR. Corpus: 57 positive and 66 probe forms (48 accepted by asm21k). |
+  | decoder | 49cc35f | cases_v4.tsv with 238 rows; 2^23 compute-field sweep; v3 equivalence; 37/37 mutants killed. |
+  | machine | 8c66e10 | Independent reference model; 6 machine.v4 tests; 52/52 mutants killed. |
+  | oracle | d96a7ed | Second method runs the listings parsed from V4-KERNELS.md; 12/12 mutants killed. |
+
+- **Harness** (g3v4.py: 415eef0, 7c9110d, ac8b705):
+  - Three-way checks plus v0.3 regression on the v4 machine.
+  - Pins: ops 16f8a268…, kernels 91ab4436….
+  - Two parser fixes were mine and needed no decoder change: commas inside
+    `DM(…, I7)`, and `IF FOREVER` (code 31 = TRUE under IF).
+- **Evidence (TEST):**
+  - asm: 531 asm21k words, 291 agree ok and 240 are rejected. The new forms
+    include 12/11/15/12 multifunction words and every condition, delayed
+    and nondelayed. This settles decoder U1 (bank code k → base + k) by
+    assembler OBS.
+  - ops: 1,104 multifunction execs, 881 with a destination aliasing a source.
+  - kernels: 3,488 ok and 796 rejected runs, with exact step counts and both
+    branch outcomes ≥ 47 rows each. repeat_gain covers n = 1..8. Each
+    rejected run replays to a bit-identical state.
+  - jumps: 784 execs. negative: 17 scenarios, including the n = 0 loop to
+    step_limit, invalid suppressed words, a jump in a delay slot, and
+    bad_register.
+  - v3 regression on v4: 1,188 ops, 448 conditions, 4,056 + 260 kernel runs.
+- **Integration mutation:** 13/13 faults caught (D1–D7, M1, M2, M3b, M3c, M4,
+  M5). The first M3 was equivalent by construction (my error) and was
+  replaced. Controls were clean before and after.
+- **Gate:** `scripts/g3v4.sh` on clean trees gives 161/161 in Debug and
+  Release (3 module tests skipped by design). Wall time 131 s, RSS 433 MB.
+- **Findings recorded:**
+  - **PC-relative (OBS, assembler only):** asm21k/ld21k encode
+    `(PC, lbl)` as lbl minus the jump's own address (research/g21k
+    REPORT.md). This is the v0.5 candidate.
+  - **asm21k vs TR:**
+    - CALL (CI) and JUMP (LA, CI) are accepted.
+    - The TR's `F8 = FIX …` spelling is rejected; `R8 = FIX` is accepted.
+    - The float average multifunction (011100) is accepted but is not in
+      Table B-10.
+    - A forward label inside a constant expression silently becomes 0.
+  - **Hardware readings:** HV-mfor and HV-nd added to HARDWARE-VALIDATION.md.
+  - **Machine precedence:** a taken nondelayed jump at pc 0xFFFFFF succeeds
+    (NOTES_V4.md).
+
