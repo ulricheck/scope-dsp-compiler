@@ -200,3 +200,146 @@
   Load the gain.tsv words at 0x9000 and run with I7 ∈ {0, 1} against the
   oracle kernel vectors. Expect the machine.v2.kernel footprint, and
   unsupported_number at steps = 3 for the excluded vectors.
+
+# Machine lane handoff (contract v0.3, D-019)
+
+- Branch lab/machine, fast-forwarded to main 684908e. Base commit: 684908e.
+- I did not read oracle/, decoder/src, the asm21k/A8 fixture files or
+  experimental/llvm-sharc/. Kernel listings were built from the
+  V3-KERNELS.md dataflow with my own register allocation, and the word
+  counts match.
+- Paths changed (machine/ only):
+  - added: execute_v3.cpp, NOTES_V3.md, tests/{float, flags, cond, memory,
+    kernels, atomic, random}_v3.cpp, tests/check_v3.hpp, tests/ref_v3.hpp,
+    tests/refmachine_v3.hpp, tests/stub3.hpp, tests/stub_decoder_v3.cpp;
+  - modified: CMakeLists.txt, HANDOFF.md.
+  - The v0.1/v0.2 sources and tests are unchanged.
+- `lab::v3::execute`, `step` and `run` are in `lab_machine`. execute_v3.cpp
+  is a separate object that references `lab::v3::decode` only.
+- **Test-only stub** `machine_stub_decoder_v3`: the made-up tag 0xD6 plus a
+  table index mapping to a logical Instruction. These are not encodings.
+  Integration must link the real lab_decoder.
+
+## Commands
+
+    LAB_JOBS=8 bash scripts/test.sh
+    rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 \
+      cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+    cmake --build build-release --parallel 8 && ctest --test-dir build-release --parallel 8
+    ./build/machine/machine_v3_float_test <seed> <count>
+    ./build/machine/machine_v3_random_test <seed> <count>
+    ./build/machine/machine_v3_kernels_test <seed> <vectors-per-kernel>
+    ./build/machine/machine_v3_atomic_test <seed> <count>
+
+## Results (TEST, 2026-12-27, Ubuntu 24.04, GCC 13.3.0, both trees g++-13)
+
+- Debug: 120/120 passed, which includes every v0.1, v0.2 and other-lane test
+  on main.
+- Release (clean, -O3 -DNDEBUG): 120/120 passed, 0 warnings.
+- machine.v3.float, seed 21065: 66 hand-derived boundary vectors plus 100k
+  random vectors, checked against the 640-bit exact reference, with the host
+  FPU as a third check on ok cases. Every class appears for every op
+  (mul/add/sub):
+
+  | class | mul | add | sub |
+  |---|---|---|---|
+  | ok | 10181 | 24037 | 24223 |
+  | operand | 2984 | 2978 | 2974 |
+  | zero | 3797 | 1854 | 1757 |
+  | tiny | 8676 | 1735 | 1689 |
+  | overflow | 7674 | 758 | 748 |
+  | tie | 46 | 1999 | 1953 |
+
+  The guard requires at least 20 of each. Seeds 1, 2 and 3 at 10^6 cases:
+  pass.
+- machine.v3.kernels: all 11 kernels, with I7 ∈ {0, 1}, initial status
+  00000 and 7ffff, guard words in every region, 4 hand vectors and 300
+  random vectors per kernel.
+  - 11160 ok runs: steps = word count, pc 0x8192, and the full machine is
+    equal except the listing's destination registers.
+  - 2216 rejected runs: unsupported_number on a compute op, and the machine
+    is identical to a fresh run with max_steps = steps (step_limit).
+  - Flow negatives: L7 ≠ 0, missing PM word, jump in a delay slot,
+    step_limit, decoder bad_word and {ok, nullopt}, and NOP in a delay slot.
+  - Seeds 1, 2 and 3 with 1000 vectors per kernel: pass.
+- machine.v3.random, 200k single instructions covering all 14 ops, all
+  conditions and random status: whole-machine equality with
+  refmachine_v3.hpp.
+  - ok 138311, of which 36961 changed nothing (skipped);
+    unsupported_number 10430; bad_address 33518; unsupported_state 14157;
+    bad_sequence 3584.
+  - Seeds 1, 2 and 3 at 300k: pass.
+- machine.v3.atomic, 40k random machines plus invalid instructions and stub
+  words: identity on every error. Every execute and step error class was
+  reached.
+- machine.v3.flags covers the status table for every op from 00000, 7ffff and
+  two mixed masks. machine.v3.cond covers all 7 conditions × 32 flag
+  combinations × 7 compute ops, in and out of domain, plus precedence and the
+  register-field table.
+- Mutation check (manual; script in scratch, not committed): 45 mutants of
+  execute_v3.cpp, with static_asserts stripped, all killed by runtime tests:
+  - rounding: tie, tiny, overflow, carry, round direction, truncation, clamp
+    width;
+  - domain: zero accepted, −0 accepted, sub sign, compare order;
+  - flags: every status field, and AOS set and reset;
+  - conditions: every condition, az ∧ an, skip semantics, order against
+    bad_register;
+  - addressing: absolute address, load_imm status, register bounds, L,
+    uninitialised read, permissions;
+  - flow: jump, delay slots, the delayed flag;
+  - SSFR (b) and (c).
+
+  Two mutants first survived or failed to build ("pass rx bound", "cond on
+  non-compute"). The register-field test I added to machine.v3.cond kills
+  both. The source was verified restored.
+
+## Manual confirmations and disagreements
+
+All in NOTES_V3.md, with pages. Summary:
+
+- **Confirmed:**
+  - add/sub rounding (TR pp. B-26/B-27; UM p. 2-15);
+  - mul rounding (UM p. 2-33);
+  - the add/sub, PASS and COMP flags (TR pp. B-26, B-27, B-34, B-31);
+  - AF (UM p. 2-19);
+  - add_i32 flags and AOS (TR p. B-6; UM p. 2-18);
+  - mul_f32 flags (TR p. B-62);
+  - sticky bits (UM pp. 2-16/2-17);
+  - the condition reading the prior status (UM p. 2-17);
+  - condition-false behaviour (TR p. A-32);
+  - EQ/NE (UM p. 3-13/3-14);
+  - Type 14 (TR p. A-63), Type 17 (TR p. A-69), NOP (TR p. A-77).
+- **Ties-to-even is stated:** UM p. 2-8 (quoted in NOTES_V3). This can lift
+  exclusion 5 for float ops, not for the SSFR tie.
+- **D3-1:** the rendered Table 3-4 footnotes (UM p. 3-15) give
+  LT = (¬AF ∧ (AN xor (AV ∧ ¬ALUSAT))) ∨ (AF ∧ AN ∧ ¬AZ). For af = 0 and
+  av = 1, the manual's LT = an xor av, while DOMAIN_V3 uses LT = an.
+  - Example: after `R2 = R0 + R1` with 0x7FFFFFFF + 1, DOMAIN LT = 1 and the
+    manual gives 0.
+  - For af = 1, az ∧ an is actually determined (LT = 0).
+  - Footnotes 2 and 4 print an overbar on the trailing AZ, which I take as a
+    typo.
+  - The kernels are unaffected.
+- **D3-2:** TR p. B-31's CACC parenthetical is inconsistent. CACC is not
+  modelled.
+- **D3-4:** the TR's "AU" flag maps to the STKY bit AUS. There is no effect.
+
+## Uncertainty
+
+- Everything is DOC and TEST; nothing is OBS.
+- The assumed MODE1 (RND32 = 1, TRUNC = 0, ALUSAT = 0) is not observed.
+- The condition semantics for af = 0 ∧ av = 1 follow DOMAIN_V3 but disagree
+  with the manual (D3-1).
+- Precedence is the lane's own choice (NOTES_V3.md).
+
+## Blockers
+
+- None.
+
+## Next check
+
+- Integration: link lab_machine v3 with the real decoder and the asm21k
+  words. Compare per kernel against the oracle rows, using both status masks
+  and both I7 values.
+- Coordinator: decide on D3-1 (extend unsupported_state to ¬af ∧ av, or
+  model it) and on lifting exclusion 5 (UM p. 2-8).
