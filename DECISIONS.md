@@ -350,3 +350,25 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - **A8 consequence:** `sitofp` (round to nearest) is not FLOAT for values
   with more than 24 significant bits. The translator must use an explicit
   builtin or prove the operand range.
+
+**D-028 · 2026-12-27 · Lab encoder/assembler is the next tooling step after G3g.**
+- Owner instruction: "yes, please add the encoder/assembler to the list next".
+- **Goal:** take g21k (asm21k/a21000/ld21k) out of the build path. It stays
+  only as an offline test reference, never shipped.
+- **Scope:**
+  - encode every contract v0.3–v0.8 form;
+  - a text assembler for the spellings sharc-kc emits, with labels,
+    PC-relative fixups and a ret_sync relocation;
+  - output words and listings that feed the module writer (G4) directly.
+- **Acceptance:**
+  - it reproduces every asm21k corpus and kernel word bit for bit (v1–v8
+    tables);
+  - it rejects every form the contract excludes, including the asm21k quirks
+    recorded in STATUS: raw absolute DO ends, UNTIL NOT LCE, truncated
+    counts, ELSE without a condition, wrapped 6-bit offsets and
+    `Rx - Ry + CI`.
+- **Independence:**
+  - the encoder lane must not reuse decoder code;
+  - the coordinator checks encoder → decoder → machine round trips and
+    compares the encoder against the asm21k corpora.
+- **Not covered:** general C still needs strategy C (D-026).
