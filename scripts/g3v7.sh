@@ -43,7 +43,11 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           integration.v7.v6-ops integration.v7.v6-branches integration.v7.v6-kernels integration.v7.v6-negative
           integration.v7.v5-ops integration.v7.v5-jumps integration.v7.v5-kernels integration.v7.v5-negative
           integration.v7.v4-ops integration.v7.v4-jumps integration.v7.v4-kernels integration.v7.v3-ops
-          integration.v7.v3-cond integration.v7.v3-kernels)
+          integration.v7.v3-cond integration.v7.v3-kernels
+          decoder.v7.invalid decoder.v7.sweep decoder.v7.v6_equiv decoder.v7.valid
+          machine.v7.atomic machine.v7.fields machine.v7.loop machine.v7.program machine.v7.random machine.v7.v6same
+          oracle.v7.kernels oracle.v7.mutation oracle.v7.ops oracle.v7.repeat
+          research.g21k.v7.corpus research.g21k.v7.fields research.g21k.v7.kernels research.g21k.v7.reject)
 for cfg in Debug Release; do
   dir=build-g3f-${cfg,,}
   
