@@ -1,0 +1,86 @@
+expect	text	reason
+accept	R3 = -R2;	TR B-1 0010 0010; DOMAIN_V8 s.1 unsupported (carry of 0 - Rx not stated)
+accept	R3 = ABS R2;	TR B-1 0011 0000; DOMAIN_V8 s.1 unsupported (AC: TR B-17 vs UM 2-18)
+accept	R3 = R2 + 1;	TR B-1 0010 1001; DOMAIN_V8 s.1 unsupported
+accept	R3 = R2 - 1;	TR B-1 0010 1010; DOMAIN_V8 s.1 unsupported
+accept	R3 = R2 + CI;	TR B-1 0010 0101; DOMAIN_V8 s.1 unsupported
+accept	R3 = R2 + CI - 1;	TR B-1 0010 0110; DOMAIN_V8 s.1 unsupported
+accept	R3 = (R1 + R2)/2;	TR B-1 0000 1001; DOMAIN_V8 s.1 unsupported (depends on TRUNC)
+accept	F3 = CLIP F1 BY F2;	TR B-2 1110 0011; float CLIP unsupported
+accept	F3 = RND F1;	TR B-2 1010 0101; unsupported
+accept	F3 = SCALB F1 BY R2;	TR B-2 1011 1101; unsupported
+accept	R3 = MANT F1;	TR B-2 1010 1101; unsupported
+accept	R3 = LOGB F1;	TR B-2 1100 0001; unsupported
+accept	F3 = RECIPS F1;	TR B-2 1100 0100; unsupported
+accept	F3 = RSQRTS F1;	TR B-2 1100 0101; unsupported
+accept	F3 = F1 COPYSIGN F2;	TR B-2 1110 0000; unsupported
+accept	F3 = ABS (F1 + F2);	TR B-2 1001 0001; unsupported
+accept	F3 = ABS (F1 - F2);	TR B-2 1001 0010; unsupported
+accept	F3 = (F1 + F2)/2;	TR B-2 1000 1001; unsupported
+accept	R3 = LSHIFT R1 BY R2;	shifter (TR Table B-6); unsupported
+accept	R3 = ASHIFT R1 BY R2;	shifter; unsupported
+accept	R3 = ROT R1 BY R2;	shifter; unsupported
+accept	R3 = BSET R1 BY R2;	shifter; unsupported
+accept	R3 = BCLR R1 BY R2;	shifter; unsupported
+accept	R3 = BTGL R1 BY R2;	shifter; unsupported
+accept	BTST R1 BY R2;	shifter; unsupported
+accept	R3 = FEXT R1 BY R2;	shifter; unsupported
+accept	R3 = FDEP R1 BY R2;	shifter; unsupported
+accept	R3 = EXP R1;	shifter; unsupported
+accept	R3 = LEFTZ R1;	shifter; unsupported
+accept	R3 = LEFTO R1;	shifter; unsupported
+accept	R3 = FPACK F1;	shifter; unsupported
+accept	F3 = FUNPACK R1;	shifter; unsupported
+accept	R3 = LSHIFT R1 BY 4;	Type 6 immediate shift; unsupported
+accept	R3 = BCLR R1 BY 3;	Type 6 immediate bit op; unsupported
+accept	R2 = -31;	kernel cvt_gain spelling check: same Type 17 word as R2 = 0xFFFFFFE1
+accept	R2 = 0xFFFFFFE1;	kernel cvt_gain line, assembled alone
+accept	r3 = min(r1, r2);	odd spelling: lower case (TR B-2 note: case-insensitive)
+accept	f3 = abs f1;	odd spelling: lower case float
+accept	R3=MIN(R1,R2);	odd spelling: no spaces
+accept	R3 = MIN (R1, R2);	odd spelling: space before parenthesis
+accept	F3 = MAX (F1, F2);	odd spelling: space before parenthesis, float
+accept	COMP (R1, R2);	odd spelling: space after COMP
+accept	F3 = - F2;	odd spelling: space after unary minus
+accept	R3 = R1 - R2 + CI -1;	odd spelling: -1 without space
+accept	R3 = R1 -R2;	odd spelling: no space after minus
+accept	F3=FLOAT R1 BY R2;	odd spelling: no spaces around =
+accept	IF TRUE R1 = R2 - R3;	explicit IF TRUE (COND 11111)
+accept	IF TRUE JUMP (PC, 3), R1 = R2 - R3;	explicit IF TRUE on Type 9 with compute
+reject	JUMP (PC, 3), ELSE R1 = R2 - R3;	ELSE without a condition (TR A-48)
+reject	RTS, ELSE R1 = R2 - R3;	ELSE without a condition (TR A-55)
+reject	IF NE JUMP (PC, 32), ELSE R1 = CLIP R2 BY R3;	6-bit RELADDR out of range (TR A-51)
+reject	IF NOT EQ R1 = R2 - R3;	no NOT EQ condition mnemonic (UM Table 3-4 has NE)
+reject	R3 = R1 + CI + R2;	not a TR B-1 spelling
+reject	R3 = CI + R1 + R2;	not a TR B-1 spelling
+reject	R3 = R1 + R2 + CI - 1;	not a TR B-1 form
+reject	R3 = R1 - R2 - 1;	not a TR B-1 form
+reject	R3 = FIX F1 BY 3;	no immediate scale in TR B-2 (BY Ry only)
+reject	R3 = CLIP R1 BY 5;	no immediate CLIP operand in TR B-1
+reject	F3 = MIN(F1, F2, F4);	three operands
+reject	R3 = R1 NAND R2;	no NAND
+reject	R3 = PASS R16;	no register R16 (TR Table A-9)
+reject	R3 = TRUNC F1 BY R16;	no register R16
+reject	F3 = ABS F1 BY R2;	no ABS ... BY form
+reject	F3 = PASS R2;	mixed F/R prefixes
+reject	R3 = PASS F2;	mixed F/R prefixes
+reject	F3 = MIN(R1, R2);	mixed F/R prefixes
+reject	R3 = MIN(F1, F2);	mixed F/R prefixes
+reject	F3 = -R2;	mixed F/R prefixes
+reject	R3 = -F2;	mixed F/R prefixes
+reject	F3 = ABS R2;	mixed F/R prefixes
+reject	COMP(R1, F2);	mixed F/R prefixes
+reject	F5 = FIX F3;	FIX result is Rn (TR B-2)
+reject	R5 = FIX R3;	FIX operand is Fx
+reject	F5 = FLOAT F3;	FLOAT operand is Rx
+reject	R6 = FLOAT R4;	FLOAT result is Fn
+reject	F3 = FLOAT R2 BY F4;	scale is Ry
+reject	R3 = FIX F2 BY F4;	scale is Ry
+reject	F3 = F1 AND F2;	no float AND in TR B-2
+reject	F3 = NOT F1;	no float NOT
+reject	F3 = F1 + F2 + CI;	no float add with carry
+reject	F3 = F1 - F2 + CI - 1;	no float subtract with borrow
+reject	F3 = CLIP F1 BY R2;	float CLIP takes Fy
+reject	R3 = CLIP R1 BY F2;	fixed CLIP takes Ry
+reject	R3 = R1 - R2 + CI - 1, R4 = R5 + R6;	no multifunction ALU+ALU with SUB with borrow
+reject	R3 = R1 - R2 + CI;	not a TR B-1 form (Rx - Ry + CI without -1)

@@ -34,6 +34,7 @@ It exits 0 only if all 8 committed tables regenerate byte-identically (result 20
 - `asm21k_relocs.tsv`: 11 relocated rows (8 × `R_ADDR24`, 2 × `R_PCRLONG`, 1 CJUMP `R_ADDR24`).
 - `asm21k_linked9000.tsv`: all 268 rows linked by `ld21k` at PM 0x9000 (`fixtures/lab9000.ach`).
 - `a8_words.tsv` (84 rows), `a8_check.tsv`, `a8/` stub and `.ach`: see R9.
+- `v8_words.tsv` (58 rows), `v8_check.tsv`, `asm21k_words_v8.tsv` (695), `asm21k_relocs_v8.tsv` (0), `asm21k_linked_v8.tsv` (695), `tr_check_v8.tsv`, `asm21k_reject_v8.tsv` (85); inputs `v8/*.asm`, `f15_v8.asm` and `reject_v8.tsv`: see R14. `assemble_fixtures.sh` also skips `*_v8.asm`.
 - `v7_words.tsv` (47 rows), `v7_check.tsv`, `asm21k_words_v7.tsv` (176), `asm21k_relocs_v7.tsv` (29), `asm21k_linked_v7.tsv` (176), `tr_check_v7.tsv`, `asm21k_reject_v7.tsv` (56); inputs `v7/*.asm`, `f15_v7.asm` and `reject_v7.tsv`: see R13. `assemble_fixtures.sh` also skips `*_v7.asm`.
 - `v6_words.tsv` (51 rows), `v6_check.tsv`, `asm21k_words_v6.tsv` (126), `asm21k_relocs_v6.tsv` (10), `asm21k_linked_v6.tsv` (126), `tr_check_v6.tsv`, `asm21k_reject_v6.tsv` (60); inputs `v6/*.asm`, `f14_v6.asm` and `reject_v6.tsv`: see R12. `assemble_fixtures.sh` also skips `*_v6.asm`.
 - `v5_words.tsv` (29 rows), `v5_check.tsv`, `asm21k_words_v5.tsv` (76), `asm21k_relocs_v5.tsv` (17), `asm21k_linked_v5.tsv` (76), `tr_check_v5.tsv`, `asm21k_reject_v5.tsv` (45); inputs `v5/*.asm`, `f13_v5.asm` and `reject_v5.tsv`: see R11. `assemble_fixtures.sh` also skips `*_v5.asm`.
@@ -425,6 +426,42 @@ TEST: 4/4 pass, using a scratch CMake project that adds the directory. They are 
 TEST: 4/4 pass inside `scripts/test.sh` (232/232); mutation check: changing nest_acc's inner DO RELADDR in `v7_words.tsv` makes `kernels` fail with the row named.
 
 **Not checked:** execution, loop sequencing, CURLCNTR timing, nesting limits (machine/oracle lanes, hardware), and route 3 for the v0.7 tables.
+
+### R14. Contract v0.8 (D-027) through route 2 (main `cc84bde`, 2026-12-27)
+
+**Repro:** `research/g21k/build/assemble_v8.sh <route-2 build> <fresh out dir>` (also the last step of `run_all.sh`). Same pipeline as R13 (`v7_tsv.main` checks, run with `build/v8_tsv.py`'s decoder; negatives through `build/v7_reject.py`, which now also accepts the masked Type 6 TR words). TEST, 2026-12-27: a second run reports all 7 tables "same" (exit 0); the v4, v5, v6 and v7 scripts also still report all tables "same", and the v1 `tr_check.tsv` regenerates byte-identically with the edited `tr_check.py`.
+
+**1. The 4 V8 kernels, verbatim** (`fixtures/v8/<kernel>.asm`, same 5 wrapper lines, `line` = listing line + 5).
+- **4/4 assembled and linked, 0 errors, 0 warnings, no listing line needed a change. 58 words:** cvt_gain 11, clamp_i 16, carry64 14, rect_lim 17 (= the "Steps" of V8-KERNELS.md).
+- `R2 = 0xFFFFFFE1;` → `0f02ffffffe1` (the same word as `R2 = -31;`); `F3 = -F2;` → `013e000a2320`.
+- **TR meaning check (`v8_check.tsv`): 58/58 agree.** Relocations: only the 4 `JUMP (PC, ret_sync)` rows (R_PCRLONG).
+
+**2. Corpus `f15_v8.asm` → `asm21k_words_v8.tsv` / `asm21k_linked_v8.tsv` (695 rows, 0 relocations, `asm21k_relocs_v8.tsv` header only), `tr_check_v8.tsv`: 695/695 agree, 0 warnings.**
+
+| Group | Rows |
+|---|---|
+| 22 v0.8 ops × 16 rows (Rn = k, Rx = k+5, Ry = k+11 mod 16: R0–R15 in every used field) | 352 |
+| 22 ops × `IF EQ/NE/LT/GE/LE/GT/TRUE` | 154 |
+| 22 ops with Rn = Rx = Ry = R15 | 22 |
+| fixed/float pairs: `COMP(F..)`, `F = PASS F`, `MIN`/`MAX` R and F, 2 each | 12 |
+| Type 9/11 per op: `IF c JUMP (PC, n), ELSE op`; `IF c JUMP (PC, n) (DB), op`; `JUMP (PC, n) (DB), op`; `IF c CALL (PC, n), ELSE op`; `IF c RTS, ELSE op`; `IF c RTS (DB), op`; `RTS, op` (n ∈ {1, −1, 31, −32, 5, −7}) | 154 |
+| final NOP | 1 |
+
+**3. Negatives (`reject_v8.tsv` → `asm21k_reject_v8.tsv`): 85 rows, 51 accepted (0 warnings), 33 rejected, 1 hang.**
+- 48 accepted as expected, every word = the TR word: the 18 excluded Table B-1/B-2 neighbours (`Rn = -Rx`, `ABS Rx`, `Rx ± 1`, `Rx + CI`, `Rx + CI - 1`, `(Rx + Ry)/2`, float CLIP, RND, SCALB, MANT, LOGB, RECIPS, RSQRTS, COPYSIGN, `ABS (Fx ± Fy)`, `(Fx + Fy)/2`), 16 shifter forms (14 Type 2 + 2 Type 6, DATAEX masked), and 14 spellings (lower case, no spaces, `MIN (`, `COMP (`, `- F2`, `CI -1`, `R1 -R2`, explicit `IF TRUE`, `R2 = -31`).
+- 33 rejected as expected: mixed F/R prefixes in PASS, MIN, unary minus, ABS, COMP and CLIP (10); wrong FIX/FLOAT operand kinds, incl. an F scale (6); float AND, NOT, add with carry, subtract with borrow (4); and 13 others: `R16` (2), immediate FIX scale and CLIP operand, `IF NOT EQ`, `NAND`, three-operand MIN, `Rx + CI + Ry`, `CI + Rx + Ry`, `Rx + Ry + CI - 1`, `Rx - Ry - 1`, `ABS F1 BY R2`, and SUB with borrow paired with an ALU add.
+- **3 accepted although the TR excludes them** (match `DIFFERS`, tr_verdict not-in-tr): `JUMP (PC, 3), ELSE …` and `RTS, ELSE …` (ELSE without a condition, TR A-48/A-55; as v0.6), and `IF NE JUMP (PC, 32), ELSE …` (6-bit RELADDR wraps to −32).
+- **Hang:** `R3 = R1 - R2 + CI;` (no `- 1`) makes a21000 repeat its syntax error without end; killed after 20 s.
+
+**4. Offline CTests** (`tests/check_v8.py`): `research.g21k.v8.{kernels,corpus,reject,fields}`.
+- `kernels`: verbatim listings, step counts, line = listing line + 5, re-decode.
+- `corpus`: TR builder on all 695 words; coverage R0–R15 per used field, 7 conditions and 7 branch forms per op, fixed/float pairs.
+- `reject`: row order, TR words, the 3 known acceptances and the hang pinned.
+- `fields`: the TR-only decode (`tr_check.alu_decode` from `TABLE_B1_B2`) of all 695 corpus words and 29 accepted Type 2 ALU negatives equals their text; 13 bit-position assertions (CU, OPCODE, RN/RX/RY, unused fields 0, COND for 7 conditions, E/J bits, Type 9/11 compute = Type 2 compute, min_f32/max_f32 = 0xE1/0xE2).
+
+TEST: 4/4 pass inside `scripts/test.sh` (273/273, 3 skipped by design); mutation checks on a scratch copy: flipping rect_lim's MIN opcode to MAX in `v8_words.tsv` fails `kernels` with the row named; setting RY = 1 in a corpus `NOT` word fails `fields` ("unused Ry field") and `corpus`.
+
+**Not checked:** execution, flags, rounding (HV-float40, HV-fixtie, HV-cvtaf, HV-sub), and route 3 for the v0.8 tables.
 
 ## Uncertainties
 

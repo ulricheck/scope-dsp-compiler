@@ -120,6 +120,26 @@ LAB_JOBS=4 bash scripts/test.sh
 - **Evidence:** the tables are TEST, the field positions OBS of g21k plus TR DOC (A-45..A-51, A-55). The return address (P + 1 / P + 3), PC-stack behaviour and HV-par are **not** evidenced by this lane.
 - **Next check:** the decoder lane can diff `decoder/cases_v6.tsv` against `asm21k_linked_v6.tsv`. The lab assembler/lint must reject the 21 silently accepted forms, in particular 6-bit wrap and ELSE with TRUE, which g21k emits as E = 1 with COND = TRUE.
 
+## Contract v0.8 follow-up (D-027, coordinator): TEST, 2026-12-27
+
+- **Base.** `git merge --ff-only main` fast-forwarded lab/g21k from ec41ab9 to main `cc84bde`. Inputs: `include/lab/DOMAIN_V8.md`, `integration/kernels/V8-KERNELS.md`, TR Tables B-1/B-2 (pp. B-3…B-5), TR pp. B-47/B-48, A-32.
+- **Paths changed** (all under `research/g21k/`):
+  - new: `build/assemble_v8.sh`, `build/v8_tsv.py`, `fixtures/v8/*.asm` (4), `fixtures/f15_v8.asm`, `fixtures/reject_v8.tsv`, `tests/check_v8.py`;
+  - outputs: `fixtures/v8_words.tsv`, `v8_check.tsv`, `asm21k_words_v8.tsv`, `asm21k_relocs_v8.tsv` (header only), `asm21k_linked_v8.tsv`, `tr_check_v8.tsv`, `asm21k_reject_v8.tsv`;
+  - edited: `build/tr_check.py` (`TABLE_B1_B2` + `alu_decode`, the TR-only reverse decode; encoder unchanged), `build/v7_reject.py` (accepts masked Type 6 TR words; v7 output unchanged), `CMakeLists.txt` (v8 tests), `build/assemble_fixtures.sh` (skips `*_v8.asm`), `build/run_all.sh` (runs `assemble_v8.sh` last), BUILD, REPORT, TEST-RESULTS (R14) and this file.
+- **Commands:**
+  - `research/g21k/build/assemble_v8.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 7 tables "same";
+  - `assemble_v4.sh` … `assemble_v7.sh` rerun: all tables "same"; v1 `tr_check.tsv` regenerates byte-identically;
+  - `python3 -B -I research/g21k/tests/check_v8.py . {kernels|corpus|reject|fields}`: 4/4 pass;
+  - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **273/273 passed** (3 skipped by design), including `research.g21k.v8.{kernels,corpus,reject,fields}`.
+- **Kernels.** **4/4 verbatim, 0 errors, 0 warnings, 58 words:** cvt_gain 11, clamp_i 16, carry64 14, rect_lim 17. **TR meaning 58/58 agree.** No listing needs an amendment: `R2 = 0xFFFFFFE1;` → `0f02ffffffe1` (= `R2 = -31;`), `F3 = -F2;` → `013e000a2320`, `F2 = MIN(F2, F1);` → `013e000e1221`, `F3 = MAX(F3, F0);` → `013e000e2330`.
+- **Corpus.** 695 rows, 0 relocations, **695/695 agree** with the TR builder and with the TR-only field decode. Every v0.8 op with R0–R15 in each used field, IF EQ/NE/LT/GE/LE/GT/TRUE, fixed/float pairs, and 7 Type 9/11 forms (incl. ELSE, (DB), CALL).
+- **Negatives.** 85 rows: 51 accepted (48 as expected, all TR agree; 3 the TR excludes: ELSE without condition ×2, `(PC, 32)` wrap), 33 rejected as expected, **1 hang** (`R3 = R1 - R2 + CI;`).
+- **Opcode table for min_f32/max_f32:** TR Table B-2 p. B-5, `1110 0001` = 0xE1 and `1110 0010` = 0xE2 (the TR prints `FN = MAX`); g21k agrees. **No word where asm21k disagrees with the TR.**
+- **Evidence:** tables TEST; opcodes DOC (TR B-1/B-2); assembler behaviour OBS/TEST of g21k. Execution, flags and rounding (HV-float40/fixtie/cvtaf/sub) are **not** evidenced by this lane.
+- **Uncertainty:** the hang message depends on a21000 printing the same first 100 bytes (deterministic in two runs). The TR typo `Fn = COMP(Fx, Fy)` is read as COMP with no result register.
+- **Next check:** decoder can diff its v8 cases against `asm21k_linked_v8.tsv` (all `ok`) and the accepted rows of `asm21k_reject_v8.tsv` (excluded neighbours → `unsupported`). The lab assembler/lint must reject `Rn = Rx - Ry + CI` cleanly, ELSE without a condition and 6-bit offsets outside −32…31.
+
 ## Contract v0.7 follow-up (D-025, coordinator): TEST, 2026-12-27
 
 - **Base.** `git merge --no-edit main` fast-forwarded lab/g21k from 2adf951 to main `d59c444`. Inputs: `include/lab/DOMAIN_V7.md`, `include/lab/contract_v7.hpp`, `integration/kernels/V7-KERNELS.md`, TR pp. A-58…A-61 (rendered pages 78/79 of the TR PDF).
@@ -163,6 +183,7 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 
 ## Next checks
 
+0. **v0.8:** integration can read `fixtures/v8_words.tsv`; decoder can diff `asm21k_linked_v8.tsv`/`asm21k_reject_v8.tsv`; `research.g21k.v8.*` run in `scripts/test.sh`.
 0. **v0.7:** integration can read `fixtures/v7_words.tsv`; decoder can diff `asm21k_linked_v7.tsv`/`asm21k_reject_v7.tsv`. `research/g21k` is now in the root build, so `research.g21k.v6.*` and `research.g21k.v7.*` run in `scripts/test.sh`.
 0. **v0.6:** (done in main) wire `research/g21k` into the root build. Integration can read `fixtures/v6_words.tsv` and `asm21k_linked_v6.tsv`/`asm21k_reject_v6.tsv`.
 0. **v0.5:**

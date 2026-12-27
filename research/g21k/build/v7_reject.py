@@ -55,8 +55,15 @@ def main(spec, negdir, out):
         trw, trv = "-", "-"
         if word != "-":
             try:
-                trw = "%012x" % tr_check.build(r["text"], P, LABELS)
-                trv = "agree" if trw == word else "DISAGREE"
+                exp = tr_check.build(r["text"], P, LABELS)
+                if isinstance(exp, tuple):  # Type 6: ("MASK", don't-care bits, word); v0.8 rows only
+                    _, mask, exp = exp
+                    trw = "%012x" % exp
+                    trv = ("agree (DATAEX bits 30:27 masked)" if int(word, 16) & ~mask == exp & ~mask
+                           else "DISAGREE")
+                else:
+                    trw = "%012x" % exp
+                    trv = "agree" if trw == word else "DISAGREE"
             except tr_check.NotInTR as ex:
                 trv = "not-in-tr: %s" % ex
             except tr_check.Uncovered as ex:

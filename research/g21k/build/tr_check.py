@@ -27,6 +27,15 @@ lists such as (DB, LR). 2026-12-27 (contract v0.7): Type 12 with a UREG count
 addresses (converted to end - own address, TR A-59), DATA and RELADDR range
 checks, and UNTIL other than LCE marked not-in-tr. Type 10 D uses the same read 0 /
 write 1 reading as the other types; the TR field text gives no values.
+2026-12-27 (contract v0.8): TABLE_B1_B2 lists the TR Table B-1 (fixed point, pp.
+B-3/B-4) and Table B-2 (floating point, pp. B-4/B-5) syntax/opcode pairs as printed,
+and alu_decode() is the reverse, TR-only field decode of a single-function ALU
+compute (bit 22 = 0, CU 21:20 = 00, OPCODE 19:12, RN 11:8, RX 7:4, RY 3:0, TR
+p. B-1 / A-32). Register fields the syntax does not name must be 0 (DOMAIN_V8 s.1).
+The TR prints "Fn = COMP(Fx, Fy)" for 1000 1010 and "FN = MAX(Fx, Fy)" for 1110 0010;
+both are read as COMP(Fx, Fy) and Fn = MAX(Fx, Fy). The ALU encoder list above is
+unchanged (it already carried every Table B-1/B-2 row), so the v0.1-v0.7 tr_check
+tables regenerate byte-identically.
 
 usage: tr_check.py WORDS.tsv LINKED.tsv RELOCS.tsv FIXDIR  -> TSV on stdout + summary on stderr
 """
@@ -93,6 +102,39 @@ MOD1 = {"SI": 1, "UI": 0, "SF": 9, "UF": 8}  # TR Table B-5 (f, x bits of 0000 f
 MR = {"MR0F": 0, "MR1F": 1, "MR2F": 2, "MR0B": 4, "MR1B": 5, "MR2B": 6}
 MF_FLOAT_ALU = [(r"F(?P<a>\d+)=F(?P<xa>\d+)\+F(?P<ya>\d+)", 0x18), (r"F(?P<a>\d+)=F(?P<xa>\d+)-F(?P<ya>\d+)", 0x19),
                 (r"F(?P<a>\d+)=MAX\(F(?P<xa>\d+),F(?P<ya>\d+)\)", 0x1E), (r"F(?P<a>\d+)=MIN\(F(?P<xa>\d+),F(?P<ya>\d+)\)", 0x1F)]
+
+TABLE_B1_B2 = [  # (opcode, TR syntax), Table B-1 then Table B-2, in TR order
+    (0x01, "Rn = Rx + Ry"), (0x02, "Rn = Rx - Ry"), (0x05, "Rn = Rx + Ry + CI"),
+    (0x06, "Rn = Rx - Ry + CI - 1"), (0x09, "Rn = (Rx + Ry)/2"), (0x0A, "COMP(Rx, Ry)"),
+    (0x25, "Rn = Rx + CI"), (0x26, "Rn = Rx + CI - 1"), (0x29, "Rn = Rx + 1"), (0x2A, "Rn = Rx - 1"),
+    (0x22, "Rn = -Rx"), (0x30, "Rn = ABS Rx"), (0x21, "Rn = PASS Rx"),
+    (0x40, "Rn = Rx AND Ry"), (0x41, "Rn = Rx OR Ry"), (0x42, "Rn = Rx XOR Ry"), (0x43, "Rn = NOT Rx"),
+    (0x61, "Rn = MIN(Rx, Ry)"), (0x62, "Rn = MAX(Rx, Ry)"), (0x63, "Rn = CLIP Rx BY Ry"),
+    (0x81, "Fn = Fx + Fy"), (0x82, "Fn = Fx - Fy"), (0x91, "Fn = ABS (Fx + Fy)"), (0x92, "Fn = ABS (Fx - Fy)"),
+    (0x89, "Fn = (Fx + Fy)/2"), (0x8A, "COMP(Fx, Fy)"), (0xA2, "Fn = -Fx"), (0xB0, "Fn = ABS Fx"),
+    (0xA1, "Fn = PASS Fx"), (0xA5, "Fn = RND Fx"), (0xBD, "Fn = SCALB Fx BY Ry"), (0xAD, "Rn = MANT Fx"),
+    (0xC1, "Rn = LOGB Fx"), (0xD9, "Rn = FIX Fx BY Ry"), (0xC9, "Rn = FIX Fx"), (0xDD, "Rn = TRUNC Fx BY Ry"),
+    (0xCD, "Rn = TRUNC Fx"), (0xDA, "Fn = FLOAT Rx BY Ry"), (0xCA, "Fn = FLOAT Rx"), (0xC4, "Fn = RECIPS Fx"),
+    (0xC5, "Fn = RSQRTS Fx"), (0xE0, "Fn = Fx COPYSIGN Fy"), (0xE1, "Fn = MIN(Fx, Fy)"),
+    (0xE2, "Fn = MAX(Fx, Fy)"), (0xE3, "Fn = CLIP Fx BY Fy"),
+]
+_B12 = dict(TABLE_B1_B2)
+if len(_B12) != len(TABLE_B1_B2):
+    raise SystemExit("TABLE_B1_B2: duplicate opcode")
+
+
+def alu_decode(c):
+    """Single-function ALU compute field -> TR syntax with register numbers, or ValueError."""
+    if c >> 22 & 1 or c >> 20 & 3:
+        raise ValueError("not a single-function ALU compute (bit 22 / CU 21:20)")
+    op, rn, rx, ry = c >> 12 & 0xFF, c >> 8 & 0xF, c >> 4 & 0xF, c & 0xF
+    if op not in _B12:
+        raise ValueError("ALU opcode 0x%02x not in TR Table B-1/B-2" % op)
+    syn = _B12[op]
+    for k, v in (("n", rn), ("y", ry)):
+        if not re.search(r"[RF]%s\b" % k, syn) and v:
+            raise ValueError("unused R%s field = %d for %s" % (k, v, syn))
+    return re.sub(r"([RF])([nxy])\b", lambda m: "%s%d" % (m[1], {"n": rn, "x": rx, "y": ry}[m[2]]), syn)
 
 
 class NotInTR(Exception):
