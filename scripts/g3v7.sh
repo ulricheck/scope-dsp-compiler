@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# G3f acceptance (contract v0.7): clean Debug and Release trees, GCC 13, all earlier gates + v0.3 + v0.4 + v0.5 + v0.6 + v0.7 tests.
+set -euo pipefail
+export CC="${CC:-/usr/bin/gcc-13}"
+export CXX="${CXX:-/usr/bin/g++-13}"
+cd "$(dirname "$0")/.."
+j=${LAB_JOBS:-4}
+[[ $j =~ ^[1-9][0-9]*$ ]] || exit 2
+expected=(contract vectors decoder.valid decoder.invalid machine.product machine.alias
+          machine.errors oracle.exact oracle.repeat integration.selftest integration.tsv
+          integration.review integration.protocol integration.g2 integration.alias
+          integration.negative contract.v2 decoder.v2.valid decoder.v2.invalid
+          decoder.v2.sweep machine.v2.ssfr machine.v2.memory machine.v2.branch machine.v2.kernel
+          machine.v2.atomic oracle.v2.exact oracle.v2.repeat oracle.v2.rejected integration.v2.selftest
+          integration.v2.tsv integration.v2.review integration.v2.kernel integration.v2.ssfr
+          integration.v2.negative integration.v2.protocol mismatch.stimulus mismatch.discriminate
+          mismatch.reject integration.g21k.v1 integration.g21k.v2
+          contract.v3 decoder.v3.valid decoder.v3.invalid decoder.v3.sweep
+          machine.v3.float machine.v3.flags machine.v3.cond machine.v3.memory machine.v3.kernels
+          machine.v3.atomic machine.v3.random oracle.v3.exact oracle.v3.repeat oracle.v3.kernels
+          integration.v3.selftest integration.v3.tsv integration.v3.asm integration.v3.ops
+          integration.v3.cond integration.v3.kernels integration.v3.negative integration.v3.protocol
+          machine.v3.v031 contract.v4 integration.v4.selftest integration.v4.tsv integration.v4.asm
+          integration.v4.ops integration.v4.jumps integration.v4.kernels integration.v4.negative
+          integration.v4.protocol integration.v4.v3-ops integration.v4.v3-cond integration.v4.v3-kernels
+          decoder.v4.valid decoder.v4.invalid decoder.v4.sweep decoder.v4.v3_equiv machine.v4.jump machine.v4.mf
+          machine.v4.random machine.v4.program machine.v4.atomic machine.v4.v3same oracle.v4.exact oracle.v4.kernels
+          oracle.v4.repeat oracle.v4.mutation
+          contract.v5 integration.v5.selftest integration.v5.tsv integration.v5.asm integration.v5.ops
+          integration.v5.jumps integration.v5.kernels integration.v5.negative integration.v5.protocol
+          integration.v5.v4-ops integration.v5.v4-jumps integration.v5.v4-kernels integration.v5.v3-ops
+          integration.v5.v3-cond integration.v5.v3-kernels
+          decoder.v5.valid decoder.v5.invalid decoder.v5.sweep decoder.v5.v4_equiv machine.v5.jumppc machine.v5.overlap machine.v5.random machine.v5.program machine.v5.atomic machine.v5.v4same oracle.v5.ops oracle.v5.kernels oracle.v5.repeat oracle.v5.mutation
+          contract.v6 integration.v6.selftest integration.v6.tsv integration.v6.asm integration.v6.branches
+          integration.v6.ops integration.v6.kernels integration.v6.negative integration.v6.protocol
+          integration.v6.v5-ops integration.v6.v5-jumps integration.v6.v5-kernels integration.v6.v5-negative
+          integration.v6.v4-ops integration.v6.v4-jumps integration.v6.v4-kernels integration.v6.v3-ops
+          integration.v6.v3-cond integration.v6.v3-kernels
+          research.g21k.v6.kernels research.g21k.v6.corpus research.g21k.v6.reject research.g21k.v6.fields
+          decoder.v6.valid decoder.v6.invalid decoder.v6.sweep decoder.v6.v5_equiv machine.v6.call machine.v6.fields machine.v6.random machine.v6.program machine.v6.atomic machine.v6.v5same oracle.v6.ops oracle.v6.kernels oracle.v6.repeat oracle.v6.mutation
+          contract.v7 integration.v7.selftest integration.v7.tsv integration.v7.asm integration.v7.loops
+          integration.v7.ops integration.v7.kernels integration.v7.negative integration.v7.protocol
+          integration.v7.v6-ops integration.v7.v6-branches integration.v7.v6-kernels integration.v7.v6-negative
+          integration.v7.v5-ops integration.v7.v5-jumps integration.v7.v5-kernels integration.v7.v5-negative
+          integration.v7.v4-ops integration.v7.v4-jumps integration.v7.v4-kernels integration.v7.v3-ops
+          integration.v7.v3-cond integration.v7.v3-kernels)
+for cfg in Debug Release; do
+  dir=build-g3f-${cfg,,}
+  
+  rm -rf "$dir"
+  cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE=$cfg >/dev/null
+  grep -q 'CMAKE_CXX_COMPILER:FILEPATH=.*g++-1[3-9]' "$dir/CMakeCache.txt" || { echo "not GCC 13+"; exit 1; }
+  cmake --build "$dir" --parallel "$j" >/dev/null
+  listed=$(ctest --test-dir "$dir" -N)
+  for t in "${expected[@]}"; do
+    grep -qE "Test +#[0-9]+: $t\$" <<<"$listed" || { echo "MISSING ctest $t in $cfg"; exit 1; }
+  done
+  echo "== $cfg ($dir): $(grep -c 'Test *#' <<<"$listed") tests listed"
+  ctest --test-dir "$dir" --output-on-failure --parallel "$j"
+done
