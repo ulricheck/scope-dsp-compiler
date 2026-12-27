@@ -86,6 +86,48 @@ class KernelsV3(unittest.TestCase):
         carry = sum(1 for r in per["phase_u32"] if int(r["status_out_00000"], 16) & 0x8)
         self.assertTrue(20 < carry < len(per["phase_u32"]) - 20, carry)
 
+    def test_v031_zero_gains_and_ties(self):
+        """D-021: per mul kernel, >= 8 in-domain rows with a +0 gain/att/level/k/g/z,
+        >= 3 in-domain rows with an exact tie in some float op, and rejected -0 rows."""
+        import v3_exact as v3
+        ties = []
+        orig = m2.op
+
+        def traced(name, x, y, flags):
+            if name in ("mul_f32", "add_f32", "sub_f32"):
+                try:
+                    a, b = v3.value_n0(x), v3.value_n0(y)
+                    if v3.is_tie({"mul_f32": a * b, "add_f32": a + b, "sub_f32": a - b}[name]):
+                        ties.append(name)
+                except v3.Rejected:
+                    pass
+            return orig(name, x, y, flags)
+        zero_ok, zero_rej, tie_ok = {}, 0, {}
+        m2.op = traced
+        try:
+            for r in rows_v3(21065, 1024, "kernels"):
+                k = r["kernel"]
+                if k not in g3.ZERO_SLOTS:
+                    continue
+                zslots = [s for s, _ in g3.ZERO_SLOTS[k]]
+                hit = any(r["inputs"][s] == "00000000" for s in zslots)
+                if hit and r["out"] is not None:
+                    zero_ok[k] = zero_ok.get(k, 0) + 1
+                ties.clear()
+                try:
+                    m2.kernel(k, {s: int(v, 16) for s, v in r["inputs"].items()}, set())
+                except m2.Reject as e:
+                    zero_rej += e.cls == "neg_zero"
+                if ties and r["out"] is not None:
+                    tie_ok[k] = tie_ok.get(k, 0) + 1
+        finally:
+            m2.op = orig
+        self.assertEqual(set(g3.ZERO_SLOTS), set(g3.MUL_KERNELS))
+        for k in g3.MUL_KERNELS:
+            self.assertGreaterEqual(zero_ok.get(k, 0), 8, (k, zero_ok))
+            self.assertGreaterEqual(tie_ok.get(k, 0), 3, (k, tie_ok))
+        self.assertGreaterEqual(zero_rej, 8)
+
     def test_vcv_ranges(self):
         from fractions import Fraction
         import v3_exact as v3
@@ -96,7 +138,7 @@ class KernelsV3(unittest.TestCase):
                 self.assertTrue(0 < v3.f32_value(i["dp"]) < Fraction(1, 10), r)
                 self.assertTrue(0 <= v3.f32_value(i["phase"]) < 1, r)
             if r["kernel"] == "onepole":
-                self.assertTrue(0 < v3.f32_value(i["k"]) < 1, r)
+                self.assertTrue(0 <= v3.f32_value(i["k"]) < 1, r)        # k = +0 is in domain (v0.3.1)
                 for s in ("x", "y1"):
                     self.assertTrue(abs(v3.f32_value(i[s])) <= 10, r)
             if r["kernel"] == "gain_q31":

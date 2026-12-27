@@ -250,3 +250,100 @@ None.
 
 Integration: pin both hashes. Run the asm21k words for every kernel row with
 I7 ∈ {0, 1} and both start statuses. Compare out, state and the full status.
+
+# Oracle handoff (contract v0.3.1, D-021)
+
+- Base: lab/oracle 6e7c399, merged with main 1df7a9b (fast-forward,
+  `git merge --no-edit main`). Paths (oracle/ only): v3_exact.py,
+  generate_v3.py, make_rejected_v3.py, rejected_v3.json, tests/v3_second.py,
+  tests/test_v3_{exact,repeat,kernels}.py, ORACLE.md, HANDOFF.md.
+- Independence: derived from DOMAIN_V3.md v0.3.1, D-021, HV-zero and
+  V3-KERNELS.md only. I did not read machine/. integration/g3v3.py was run
+  only as a black box (see Blockers).
+
+## Changes
+
+- Ties round to even in both exact methods. The MAX + 2^103 tie rounds to
+  2^128 and is rejected as overflow, for mul (655a1700 · 59964000 =
+  (2^25-1)·2^103) and add/sub. The SSFR tie (ssfr_b) is unchanged.
+- mul_f32 with a +0 operand and the other operand +0 or positive gives
+  00000000 with mn = mv = mu = mi = 0. With a negative other operand it is
+  rejected, class `neg_zero`. Zero sums stay class `zero`.
+- Fixed rows: former reject:tie and reject:zero product rows now carry their
+  in-domain results, and new tie, +0 and −0 rows were added (FIXED_OPS 62 → 82,
+  FIXED_KERNELS 35 → 55). rejected_v3.json has 62 rows: operand 24,
+  overflow 14, tiny 7, neg_zero 6, zero 6, ssfr_a 1, ssfr_b 2, ssfr_c 2. The
+  float `tie` class is gone.
+- Generator: exact-tie constructions for mul (odd·2^i × odd·2^j) and add/sub
+  (k odd · half ulp), a zero-product bucket in ops, and +0-gain and tie
+  buckets for the 8 mul kernels. CLI, schemas and byte format are unchanged.
+
+## Results (TEST, 2026-12-27, GCC 13, Python 3.11.15; same hashes with 3.12.3)
+
+- ops (lab.v3ops.v1): 5cecf5a3549b4781e2fca718c85b97dd31aa56961e1dd3e9ae3b2149fd5c1927,
+  1188 rows (164 fixed + 1024): 1014 ok, 174 rejected.
+- kernels (lab.v3kernels.v1): 2be4cd8f8c46e5feaf27b75a7586b1f700a6d36a9e7441778e66deb0ba6fcc37,
+  1079 rows (55 fixed + 1024): 1014 ok, 65 rejected.
+- The per-op and per-kernel counts are in the ORACLE.md "v0.3.1 changes"
+  section. Ties (down/up): mul 11/23, add 28/21, sub 7/18. There are 24 in-domain
+  +0 products (3 of them +0·+0, 11 +0·y, 10 x·+0) and 13 neg_zero rows. Each
+  mul kernel has 12 to 22 in-domain +0-slot rows and 8 to 24 in-domain tie rows.
+- `LAB_JOBS=4 bash scripts/test.sh`: 132 of 134 pass (the 3 module.* tests are
+  skipped by design). Every oracle test passes, including
+  oracle.v3.exact, oracle.v3.kernels and oracle.v3.repeat. integration.v3.ops
+  and integration.v3.kernels fail on the coordinator's pinned old hashes (see
+  Blockers).
+- Mutation checks (scratch copy) are listed in ORACLE.md. Each one is caught.
+
+## Manual check (DOC: UM sha256 f13a9673…, TR Rev 2.0 sha256 2395faeb…)
+
+- UM p.2-8: ties go to LSB 0, and "a result that is halfway between the
+  maximum floating-point value and Infinity rounds to Infinity". I agree.
+- UM p.2-35 MN: "sets MN whenever the result … is negative". So mn = 0 for
+  +0. Whether −0 counts as negative is not stated, so rejecting it is correct.
+- UM p.2-36 MU: "smaller than the smallest number the processor can represent"
+  and "post-rounded result underflows (unbiased exponent < –126)". UM p.2-4:
+  "flushes to 0 any denormal or underflow result … and generates an underflow
+  exception", which concerns non-zero tiny results. I agree with mu = 0 for an
+  exact +0.
+- **Residual ambiguity (not a disagreement): TR p.B-62.** The MU entry says
+  "Set if the unbiased exponent of the result is less than –126". Read
+  literally on the +0 encoding (exponent field 0, unbiased −127), it would set
+  MU. Minimal example: `F2 = F0 * F1`, F0 = 00000000, F1 = 3f800000, status in
+  7ffff. The contract and the oracle give F2 = 00000000 and status 7f87f
+  (mu = 0). The literal TR reading gives 7fa7f (mu = 1, and mus stays 1). This
+  is HV-zero exactly; only hardware can settle it.
+
+## Notes for the coordinator
+
+- **The onepole note in the task is slightly off.** k = +0 is in domain only
+  when d = x ⊖ y1 > 0, not whenever d ≠ 0. For d < 0, t = +0 ⊗ d is −0 and
+  is rejected (neg_zero), per DOMAIN_V3 v0.3.1. Fixed rows:
+  - onepole {x 40000000, k 00000000, y1 3f800000} → 3f800000;
+  - onepole {x 3f800000, k 00000000, y1 40000000} → rejected.
+- The same applies to graph_fb_comb g = +0 (needs z ≥ 0), z = +0 (needs g ≥ 0),
+  mixer2 level = +0 (needs s > 0), and graph_att_mix level = +0.
+- In-domain +0 values propagate: muladd p = +0 then o = +0 ⊕ c, which is in
+  domain iff c ≠ 0. graph_att_mix p1 = p2 = +0 is a zero sum and is rejected.
+
+## Blockers
+
+- integration/g3v3.py (coordinator-owned) pins the v0.3 hashes 01892e8f… and
+  c0d7da26…, so integration.v3.ops and integration.v3.kernels fail on this
+  branch.
+- I ran a scratch copy with the new pins. Its own op/kernel model is still
+  v0.3 (first mismatch: mul_f32 3fc00000 · 3f800001, where the oracle gives
+  3fc00002 and the coordinator model rejects; also gain_f32 +0 · 1). The pins
+  and that model need the D-021 update. I did not edit integration/.
+
+## Uncertainty
+
+- The class name `neg_zero` is an oracle convention, as are the others. Rows
+  carry only the error string.
+- HV-zero (MU on +0) and HV-tie are DOC readings, not observations.
+
+## Next check
+
+- Coordinator: update ORACLE_V3_SHA256 and the integration model to v0.3.1.
+- Then run the machine's v0.3.1 build against both outputs for I7 ∈ {0, 1}
+  and both start statuses.

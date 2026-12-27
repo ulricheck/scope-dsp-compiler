@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Write (or --check) oracle/rejected_v3.json (lab.reject.v3).
 
-Rows [op, x, y, "unsupported_number", class], y = "-" for pass_f32. Classes:
-operand (not in N0), zero (e = 0), tiny (|e| < 2^-126), overflow, tie
-(DOMAIN_V3 rules 1-5), ssfr_a/ssfr_b/ssfr_c (DOMAIN_V2 rule 3). The fixed
+Rows [op, x, y, "unsupported_number", class], y = "-" for pass_f32. Classes
+(DOMAIN_V3 v0.3.1, D-021): operand (not in N0), zero (zero sum, add/sub e = 0),
+neg_zero (mul_f32 +0 times a negative operand, IEEE -0), tiny
+(0 < |e| < 2^-126), overflow (including the tie MAX + 2^103, which rounds to
+2^128), ssfr_a/ssfr_b/ssfr_c (DOMAIN_V2 rule 3; ssfr_b is the SSFR tie, still
+excluded). There is no float tie class in v0.3.1: ties round to even. The fixed
 rejected rows of generate_v3.FIXED_OPS come first, then the extra cases below.
 """
 import argparse
@@ -18,30 +21,30 @@ import generate_v3 as g3  # noqa: E402
 import v3_exact as v3  # noqa: E402
 
 EXTRA = [
-    ("mul_f32", "bfc00000", "3f800001", "tie", "negative tie"),
-    ("mul_f32", "3f800001", "3fc00000", "tie", "operand order"),
-    ("mul_f32", "40400000", "3f800001", "tie", "3(1+u) = 3+3u: 25 bits, odd"),
     ("mul_f32", "bf000000", "80800000", "tiny", "-0.5 * -2^-126 = 2^-127"),
     ("mul_f32", "00800000", "00800000", "tiny", "2^-252"),
     ("mul_f32", "ff7fffff", "40000000", "overflow", "-MAX * 2"),
     ("mul_f32", "7f000000", "7f000000", "overflow", "2^254"),
-    ("mul_f32", "00000000", "00000000", "zero", "+0 * +0"),
-    ("mul_f32", "00000000", "bf800000", "zero", "+0 * -1"),
+    ("mul_f32", "00000000", "c1200000", "neg_zero", "+0 * -10"),
+    ("mul_f32", "c1200000", "00000000", "neg_zero", "-10 * +0"),
+    ("mul_f32", "00000000", "807fffff", "operand", "+0 * negative subnormal"),
+    ("mul_f32", "00000000", "7fc00000", "operand", "+0 * NaN"),
+    ("mul_f32", "7f800000", "00000000", "operand", "inf * +0"),
     ("mul_f32", "3f800000", "ff800000", "operand", "-inf"),
     ("mul_f32", "3f800000", "7f800001", "operand", "sNaN"),
     ("mul_f32", "807fffff", "3f800000", "operand", "negative subnormal"),
-    ("add_f32", "bf800000", "b3800000", "tie", "-1 - 2^-24"),
-    ("add_f32", "33800000", "3f800000", "tie", "operand order"),
-    ("add_f32", "ff7fffff", "f3000000", "tie", "-MAX - 2^103"),
+    ("add_f32", "73000000", "7f7fffff", "overflow", "2^103 + MAX: tie to 2^128, operand order"),
     ("add_f32", "80800000", "00800001", "tiny", "cancellation, other order and sign"),
     ("add_f32", "ff7fffff", "ff7fffff", "overflow", "-MAX - MAX"),
     ("add_f32", "bf800000", "3f800000", "zero", "-1 + 1"),
+    ("add_f32", "00000000", "80000000", "operand", "+0 + -0"),
     ("add_f32", "80000000", "3f800000", "operand", "-0 + 1"),
     ("add_f32", "3f800000", "7fc00000", "operand", "1 + NaN"),
-    ("sub_f32", "bf800000", "b3000000", "tie", "-1 - (-2^-25) = -(1 - 2^-25)"),
+    ("sub_f32", "7f7fffff", "f3000000", "overflow", "MAX - (-2^103): tie to 2^128"),
     ("sub_f32", "00800001", "00800000", "tiny", "2^-149"),
     ("sub_f32", "7f7fffff", "ff7fffff", "overflow", "MAX - -MAX"),
     ("sub_f32", "00000000", "00000000", "zero", "+0 - +0"),
+    ("sub_f32", "bf800000", "bf800000", "zero", "-1 - -1"),
     ("sub_f32", "ff800000", "3f800000", "operand", "-inf - 1"),
     ("pass_f32", "7f800000", "-", "operand", "+inf"),
     ("pass_f32", "ffc00000", "-", "operand", "NaN"),

@@ -291,6 +291,10 @@ all three hashes.
 
 ## Contract v0.3 (D-019): float/int ops and the 11 V3 kernels
 
+**Revision v0.3.1 (D-021) is implemented.** Float ties round to even, and
+mul_f32 with a +0 operand is +0 when the other operand is +0 or positive. See
+"v0.3.1 changes" at the end of this section. Hashes and counts below are v0.3.1.
+
 Binding sources: include/lab/DOMAIN_V3.md (with "Text encodings") and
 integration/kernels/V3-KERNELS.md. Nothing in machine/, decoder/,
 experimental/llvm-sharc/ or the asm21k/A8 fixtures was read. The v1 and v2
@@ -302,7 +306,7 @@ outputs are unchanged, and `oracle.v3.repeat` re-pins all three of their hashes.
 |---|---|
 |v3_exact.py|Primary model: Fraction values, RN to binary32, status bitmask rules, the 11 kernels|
 |generate_v3.py|`--seed S --count N --mode ops|kernels` -> lab.v3ops.v1 / lab.v3kernels.v1|
-|make_rejected_v3.py, rejected_v3.json|60 lab.reject.v3 rows `[op, x, y, "unsupported_number", class]`|
+|make_rejected_v3.py, rejected_v3.json|62 lab.reject.v3 rows `[op, x, y, "unsupported_number", class]`|
 |tests/v3_second.py|Second method: integer significand/exponent with shifts, flag-name sets, MR emulation|
 |tests/test_v3_{exact,repeat,kernels}.py|CTest `oracle.v3.exact`, `oracle.v3.repeat`, `oracle.v3.kernels`|
 
@@ -310,9 +314,9 @@ outputs are unchanged, and `oracle.v3.repeat` re-pins all three of their hashes.
 
 ~~~bash
 python3 oracle/generate_v3.py --seed 21065 --count 1024 --mode ops     | sha256sum
-# 01892e8fc7d22323c96419432d8cb2e0f774443d8d35c31c333392e29d158746  (1148 rows: 124 fixed + 1024)
+# 5cecf5a3549b4781e2fca718c85b97dd31aa56961e1dd3e9ae3b2149fd5c1927  (1188 rows: 164 fixed + 1024)
 python3 oracle/generate_v3.py --seed 21065 --count 1024 --mode kernels | sha256sum
-# c0d7da26d7078f7a55298ae123a35737a786f303b3ba179fcc8e977e3d1a34b3  (1059 rows: 35 fixed + 1024)
+# 2be4cd8f8c46e5feaf27b75a7586b1f700a6d36a9e7441778e66deb0ba6fcc37  (1079 rows: 55 fixed + 1024)
 python3 oracle/make_rejected_v3.py --check
 ~~~
 
@@ -334,10 +338,13 @@ JSON object per row joined by `,` LF, `]}` LF.
 
 - **Floats.** Operand ∉ N0 → operand. e is computed exactly as a Fraction;
   RN works on the exact value with an unbounded exponent.
-  - Rejection classes, in order: zero, tiny (|e| < 2^-126, before rounding),
-    overflow if even the lower neighbour exceeds MAX, tie, overflow after
-    rounding.
-  - A tie at MAX + 2^103 is classed tie.
+  - mul_f32 with a +0 operand: +0 if the other operand is >= 0, else class
+    neg_zero.
+  - Rejection classes, in order: zero (zero sum), tiny (0 < |e| < 2^-126,
+    before rounding), overflow if even the lower neighbour exceeds MAX,
+    overflow after rounding.
+  - A tie takes the neighbour with an even significand. The tie at MAX + 2^103
+    therefore rounds to 2^128 and is classed overflow.
 - **Status (primary).** The rules are applied as bit masks exactly per the
   DOMAIN_V3 table; mul_ssfr reuses ssfr_exact (v0.2).
 - **Kernels.** The ops run in the V3-KERNELS.md executed order, threading the
@@ -362,7 +369,7 @@ JSON object per row joined by `,` LF, `]}` LF.
   `struct`, on accepted rows.
 - **Agreement and mutation checks (TEST).**
   - All rows of seeds 21065 and 11 (ops) and 21065 and 5 (kernels) agree, as
-    do all 60 rejected_v3 rows.
+    do all 62 rejected_v3 rows.
   - Mutations checked in a scratch copy: tie → round, inverted COMP an,
     missing AOS, inverted phase_acc condition, tiny checked at 2^-127. Each is
     caught by oracle.v3.exact and/or oracle.v3.kernels.
@@ -374,14 +381,17 @@ below(2^19), each chosen with probability 1/4, 1/4, 1/2.
 - Float operand: 1/32 +0, 1/32 invalid (subnormal, ±0x80000000, inf, NaN),
   1/8 exponent in [-8, 8], else exponent in [-126, 127], with random mantissa
   and sign.
-- mul: half independent pairs. 1/8 are near-tie constructions:
-  a·b ≡ 2^23 + e (mod 2^24) with b = target·a⁻¹, where e = 0 (an exact tie)
-  with probability 1/8. 1/4 sit on the tiny/overflow exponent boundary
-  (ex + ey in [-129, -124] or [125, 129]). 1/8 pair a special operand with a
-  random one.
-- add/sub: half independent pairs. 1/4 add y = (2^23 + d)·2^(Ex-47), about
-  half an ulp of x (d = 0 is a tie). 1/8 are cancellations (same exponent,
-  mantissas within ±3). 1/8 have both exponents in [125, 127].
+- mul (v0.3.1 weights, of 16): 7 independent pairs; 2 exact ties (tie_sigs:
+  A = oa·2^i, B = ob·2^j, oa, ob odd, i + j ∈ {22, 23}, kept when oa·ob has 25
+  bits); 1 zero product (+0 with a draw_f32 operand, either order, 1/8 +0·+0);
+  1 near-tie; 4 tiny/overflow boundary; 1 special.
+- add/sub (of 16): 7 independent pairs; 2 exact ties (tie_partner: y = k·2^(Ex-24),
+  k odd < 2^20, verified by is_tie and redrawn otherwise; sub negates y); 3
+  near-tie; 2 cancellations; 2 large exponents.
+- Near-tie constructions: mul a·b ≡ 2^23 + e (mod 2^24) with b = target·a⁻¹;
+  add/sub y = (2^23 + d)·2^(Ex-47), about half an ulp of x. Boundary rows:
+  ex + ey in [-129, -124] or [125, 129]; cancellations have the same exponent
+  and mantissas within ±3; large adds have both exponents in [125, 127].
 - comp: 1/4 x = y, 1/8 adjacent values.
 - add_i32: uniform pairs, the signed-overflow boundary, the carry boundary,
   x + (-x), and small values.
@@ -389,7 +399,7 @@ below(2^19), each chosen with probability 1/4, 1/4, 1/2.
 - Rejected candidates are kept as rejected rows. Duplicate (op, x, y,
   status_in) tuples are redrawn.
 
-Fixed rows (`FIXED_OPS`, 62, each emitted with 00000 and 7ffff; hand-derived
+Fixed rows (`FIXED_OPS`, 82, each emitted with 00000 and 7ffff; hand-derived
 expected result or class, asserted every run) cover:
 - near-ties above and below, exact ties;
 - tiny before rounding, including 3f7ffffe·00800001 = 2^-126(1-2^-46), which
@@ -398,7 +408,10 @@ expected result or class, asserted every run) cover:
 - MAX·1, MAX·2, MAX(1+u);
 - MAX + 2^102 (accepted, rounds down), MAX + 2^103 (tie), MAX + 2^103(1+u)
   (overflow);
-- +0 operands (mul → zero; add/sub accepted);
+- ties to even, up and down, for mul, add and sub, and both MAX + 2^103 ties
+  (mul 655a1700·59964000 = 55831·2^60 · 601·2^43 = (2^25-1)·2^103, and add);
+- +0 products (+0·1, 1·+0, +0·+0, +0·MAX, 2^-126·+0) and the rejected −0
+  products (+0·−1, −1·+0, +0·−MAX, −2^-126·+0);
 - -0, subnormal, inf, NaN;
 - x = y for COMP;
 - add_i32 overflow, carry and both;
@@ -413,13 +426,24 @@ Realistic VCV ranges:
 - phase_u32: dp < 0.1·2^32.
 
 phase_acc: half the rows draw phase = floor_f32(1 - dp·u), u ∈ (0, 1], so the
-wrap path is taken. Seed 21065 gives 43 wrap, 50 no-wrap and 5 rejected rows.
-Half the phase_u32 rows are near the 2^32 wrap; 33 of 96 carry.
+wrap path is taken. Seed 21065 gives 47 wrap, 44 no-wrap and 2 rejected generated rows (v0.3.1).
+Half the phase_u32 rows are near the 2^32 wrap; 29 of 93 generated rows carry (v0.3.1).
 
-Fixed kernel rows (`FIXED_KERNELS`, 35) give each kernel accepted and rejected
+Fixed kernel rows (`FIXED_KERNELS`, 55) give each kernel accepted and rejected
 edges. Examples: phase_acc s = 1.0 (t = 0, rejected); the wrap
-3f7fffff + 3dcccccd → 3dccccc0; graph_fb_comb with z = +0 (rejected, see
-HANDOFF).
+3f7fffff + 3dcccccd → 3dccccc0; graph_fb_comb with z = +0 (y = x since
+v0.3.1); onepole k = +0 with d > 0 (y = y1) and d < 0 (rejected, t = −0).
+
+Kernel buckets (v0.3.1), for the 8 kernels with a mul_f32 (`MUL_KERNELS`):
+after the base draw, 3/16 rows set one slot of `ZERO_SLOTS` to +0 (gain_f32
+a/b, attenuverter in/att, mixer2 level, muladd a/b, onepole k,
+graph_att_mix att1/att2/level, graph_att_mix_const att1/att2, graph_fb_comb
+g/z). In 3/4 of those the partner operands are made non-negative (onepole:
+x and y1 swapped so that x ≥ y1), and 1/8 of those also zero the partner.
+2/16 rows make the first mul an exact tie (mixer2: a = b = s/2; onepole:
+y1 = +0 or x = 2·y1 so d is exact); muladd and graph_fb_comb use an add tie
+instead for half of them (exact p with b or g = ±0.5/±0.25, then the addend is
+a tie_partner).
 
 ### Manual confirmations (DOC; UM sha256 f13a9673…, TR Rev 2.0 sha256 2395faeb…)
 
@@ -429,8 +453,8 @@ HANDOFF).
   processor rounds the result to the number that has an LSB equal to 0." The
   same paragraph says "a result that is halfway between the maximum
   floating-point value and Infinity rounds to Infinity". TR p.B-26/B-27 say
-  "Rounding is to nearest (IEEE)". Ties are still rejected, as DOMAIN_V3
-  requires.
+  "Rounding is to nearest (IEEE)". Since v0.3.1 the oracle
+  rounds ties to even, as DOMAIN_V3 now requires.
 - **Float ALU flags.**
   - add/sub, TR p.B-26/B-27: AZ only for a denormal or zero post-rounded
     result, AN = negative, AV only for overflow, AC and AS cleared, AI only for
@@ -448,3 +472,66 @@ HANDOFF).
   bits MVS/MUS/MIS go with MV/MU/MI (UM p.2-35/2-36).
 - **Sticky bits** are only ever set (UM p.2-16 for the ALU, p.2-34 for the
   multiplier).
+
+### v0.3.1 changes (D-021)
+
+- `v3_exact.rn` and `v3_second.pack_rounded` round an exact halfway value to
+  the even significand. `is_tie(e)` is a helper used only for drawing and
+  counting.
+- mul_f32: a +0 operand with the other +0 or positive gives 00000000 and
+  mn = mv = mu = mi = 0 (other bits unchanged). With a negative other operand
+  the row is rejected, class neg_zero. Operands outside N0 (−0, subnormal,
+  inf, NaN) are still class operand, even with +0 (for example inf·+0).
+- Zero sums (add/sub with e = 0) stay class zero. The SSFR tie stays ssfr_b.
+- The float tie class is gone from rejected_v3.json. Former tie rows are now
+  in-domain fixed rows, and the MAX ties are overflow rows.
+- Tests: `oracle.v3.exact` checks at least 16 ties per op with both
+  directions, at least 16 +0 products (including +0·+0 and both orders), at
+  least 8 neg_zero rows and the MAX-tie overflows, and the HV-tie/HV-zero
+  predictions. `oracle.v3.kernels` checks at least 8 in-domain +0-gain rows and
+  at least 3 tie rows per mul kernel. The host binary64 path now also covers
+  the tie rows, because struct packs with ties-to-even.
+- Mutation checks (scratch copy, TEST), each caught: tie away from zero in the
+  primary, in the second method, or in both (fixed rows and host path); −0
+  product accepted; mu = 1 on a +0 product; +0 product still rejected.
+
+Seed 21065 counts (TEST):
+
+| ops | ok | rejected | ties (down / up / rejected MAX tie) | +0 products ok / neg_zero |
+|---|---|---|---|---|
+| mul_f32 | 144 | 71 | 11 / 23 / 4 | 24 / 13 |
+| add_f32 | 167 | 27 | 28 / 21 / 7 | n/a |
+| sub_f32 | 125 | 14 | 7 / 18 / 1 | n/a |
+
+All ops: 1014 ok, 174 rejected (1188 rows).
+
+| kernel | ok | rejected | ok with a +0 slot | ok with a tie |
+|---|---|---|---|---|
+| gain_f32 | 96 | 6 | 19 | 12 |
+| attenuverter | 94 | 3 | 12 | 10 |
+| mixer2 | 93 | 5 | 19 | 20 |
+| muladd | 90 | 9 | 13 | 19 |
+| onepole | 90 | 9 | 18 | 24 |
+| graph_att_mix | 90 | 8 | 17 | 19 |
+| graph_att_mix_const | 90 | 7 | 22 | 20 |
+| graph_fb_comb | 89 | 9 | 22 | 8 |
+| gain_q31 | 91 | 6 | n/a | n/a |
+| phase_acc | 95 | 3 | n/a | 6 (incidental) |
+| phase_u32 | 96 | 0 | n/a | n/a |
+
+All kernels: 1014 ok, 65 rejected (1079 rows).
+
+Manual check for v0.3.1 (DOC, same UM/TR files):
+- UM p.2-8 confirms ties to even and the MAX/Infinity halfway case.
+- UM p.2-35 MN: "sets MN whenever the result of a multiplier operation is
+  negative", so mn = 0 for +0. Whether −0 counts as negative is not stated,
+  which agrees with rejecting it.
+- UM p.2-36 MU: set when the result "is smaller than the smallest number the
+  processor can represent", and for floats when "the post-rounded result
+  underflows (unbiased exponent < –126)". UM p.2-4 flushes "any denormal or
+  underflow result" to 0 with an underflow exception, which concerns results
+  that are not exactly zero. So mu = 0 for an exact +0 is the natural reading.
+- TR p.B-62 MU: "Set if the unbiased exponent of the result is less than
+  –126". Read literally on the encoding of +0 (exponent field 0, unbiased
+  −127) it would set MU. This is the HV-zero ambiguity. The oracle follows the
+  contract (mu = 0).

@@ -1,4 +1,4 @@
-"""Second, independent exact method for contract v0.3 (tests only).
+"""Second, independent exact method for contract v0.3.1 (tests only).
 
 Floats: integer significand/exponent arithmetic with explicit bit shifting
 (no fractions.Fraction). Status: sets of flag names, mapped to the 19-bit
@@ -47,9 +47,7 @@ def pack_rounded(sign, V, ex):
     if L > 24:
         sh = L - 24
         q, rem, half = V >> sh, V & ((1 << sh) - 1), 1 << (sh - 1)
-        if rem == half:
-            raise Reject("tie")
-        if rem > half:
+        if rem > half or (rem == half and q & 1):      # ties to even (v0.3.1)
             q += 1
         ex += sh
         if q == 1 << 24:
@@ -65,8 +63,11 @@ def pack_rounded(sign, V, ex):
 def mul_f32(x, y):
     s1, m1, e1 = unpack(x)
     s2, m2, e2 = unpack(y)
-    if m1 == 0 or m2 == 0:
-        raise Reject("zero")
+    if m1 == 0 or m2 == 0:                 # v0.3.1: +0 times (+0 or positive) -> +0
+        other_sign = s2 if m1 == 0 else s1
+        if other_sign:
+            raise Reject("neg_zero")
+        return 0
     return pack_rounded(s1 ^ s2, m1 * m2, e1 + e2)
 
 
