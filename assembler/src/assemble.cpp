@@ -1,0 +1,1304 @@
+// SHARC Lab assembler lane (D-028): text assembler. Syntax from the TR instruction pages
+// (Appendix A/B) restricted to contract v0.3-v0.8; spellings as used by the V-kernel listings,
+// sharc-kc and the g21k corpora. Every rejection carries a diagnostic (assembler/ENCODING.md).
+#include "lab_assembler/assemble.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+
+#include "lab_assembler/encode.hpp"
+
+namespace lab::assembler {
+namespace {
+
+using lab::v8::Cond;
+using lab::v8::Instruction;
+using lab::v8::Op;
+
+struct AsmError : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+[[noreturn]] void fail(const std::string& m) { throw AsmError(m); }
+
+std::string upper(std::string_view s) {
+  std::string r(s);
+  for (auto& c : r) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  return r;
+}
+
+// ---------------------------------------------------------------- lexer
+struct Tok {
+  enum Kind { ident, num, flt, punct, str } kind = punct;
+  std::string up;    // upper-cased spelling (punct: the character)
+  std::string raw;   // original spelling
+  std::uint64_t val = 0;
+  bool big = false;  // integer literal does not fit in 40 bits
+  std::size_t begin = 0;
+  int line = 0;
+};
+
+bool ident_start(char c) { return std::isalpha(static_cast<unsigned char>(c)) || c == '_'; }
+bool ident_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$'; }
+
+std::vector<Tok> lex(std::string_view s, int line0) {
+  std::vector<Tok> out;
+  int line = line0;
+  std::size_t i = 0;
+  while (i < s.size()) {
+    const char c = s[i];
+    if (c == '\n') { ++line; ++i; continue; }
+    if (std::isspace(static_cast<unsigned char>(c))) { ++i; continue; }
+    Tok t;
+    t.begin = i;
+    t.line = line;
+    if (ident_start(c) || (c == '.' && i + 1 < s.size() && ident_start(s[i + 1]))) {
+      std::size_t j = i + 1;
+      while (j < s.size() && ident_char(s[j])) ++j;
+      t.kind = Tok::ident;
+      t.raw = std::string(s.substr(i, j - i));
+      t.up = upper(t.raw);
+      i = j;
+    } else if (std::isdigit(static_cast<unsigned char>(c))) {
+      std::size_t j = i;
+      bool hex = (c == '0' && i + 1 < s.size() && (s[i + 1] == 'x' || s[i + 1] == 'X'));
+      if (hex) {
+        j = i + 2;
+        const std::size_t d0 = j;
+        while (j < s.size() && std::isxdigit(static_cast<unsigned char>(s[j]))) ++j;
+        if (j == d0) fail("malformed hex literal");
+        t.kind = Tok::num;
+        for (std::size_t k = d0; k < j; ++k) {
+          const char h = s[k];
+          const unsigned d = std::isdigit(static_cast<unsigned char>(h)) ? unsigned(h - '0') : unsigned(std::toupper(static_cast<unsigned char>(h)) - 'A' + 10);
+          if (t.val >> 40) t.big = true; else t.val = t.val * 16 + d;
+        }
+      } else {
+        while (j < s.size() && std::isdigit(static_cast<unsigned char>(s[j]))) ++j;
+        bool is_float = false;
+        if (j < s.size() && s[j] == '.') {
+          is_float = true;
+          ++j;
+          while (j < s.size() && std::isdigit(static_cast<unsigned char>(s[j]))) ++j;
+        }
+        if (j < s.size() && (s[j] == 'e' || s[j] == 'E')) {
+          std::size_t k = j + 1;
+          if (k < s.size() && (s[k] == '+' || s[k] == '-')) ++k;
+          if (k < s.size() && std::isdigit(static_cast<unsigned char>(s[k]))) {
+            is_float = true;
+            j = k;
+            while (j < s.size() && std::isdigit(static_cast<unsigned char>(s[j]))) ++j;
+          }
+        }
+        if (is_float) {
+          t.kind = Tok::flt;
+        } else {
+          t.kind = Tok::num;
+          for (std::size_t k = i; k < j; ++k) {
+            if (t.val >> 40) t.big = true; else t.val = t.val * 10 + unsigned(s[k] - '0');
+          }
+        }
+      }
+      if (j < s.size() && ident_char(s[j])) fail("malformed number '" + std::string(s.substr(i, j + 1 - i)) + "'");
+      t.raw = std::string(s.substr(i, j - i));
+      t.up = upper(t.raw);
+      i = j;
+    } else if (c == '"') {
+      std::size_t j = s.find('"', i + 1);
+      if (j == std::string_view::npos) fail("unterminated string");
+      t.kind = Tok::str;
+      t.raw = std::string(s.substr(i, j + 1 - i));
+      t.up = t.raw;
+      i = j + 1;
+    } else if (std::string_view("(),=+-*/:").find(c) != std::string_view::npos) {
+      t.kind = Tok::punct;
+      t.raw = t.up = std::string(1, c);
+      ++i;
+    } else {
+      fail(std::string("unexpected character '") + c + "'");
+    }
+    out.push_back(std::move(t));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- names
+struct Reg { char p = 'R'; unsigned n = 0; };
+
+const std::set<std::string>& other_uregs() {
+  static const std::set<std::string> s = [] {
+    std::set<std::string> r = {"PC", "PCSTK", "PCSTKP", "FADDR", "DADDR", "LADDR", "CURLCNTR", "LCNTR",
+                               "MODE1", "MODE2", "IRPTL", "IMASK", "IMASKP", "ASTAT", "STKY", "USTAT1",
+                               "USTAT2", "PX", "PX1", "PX2", "TPERIOD", "TCOUNT", "MR", "MRF", "MRB",
+                               "MR0F", "MR1F", "MR2F", "MR0B", "MR1B", "MR2B"};
+    for (const char* b : {"I", "M", "L", "B"})
+      for (int k = 0; k < 16; ++k) r.insert(std::string(b) + std::to_string(k));
+    return r;
+  }();
+  return s;
+}
+
+const std::set<std::string>& keywords() {
+  static const std::set<std::string> s = {
+      "IF", "ELSE", "JUMP", "CALL", "RTS", "RTI", "DO", "UNTIL", "LCE", "FOREVER", "TRUE", "NOT", "NOP",
+      "DM", "PM", "COMP", "PASS", "ABS", "MIN", "MAX", "CLIP", "BY", "AND", "OR", "XOR", "FIX", "TRUNC",
+      "FLOAT", "CI", "DB", "LA", "LR", "EQ", "NE", "LT", "GE", "LE", "GT", "AC", "AV", "MV", "MS", "SV",
+      "SZ", "TF", "BM", "NBM", "IDLE", "IDLE16", "RFRAME", "CJUMP", "MODIFY", "BITREV", "PUSH", "POP",
+      "BIT", "RND", "SCALB", "MANT", "LOGB", "RECIPS", "RSQRTS", "COPYSIGN", "LSHIFT", "ASHIFT", "ROT",
+      "BSET", "BCLR", "BTGL", "BTST", "FEXT", "FDEP", "EXP", "LEFTZ", "LEFTO", "FPACK", "FUNPACK", "SAT",
+      "EMUIDLE", "FLUSH", "CACHE", "SSFR"};
+  return s;
+}
+
+// R0-R15 / F0-F15; std::nullopt if the token is not of the form [RF]<digits>.
+std::optional<Reg> dreg_of(const Tok& t) {
+  if (t.kind != Tok::ident || t.up.size() < 2 || (t.up[0] != 'R' && t.up[0] != 'F')) return std::nullopt;
+  for (std::size_t k = 1; k < t.up.size(); ++k)
+    if (!std::isdigit(static_cast<unsigned char>(t.up[k]))) return std::nullopt;
+  if (t.up.size() > 3) fail("no register " + t.raw + " (TR Table A-9: R0-R15 / F0-F15)");
+  const unsigned n = unsigned(std::stoul(t.up.substr(1)));
+  if (n > 15) fail("no register " + t.raw + " (TR Table A-9: R0-R15 / F0-F15)");
+  return Reg{t.up[0], n};
+}
+
+bool is_symbol(const Tok& t) {
+  return t.kind == Tok::ident && t.up[0] != '.' && !dreg_of(t) && !other_uregs().count(t.up) && !keywords().count(t.up);
+}
+
+const std::set<std::string>& unsupported_compute_words() {
+  static const std::set<std::string> s = {"RND", "SCALB", "MANT", "LOGB", "RECIPS", "RSQRTS", "LSHIFT", "ASHIFT",
+                                          "ROT", "BSET", "BCLR", "BTGL", "BTST", "FEXT", "FDEP", "EXP", "LEFTZ",
+                                          "LEFTO", "FPACK", "FUNPACK", "SAT"};
+  return s;
+}
+
+// ---------------------------------------------------------------- parser helpers
+struct Cursor {
+  const std::vector<Tok>& t;
+  std::size_t p = 0;
+  explicit Cursor(const std::vector<Tok>& toks) : t(toks) {}
+  bool end() const { return p >= t.size(); }
+  const Tok& peek(std::size_t k = 0) const {
+    static const Tok none{};
+    return (p + k < t.size()) ? t[p + k] : none;
+  }
+  bool is(const char* up, std::size_t k = 0) const { return p + k < t.size() && t[p + k].up == up; }
+  bool accept(const char* up) {
+    if (is(up)) { ++p; return true; }
+    return false;
+  }
+  void expect(const char* up, const char* what) {
+    if (!accept(up)) fail(std::string("expected ") + what + (end() ? " at end of clause" : " before '" + peek().raw + "'"));
+  }
+  const Tok& next() {
+    if (end()) fail("unexpected end of statement");
+    return t[p++];
+  }
+  void expect_end(const char* ctx) {
+    if (!end()) fail(std::string("unexpected '") + peek().raw + "' " + ctx);
+  }
+};
+
+std::vector<std::vector<Tok>> split_clauses(const std::vector<Tok>& toks, std::size_t from) {
+  std::vector<std::vector<Tok>> out(1);
+  int depth = 0;
+  for (std::size_t i = from; i < toks.size(); ++i) {
+    const Tok& t = toks[i];
+    if (t.up == "(") ++depth;
+    if (t.up == ")") --depth;
+    if (depth < 0) fail("unbalanced ')'");
+    if (t.up == "," && depth == 0) { out.emplace_back(); continue; }
+    out.back().push_back(t);
+  }
+  if (depth != 0) fail("unbalanced '('");
+  for (const auto& c : out)
+    if (c.empty()) fail("empty clause (stray ',')");
+  return out;
+}
+
+// A data register operand; diagnoses immediates and other universal registers.
+Reg operand(Cursor& c, const char* what) {
+  const Tok& t = c.next();
+  if (auto r = dreg_of(t)) return *r;
+  if (t.kind == Tok::num || t.kind == Tok::flt || t.up == "-")
+    fail(std::string("immediate ") + what + " is not supported (operands must be R0-R15/F0-F15)");
+  if (other_uregs().count(t.up)) fail(std::string(what) + " " + t.raw + " is not in the contract (only R0-R15/F0-F15)");
+  fail(std::string("expected a register for ") + what + ", got '" + t.raw + "'");
+}
+
+// Signed integer literal: [+|-] number. Returns nullopt if the cursor is not at a literal.
+std::optional<std::int64_t> int_literal(Cursor& c) {
+  std::size_t save = c.p;
+  bool neg = false;
+  if (c.is("-") || c.is("+")) { neg = c.peek().up == "-"; ++c.p; }
+  if (c.peek().kind != Tok::num) { c.p = save; return std::nullopt; }
+  const Tok& t = c.next();
+  if (t.big) fail("integer literal " + t.raw + " is too large");
+  const auto v = static_cast<std::int64_t>(t.val);
+  return neg ? -v : v;
+}
+
+std::string hexs(std::int64_t v) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%s0x%llX", v < 0 ? "-" : "", static_cast<unsigned long long>(v < 0 ? -v : v));
+  return b;
+}
+
+// ---------------------------------------------------------------- compute terms
+enum class TK { mul, add, sub, add_ci, sub_ci, pass, not_, abs, neg, min, max, clip, and_, or_, xor_, fix, trunc, flt, comp };
+
+struct Term {
+  TK k = TK::add;
+  Reg d{}, x{}, y{};
+  bool has_d = true, has_y = false;
+  std::string mod;  // multiplier modifier, upper case, without parentheses
+  std::string name; // spelling for diagnostics
+};
+
+Term parse_term(const std::vector<Tok>& toks) {
+  Cursor c(toks);
+  Term t;
+  if (c.is("COMP")) {
+    c.next();
+    c.expect("(", "'(' after COMP");
+    t.x = operand(c, "x operand");
+    c.expect(",", "',' in COMP(x, y)");
+    t.y = operand(c, "y operand");
+    if (c.is(",")) fail("COMP takes exactly two operands");
+    c.expect(")", "')'");
+    c.expect_end("after COMP(x, y)");
+    t.k = TK::comp;
+    t.has_d = false;
+    t.has_y = true;
+    t.name = "COMP";
+    return t;
+  }
+  const Tok& dt = c.next();
+  if (auto r = dreg_of(dt)) {
+    t.d = *r;
+  } else if (other_uregs().count(dt.up)) {
+    fail("destination " + dt.raw + " is not in the contract (computes write R0-R15/F0-F15 only)");
+  } else if (dt.up == "ELSE") {
+    fail("ELSE is only allowed after a JUMP/CALL (PC, n) or RTS clause");
+  } else if (keywords().count(dt.up) || unsupported_compute_words().count(dt.up)) {
+    fail("'" + dt.raw + "' is not a supported instruction in contract v0.8");
+  } else {
+    fail("unrecognised statement starting with '" + dt.raw + "'");
+  }
+  c.expect("=", "'=' after the destination register");
+  if (c.end()) fail("missing expression after '='");
+  const Tok& k = c.peek();
+  auto two = [&](TK kind, const char* nm) {
+    c.next();
+    c.expect("(", "'('");
+    t.x = operand(c, "x operand");
+    c.expect(",", "','");
+    t.y = operand(c, "y operand");
+    if (c.is(",")) fail(std::string(nm) + " takes exactly two operands");
+    c.expect(")", "')'");
+    c.expect_end("after the operands");
+    t.k = kind;
+    t.has_y = true;
+    t.name = nm;
+  };
+  if (k.kind == Tok::ident && !dreg_of(k)) {
+    const std::string w = k.up;
+    if (w == "PASS" || w == "NOT" || w == "ABS") {
+      c.next();
+      if (w == "ABS" && c.is("(")) fail("ABS (Fx +/- Fy) is outside the contract (DOMAIN_V8 s.1)");
+      t.x = operand(c, "operand");
+      if (c.is("BY")) fail(w + " takes no BY operand");
+      c.expect_end("after the operand");
+      t.k = (w == "PASS") ? TK::pass : (w == "NOT") ? TK::not_ : TK::abs;
+      t.name = w;
+      return t;
+    }
+    if (w == "FIX" || w == "TRUNC" || w == "FLOAT") {
+      c.next();
+      t.x = operand(c, "operand");
+      if (c.accept("BY")) {
+        t.y = operand(c, "scale operand");
+        t.has_y = true;
+      }
+      c.expect_end("after the operand");
+      t.k = (w == "FIX") ? TK::fix : (w == "TRUNC") ? TK::trunc : TK::flt;
+      t.name = w;
+      return t;
+    }
+    if (w == "MIN") { two(TK::min, "MIN"); return t; }
+    if (w == "MAX") { two(TK::max, "MAX"); return t; }
+    if (w == "CLIP") {
+      c.next();
+      t.x = operand(c, "operand");
+      c.expect("BY", "BY in CLIP x BY y");
+      t.y = operand(c, "BY operand");
+      c.expect_end("after CLIP x BY y");
+      t.k = TK::clip;
+      t.has_y = true;
+      t.name = "CLIP";
+      return t;
+    }
+    if (w == "COMP") fail("COMP writes no register: write COMP(x, y) without a destination");
+    if (unsupported_compute_words().count(w)) fail(w + " is outside the contract (DOMAIN_V8 s.1)");
+    if (w == "DM" || w == "PM") fail("internal: memory access parsed as compute");
+    if (other_uregs().count(w)) fail("register move from " + k.raw + " is not in the contract");
+    if (w == "CI") fail("expressions starting with CI are not a TR form (TR Table B-1)");
+    fail("unrecognised expression '" + k.raw + "'");
+  }
+  if (k.up == "-") {
+    c.next();
+    t.x = operand(c, "operand");
+    c.expect_end("after -x");
+    t.k = TK::neg;
+    t.name = "negation";
+    return t;
+  }
+  if (k.up == "(") fail("(x + y)/2 average is outside the contract (DOMAIN_V8 s.1)");
+  t.x = operand(c, "x operand");
+  if (c.end()) fail("register move Rn = Rx (Type 5) is outside the contract");
+  const Tok& op = c.next();
+  if (op.up == "*") {
+    t.y = operand(c, "y operand");
+    t.has_y = true;
+    if (c.accept("(")) {
+      const Tok& m = c.next();
+      if (m.kind != Tok::ident) fail("malformed multiplier modifier");
+      t.mod = m.up;
+      c.expect(")", "')' after the multiplier modifier");
+    }
+    c.expect_end("after the multiply");
+    t.k = TK::mul;
+    t.name = "multiply";
+    return t;
+  }
+  if (op.up == "+") {
+    if (c.is("CI")) fail("Rx + CI is outside the contract (DOMAIN_V8 s.1)");
+    if (c.peek().kind == Tok::num) fail("Rx + <constant> is outside the contract (DOMAIN_V8 s.1)");
+    t.y = operand(c, "y operand");
+    t.has_y = true;
+    if (c.end()) { t.k = TK::add; t.name = "+"; return t; }
+    c.expect("+", "'+ CI' or end of the add");
+    if (!c.accept("CI")) fail("only '+ CI' may follow Rx + Ry (TR Table B-1)");
+    if (c.end()) { t.k = TK::add_ci; t.name = "+ CI"; return t; }
+    if (c.is("-")) fail("Rx + Ry + CI - 1 is not a TR form (TR Table B-1 has Rx - Ry + CI - 1)");
+    fail("unexpected '" + c.peek().raw + "' after Rx + Ry + CI");
+  }
+  if (op.up == "-") {
+    if (c.peek().kind == Tok::num) fail("Rx - <constant> is outside the contract (DOMAIN_V8 s.1)");
+    t.y = operand(c, "y operand");
+    t.has_y = true;
+    if (c.end()) { t.k = TK::sub; t.name = "-"; return t; }
+    if (c.accept("+")) {
+      if (!c.accept("CI")) fail("only '+ CI - 1' may follow Rx - Ry (TR Table B-1)");
+      if (c.end())
+        fail("Rx - Ry + CI without '- 1' is not a TR form (TR Table B-1: Rx - Ry + CI - 1; asm21k hangs on it)");
+      c.expect("-", "'- 1' after Rx - Ry + CI");
+      const Tok& one = c.next();
+      if (one.kind != Tok::num || one.val != 1) fail("only '- 1' may follow Rx - Ry + CI (TR Table B-1)");
+      c.expect_end("after Rx - Ry + CI - 1");
+      t.k = TK::sub_ci;
+      t.name = "+ CI - 1";
+      return t;
+    }
+    if (c.is("-")) fail("Rx - Ry - <x> is not a TR form (TR Table B-1)");
+    fail("unexpected '" + c.peek().raw + "' after Rx - Ry");
+  }
+  if (op.up == "AND" || op.up == "OR" || op.up == "XOR") {
+    t.y = operand(c, "y operand");
+    t.has_y = true;
+    c.expect_end("after the logic operation");
+    t.k = (op.up == "AND") ? TK::and_ : (op.up == "OR") ? TK::or_ : TK::xor_;
+    t.name = op.up;
+    return t;
+  }
+  if (op.up == "COPYSIGN") fail("COPYSIGN is outside the contract (DOMAIN_V8 s.1)");
+  if (op.up == "NAND" || op.up == "NOR") fail(op.up + " is not a SHARC operation (TR Table B-1)");
+  fail("unrecognised operator '" + op.raw + "'");
+}
+
+std::string pfx(const Term& t) {
+  std::string s;
+  if (t.has_d) s += t.d.p;
+  s += t.x.p;
+  if (t.has_y) s += t.y.p;
+  return s;
+}
+
+// Single-function compute term -> Instruction (op + register fields), with F/R prefix checks
+// per TR Tables B-1/B-2/B-3.
+Instruction single_instruction(const Term& t) {
+  Instruction i{};
+  const std::string p = pfx(t);
+  auto mix = [&](const char* want) {
+    fail("F/R prefix mixture: " + t.name + " here must be written " + want + " (TR Tables B-1/B-2)");
+  };
+  auto set3 = [&](Op op) { i.op = op; i.rn = t.d.n; i.rx = t.x.n; i.ry = t.y.n; };
+  auto set2 = [&](Op op) { i.op = op; i.rn = t.d.n; i.rx = t.x.n; };
+  switch (t.k) {
+    case TK::mul:
+      if (p == "FFF") {
+        if (!t.mod.empty()) fail("float multiply takes no (" + t.mod + ") modifier (TR Table B-3)");
+        set3(Op::mul_f32);
+      } else if (p == "RRR") {
+        if (t.mod != "SSFR") fail(t.mod.empty() ? "fixed multiply without (SSFR) is outside the contract (only Rn = Rx * Ry (SSFR))"
+                                                : "fixed multiply (" + t.mod + ") is outside the contract (only (SSFR))");
+        set3(Op::mul_ssfr);
+      } else {
+        mix("Fn = Fx * Fy or Rn = Rx * Ry (SSFR)");
+      }
+      break;
+    case TK::add:
+      if (p == "FFF") set3(Op::add_f32); else if (p == "RRR") set3(Op::add_i32); else mix("all F or all R");
+      break;
+    case TK::sub:
+      if (p == "FFF") set3(Op::sub_f32); else if (p == "RRR") set3(Op::sub_i32); else mix("all F or all R");
+      break;
+    case TK::add_ci:
+      if (p != "RRR") mix("Rn = Rx + Ry + CI");
+      set3(Op::add_ci_i32);
+      break;
+    case TK::sub_ci:
+      if (p != "RRR") mix("Rn = Rx - Ry + CI - 1");
+      set3(Op::sub_ci_i32);
+      break;
+    case TK::pass:
+      if (p == "FF") set2(Op::pass_f32); else if (p == "RR") set2(Op::pass_i32); else mix("Fn = PASS Fx or Rn = PASS Rx");
+      break;
+    case TK::not_:
+      if (p != "RR") mix("Rn = NOT Rx");
+      set2(Op::not_i32);
+      break;
+    case TK::abs:
+      if (p == "RR") fail("fixed-point ABS is outside the contract (DOMAIN_V8 s.1: TR p. B-17 and UM p. 2-18 disagree on AC)");
+      if (p != "FF") mix("Fn = ABS Fx");
+      set2(Op::abs_f32);
+      break;
+    case TK::neg:
+      if (p == "RR") fail("fixed-point negation Rn = -Rx is outside the contract (DOMAIN_V8 s.1: carry not stated)");
+      if (p != "FF") mix("Fn = -Fx");
+      set2(Op::neg_f32);
+      break;
+    case TK::min:
+      if (p == "FFF") set3(Op::min_f32); else if (p == "RRR") set3(Op::min_i32); else mix("all F or all R");
+      break;
+    case TK::max:
+      if (p == "FFF") set3(Op::max_f32); else if (p == "RRR") set3(Op::max_i32); else mix("all F or all R");
+      break;
+    case TK::clip:
+      if (p == "FFF") fail("float CLIP is outside the contract (DOMAIN_V8 s.1)");
+      if (p != "RRR") mix("Rn = CLIP Rx BY Ry");
+      set3(Op::clip_i32);
+      break;
+    case TK::and_: case TK::or_: case TK::xor_:
+      if (p != "RRR") mix("Rn = Rx AND/OR/XOR Ry");
+      set3(t.k == TK::and_ ? Op::and_i32 : t.k == TK::or_ ? Op::or_i32 : Op::xor_i32);
+      break;
+    case TK::fix: case TK::trunc:
+      if (p != (t.has_y ? "RFR" : "RF")) mix(t.has_y ? "Rn = FIX/TRUNC Fx BY Ry" : "Rn = FIX/TRUNC Fx");
+      if (t.has_y) set3(t.k == TK::fix ? Op::fix_by_f32 : Op::trunc_by_f32);
+      else set2(t.k == TK::fix ? Op::fix_f32 : Op::trunc_f32);
+      break;
+    case TK::flt:
+      if (p != (t.has_y ? "FRR" : "FR")) mix(t.has_y ? "Fn = FLOAT Rx BY Ry" : "Fn = FLOAT Rx");
+      if (t.has_y) set3(Op::float_by_i32); else set2(Op::float_i32);
+      break;
+    case TK::comp:
+      if (p == "FF") i.op = Op::comp_f32; else if (p == "RR") i.op = Op::comp_i32; else mix("COMP(Fx, Fy) or COMP(Rx, Ry)");
+      i.rx = t.x.n;
+      i.ry = t.y.n;
+      break;
+  }
+  return i;
+}
+
+bool is_float_mul(const Term& t) { return t.k == TK::mul && pfx(t) == "FFF" && t.mod.empty(); }
+bool is_float_addsub(const Term& t, TK k) { return t.k == k && pfx(t) == "FFF"; }
+
+void check_banks(const Term& m, const Term& a) {
+  if (m.x.n > 3) fail("multifunction multiplier x operand must be F0-F3 (TR p. B-101, Table B-9)");
+  if (m.y.n < 4 || m.y.n > 7) fail("multifunction multiplier y operand must be F4-F7 (TR p. B-101, Table B-9)");
+  if (a.x.n < 8 || a.x.n > 11) fail("multifunction ALU x operand must be F8-F11 (TR p. B-101, Table B-9)");
+  if (a.y.n < 12) fail("multifunction ALU y operand must be F12-F15 (TR p. B-101, Table B-9)");
+}
+
+// One compute (1-3 clauses) -> Instruction with op and register fields.
+Instruction compute_instruction(const std::vector<std::vector<Tok>>& clauses, std::size_t from) {
+  const std::size_t n = clauses.size() - from;
+  std::vector<Term> t;
+  for (std::size_t k = from; k < clauses.size(); ++k) {
+    const auto& cl = clauses[k];
+    if (!cl.empty() && (cl[0].up == "DM" || cl[0].up == "PM" ||
+                        (cl.size() >= 3 && cl[1].up == "=" && (cl[2].up == "DM" || cl[2].up == "PM"))))
+      fail("compute with a parallel data move (Types 1/3/4/10) is outside the contract");
+    if (!cl.empty() && cl[0].up == "ELSE") fail("ELSE must come directly after the branch clause");
+    if (!cl.empty() && cl[0].up == "NOP") fail("NOP is not a compute; omit the clause");
+    t.push_back(parse_term(cl));
+  }
+  if (n == 1) return single_instruction(t[0]);
+  if (n > 3) fail("too many parallel operations");
+  Instruction i{};
+  if (t[0].k == TK::mul) {
+    const Term& m = t[0];
+    if (pfx(m) == "RRR" || !m.mod.empty()) fail("fixed-point multifunction is outside the contract (DOMAIN_V4)");
+    if (!is_float_mul(m)) fail("F/R prefix mixture in the multifunction multiply");
+    const Term& a = t[1];
+    const bool add = is_float_addsub(a, TK::add), sub = is_float_addsub(a, TK::sub);
+    if (!add && !sub) {
+      if ((a.k == TK::add || a.k == TK::sub) && pfx(a) == "RRR") fail("fixed-point multifunction ALU operation is outside the contract");
+      fail("multifunction with an ALU " + a.name + " is outside the contract (only Fa = Fx + Fy / Fx - Fy)");
+    }
+    check_banks(m, a);
+    i.rn = m.d.n; i.rx = m.x.n; i.ry = m.y.n; i.ra = a.d.n; i.rxa = a.x.n; i.rya = a.y.n;
+    if (n == 2) {
+      i.op = add ? Op::mf_mul_add : Op::mf_mul_sub;
+      return i;
+    }
+    const Term& s = t[2];
+    if (!add || !is_float_addsub(s, TK::sub)) fail("parallel multiply and dual add/subtract must be written Fm = Fx * Fy, Fa = Fx + Fy, Fs = Fx - Fy");
+    if (s.x.n != a.x.n || s.y.n != a.y.n) fail("the dual add/subtract must use the same operands in both halves (TR p. B-104)");
+    if (s.d.n == a.d.n) fail("two ALU results to the same register (ra = rs) is outside the contract (DOMAIN_V5 s.2)");
+    i.op = Op::mf_mul_addsub;
+    i.rs = s.d.n;
+    return i;
+  }
+  if (n == 2 && t[0].k == TK::add && t[1].k == TK::sub) {
+    if (pfx(t[0]) == "RRR" && pfx(t[1]) == "RRR") fail("fixed-point dual add/subtract is outside the contract");
+    if (pfx(t[0]) != "FFF" || pfx(t[1]) != "FFF") fail("F/R prefix mixture in the dual add/subtract");
+    if (t[0].x.n != t[1].x.n || t[0].y.n != t[1].y.n) fail("dual add/subtract must be Fa = Fx + Fy, Fs = Fx - Fy with the same Fx, Fy (TR p. B-98)");
+    if (t[0].d.n == t[1].d.n) fail("two ALU results to the same register (ra = rs) is outside the contract (DOMAIN_V5 s.2)");
+    i.op = Op::addsub_f32;
+    i.ra = t[0].d.n; i.rs = t[1].d.n; i.rxa = t[0].x.n; i.rya = t[0].y.n;
+    return i;
+  }
+  if (t[0].k == TK::sub && t[1].k == TK::add) fail("dual add/subtract must list the sum first (Fa = Fx + Fy, Fs = Fx - Fy)");
+  if (t[1].k == TK::mul) fail("multifunction must list the multiply first");
+  fail("unsupported combination of parallel operations");
+}
+
+// ---------------------------------------------------------------- statements
+struct Fixup {
+  RelocKind kind = RelocKind::abs24;
+  std::string symbol;
+};
+
+struct Parsed {
+  Instruction ins{};
+  std::optional<Fixup> fix;
+};
+
+Cond parse_cond(Cursor& c) {
+  const Tok& t = c.next();
+  const std::string& w = t.up;
+  if (w == "TRUE") return Cond::always;
+  if (w == "EQ") return Cond::eq;
+  if (w == "NE") return Cond::ne;
+  if (w == "LT") return Cond::lt;
+  if (w == "GE") return Cond::ge;
+  if (w == "LE") return Cond::le;
+  if (w == "GT") return Cond::gt;
+  static const std::set<std::string> known = {"AC", "AV", "MV", "MS", "SV", "SZ", "FLAG0_IN", "FLAG1_IN", "FLAG2_IN",
+                                              "FLAG3_IN", "TF", "BM", "NBM", "LCE", "FOREVER"};
+  if (w == "NOT") {
+    const Tok& n = c.next();
+    if (n.up == "EQ" || n.up == "NE" || n.up == "LT" || n.up == "GE" || n.up == "LE" || n.up == "GT")
+      fail("IF NOT " + n.raw + " is not a SHARC condition (UM Table 3-4)");
+    fail("condition NOT " + n.raw + " is outside the contract (TRUE EQ NE LT GE LE GT)");
+  }
+  if (w == "FOREVER") fail("FOREVER is a DO UNTIL termination, not an IF condition (UM Table 3-4); outside the contract");
+  if (w == "LCE") fail("IF LCE is not a SHARC condition (LCE is a DO UNTIL termination; UM Table 3-4)");
+  if (known.count(w)) fail("condition " + t.raw + " is outside the contract (TRUE EQ NE LT GE LE GT)");
+  fail("unknown condition '" + t.raw + "'");
+}
+
+// Branch target of JUMP/CALL: (PC, n|sym), or n|sym.
+struct Target {
+  bool pc = false;
+  bool sym = false;
+  std::string symbol;
+  std::int64_t num = 0;
+};
+
+Target parse_target(Cursor& c) {
+  Target tg;
+  if (c.is("(")) {
+    c.next();
+    if (c.accept("PC")) {
+      tg.pc = true;
+      c.expect(",", "',' in (PC, offset)");
+    } else {
+      const Tok& t = c.peek();
+      if (t.kind == Tok::ident && (t.up[0] == 'M' || t.up[0] == 'I') && other_uregs().count(t.up))
+        fail("indirect branch (Md, Ic) is outside the contract (DOMAIN_V4/V6)");
+      fail("expected (PC, offset) or an address");
+    }
+    if (auto v = int_literal(c)) {
+      tg.num = *v;
+    } else if (is_symbol(c.peek())) {
+      tg.sym = true;
+      tg.symbol = c.next().raw;
+    } else {
+      fail("expected a number or label in (PC, ...)");
+    }
+    if (c.is("+") || c.is("-")) fail("label arithmetic is not supported");
+    c.expect(")", "')' after the PC-relative offset");
+    return tg;
+  }
+  if (auto v = int_literal(c)) {
+    tg.num = *v;
+  } else if (is_symbol(c.peek())) {
+    tg.sym = true;
+    tg.symbol = c.next().raw;
+  } else {
+    if (c.end()) fail("missing branch target");
+    fail("expected a branch target, got '" + c.peek().raw + "'");
+  }
+  if (c.is("+") || c.is("-")) fail("label arithmetic is not supported");
+  return tg;
+}
+
+// Modifier group: (DB) only. `rts` selects the RTS diagnostics.
+bool parse_modifiers(Cursor& c, bool call, bool rts) {
+  bool db = false;
+  int groups = 0;
+  while (c.is("(")) {
+    if (++groups > 1) fail("more than one modifier group");
+    c.next();
+    std::set<std::string> seen;
+    for (;;) {
+      const Tok& m = c.next();
+      if (!seen.insert(m.up).second) fail("modifier " + m.raw + " given twice");
+      if (m.up == "DB") db = true;
+      else if (m.up == "LA") fail(call ? "(LA) is not allowed on CALL (TR p. A-45)" : rts ? "(LA) is not an RTS modifier (TR p. A-55)" : "(LA) loop abort is outside the contract (DOMAIN_V4)");
+      else if (m.up == "CI") fail(call ? "(CI) on CALL is ignored by the processor (TR p. A-47) and outside the contract" : rts ? "(CI) is not an RTS modifier (TR p. A-55)" : "(CI) clear interrupt is outside the contract (DOMAIN_V4)");
+      else if (m.up == "LR") fail(rts ? "RTS (LR) is outside the contract (DOMAIN_V6)" : "(LR) is an RTS modifier only (TR p. A-55)");
+      else fail("unknown modifier '" + m.raw + "'");
+      if (c.accept(")")) break;
+      c.expect(",", "',' or ')' in the modifier list");
+    }
+  }
+  return db;
+}
+
+Parsed parse_branch(const std::vector<std::vector<Tok>>& clauses, Cond cond, bool explicit_if) {
+  Parsed r;
+  Instruction& i = r.ins;
+  Cursor c(clauses[0]);
+  const std::string kw = c.next().up;
+  const bool call = (kw == "CALL"), rts = (kw == "RTS");
+  Target tg;
+  if (!rts) tg = parse_target(c);
+  const bool db = parse_modifiers(c, call, rts);
+  c.expect_end(rts ? "after RTS" : "after the branch target and modifiers");
+
+  bool has_else = false;
+  bool has_compute = clauses.size() > 1;
+  Instruction comp{};
+  if (has_compute) {
+    std::vector<std::vector<Tok>> rest(clauses.begin() + 1, clauses.end());
+    if (rest[0][0].up == "ELSE") {
+      has_else = true;
+      rest[0].erase(rest[0].begin());
+      if (rest[0].empty()) fail("ELSE without a compute");
+    }
+    comp = compute_instruction(rest, 0);
+  }
+  if (has_else && (!explicit_if || cond == Cond::always))
+    fail("ELSE requires a condition other than TRUE (TR pp. A-48, A-55)");
+  if (has_compute && !has_else && cond != Cond::always)
+    fail("conditional branch with a parallel compute (no ELSE) is outside the contract (DOMAIN_V6 s.2, HV-par)");
+
+  if (has_compute) {
+    if (!rts && !tg.pc) fail("a branch with a compute needs JUMP/CALL (PC, <reladdr6>) (Type 9); direct targets are Type 8 only");
+    i = comp;
+    i.cop = comp.op;
+  }
+  i.cond = cond;
+  i.delayed = db;
+  i.else_compute = has_else;
+  if (rts) {
+    i.op = Op::rts;
+    return r;
+  }
+  if (has_compute) {
+    i.op = call ? Op::call_pc6 : Op::jump_pc6;
+    if (tg.sym) {
+      r.fix = Fixup{RelocKind::pcrel6, tg.symbol};
+    } else {
+      if (tg.num < -32 || tg.num > 31) fail("6-bit PC-relative offset " + std::to_string(tg.num) + " outside -32..31 (TR p. A-51)");
+      i.imm = static_cast<std::uint32_t>(tg.num) & 0x3Fu;
+    }
+    return r;
+  }
+  if (tg.pc) {
+    i.op = call ? Op::call_pc : Op::jump_pc;
+    if (tg.sym) {
+      r.fix = Fixup{RelocKind::pcrel24, tg.symbol};
+    } else {
+      if (tg.num < -0x800000 || tg.num > 0x7FFFFF)
+        fail("24-bit PC-relative offset " + hexs(tg.num) + " outside -0x800000..0x7FFFFF (TR p. A-47; would wrap)");
+      i.imm = static_cast<std::uint32_t>(tg.num) & 0xFFFFFFu;
+    }
+    return r;
+  }
+  i.op = call ? Op::call : Op::jump;
+  if (tg.sym) {
+    r.fix = Fixup{RelocKind::abs24, tg.symbol};
+  } else {
+    if (tg.num < 0 || tg.num > 0xFFFFFF) fail("absolute branch address " + hexs(tg.num) + " outside 0..0xFFFFFF (TR p. A-46)");
+    i.imm = static_cast<std::uint32_t>(tg.num);
+  }
+  return r;
+}
+
+Parsed parse_do(const std::vector<std::vector<Tok>>& clauses) {
+  Parsed r;
+  Instruction& i = r.ins;
+  if (clauses.size() < 2) fail("LCNTR = <n> must be followed by ', DO <end> UNTIL LCE' (a plain LCNTR load is outside the contract)");
+  if (clauses.size() > 2) fail("Type 12 has no compute field or extra clause (TR p. A-58)");
+  Cursor a(clauses[0]);
+  a.expect("LCNTR", "LCNTR");
+  a.expect("=", "'=' after LCNTR");
+  if (auto v = int_literal(a)) {
+    a.expect_end("after the loop count");
+    if (*v == 0)
+      fail("loop count 0 means 2^32 passes (UM p. 3-35) and is always unsupported_state (DOMAIN_V7 s.2); rejected");
+    if (*v < 1 || *v > 0xFFFF) fail("loop count " + hexs(*v) + " outside 1..0xFFFF (TR p. A-58: DATA is 16 bits)");
+    i.op = Op::do_lce;
+    i.count = static_cast<std::uint32_t>(*v);
+  } else {
+    const Tok& t = a.next();
+    if (auto reg = dreg_of(t)) {
+      if (reg->p != 'R') fail("write the loop count register as R" + std::to_string(reg->n) + " (contract text form LCNTR = Rk)");
+      i.op = Op::do_lce_r;
+      i.rx = reg->n;
+    } else if (other_uregs().count(t.up)) {
+      fail("LCNTR = " + t.raw + ": a count from a universal register other than R0-R15 is outside the contract (DOMAIN_V7 s.1)");
+    } else if (t.kind == Tok::flt) {
+      fail("loop count must be an integer");
+    } else {
+      fail("loop count must be an integer 1..0xFFFF or R0-R15, got '" + t.raw + "'");
+    }
+    a.expect_end("after the loop count register");
+  }
+  Cursor d(clauses[1]);
+  d.expect("DO", "DO after the LCNTR load");
+  Target tg;
+  if (d.is("(")) {
+    tg = parse_target(d);
+    if (!tg.pc) fail("DO end must be a label or (PC, n)");
+  } else if (auto v = int_literal(d)) {
+    fail("numeric absolute DO end address " + hexs(*v) +
+         " is ambiguous (TR p. A-59 converts it to RELADDR, asm21k stores it raw); write a label or (PC, n)");
+  } else if (is_symbol(d.peek())) {
+    tg.sym = true;
+    tg.symbol = d.next().raw;
+  } else {
+    fail("expected a DO end label or (PC, n)");
+  }
+  if (d.end()) fail("missing UNTIL LCE (TR p. A-58)");
+  d.expect("UNTIL", "UNTIL");
+  if (d.is("NOT")) fail("UNTIL NOT LCE is not a Type 12 termination (TR p. A-58; asm21k silently encodes LCE)");
+  if (!d.accept("LCE")) {
+    if (d.end()) fail("missing termination after UNTIL");
+    fail("Type 12 terminates on LCE only (TR p. A-58); UNTIL " + d.peek().raw + " is outside the contract");
+  }
+  if (d.is("(")) fail("Type 12 has no modifiers (no J bit, TR p. A-58)");
+  d.expect_end("after UNTIL LCE");
+  if (tg.sym) {
+    r.fix = Fixup{RelocKind::pcrel24, tg.symbol};
+  } else {
+    if (tg.num < -0x800000 || tg.num > 0x7FFFFF)
+      fail("24-bit DO RELADDR " + hexs(tg.num) + " outside -0x800000..0x7FFFFF (TR p. A-59; would wrap)");
+    i.imm = static_cast<std::uint32_t>(tg.num) & 0xFFFFFFu;
+  }
+  return r;
+}
+
+// DM(<addr32>) or DM(<data32>, Ia). Returns {is_indexed, ireg, value}.
+struct DmAddr { bool indexed = false; unsigned ireg = 0; std::uint32_t value = 0; };
+
+DmAddr parse_dm(Cursor& c) {
+  DmAddr a;
+  c.expect("(", "'(' after DM");
+  const Tok& f = c.peek();
+  if (f.kind == Tok::ident && other_uregs().count(f.up) && (f.up[0] == 'I' || f.up[0] == 'M'))
+    fail("DM(" + f.raw + ", ...) post-modify / M-register addressing (Types 1/3/4) is outside the contract");
+  auto v = int_literal(c);
+  if (!v) {
+    if (is_symbol(c.peek())) fail("symbolic DM addresses are not supported (no DM segments in this assembler)");
+    fail("expected a DM address or modifier");
+  }
+  if (c.accept(",")) {
+    const Tok& ir = c.next();
+    if (!(ir.kind == Tok::ident && ir.up.size() >= 2 && ir.up[0] == 'I' && other_uregs().count(ir.up)))
+      fail("expected an I register after the DM modifier");
+    const unsigned k = unsigned(std::stoul(ir.up.substr(1)));
+    if (k > 7) fail("Type 15 DM access uses DAG1 I0-I7 (TR p. A-65), got " + ir.raw);
+    if (*v < -0x80000000LL || *v > 0xFFFFFFFFLL) fail("DM modifier " + hexs(*v) + " does not fit in 32 bits");
+    a.indexed = true;
+    a.ireg = k;
+    a.value = static_cast<std::uint32_t>(*v);
+  } else {
+    if (*v < 0 || *v > 0xFFFFFFFFLL) fail("DM address " + hexs(*v) + " outside 0..0xFFFFFFFF (TR p. A-63)");
+    a.value = static_cast<std::uint32_t>(*v);
+  }
+  c.expect(")", "')' after the DM address");
+  return a;
+}
+
+Reg data_register(const Tok& t, const char* role) {
+  if (auto r = dreg_of(t)) return *r;
+  if (other_uregs().count(t.up)) fail(std::string(role) + " " + t.raw + " is not in the contract (only R0-R15)");
+  fail(std::string("expected R0-R15 as ") + role + ", got '" + t.raw + "'");
+}
+
+std::uint32_t float_bits(const std::string& raw, bool neg) {
+  const std::string s = (neg ? "-" : "") + raw;
+  char* end = nullptr;
+  const double d = std::strtod(s.c_str(), &end);
+  if (end == nullptr || *end != '\0' || !std::isfinite(d)) fail("malformed float literal " + s);
+  const auto f = static_cast<float>(d);
+  if (!std::isfinite(f) || static_cast<double>(f) != d)
+    fail("float literal " + s + " is not exactly representable in binary32; write the bit pattern as Rn = 0x........");
+  std::uint32_t b = 0;
+  static_assert(sizeof b == sizeof f);
+  std::memcpy(&b, &f, sizeof b);
+  return b;
+}
+
+Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond cond, bool explicit_if) {
+  Parsed r;
+  Instruction& i = r.ins;
+  const auto& c0 = clauses[0];
+  auto no_cond = [&](const char* what) {
+    if (explicit_if) fail(std::string(what) + " has no condition field; IF is not allowed");
+  };
+  if (clauses.size() == 1) {
+    // DM(...) = Rn
+    if (c0[0].up == "DM" || c0[0].up == "PM") {
+      if (c0[0].up == "PM") fail("PM data accesses are outside the contract");
+      Cursor c(c0);
+      c.next();
+      DmAddr a = parse_dm(c);
+      c.expect("=", "'=' after DM(...)");
+      if (c.end()) fail("missing source register");
+      const Tok& s = c.peek();
+      if (s.kind == Tok::num || s.up == "-") fail("immediate store DM(...) = <data> (Type 16) is outside the contract");
+      Reg reg = data_register(c.next(), "store source");
+      c.expect_end("after the store source register");
+      no_cond(a.indexed ? "Type 15" : "Type 14");
+      i.op = a.indexed ? Op::dm_store : Op::dm_store_abs;
+      i.rn = reg.n;
+      i.ireg = a.ireg;
+      i.imm = a.value;
+      return r;
+    }
+    // Rn = DM(...) / Rn = <literal>
+    if (c0.size() >= 3 && c0[1].up == "=") {
+      const Tok& rhs = c0[2];
+      if (rhs.up == "DM" || rhs.up == "PM") {
+        if (rhs.up == "PM") fail("PM data accesses are outside the contract");
+        Reg reg = data_register(c0[0], "load destination");
+        Cursor c(c0);
+        c.p = 3;
+        DmAddr a = parse_dm(c);
+        c.expect_end("after DM(...)");
+        no_cond(a.indexed ? "Type 15" : "Type 14");
+        i.op = a.indexed ? Op::dm_load : Op::dm_load_abs;
+        i.rn = reg.n;
+        i.ireg = a.ireg;
+        i.imm = a.value;
+        return r;
+      }
+      const bool neg = rhs.up == "-";
+      const Tok* lit = neg ? (c0.size() >= 4 ? &c0[3] : nullptr) : &rhs;
+      if (lit && (lit->kind == Tok::num || lit->kind == Tok::flt) && c0.size() == (neg ? 4u : 3u)) {
+        Reg reg = data_register(c0[0], "load_imm destination");
+        no_cond("Type 17");
+        i.op = Op::load_imm;
+        i.rn = reg.n;
+        if (lit->kind == Tok::flt) {
+          if (reg.p != 'F') fail("float literal loaded into R" + std::to_string(reg.n) + "; write F" + std::to_string(reg.n) + " = <float>");
+          i.imm = float_bits(lit->raw, neg);
+        } else {
+          if (reg.p != 'R') fail("integer literal loaded into F" + std::to_string(reg.n) + " is ambiguous; write R" + std::to_string(reg.n) + " = <int> or a float literal");
+          if (lit->big) fail("immediate " + lit->raw + " does not fit in 32 bits");
+          const std::int64_t v = neg ? -static_cast<std::int64_t>(lit->val) : static_cast<std::int64_t>(lit->val);
+          if (v < -0x80000000LL || v > 0xFFFFFFFFLL) fail("immediate " + hexs(v) + " does not fit in 32 bits (TR p. A-69)");
+          i.imm = static_cast<std::uint32_t>(v);
+        }
+        return r;
+      }
+      if (other_uregs().count(c0[0].up) && (lit && (lit->kind == Tok::num || lit->kind == Tok::flt)))
+        fail("immediate load of " + c0[0].raw + " is outside the contract (load_imm writes R0-R15 only)");
+    }
+  }
+  Instruction comp = compute_instruction(clauses, 0);
+  comp.cond = cond;
+  i = comp;
+  return r;
+}
+
+Parsed parse_instruction(const std::vector<Tok>& toks) {
+  if (toks.empty()) fail("empty statement");
+  Cursor c(toks);
+  Cond cond = Cond::always;
+  bool explicit_if = false;
+  if (c.accept("IF")) {
+    explicit_if = true;
+    cond = parse_cond(c);
+    if (c.end()) fail("missing instruction after the condition");
+  }
+  const auto clauses = split_clauses(toks, c.p);
+  const std::string& w = clauses[0][0].up;
+  if (w == "LCNTR" && clauses[0].size() >= 2 && clauses[0][1].up == "=") {
+    if (explicit_if) fail("Type 12 has no condition field; IF is not allowed on a DO (TR p. A-58)");
+    return parse_do(clauses);
+  }
+  if (w == "DO") {
+    for (const auto& cl : clauses)
+      for (const auto& t : cl)
+        if (t.up == "LCNTR") fail("the LCNTR load must come first: LCNTR = <n>, DO <end> UNTIL LCE");
+    fail("DO ... UNTIL without an LCNTR load (Type 13) is outside the contract (DOMAIN_V7 s.1)");
+  }
+  if (w == "JUMP" || w == "CALL" || w == "RTS") return parse_branch(clauses, cond, explicit_if);
+  if (w == "RTI") fail("RTI is outside the contract (DOMAIN_V6)");
+  if (w == "NOP") {
+    if (clauses.size() != 1 || clauses[0].size() != 1) fail("NOP takes no operands or parallel operations");
+    if (explicit_if) fail("NOP (Type 21) has no condition field");
+    Parsed r;
+    r.ins.op = Op::nop;
+    return r;
+  }
+  if (w == "ELSE") fail("ELSE is only allowed after a JUMP/CALL (PC, n) or RTS clause");
+  static const std::set<std::string> other = {"IDLE", "IDLE16", "EMUIDLE", "RFRAME", "CJUMP", "MODIFY", "BITREV",
+                                              "PUSH", "POP", "BIT", "FLUSH", "BTST", "UNTIL"};
+  if (other.count(w)) fail(clauses[0][0].raw + " is outside the contract");
+  return parse_move_or_compute(clauses, cond, explicit_if);
+}
+
+// ---------------------------------------------------------------- source splitting
+struct RawStatement {
+  std::string text;  // comments blanked, newlines kept
+  int line = 1;      // line of the first character of `text`
+};
+
+std::vector<RawStatement> split_statements(std::string_view src, std::string& trailing, int& trailing_line) {
+  std::vector<RawStatement> out;
+  std::string cur;
+  int line = 1, cur_line = 1;
+  std::size_t i = 0;
+  auto blank = [&](char ch) { cur.push_back(ch == '\n' ? '\n' : ' '); if (ch == '\n') ++line; };
+  while (i < src.size()) {
+    const char ch = src[i];
+    if (ch == '!') {  // asm21k comment to end of line
+      while (i < src.size() && src[i] != '\n') { blank(src[i]); ++i; }
+      continue;
+    }
+    if (ch == '/' && i + 1 < src.size() && src[i + 1] == '*') {
+      const std::size_t e = src.find("*/", i + 2);
+      if (e == std::string_view::npos) fail("unterminated /* comment");
+      for (std::size_t k = i; k < e + 2; ++k) blank(src[k]);
+      i = e + 2;
+      continue;
+    }
+    if (ch == '{') {  // TR Table A-1 comment
+      const std::size_t e = src.find('}', i + 1);
+      if (e == std::string_view::npos) fail("unterminated { comment");
+      for (std::size_t k = i; k <= e; ++k) blank(src[k]);
+      i = e + 1;
+      continue;
+    }
+    if (ch == '"') {
+      const std::size_t e = src.find('"', i + 1);
+      if (e == std::string_view::npos) fail("unterminated string");
+      for (std::size_t k = i; k <= e; ++k) { cur.push_back(src[k]); if (src[k] == '\n') ++line; }
+      i = e + 1;
+      continue;
+    }
+    if (ch == ';') {
+      out.push_back({cur, cur_line});
+      cur.clear();
+      cur_line = line;
+      ++i;
+      continue;
+    }
+    cur.push_back(ch);
+    if (ch == '\n') ++line;
+    ++i;
+  }
+  trailing = cur;
+  trailing_line = cur_line;
+  return out;
+}
+
+std::string normalise(std::string_view s) {
+  std::string r;
+  bool space = false;
+  for (char ch : s) {
+    if (std::isspace(static_cast<unsigned char>(ch))) { space = !r.empty(); continue; }
+    if (space) r.push_back(' ');
+    space = false;
+    r.push_back(ch);
+  }
+  return r;
+}
+
+struct Pending {
+  Item item;
+  std::optional<Fixup> fix;
+};
+
+using Lookup = std::function<std::optional<std::pair<std::uint32_t, bool>>(const std::string&)>;
+
+// Resolves a fixup and encodes. Throws AsmError.
+void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, const Frame& frame, std::vector<Reloc>* relocs,
+            std::size_t index) {
+  if (fix) {
+    auto v = lookup(fix->symbol);
+    if (!v) fail("undefined label '" + fix->symbol + "'");
+    const std::uint32_t value = v->first;
+    const bool external = v->second;
+    const std::int64_t rel = static_cast<std::int64_t>(value) - static_cast<std::int64_t>(it.addr);
+    switch (fix->kind) {
+      case RelocKind::abs24:
+        if (value > 0xFFFFFF) fail("branch target " + fix->symbol + " = " + hexs(value) + " outside 24 bits");
+        it.ins.imm = value;
+        break;
+      case RelocKind::pcrel24:
+        if (frame.object_style) {
+          if (value > 0xFFFFFF) fail("symbol " + fix->symbol + " outside 24 bits");
+          it.ins.imm = value;  // asm21k object field: raw symbol value, linker subtracts P
+        } else {
+          if (rel < -0x800000 || rel > 0x7FFFFF) fail("PC-relative distance to " + fix->symbol + " outside the 24-bit range");
+          it.ins.imm = static_cast<std::uint32_t>(rel) & 0xFFFFFFu;
+        }
+        break;
+      case RelocKind::pcrel6:
+        if (external) fail("6-bit PC-relative branch to external symbol " + fix->symbol + " is not supported");
+        if (rel < -32 || rel > 31) fail("6-bit PC-relative distance to " + fix->symbol + " = " + std::to_string(rel) + " outside -32..31 (TR p. A-51)");
+        it.ins.imm = static_cast<std::uint32_t>(rel) & 0x3Fu;
+        break;
+    }
+    if (relocs) relocs->push_back(Reloc{it.addr, index, fix->symbol, fix->kind, external, value});
+  }
+  Encoded e = encode(it.ins);
+  if (e.error != EncodeError::ok) fail(std::string("internal encoder rejection (") + to_string(e.error) + "): " + e.reason);
+  it.word = *e.word;
+  it.ok = true;
+}
+
+}  // namespace
+
+std::string hex12(std::uint64_t w) {
+  char b[16];
+  std::snprintf(b, sizeof b, "%012llx", static_cast<unsigned long long>(w));
+  return b;
+}
+
+Item assemble_statement(std::string_view statement, std::uint32_t addr, const std::map<std::string, std::uint32_t>& labels,
+                        const Frame& frame) {
+  Item it;
+  it.addr = addr;
+  std::string s(statement);
+  while (!s.empty() && (std::isspace(static_cast<unsigned char>(s.back())) || s.back() == ';')) s.pop_back();
+  it.text = normalise(s) + ";";
+  try {
+    const auto toks = lex(s, 1);
+    Parsed p = parse_instruction(toks);
+    it.ins = p.ins;
+    Lookup lookup = [&](const std::string& sym) -> std::optional<std::pair<std::uint32_t, bool>> {
+      for (const auto& [k, v] : labels)
+        if (upper(k) == upper(sym)) return std::make_pair(v, false);
+      for (const auto& [k, v] : frame.externs)
+        if (upper(k) == upper(sym)) return std::make_pair(frame.object_style ? 0u : v, true);
+      return std::nullopt;
+    };
+    finish(it, p.fix, lookup, frame, nullptr, 0);
+  } catch (const AsmError& e) {
+    it.ok = false;
+    it.word = 0;
+    it.error = e.what();
+  }
+  return it;
+}
+
+Program assemble(std::string_view source, const Options& opt) {
+  Program prog;
+  const Frame& frame = opt.frame;
+  const std::uint32_t base = frame.object_style ? 0u : frame.base;
+  std::vector<Pending> pend;
+  std::map<std::string, std::pair<std::string, std::uint32_t>> labels;  // UPPER -> (spelling, addr)
+  std::set<std::string> declared_extern;                                // UPPER
+  auto error = [&](int line, const std::string& text, const std::string& msg) { prog.errors.push_back({line, text, msg}); };
+
+  std::string trailing;
+  int trailing_line = 1;
+  std::vector<RawStatement> stmts;
+  try {
+    stmts = split_statements(source, trailing, trailing_line);
+  } catch (const AsmError& e) {
+    error(0, "", e.what());
+    return prog;
+  }
+  bool in_segment = false;
+  auto define_label = [&](const Tok& t, std::uint32_t addr) {
+    if (!is_symbol(t)) fail("'" + t.raw + "' cannot be a label (register or keyword)");
+    if (labels.count(t.up)) fail("label '" + t.raw + "' defined twice");
+    labels[t.up] = {t.raw, addr};
+  };
+  auto handle = [&](const RawStatement& rs, bool is_trailing) {
+    std::vector<Tok> toks;
+    try {
+      toks = lex(rs.text, rs.line);
+    } catch (const AsmError& e) {
+      error(rs.line, normalise(rs.text), e.what());
+      if (!is_trailing) {
+        Pending p;
+        p.item.addr = base + static_cast<std::uint32_t>(pend.size());
+        p.item.line = rs.line;
+        p.item.text = normalise(rs.text) + ";";
+        p.item.error = e.what();
+        pend.push_back(std::move(p));
+      }
+      return;
+    }
+    std::size_t k = 0;
+    const std::uint32_t addr = base + static_cast<std::uint32_t>(pend.size());
+    while (k + 1 < toks.size() && toks[k].kind == Tok::ident && toks[k + 1].up == ":") {
+      try {
+        define_label(toks[k], addr);
+      } catch (const AsmError& e) {
+        error(toks[k].line, toks[k].raw + ":", e.what());
+      }
+      k += 2;
+    }
+    if (k == toks.size()) {
+      if (!is_trailing && !toks.empty()) error(toks.back().line, normalise(rs.text), "empty statement after label");
+      return;  // empty statement (e.g. ';;') or trailing labels at end of file
+    }
+    if (is_trailing) {
+      error(toks[k].line, normalise(rs.text.substr(toks[k].begin)), "missing ';' at end of file");
+      return;
+    }
+    const std::string text = normalise(rs.text.substr(toks[k].begin)) + ";";
+    const int line = toks[k].line;
+    std::vector<Tok> body(toks.begin() + static_cast<std::ptrdiff_t>(k), toks.end());
+    if (body[0].kind == Tok::ident && body[0].up[0] == '.') {
+      try {
+        const std::string& d = body[0].up;
+        if (d == ".SEGMENT") {
+          if (in_segment) fail(".SEGMENT inside a segment");
+          std::size_t q = 1;
+          if (q < body.size() && body[q].up == "/") {
+            if (q + 1 >= body.size()) fail("malformed .SEGMENT");
+            if (body[q + 1].up != "PM") fail("only /PM code segments are supported");
+            q += 2;
+          }
+          if (q + 1 != body.size() || body[q].kind != Tok::ident) fail("malformed .SEGMENT (expected a name)");
+          in_segment = true;
+        } else if (d == ".ENDSEG") {
+          if (body.size() != 1) fail("malformed .ENDSEG");
+          if (!in_segment) fail(".ENDSEG without .SEGMENT");
+          in_segment = false;
+        } else if (d == ".EXTERN" || d == ".GLOBAL") {
+          if (body.size() < 2) fail("missing symbol after " + body[0].raw);
+          for (std::size_t q = 1; q < body.size(); ++q) {
+            if (q % 2 == 0) {
+              if (body[q].up != ",") fail("expected ',' between symbols");
+              continue;
+            }
+            if (!is_symbol(body[q])) fail("bad symbol '" + body[q].raw + "'");
+            if (d == ".EXTERN") declared_extern.insert(body[q].up);
+          }
+        } else {
+          fail("unsupported directive " + body[0].raw);
+        }
+      } catch (const AsmError& e) {
+        error(line, text, e.what());
+      }
+      return;
+    }
+    Pending p;
+    p.item.addr = addr;
+    p.item.line = line;
+    p.item.text = text;
+    try {
+      Parsed parsed = parse_instruction(body);
+      p.item.ins = parsed.ins;
+      p.fix = parsed.fix;
+    } catch (const AsmError& e) {
+      p.item.error = e.what();
+      error(line, text, e.what());
+    }
+    pend.push_back(std::move(p));
+  };
+  for (const auto& rs : stmts) handle(rs, false);
+  handle({trailing, trailing_line}, true);
+  if (in_segment) error(0, "", "missing .ENDSEG at end of file");
+
+  Lookup lookup = [&](const std::string& sym) -> std::optional<std::pair<std::uint32_t, bool>> {
+    const std::string u = upper(sym);
+    if (auto it = labels.find(u); it != labels.end()) return std::make_pair(it->second.second, false);
+    for (const auto& [k, v] : frame.externs)
+      if (upper(k) == u) return std::make_pair(frame.object_style ? 0u : v, true);
+    if (declared_extern.count(u)) {
+      if (frame.object_style) return std::make_pair(0u, true);
+      fail("external symbol '" + sym + "' has no address in this frame (use --extern " + sym + "=<addr>)");
+    }
+    return std::nullopt;
+  };
+  for (std::size_t n = 0; n < pend.size(); ++n) {
+    Pending& p = pend[n];
+    if (p.item.error.empty()) {
+      try {
+        finish(p.item, p.fix, lookup, frame, &prog.relocs, n);
+      } catch (const AsmError& e) {
+        p.item.error = e.what();
+        p.item.ok = false;
+        error(p.item.line, p.item.text, e.what());
+      }
+    }
+    prog.items.push_back(p.item);
+  }
+  for (const auto& [u, v] : labels) prog.labels[v.first] = v.second;
+  std::stable_sort(prog.errors.begin(), prog.errors.end(), [](const Diagnostic& a, const Diagnostic& b) { return a.line < b.line; });
+  if (!opt.keep_going && !prog.errors.empty()) {
+    prog.items.clear();
+    prog.relocs.clear();
+  }
+  return prog;
+}
+
+std::string listing(const Program& p) {
+  std::ostringstream o;
+  for (const auto& it : p.items) {
+    char head[48];
+    std::snprintf(head, sizeof head, "%06x %s %5d  ", static_cast<unsigned>(it.addr), it.ok ? hex12(it.word).c_str() : "------------",
+                  it.line);
+    o << head << it.text;
+    if (!it.ok) o << "    ! error: " << it.error;
+    o << "\n";
+  }
+  if (!p.relocs.empty()) {
+    o << "! relocations\n";
+    for (const auto& r : p.relocs) {
+      char b[96];
+      const char* k = r.kind == RelocKind::abs24 ? "abs24" : r.kind == RelocKind::pcrel24 ? "pcrel24" : "pcrel6";
+      std::snprintf(b, sizeof b, "!   %06x %-8s %s %06x ", static_cast<unsigned>(r.addr), k, r.external ? "extern" : "local ",
+                    static_cast<unsigned>(r.value));
+      o << b << r.symbol << "\n";
+    }
+  }
+  return o.str();
+}
+
+}  // namespace lab::assembler
