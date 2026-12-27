@@ -603,3 +603,95 @@ None.
 ## Next check
 
 - The coordinator compares `lab::v6::decode` with the asm21k words for the V6 kernels through integration, especially a backward jump_pc6/call_pc6 (RELADDR bit 32 set), an ELSE compute word, an rts with a parallel compute, and a call_pc with a negative RELADDR.
+
+---
+
+# Decoder lane handoff (G3f, contract v0.7, D-025)
+
+- **Base commit:** `lab/decoder` was at `120d07b`. `git merge --no-edit main` fast-forwarded it to main `d59c444`. No merge commit was needed.
+- Only `decoder/` changed. The v0.1-v0.6 decoders, their TSVs and their tests are unchanged.
+- **Independence:** I did not read `integration/kernels/V7-KERNELS.md`, `research/g21k/`, `experimental/` or the other lanes' folders. The encodings come from TR A-58/A-59 (Type 12), A-60 (Type 13), A-22 (Table A-5) and A-24..A-27 (Tables A-6..A-10). I checked the A-58, A-59 and A-26 figures on page renders (FIELDS_V7.md L1-L8).
+
+## Bit positions confirmed on the renders
+
+- Type 12 immediate (A-58): 47-40 `00001100`, DATA 39-24 as one 16-bit cell, RELADDR 23-0.
+- Type 12 ureg (A-59): 47-40 `00001101`, UREG 39-32 (8 bits), 31-24 an empty cell (blank), RELADDR 23-0.
+- Table A-9 (A-26): R0..R15 = UREG `0000 kkkk` (0x00..0x0F). Every other code is I, M, L, B, a system register, an empty cell or Map 2 (PX/PX1/PX2 = 0xDB/0xDC/0xDD).
+- No bit used by a supported form was ambiguous.
+
+## Paths changed
+
+- `decoder/src/decode_v7.cpp`: `lab::v7::decode`, added to `lab_decoder`. It decodes Type 12 immediate and ureg itself and sends every other word to `lab::v6::decode`, converting the result (count = 0).
+- `decoder/cases_v7.tsv`: 670 rows (343 ok, 309 unsupported, 18 bad_word). Header: `word status op cond rn rx ry ireg imm delayed ra rs rxa rya cop else count comment`.
+- `decoder/FIELDS_V7.md`: citations, field tables, hand examples, the former negative, uncertainties.
+- `decoder/tests/decoder_v7_test.cpp`: `decoder.v7.valid`, `decoder.v7.invalid`, `decoder.v7.sweep`, `decoder.v7.v6_equiv`.
+- `decoder/tests/mutants_v7.py`: manual mutation script (not a CTest).
+- `decoder/CMakeLists.txt`: the new source, the test executable and 4 CTest entries.
+
+No new dependencies.
+
+## cases_v7.tsv conventions
+
+- `count` holds 8 hex digits for do_lce (raw DATA, `00000000`..`0000ffff`). It is `-` for every other ok row and `---` in error rows. For both DO ops, `imm` holds 8 hex digits (the raw 24-bit RELADDR), and `rx` (do_lce_r) is the decimal register number. `cond` is `always`, `delayed` 0, `cop` nop and `else` 0.
+- 116 new rows (54 ok, 57 unsupported, 5 bad_word):
+  - do_lce: counts 0, 1 and 0xFFFF × RELADDR 000000, 000001, 7fffff, 800000 and ffffff (15 rows), the TR A-58 example (count 100), and 8 further DATA/RELADDR mixes.
+  - do_lce_r: every R0..R15 (R12 is the TR A-58 example `0d0c00000010`), plus all five RELADDR edges for R0, R15 and R7. With the converted regression row, that makes 31 rows.
+  - Negatives:
+    - 31 non-R UREG codes: I0, I15, M0, M12, L0, L15, B0, B15, the empty column 0x50, every 0x6x/0x7x system register (FADDR, DADDR, PC, PCSTK, PCSTKP, LADDR, CURLCNTR, LCNTR, USTAT1/2, IRPTL, MODE1/2, ASTAT, IMASK, STKY, IMASKP), 0x80, PX, PX1, PX2 and 0xFF;
+    - each blank bit 31..24 set, under R0 and R9 (16 rows), blank bits = 0xff, and a non-R UREG together with a blank bit;
+    - 8 Type 13 words (a ninth duplicated the v0.6 row `0e0000000000` and was dropped);
+    - 5 bad_word rows.
+- All 554 cases_v6.tsv rows are kept, with the comment prefixed `v0.6 regression |`. The former v0.6 negative `0d0000000000` is now ok (do_lce_r R0, RELADDR 0), and its comment says "v0.6 unsupported, v0.7 ok". `0e0000000000` stays unsupported as a regression row.
+
+## Commands and results (GCC 13.3, 2026-12-27)
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh     # Debug: 232/232 passed (3 module.* tests skip as before)
+    rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release \
+      && cmake --build build-release -j4 && ctest --test-dir build-release --output-on-failure -j4   # 232/232 passed
+    LAB_JOBS=4 python3 decoder/tests/mutants_v7.py <fresh scratch dir>   # 40 of 40 mutants killed
+
+- **decoder.v7.valid:** 686 checks, 0 failures.
+  - Each ok row is checked three ways: against the decoder, against the test's independent Type 12 mask/value oracle (or, outside Type 12, `lab::v6::decode` lifted by the test's own conversion), and against the v0.6 rule.
+  - Coverage gates: do_lce counts 0, 1 and 0xFFFF; all five RELADDR edges for both forms; every R0..R15; ≥ 20 rows per DO op; ≥ 288 v0.6 regression ok rows.
+- **decoder.v7.invalid:** 533,806 checks, 0 failures:
+  - the 327 error rows;
+  - bits 48-63 on every ok word;
+  - every UREG (256) × every blank 31-24 (256) except the 16 accepted combinations, × 5 RELADDR edges (327,600 words, all unsupported);
+  - 200,000 random Type 13 words (seed 0x13013).
+- **decoder.v7.sweep:** 103,425,159 checks, 0 failures:
+  - single-bit flips of every ok word against the oracle. Type 12 has explicit expectations: a DATA, RELADDR or UREG low-nibble flip changes only that field; a blank or UREG bit 39-36 flip gives unsupported; bit 40 turns ureg into imm with count = k << 8;
+  - every DATA × 5 RELADDR edges, and every 24-bit RELADDR under DATA 0, 1, 0xFFFF and 0x8000;
+  - all 2^16 values of bits 39-24 in the ureg form × 5 RELADDR edges (exactly 80 accepted);
+  - every RELADDR for R0 and R15;
+  - bits 47-40 under every ok word;
+  - 2,000,000 random words (seed 0x7012, biased to Types 12/13; 1,112,509 accepted).
+- **decoder.v7.v6_equiv:** 70,158,110 checks, 0 failures. Outside Type 12, v7 must equal the lifted `lab::v6::decode` exactly, errors included. On Type 12 words, v6 must give `unsupported` and v7 must give a DO op or `unsupported`.
+  - Deterministic part: every 47-40 × 39-24 combination (2^24) × 3 low fields, every Type 2 compute field under TRUE and GE, and Type 9/11 control bits × 4 fields. It found 67,764,790 identical words and 196,711 accepted Type 12 words.
+  - Random part (seed 0x60007): 1,984,466 identical words and 7,737 accepted Type 12 words.
+- **Mutants:** 40 of 40 were killed, none by a build failure.
+  - Dispatch mutants: imm or ureg rejected, Type 13 accepted as either form, selectors swapped, bad_word dropped.
+  - Immediate-form mutants: DATA as 15 bits, DATA at 40-25, DATA/RELADDR swapped, count 0 rejected, RELADDR as 23 bits, RELADDR sign-extended, RELADDR 0 rejected, wrong op.
+  - Ureg-form mutants: blank check dropped, blank check narrowed to 31-25 or 30-24, I registers accepted, R15 rejected, bits 7-4 ignored, bit 7 ignored, UREG at 38-31, rx as 3 bits, rx dropped, count set, RELADDR as 23 bits, wrong op.
+  - Conversion mutants: from_v6 dropping cop, else, delayed, cond, imm, ireg, rn, rx, ry, ra, rs, rxa or rya.
+  - One mutant is equivalent, so the script lists it in a comment and does not run it: from_v6 mapping every error to unsupported. decode() handles bad_word first, and `lab::v6::decode` returns only `unsupported` below 2^48. I ran it once and it survived all four modes.
+
+## Evidence
+
+- **DOC:** TR Rev 2.0 (sha256 `2395faeb…4c69`): A-58, A-59 and A-60, Table A-5 (A-22), and Tables A-6..A-10 (A-24..A-27). The A-58, A-59 and A-26 figures were checked on renders.
+- **TEST:** the commands above.
+
+## Uncertainty
+
+- U1: the TR's "UREG 0–256" and the "16-bit value" wording do not affect decoding, which reads the 8-bit field. The question of LCNTR width belongs to the machine lane (DOMAIN_V7 §2).
+- U2: D-004 is applied to Type 12 ureg bits 31-24, which the render draws as an empty cell.
+- U3: RELADDR and DATA are kept raw. Count 0, e ≤ P and the nesting rules belong to the machine lane, so the decoder accepts these words.
+- I did not cross-check against the g21k corpus, because the lane independence rule excludes it.
+- No ambiguous ISA semantics blocked a supported form.
+
+## Blockers
+
+None.
+
+## Next check
+
+- The coordinator compares `lab::v7::decode` with the asm21k words for the V7 kernels through integration. The cases worth checking first: a `LCNTR = Rk` word (UREG at 39-32, 31-24 zero), an immediate count with the DATA high byte non-zero (e.g. 0x0100), and a loop whose end is given as a label (so the assembler fills in RELADDR).
