@@ -519,3 +519,87 @@ None.
 ## Next check
 
 - The coordinator compares `lab::v5::decode` with the asm21k words for the V5 kernels through integration, especially a backward jump_pc (RELADDR with bit 23 set) and an mf_mul_addsub word with rn = rs.
+
+---
+
+# Decoder lane handoff (G3e, contract v0.6, D-024)
+
+- **Base commit:** `lab/decoder` was at `a337e05`. `git merge --no-edit main` fast-forwarded it to main `6f1a2a5`. No merge commit was needed.
+- Only `decoder/` changed. The v0.1-v0.5 decoders, their TSVs and tests are unchanged.
+- **Independence:** I did not read `integration/kernels/V6-KERNELS.md`, `research/g21k/`, `experimental/` or the other lanes' folders. The encodings come from TR A-46/A-47 (Type 8), A-48..A-51 (Type 9), A-55..A-57 (Type 11) and Table A-5; the A-46, A-50, A-56 and A-57 figures were checked on page renders (FIELDS_V6.md K1-K10).
+
+## Bit positions confirmed on the renders
+
+- Type 9 PC-relative (A-50): 47-40 `00001001`, 39 B, 38 A, 37-33 COND, 32-27 RELADDR, 26 J, 25 E, 24 CI, 23 blank (empty cell), 22-0 COMPUTE. Indirect `00001000` has PMI 32-30, PMM 29-27.
+- Type 11 RTS (A-56): 47-40 `00001010`, 39-38 blank, 37-33 COND, 32-27 blank, 26 J, 25 E, 24 LR, 23 blank, 22-0 COMPUTE. RTI (A-57) is `00001011`.
+- Table A-5: E 0 = no ELSE, 1 = ELSE; LR 0 = no loop reentry; B 1 = call; J 1 = delayed.
+- No bit used by a supported form was ambiguous.
+
+## Paths changed
+
+- `decoder/src/decode_v6.cpp`: `lab::v6::decode`, added to `lab_decoder` (still links only `lab_contract`). It decodes Type 8 (jump/call, direct and PC-relative), Type 9 PC-relative and Type 11 RTS itself; the Type 9/11 compute field is decoded by passing the Type 2 word `013e` + field (COND TRUE) to `lab::v5::decode`, with the all-zero field as cop = nop. Every other word goes to `lab::v5::decode`.
+- `decoder/cases_v6.tsv`: 554 rows (288 ok, 253 unsupported, 13 bad_word); header `word status op cond rn rx ry ireg imm delayed ra rs rxa rya cop else comment`.
+- `decoder/FIELDS_V6.md`: citations, field tables, hand examples, compute/ELSE rules, former negatives, uncertainties.
+- `decoder/tests/decoder_v6_test.cpp`: `decoder.v6.valid`, `decoder.v6.invalid`, `decoder.v6.sweep`, `decoder.v6.v5_equiv`.
+- `decoder/tests/mutants_v6.py`: manual mutation script (not a CTest).
+- `decoder/CMakeLists.txt`: source, test executable, 4 CTest entries.
+
+No new dependencies.
+
+## cases_v6.tsv conventions
+
+- `cop` is an op name (`nop` if no compute; always `nop` for non-branch-with-compute ops); `else` is 0/1 (always 0 for other ops). Error rows have `---` in all 14 field columns.
+- For rts / jump_pc6 / call_pc6 the register columns carry the cop's operands, with the cop's usage rules. `imm` is 8 hex digits: raw 24-bit field for call/call_pc, raw 6-bit RELADDR (`00000000`..`0000003f`) for jump_pc6/call_pc6, `-` for rts.
+
+Row composition (554):
+- 242 new rows (139 ok, 97 unsupported, 6 bad_word):
+  - call and call_pc: every COND × delayed/nondelayed (14 each), address/RELADDR edges `000000`, `ffffff`, `7fffff`, `800000`;
+  - jump_pc6 and call_pc6 without compute: every COND × delayed (14 each), RELADDR `00 1f 20 3f 01 3e 11 2a 10 30 04 3c 02 21`;
+  - rts without compute: every COND × delayed (14);
+  - parallel compute under TRUE: each of the 11 in-scope compute ops × {jump_pc6, call_pc6, rts} (33);
+  - ELSE compute: each of the 11 ops × the 3 branch ops (33), covering all six non-TRUE conditions; plus a TR A-49-shaped `IF EQ CALL (PC,17) (DB), ELSE R6=R6+R1`, and D-023 overlap cops (rn = ra, rn = rs);
+  - negatives: calls with LA, CI, LA+CI, blank 25/27/32, COND outside the set; jump (CI)/(LA) on both selectors; Type 9 with A, CI, A+CI, blank 23, COND outside the set, ELSE+TRUE, ELSE+nop, cond + parallel compute (single-function and multifunction), Type 9 indirect; 10 unsupported compute fields in Types 9/11 (unlisted ALU/multiplier opcodes, shifter, PASS with RY ≠ 0, COMP with RN ≠ 0, ra = rs in addsub/mf_mul_addsub, fixed-point multifunction, unlisted multifunction opcode); RTS (LR) ×3, RTI ×3, RTS blank 39/38/39-38/27/32/32-27/23, COND outside the set, ELSE+TRUE, ELSE+nop, cond + parallel compute; Type 10 ×3.
+- 312 rows from cases_v5.tsv (comment prefixed `v0.5 regression |`). Four new negatives that duplicated v0.5 words were dropped in favour of the v0.5 rows.
+
+**Former v0.5 negatives that are ok in v0.6 (9):** `07be04000010`, `07be00000010`, `078000000010` (call_pc); `06be04000200`, `06be00000200`, `068000000200`, `06be04000100` (call); `093e24000000` (jump_pc6 always, imm 04, delayed); `093ff8000000` (jump_pc6 always, imm 3f). Their comments say "v0.5 unsupported, v0.6 ok" and keep the old comment.
+
+## Commands and results (GCC 13.3, 2026-12-27)
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh     # Debug: 195/195 passed (3 module.* tests skip as before)
+    rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release \
+      && cmake --build build-release -j4 && ctest --test-dir build-release --output-on-failure -j4   # 195/195 passed
+    LAB_JOBS=4 python3 decoder/tests/mutants_v6.py <fresh scratch dir>   # 46 of 46 mutants killed
+
+- **decoder.v6.valid:** 576 checks, 0 failures. Every ok row is checked against the decoder, the independent mask/value oracle in the test (its own Type 2 patterns for the compute field) and the v0.5 rule. Gates: every COND × delayed for jump, jump_pc, call, call_pc, rts, jump_pc6, call_pc6; RELADDR 00/1f/20/3f for both Type 9 ops; every compute op as cop, parallel and ELSE, for each of the three branch-with-compute ops; an ELSE row for every non-TRUE condition.
+- **decoder.v6.invalid:** 7,188,020 checks, 0 failures: the 266 error rows; bits 48-63 on every ok word; for every accepted compute field (1,196,544) under Type 9 jump, Type 9 call and Type 11: ELSE with TRUE and conditional + parallel compute (7,179,264 words); ELSE with no compute for every COND × RELADDR × B × J.
+- **decoder.v6.sweep:** 92,132,754 checks, 0 failures:
+  - single-bit flips of every ok word against the oracle, with explicit expectations for A/CI/LR/blank bits, B (jump ↔ call, fields identical) and J;
+  - all 2^23 compute fields in 6 Type 9/11 settings; accepted counts exactly 1,196,545 (TRUE, E=0: all cops + nop), 1,196,544 (E=1, non-TRUE) and 1 (non-TRUE, E=0: only nop);
+  - all 2^17 combinations of bits 39-23 for Types 9 and 11 × 18 compute fields;
+  - all 2^16 Type 8 control combinations for both selectors; every 24-bit address for call and call_pc;
+  - every RELADDR6 × B × J × all 32 COND codes;
+  - 300,000 Type 9 indirect / RTI / Type 10 words (seed 0x10010) all unsupported;
+  - bits 47-40 under every ok word; 3,000,000 random words (seed 0x21066; 647,125 accepted).
+- **Mutants** (46, all killed; none by a build failure): call B/ops/A/CI/blank 25/cond/J; Type 9 rejected, indirect accepted, B ignored/inverted, A/CI/blank 23 ignored, RELADDR6 at 31-26 / 5 bits / sign-extended; Type 11 rejected, RTI accepted, LR/blank 23/39-38/32-27/bit 32 ignored; shared tail: cond ignored/dropped, J polarity, E from bit 24, ELSE+TRUE allowed, ELSE+nop allowed, cond+parallel allowed, cond+nop rejected, zero field rejected, synthesized Type 2 with a bad COND or the wrong selector, field 22-1, unsupported compute accepted, cop not recorded, compute registers dropped; GT code, NE→EQ; from_v5 dropping cond/imm/ireg/rs/rya. Listed as equivalent in the script and not run: from_v5 dropping `delayed`, an in-set COND in the synthesized Type 2 word, field read as 23-0 (bit 23 is rejected first). The script copies with fresh mtimes so a reused WORKDIR rebuilds (a stale object made a reused WORKDIR abort once; use a fresh directory with mutants_v5.py).
+- **decoder.v6.v5_equiv:** 38,700,714 checks, 0 failures. Deterministic part (Type 2 compute fields under 4 CONDs, Type 8 control bits, Types 9 indirect / 9 / 11 / RTI control bits × 5 fields): 3,589,884 v0.5-accepted words identical, 7,484 v0.6-only words, all new ops. Random seed 0x50006: 339,806 v0.5-accepted, 17,627 v0.6-only. Words both reject have the same error class.
+
+## Evidence
+
+- **DOC:** TR Rev 2.0 (sha256 `2395faeb…4c69`): A-46, A-47, A-48..A-51, A-55..A-57, Table A-5 (figures A-46, A-50, A-56, A-57 checked on render); UM Table 3-4.
+- **TEST:** the commands above.
+
+## Uncertainty
+
+- U1 (v0.4, unchanged): bank code k → base + k is DOC-implied.
+- U2: D-004 applied to Type 9 bit 23 and Type 11 bits 39-38, 32-27, 23 (empty cells in the figures). Calls with A or CI set are rejected per DOMAIN_V6 §1 although the TR says "ignored".
+- U3: RELADDR (6- and 24-bit) is kept raw; s6/s24, targets and return addresses are machine-lane rules, not tested here.
+- The cases_v5.tsv comment on `093e24000000` says "with compute"; its compute field is zero. Corrected in the v0.6 row comment only; cases_v5.tsv stays frozen.
+- No ambiguous ISA semantics blocked a supported form.
+
+## Blockers
+
+None.
+
+## Next check
+
+- The coordinator compares `lab::v6::decode` with the asm21k words for the V6 kernels through integration, especially a backward jump_pc6/call_pc6 (RELADDR bit 32 set), an ELSE compute word, an rts with a parallel compute, and a call_pc with a negative RELADDR.
