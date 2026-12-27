@@ -77,6 +77,11 @@ interpreter alone.
   never decodes the two following words. On hardware they are fetched and
   decoded but not executed (UM p. 3-18). Only the timing differs; the
   contract models no cycles.
+- **HV-pcrel (D-023, DOC by analogy + assembler OBS):** `JUMP (PC, 2)` at
+  0x9000 should continue at 0x9002, not 0x9003. A one-instruction marker
+  program distinguishes the two readings.
+- **HV-prec (D-023, DOC):** `F8 = F0 * F4, F8 = F8 + F12` should leave the sum
+  in F8 while MN reflects the product.
 - **Still excluded, a candidate for a later trace:** the sign and AZ/AN of
   x + (−x), and of x × (+0) with x < 0.
 

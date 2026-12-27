@@ -246,3 +246,22 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
     this is a candidate for later.
 - **Kernel steps:** step counts become part of the oracle schema, so
   jump timing is checked independently.
+
+**D-023 · 2026-12-27 · Contract v0.5 (G3d): PC-relative jumps, MUL/ALU same destination.**
+- Owner instruction: "go ahead with v0.5".
+- Interface: `include/lab/contract_v5.hpp` (lab::v5, new op `jump_pc`).
+  Domain: `DOMAIN_V5.md`. Kernels: `V5-KERNELS.md` (clip_hi_pc,
+  repeat_gain_pc, mf_overlap).
+- **PC-relative target:** the jump's own address + RELADDR.
+  - Evidence: DOC (TR p. A-47 "current PC value", with the analogous DO-loop
+    rule on pp. A-59/A-61 "relative to the DO LOOP instruction address")
+    plus OBS of the assembler only (g21k lane, 15/15 probe rows).
+  - Targets outside [0, 2²⁴) are `unsupported_state`.
+  - Recorded as HV-pcrel. This is weaker evidence than other contract rules;
+    a hardware check should confirm it.
+- **Precedence:** when a multiplier and an ALU result name the same register,
+  the ALU result is written (UM p. 2-10 precedence list). The product is still
+  checked and still sets the MUL flags. Two ALU results to one register stay
+  excluded.
+- Unchanged: Types 9/10 PC-relative, CALL, LA, CI, and other multifunction
+  forms.
