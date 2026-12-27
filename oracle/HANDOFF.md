@@ -1100,3 +1100,104 @@ The coordinator's three-way check, per row, with I7 = 0 and 1:
 Mismatches would show listing differences from the C (for example a select
 lowered with both arms evaluated) or machine errors. Report each one with
 its kernel, idx and inputs.
+
+# Oracle handoff (contract v0.9, D-029): lab.v9ops.v1 and lab.v9kernels.v1
+
+- Base commit: e6f28f0 (main, fast-forwarded into lab/oracle from c4e397b)
+- Sources read: include/lab/DOMAIN_V9.md (and V8…V2 through it),
+  include/lab/contract_v9.hpp, integration/kernels/V9-KERNELS.md. Not read
+  or used: decoder/, machine/, the lab assembler, research/g21k/,
+  integration/*.py.
+- Paths changed (oracle/ only): v9_exact.py, generate_v9.py, V9-SCHEMA.md,
+  tests/v9_second.py, tests/common_v9.py,
+  tests/test_v9_{ops,kernels,repeat,second,mutation}.py, CMakeLists.txt
+  (5 CTests), HANDOFF.md. No older file is changed.
+- Dependencies: none beyond Python 3.10+ stdlib.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v9.py --seed 21065 --count 1024 --mode ops     | sha256sum
+python3 -I -B oracle/generate_v9.py --seed 21065 --count 1024 --mode kernels | sha256sum
+CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+TMPDIR=<scratch> python3 -B oracle/tests/test_v9_mutation.py      # mutated copies only in TMPDIR
+~~~
+
+## Results (TEST)
+
+- ops: eba8701ddf7cf1158a87dd78345297067d6339e2798341590484cdc850bf1df4
+  (1121 rows: 97 fixed + 1024); identical under Python 3.11.15 and 3.12.3.
+- kernels: b072b355cfb42f56c19752bfc045ef867b087407a5fd4b5e456839a9af689cbf
+  (1048 rows: 24 fixed + 1024); identical under 3.11.15 and 3.12.3.
+- Outcomes, ops: ok 734, bad_address 171, unsupported_state 150 (i_outside
+  41, i7_post 34, imm6_circular 33, m_range 19, l_max 12, b_plus_l 11),
+  bad_register 49, unsupported 17.
+- Outcomes, kernels: delay4 351 rows (ok 253, bad_address@9006 72,
+  unsupported_state@9007 26); fir4 350 (ok 165, unsupported_state@9008 95,
+  unsupported_number@900c 62 and @900d (sums) 28); echo4 347 (ok 186,
+  unsupported_state@9008 106, unsupported_number@9010 5, @9011 8, @9012 42).
+  Every pointer position has ≥ 36 ok rows per kernel.
+- `oracle.v9.second`: every row of ops seeds 21065 and 7 (1024 each) and
+  kernels seeds 21065 (1024) and 3 (512) agrees with the second method,
+  including the rejection class and PC. The listing steps are 13 / 31 / 26,
+  as the document says.
+- `oracle.v9.repeat`: byte-identical regeneration, both hashes pinned, the 15
+  v1…v8 hashes unchanged, the A8 manifest
+  (5b1c3a4f…fb36) unchanged and `generate_a8.py --check` passes.
+- `oracle.v9.mutation`: 33 mutations, all caught both by the second method
+  and by the generator (fixed-row failure or changed bytes). They are wrap
+  boundaries (≤ vs <, > vs ≥, no down-wrap, linear instead of circular); no
+  I7 rule, or the rule on premodify; Type 4 wrapping; the L_MAX, B + L and
+  I-range bounds; |M| ≤ L; unsigned M; sext6 wrong; §3 order swaps (m/i,
+  l_max/b_plus_l, imm6/i7); bad_register before unsupported; Type 15 L ≠ 0
+  rejected; premodify circular or updating I; postmodify address = new I;
+  load ignoring initialisation; store ignoring writability; B write without
+  I; L write resetting I; I write setting B; delay4 without bad_address;
+  fir4 newest-first; fir4 sum PC; echo4 M4 = 2; echo4 pointer not saved. The mutated copies live only in a
+  tempfile directory (TMPDIR = my scratch in my runs).
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` (Debug, ./build): 343/343
+  passed, including oracle.v9.{ops,kernels,repeat,second,mutation}.
+
+## Evidence
+
+TEST (two independent methods agree on every row; hand fixed rows asserted
+in both). The semantics are DOMAIN_V9 (DOC, with HV-lwrite HYP as stated
+there). No hardware or asm21k claim is made.
+
+## Uncertainty
+
+- **Type 4 imm ≥ 64 is `unsupported`** at execute level, by the v0.7
+  precedent (DO imm ≥ 2^24 / count ≥ 2^16). DOMAIN_V9 §4 says only "decoder
+  field checks". There are 17 such rows, all with status `unsupported`. If the
+  coordinator rules otherwise, these rows can be dropped without changing
+  any other row's outcome.
+- **dag = none on a dag_* op** is never drawn. The model would say
+  `unsupported`, but DOMAIN_V9 does not state it.
+- **Nonzero unused fields** (for example mreg on a Type 4 op) are never
+  drawn. DOMAIN_V9 says only that they stay at their defaults, and the v0.8
+  "ignored at execute" rule is not restated.
+- **The `rule` key** is oracle-only. lab::v9::Error cannot observe it, and a
+  machine comparison should use `status` only.
+- **delay4, above the buffer:** no initialised word lies above C223, so that
+  side has only `bad_address`. The requirement "each side, both error
+  classes" cannot be met there.
+- **fir4 and echo4:** both write through the pointer first, so every
+  out-of-buffer pointer is `unsupported_state` at 9008, and `bad_address`
+  cannot occur. This is not a listing/dataflow disagreement: the prose
+  domain only says "C230 ≤ h ≤ C233" (and C240 ≤ p ≤ C243).
+- **I7 and the sync word:** p = C100/C101 (delay4) is not drawn, because the
+  class would depend on I7 (the sync input exists only at C100 + I7). This
+  is asserted in `oracle.v9.second`.
+
+## Blockers
+
+None. No root contract change is needed.
+
+## Next check
+
+The coordinator's integration test can do the following:
+1. Run each lab.v9ops.v1 row through lab::v9::execute on a Machine built
+   from dag_in, in, dm_in and regions. Compare status, the new
+   I/M/L/B, R[rn] and the dm writes, ignoring `rule`.
+2. Assemble the V9 listings, run them with I7 ∈ {0, 1}, and compare out,
+   state, steps, error and RunResult.pc against reject_pc.
