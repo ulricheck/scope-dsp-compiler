@@ -136,6 +136,8 @@ def to_int(x, k, nearest):
     lead = sig.bit_length() - 1 + ex               # floor(log2 |v|)
     if lead < -126 or lead > 30:
         raise Reject("fix_range")
+    if sign and not nearest and lead < 0:          # TRUNC of -1 < v < 0 (HV-truncneg)
+        raise Reject("trunc_neg")
     if ex >= 0:
         mag = sig << ex
     else:

@@ -13,8 +13,8 @@ from common_v2 import run_script
 import generate_v8 as g8
 
 SHA = {
-    "ops": "787a05ff2a548cae2e406e2be3cfed444ef44abfbf0a7f18c5a2a6a8afea9111",
-    "kernels": "e5514965be3b0e40a2b4338d2e86a4e9ff60104ab6cc0508551a25e3c35d3941",
+    "ops": "9786f53e7280154e489643f8287563ca72610041a5bdcf385e6bdd00f5229e4e",
+    "kernels": "f8a40694660b9eb36d6403e28c16c2e3d72c34debc25cb4ade08db700117b1f2",
 }
 PINNED_OLD = {
     ("generate.py",): "e2eb62f186d50e16f32363f8dfebf289e6cc9b647225b7b75ec972cdb7978141",

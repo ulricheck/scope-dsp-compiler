@@ -42,6 +42,7 @@ MUTATIONS = {
     "scale_bound_128": ("if not SCALE_MIN <= s <= SCALE_MAX:", "if not SCALE_MIN <= s <= SCALE_MAX + 1:"),
     "float_lower_bound_2_127": ("if not MIN_NORMAL <= abs(v) < TWO128:", "if not MIN_NORMAL / 2 <= abs(v) < TWO128:"),
     "float_upper_bound_inclusive": ("if not MIN_NORMAL <= abs(v) < TWO128:", "if not MIN_NORMAL <= abs(v) <= TWO128:"),
+    "trunc_negative_fraction_accepted": ("if rounder is rz_int and -1 < v < 0:", "if False:"),
     "clip_accepts_int_min": ("if x == SIGN or y == SIGN:", "if False:"),
     "comp_i32_unsigned": ("(B[\"an\"] if s32(x) < s32(y) else 0)", "(B[\"an\"] if x < y else 0)"),
     "min_i32_unsigned": ("x if s32(x) <= s32(y) else y", "x if x <= y else y"),

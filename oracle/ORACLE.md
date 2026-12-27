@@ -1378,7 +1378,8 @@ same end rejected 36. step_end (last pass, nested): (yes, no) 46, (yes, yes)
 
 ## Contract v0.8 (D-027): conversions, fixed-point ALU and logic, float ABS/NEG/MIN/MAX, 4 V8 kernels
 
-Binding sources: include/lab/DOMAIN_V8.md (and V7/V6/V5/V4/V3.1 through it),
+Binding sources: include/lab/DOMAIN_V8.md (as amended in main e69634b: TRUNC of
+−1 < v < 0 excluded, HV-truncneg; scale checked first; and V7/V6/V5/V4/V3.1 through it),
 include/lab/contract_v8.hpp, integration/kernels/V8-KERNELS.md, D-027.
 Nothing in machine/, decoder/, research/g21k/ or integration/*.py was read.
 The v1 to v7 outputs are unchanged; `oracle.v8.repeat` re-pins all thirteen
@@ -1397,9 +1398,9 @@ of their hashes.
 
 ~~~bash
 python3 -I -B oracle/generate_v8.py --seed 21065 --count 1024 --mode ops     | sha256sum
-# 787a05ff2a548cae2e406e2be3cfed444ef44abfbf0a7f18c5a2a6a8afea9111  (1333 rows: 309 fixed + 1024)
+# 9786f53e7280154e489643f8287563ca72610041a5bdcf385e6bdd00f5229e4e  (1337 rows: 313 fixed + 1024)
 python3 -I -B oracle/generate_v8.py --seed 21065 --count 1024 --mode kernels | sha256sum
-# e5514965be3b0e40a2b4338d2e86a4e9ff60104ab6cc0508551a25e3c35d3941  (1056 rows: 32 fixed + 1024)
+# f8a40694660b9eb36d6403e28c16c2e3d72c34debc25cb4ade08db700117b1f2  (1056 rows: 32 fixed + 1024)
 ~~~
 
 Bytes as v7, with `"mode":"v8-ops"|"v8-kernels"`.
@@ -1434,8 +1435,8 @@ state `{lo, hi}` (the new words); rect_lim `x, lim, s` -> `y, q, f`. steps
   with cin = 1 (sub), AC (add_ci, sub_ci); AC = bit 32; AV = the exact signed
   value sx ± sy (+ c − 1) outside int32; aos |= av. Float ops on
   `v3.value_n0` (N0). FIX/TRUNC: v = value(x)·2^s as a Fraction, domain
-  v = 0 or 2^-126 ≤ |v| < 2^31, RNE (floor plus a tie test) or
-  `math.trunc`. FLOAT: x = 0 → +0; else v = sx·2^s, 2^-126 ≤ |v| < 2^128,
+  v = 0 or 2^-126 ≤ |v| < 2^31, and for TRUNC also not −1 < v < 0
+  (HV-truncneg); RNE (floor plus a tie test) or `math.trunc`. FLOAT: x = 0 → +0; else v = sx·2^s, 2^-126 ≤ |v| < 2^128,
   `rz32` = floor of |v|/2^(E−23). Scale s = sy in [−128, 127] (checked first).
   `execute` order: unused field ≠ 0 → unsupported; used field > 15 →
   bad_register; `v6.cond_true` (unsupported_state for LT/GE/LE/GT with
@@ -1444,18 +1445,18 @@ state `{lo, hi}` (the new words); rect_lim `x, lim, s` -> `y, q, f`. steps
 - **Second (tests/v8_second.py)**, no code shared with v3..v8_exact: integers
   only (no Fraction); AV from sign bits (same-sign addends, different result
   sign), AC from the 33-bit sum; FIX rounds from the shifted-out remainder
-  (half and odd test); FLOAT keeps the 24 leading significand bits; the row
+  (half and odd test); TRUNC rejects a negative v with floor(log2 |v|) < 0; FLOAT keeps the 24 leading significand bits; the row
   evaluator is a decision list on a copy of the flag set; listings parsed and
   executed instruction by instruction with I7 ∈ {0, 1} and both start
   statuses (the v4..v7 listing machine).
 - **Agreement (TEST):** every row of ops seeds 21065 and 7 (1024 each) and
   kernels seeds 21065 (1024) and 3 (512).
-- **Mutations (`oracle.v8.mutation`, TEST), 26, all caught** by the second
+- **Mutations (`oracle.v8.mutation`, TEST), 27, all caught** by the second
   method and changing or breaking the generator: FLOAT RN instead of RZ; FIX
   ties up; FIX ties to odd; TRUNC toward −∞; sub AC as borrow; sub_ci carry
   inverted; add_ci ignores the carry; sub AV from the add formula; aos not
   sticky; FIX af = 0; FLOAT af = 0; FIX accepts −2^31; FIX without the 2^-126
-  bound; scale bound 128; FLOAT lower bound 2^-127; FLOAT upper bound
+  bound; TRUNC accepts −1 < v < 0; scale bound 128; FLOAT lower bound 2^-127; FLOAT upper bound
   inclusive; CLIP accepts −2^31; COMP unsigned; MIN unsigned; ABS clears AS;
   NEG accepts +0; float MIN picks the larger; false condition checks the
   domain; unused field ignored; rect_lim without the IF GT PASS; cvt_gain
@@ -1466,10 +1467,11 @@ state `{lo, hi}` (the new words); rect_lim `x, lim, s` -> `y, q, f`. steps
 PRNG SplitMix64(seed XOR 0x5638000000000000).
 
 **ops.** 309 fixed rows (FIXED_OPS, asserted on status, result and
-status_out): 177 hand rows (every edge listed in DOMAIN_V8 §6: both c for
+status_out): 181 hand rows (every edge listed in DOMAIN_V8 §6: both c for
 add_ci/sub_ci, AV/AC edges, signed COMP/MIN/MAX, CLIP cases and −2^31, ABS/
 NEG/MIN/MAX incl. +0 and invalid operands, FIX/TRUNC ties ±0.5, ±1.5,
-±2.5, 3.5, −3.5, ±2^31 and 2^31 − 2^7, 2^-126 bounds, s = −128/127/128/
+±2.5, 3.5, −3.5, TRUNC −0.5 / −0.75 BY 0 / −2^-126 BY 125 rejected,
+TRUNC −1.0 → −1, FIX −0.5 → 0 and −0.75 → −1, ±2^31 and 2^31 − 2^7, 2^-126 bounds, s = −128/127/128/
 −129/−2^31, FLOAT 0x01000003 → 0x4b800001, 0x7fffffff → 0x4effffff, ±2^128
 and 2^-126 bounds; condition true/false/no domain check, unsupported_state
 after av = 1, az ∧ an; field and register order) plus 132 mechanical rows
@@ -1514,25 +1516,26 @@ s 25..40, tiny s or scale edges, |x| = lim, small values.
 | neg_f32 | 26 | 5 | 2 | 3 | 4 | 5 |
 | min_f32 | 18 | 8 | 0 | 3 | 9 | 6 |
 | max_f32 | 24 | 4 | 0 | 4 | 7 | 5 |
-| fix_f32 | 64 | 10 | 1 | 3 | 6 | 8 |
-| trunc_f32 | 50 | 9 | 1 | 4 | 7 | 10 |
+| fix_f32 | 65 | 10 | 1 | 3 | 6 | 8 |
+| trunc_f32 | 48 | 9 | 1 | 4 | 7 | 13 |
 | fix_by_f32 | 47 | 7 | 0 | 4 | 8 | 22 |
-| trunc_by_f32 | 41 | 12 | 0 | 4 | 9 | 18 |
+| trunc_by_f32 | 38 | 12 | 0 | 4 | 9 | 23 |
 | float_i32 | 54 | 14 | 2 | 5 | 10 | 0 |
 | float_by_i32 | 38 | 9 | 0 | 5 | 10 | 27 |
-| total | 817 | 139 | 14 | 83 | 170 | 110 |
+| total | 813 | 139 | 14 | 83 | 170 | 118 |
 
-Computed rows: ties fix 15, trunc 10, fix_by 6, trunc_by 7 (FIX results all
+Computed rows: ties fix 15, trunc 9, fix_by 6, trunc_by 7 (FIX results all
 even); |v| in [2^30, 2^31) 4/5/4/5; FLOAT operands > 24 bits 37 (30
 inexact) and 21 (15 inexact) for float_i32 / float_by_i32; carry in 0 / 1:
 add_ci 20 / 27, sub_ci 35 / 25; AV = 1: sub 7, add_ci 5, sub_ci 3.
+TRUNC rejected for −1 < v < 0: 8 rows.
 
 | kernel | ok | unsupported_number | detail |
 |---|---|---|---|
 | cvt_gain | 223 | 43 | out = 0 in 35 |
 | clamp_i | 215 | 47 | |
 | carry64 | 260 | 0 | every input in domain; aos set 52, carry out of lo 150 |
-| rect_lim | 198 | 70 | IF GT taken 44, not taken 154 |
+| rect_lim | 157 | 111 | IF GT taken 42, not taken 115; 41 rejections are TRUNC of −1 < v < 0 |
 
 ### Manual confirmations (DOC; same UM and TR files as v0.4)
 
@@ -1588,6 +1591,6 @@ add_ci 20 / 27, sub_ci 35 / 25; AV = 1: sub 7, add_ci 5, sub_ci 3.
   multiplier under RND32=1 "flushes the eight LSBs of each input operand".
   **UM pp. 1-13, 5-11:** 32-bit data "is aligned to the upper 32 bits of
   the DM Data bus". Agree (exact 40-bit value, consumers see RZ32).
-- **Possible disagreement, reported, behaviour unchanged (see HANDOFF):** TR
-  p. B-39 "negative underflows that are rounded by truncation return –1
-  (0xFF FFFF FF00)".
+- **TR p. B-39** "negative underflows that are rounded by truncation return
+  –1 (0xFF FFFF FF00)": reported as a possible disagreement; DOMAIN_V8 now
+  excludes TRUNC of −1 < v < 0 (e69634b, HV-truncneg), implemented here.

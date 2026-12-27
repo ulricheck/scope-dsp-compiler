@@ -194,6 +194,8 @@ def _to_fixed(x, s, st, rounder):
     v = v3.value_n0(x) * Fraction(2) ** s
     if v != 0 and not MIN_NORMAL <= abs(v) < TWO31:
         raise Rejected("fix_range")
+    if rounder is rz_int and -1 < v < 0:
+        raise Rejected("trunc_neg")              # DOMAIN_V8 section 4 amendment (HV-truncneg)
     r = rounder(v) & M32
     return r, float_status(st, r)
 

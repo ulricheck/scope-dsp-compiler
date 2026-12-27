@@ -778,7 +778,8 @@ draft on main was not read).
 
 # Oracle handoff (contract v0.8, D-027)
 
-- Base commit: cc84bde (main, fast-forwarded into lab/oracle)
+- Base commit: cc84bde, then main e69634b merged (DOMAIN_V8 §4 amendment:
+  TRUNC of −1 < v < 0 unsupported_number, HV-truncneg; scale checked first)
 - Paths changed (oracle/ only): v8_exact.py, generate_v8.py,
   tests/v8_second.py, tests/common_v8.py,
   tests/test_v8_{ops,kernels,repeat,mutation}.py, CMakeLists.txt (4 new
@@ -797,15 +798,16 @@ CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
 
 ## Results (TEST, 2026-12-27, GCC 13; same bytes with Python 3.11.15 and 3.12.3)
 
-- ops (lab.v8ops.v1): 787a05ff2a548cae2e406e2be3cfed444ef44abfbf0a7f18c5a2a6a8afea9111,
-  1333 rows (309 fixed + 1024): 956 ok (817 computed, 139 condition false),
-  14 unsupported, 83 bad_register, 170 unsupported_state, 110
-  unsupported_number. Per-op table in ORACLE.md.
-- kernels (lab.v8kernels.v1): e5514965be3b0e40a2b4338d2e86a4e9ff60104ab6cc0508551a25e3c35d3941,
-  1056 rows (32 fixed + 1024): 896 ok, 160 unsupported_number. cvt_gain
-  223/43, clamp_i 215/47, carry64 260/0, rect_lim 198/70.
-- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` on main cc84bde plus
-  this change (root Python 3.11.15): 273 tests, 0 failed; the 3 module.*
+- ops (lab.v8ops.v1): 9786f53e7280154e489643f8287563ca72610041a5bdcf385e6bdd00f5229e4e,
+  1337 rows (313 fixed + 1024): 952 ok (813 computed, 139 condition false),
+  14 unsupported, 83 bad_register, 170 unsupported_state, 118
+  unsupported_number (8 of them TRUNC of −1 < v < 0). Per-op table in ORACLE.md.
+- kernels (lab.v8kernels.v1): f8a40694660b9eb36d6403e28c16c2e3d72c34debc25cb4ade08db700117b1f2,
+  1056 rows (32 fixed + 1024): 855 ok, 201 unsupported_number. cvt_gain
+  223/43, clamp_i 215/47, carry64 260/0, rect_lim 157/111 (41 by the
+  TRUNC rule).
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` on main e69634b plus
+  this change (root Python 3.11.15): 274 tests, 0 failed; the 3 module.*
   tests are skipped by design. oracle.v8.ops, .kernels, .repeat and
   .mutation are new.
 
@@ -825,7 +827,7 @@ have no delay-slot state).
 - TEST, two methods: v8_exact (Fraction values) and v8_second (integer
   shifts, adder bit formulas, CLIP as a clamp; listings parsed and executed)
   agree on every row of ops seeds 21065 and 7 and kernels seeds 21065 and 3.
-- TEST, 26 mutations caught (FLOAT RN vs RZ, FIX ties up / to odd, TRUNC
+- TEST, 27 mutations caught (incl. TRUNC accepts −1 < v < 0) (FLOAT RN vs RZ, FIX ties up / to odd, TRUNC
   toward −∞, sub AC as borrow, sub_ci/add_ci carry, AV formula, aos, af of
   FIX and FLOAT, ±2^31 / 2^-126 / 2^128 bounds, scale 128, CLIP −2^31, COMP and
   MIN unsigned, ABS AS, NEG +0, MIN/MAX swap, false-condition domain check,
@@ -837,7 +839,10 @@ have no delay-slot state).
 
 ## Manual vs DOMAIN_V8 (reported; behaviour = DOMAIN_V8)
 
-1. **TRUNC of a small negative value (possible disagreement).** TR p. B-39:
+1. **TRUNC of a small negative value. Resolved: DOMAIN_V8 e69634b excludes
+   TRUNC of −1 < v < 0 (HV-truncneg); fixed rows TRUNC −0.5, −0.75 BY 0 and
+   −2^-126 BY 125 rejected, TRUNC −1.0 → −1, FIX −0.5 → 0, FIX −0.75 → −1.**
+   Original report: TR p. B-39:
    "All positive underflows return zero (0). Negative underflows that are
    rounded-to-nearest return zero (0), and negative underflows that are
    rounded by truncation return –1 (0xFF FFFF FF00)." DOMAIN_V8: TRUNC
@@ -871,12 +876,13 @@ have no delay-slot state).
    RZ-vs-RN difference is exercised in cvt_gain (fixed row x = 0x7fffffff,
    g = 1.0: RZ gives out 0x7fffff80; RN would give 1.0 and FIX would reject
    2^31) and in the ops rows.
-3. Scale check order: the `_by` forms reject s ∉ [−128, 127] even when the
+3. Scale check order (confirmed in DOMAIN_V8 e69634b): the `_by` forms reject s ∉ [−128, 127] even when the
    operand is +0 or 0 (`fix +0 by 128`, `float 0 by 128` are
-   unsupported_number). DOMAIN_V8 §4 lists the scale rule first; please
-   confirm.
-4. FIX/TRUNC results that are 0 from a negative v (−0.5 → 0) have an = 0,
-   az = 1 (an = "r < 0").
+   unsupported_number).
+4. FIX results that are 0 from a negative v (−0.5 → 0) have an = 0,
+   az = 1 (an = "r < 0"); TRUNC never gives such a 0 now.
+5. rect_lim: the TRUNC rule rejects y · 2^s in (−1, 0), e.g. x = −0.5,
+   lim = 1, s = 0 (41 kernel rows).
 
 ## Uncertainty
 
