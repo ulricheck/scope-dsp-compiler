@@ -192,3 +192,17 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   - The decoder lane must not read the asm21k or A8 files.
   - The oracle derives results from V3-KERNELS.md and DOMAIN_V3.md only.
   - Integration compares all three.
+
+**D-020 · 2026-12-27 · DOMAIN_V3 amendment: fixed-overflow conditions.**
+- The machine lane (f48a8bf, D3-1) read the rendered UM Table 3-4 footnotes:
+  LT = (¬AF ∧ (AN ⊕ (AV ∧ ¬ALUSAT))) ∨ (AF ∧ AN ∧ ¬AZ).
+- DOMAIN_V3's LT = an was therefore wrong when af = 0 and av = 1.
+  Minimal example: R2 = R0 + R1 with 0x7FFFFFFF + 1, then IF LT.
+- Amendment: LT, GE, LE and GT also return `unsupported_state` when ¬af ∧ av.
+  This is the conservative choice; modelling the xor is deferred.
+- None of the 11 kernels is affected.
+- Pending, batched for v0.3.1:
+  - Lift exclusion 5 (ties) for float ops. UM p. 2-8 states ties-to-even, as
+    found independently by both the machine and oracle lanes. It does not cover
+    the SSFR tie.
+  - The owner's decision on +0 results.

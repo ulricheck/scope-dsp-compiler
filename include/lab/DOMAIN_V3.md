@@ -52,9 +52,14 @@ bit is ever set by an in-domain float op.
 
 - The condition is evaluated on `status` as it is before the instruction.
 - **EQ** = az, **NE** = ¬az.
-- For **LT, GE, LE and GT**, if az ∧ an at evaluation the result is
-  `unsupported_state`. UM Table 3-4 has a lost-overbar reading issue; the
-  readings agree only when ¬(az ∧ an). Otherwise:
+- For **LT, GE, LE and GT**, the result is `unsupported_state` if, at
+  evaluation, either of these holds:
+  - az ∧ an;
+  - ¬af ∧ av, i.e. the last ALU op was fixed-point and overflowed.
+
+  The rendered UM Table 3-4 (p. 3-15) gives LT = (¬AF ∧ (AN ⊕ (AV ∧ ¬ALUSAT)))
+  ∨ (AF ∧ AN ∧ ¬AZ), and the lab does not model the fixed-overflow branch
+  (D-020, machine lane D3-1). Otherwise:
   - LT = an
   - GE = ¬an
   - LE = an ∨ az

@@ -159,8 +159,8 @@ def cond_model(c: str, st: int):
         return az
     if c == "ne":
         return not az
-    if az and an:
-        return None
+    if (az and an) or (not st & B["af"] and st & B["av"]):
+        return None                                   # DOMAIN_V3 / D-020
     return {"lt": an, "ge": not an, "le": an or az, "gt": not (an or az)}[c]
 
 
@@ -325,7 +325,7 @@ def parse_cases_v3(path: Path) -> list[dict]:
 
 N = r"(\d{1,2})"
 IMM = r"(0x[0-9A-Fa-f]+|\d+)"
-CND = r"(?:IF (EQ|NE|LT|GE|LE|GT) )?"
+CND = r"(?:IF (EQ|NE|LT|GE|LE|GT|TRUE) )?"
 TEXT = [
     ("mul_f32", re.compile(rf"^{CND}F{N} = F{N} \* F{N};$")),
     ("mul_ssfr", re.compile(rf"^{CND}R{N} = R{N} \* R{N} \(SSFR\);$")),
@@ -339,6 +339,7 @@ TEXT = [
     ("dm_load_abs", re.compile(rf"^[RF]{N} = DM\({IMM}\);$")),
     ("dm_store_abs", re.compile(rf"^DM\({IMM}\) = [RF]{N};$")),
     ("load_imm", re.compile(rf"^R{N} = {IMM};$")),
+    ("load_imm_f", re.compile(r"^F(\d{1,2}) = (-?\d+\.\d+(?:[eE][-+]?\d+)?);$")),   # same Type 17 word
     ("jump", re.compile(r"^JUMP (0x[0-9A-Fa-f]+|\d+|[A-Za-z_]\w*) \(DB\);$")),
     ("nop", re.compile(r"^NOP;$")),
 ]
@@ -351,9 +352,15 @@ def text_expect(text: str):
         if not m:
             continue
         g = list(m.groups())
+        if op == "load_imm_f":
+            import struct
+            bits = struct.unpack("<I", struct.pack("<f", float(g[1])))[0]
+            check(struct.unpack("<f", struct.pack("<I", bits))[0] == float(g[1]), f"float literal {g[1]} inexact")
+            op, g = "load_imm", [g[0], hex(bits)]
         e = dict(op=op, cond="always", rn=0, rx=0, ry=0, ireg=0, imm=0, delayed=int(op == "jump"))
         if op in COMPUTE:
-            e["cond"] = (g.pop(0) or "always").lower()
+            c = (g.pop(0) or "always").lower()
+            e["cond"] = "always" if c == "true" else c
             regs = [int(v) for v in g]
             if max(regs) > 15:
                 return None
@@ -780,6 +787,8 @@ def cmd_selftest(_a) -> None:
     eq(op_model("add_i32", 0x7FFFFFFF, 1, 0), (0x80000000, B["an"] | B["av"] | B["aos"]), "i32 signed overflow")
     eq(op_model("add_i32", 0xFFFFFFFF, 1, 0), (0, B["az"] | B["ac"]), "i32 carry")
     eq(cond_model("lt", B["az"] | B["an"]), None, "lt ambiguous")
+    eq(cond_model("lt", B["an"] | B["av"]), None, "lt after fixed overflow (D-020)")
+    eq(cond_model("lt", B["an"] | B["av"] | B["af"]), True, "lt float with av set")
     eq(cond_model("le", B["az"]), True, "le with az")
     eq(cond_model("gt", 0), True, "gt")
     eq(rn32(Fraction(3, 10)), 0x3E99999A, "0.3")
@@ -792,6 +801,8 @@ def cmd_selftest(_a) -> None:
     eq(text_expect("IF LT F1 = PASS F2;")["cond"], "lt", "text cond")
     eq(text_expect("COMP(F2, F0);")["rx"], 2, "text comp")
     eq(text_expect("R0 = 0x3F800000;")["imm"], 0x3F800000, "text imm")
+    eq(text_expect("F1 = 1.5;"), dict(op="load_imm", cond="always", rn=1, rx=0, ry=0, ireg=0, imm=0x3FC00000,
+                                      delayed=0), "float literal imm")
     eq(text_expect("IF NE JUMP target (DB);"), None, "conditional jump outside")
     eq(text_expect("F0 = F1 * F4, F8 = F8 + F12, F9 = F8 - F12;"), None, "multifunction outside")
 
