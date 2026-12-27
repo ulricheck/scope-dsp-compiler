@@ -203,3 +203,124 @@ None.
 
 - The coordinator or oracle lane should confirm U1, for example with a MAME or snd-pulsar Type 15 decode, or by comparing with the hand-assembled kernel words in `integration/kernels/`.
 - Then compare the kernel words with `lab::v2::decode` in integration.
+
+---
+
+# Decoder lane handoff (G3b, contract v0.3, D-019)
+
+- Base commit: branch `lab/decoder` fast-forwarded to main `684908e`.
+- Only `decoder/` changed. The v0.1 and v0.2 decoders and their tests are unchanged.
+- **Independence:** these inputs were not read:
+  - `research/g21k/fixtures/`
+  - the `research/g21k/*.md` tables
+  - `experimental/llvm-sharc/`
+  - `integration/kernels/gain.tsv`
+
+  From V3-KERNELS.md only the forms list was read.
+
+## Paths changed
+
+- `decoder/src/decode_v3.cpp`: `lab::v3::decode`, built into `lab_decoder`. lab_decoder still links only `lab_contract`.
+- `decoder/cases_v3.tsv`: 129 rows (50 ok, 74 unsupported, 5 bad_word).
+- `decoder/FIELDS_V3.md`: citations F1-F16, per-form derivations, unused-field policy, negatives, uncertainties U1-U5.
+- `decoder/tests/decoder_v3_test.cpp`: `decoder.v3.valid`, `decoder.v3.invalid` and `decoder.v3.sweep`.
+- `decoder/CMakeLists.txt`.
+
+## Supported (everything else unsupported; bits >= 48 give bad_word)
+
+Type 2 compute takes COND ∈ {31 always, 0 eq, 16 ne, 1 lt, 17 ge, 2 le, 18 gt}. Bit 22 must be 0, and the blank bits 39-38 and 32-23 must be 0. The supported compute ops:
+
+| op | CU | opcode | rule for unused fields |
+|---|---|---|---|
+| add_i32 | 00 | 0x01 | – |
+| add_f32 | 00 | 0x81 | – |
+| sub_f32 | 00 | 0x82 | – |
+| pass_f32 | 00 | 0xA1 | RY must be 0 |
+| comp_f32 | 00 | 0x8A | RN must be 0 |
+| mul_f32 | 01 | 0x30 | – |
+| mul_ssfr | 01 | 0x79 | – |
+
+The other forms:
+- **Type 14** (`000 100 G D UREG ADDR`): G = 0. D = 0 gives dm_load_abs, D = 1 gives dm_store_abs. UREG must be 0x00-0x0F.
+- **Type 15:** as in v0.2.
+- **Type 17** (`000 01111 UREG DATA`): load_imm, with UREG 0x00-0x0F.
+- **Type 8:** JUMP (DB), as in v0.2.
+- **Type 21:** NOP is the single word `000000000000`. Bits 47-39 are fixed at zero by the figure, and bits 38-0 are blank and must be zero under D-004.
+
+Positive rows per op:
+
+| op | rows |
+|---|---|
+| mul_f32 | 3 |
+| mul_ssfr | 3 |
+| add_f32 | 4 |
+| sub_f32 | 4 |
+| pass_f32 | 4 |
+| comp_f32 | 4 |
+| add_i32 | 4 |
+| dm_load | 3 |
+| dm_store | 4 |
+| dm_load_abs | 4 |
+| dm_store_abs | 4 |
+| load_imm | 4 |
+| jump | 4 |
+| nop | 1 (unique word) |
+
+Every condition has at least 2 rows.
+
+## Commands and results (GCC 13.3, 2026-12-27)
+
+    LAB_JOBS=4 bash scripts/test.sh     # Debug: 116/116 passed
+    rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release \
+      && cmake --build build-release -j4 && ctest --test-dir build-release --output-on-failure   # 116/116 passed
+
+- **decoder.v3.valid:** 50 checks. Each TSV row is checked against both the decoder and the independent mask/value oracle.
+- **decoder.v3.invalid:** 911 checks. The oracle agrees on every error row.
+- **decoder.v3.sweep:** 2,053,004 checks, 0 failures. The sweep covers:
+  - bit flips of every positive word;
+  - 4096 register combinations × 7 compute ops;
+  - all 32 COND values;
+  - all CU × opcode × bit-22 combinations;
+  - all 256 UREG codes for Types 14, 15 and 17, crossed with G and D;
+  - jump B/A/J/CI/COND;
+  - bits 47-40 on every base;
+  - every NOP body bit;
+  - Type 2 blank bits;
+  - 2,000,000 random words (seed 0x21065; 489,551 accepted).
+- **Mutation check by hand (not committed):** 18 mutants run, and the tests killed 17. The killed mutants covered:
+  - the GT code;
+  - LE decoded as LT;
+  - the PASS RY check;
+  - the COMP RN check;
+  - the add_i32 opcode;
+  - the Type 14 G check;
+  - the Type 14 D polarity;
+  - the Type 17 code;
+  - NOP bit 39;
+  - the NOP blank bits;
+  - the UREG width;
+  - the multifunction check;
+  - the Type 2 blank bits;
+  - jump accepting conditions;
+  - CU 10 accepted;
+  - the Type 14 selector, killed by the sweep only;
+  - the cond field dropped.
+
+  The one survivor writes RY into the output for PASS. That field is already forced to 0, so the mutant is equivalent.
+
+## Uncertainties
+
+- **U1: D polarity for Type 14.** D = 0 is read and D = 1 is write, by analogy with Table A-5's DMD entry; this is the same reasoning as assumption A-7. No TR statement gives the polarity for Type 14 explicitly. It needs a cross-check against asm21k by the coordinator.
+- **U2: unused register fields.** COMP's RN and PASS's RY must be zero as lab policy. The TR does not call them unspecified.
+- **U3: TR Table B-2 wording.** The table says "Fn = COMP(Fx, Fy)", but page B-31 gives no destination. I follow B-31. The opcode is 0x8A either way.
+- **U4: condition evaluation.** Questions about how conditions evaluate (DOMAIN_V3) do not affect decoding. The code numbers themselves are unambiguous.
+- **U5: blank bits.** The D-004 rule applies as listed in FIELDS_V3.md.
+
+## Blockers
+
+None.
+
+## Next check
+
+- The coordinator compares `lab::v3::decode` with the asm21k a8 words, through integration.
+- Any disagreement on U1 or U2 should come back with the exact word.
