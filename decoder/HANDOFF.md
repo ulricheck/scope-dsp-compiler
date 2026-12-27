@@ -794,3 +794,100 @@ None.
   - `R6 = PASS R11` (RY = 0);
   - a v0.8 op as an RTS ELSE cop.
 - If asm21k emits non-zero unused fields, revisit U2.
+
+---
+
+# Decoder lane handoff (G3h, contract v0.9, D-029)
+
+- **Base commit:** `lab/decoder` fast-forwarded to main `e6f28f0` (contract v0.9).
+- Only `decoder/` changed. The v0.1-v0.8 decoders, TSVs and tests are unchanged.
+- **Independence:** I did not read `integration/kernels/V9-KERNELS.md`, `research/g21k/`, or the `assembler/` and `oracle/` sources. Bit fields come from TR page renders: A-34 (Type 3), A-36 (Type 4), A-63 (Type 14), A-69 (Type 17), A-26 (Table A-9 UREG), plus Table A-5 (A-20..A-22) for G, U and DMD. Citations per field are in FIELDS_V9.md.
+
+## TR reading vs the coordinator's (PROPOSAL-V9 §2, DOMAIN_V9 §1)
+
+Confirmed: no disagreement, nothing ambiguous.
+- Type 3: 47-45 `010`, 44 U, 43-41 I, 40-38 M, 37-33 COND, 32 G, 31 D, 30-23 UREG, 22-0 COMPUTE.
+- Type 4: 47-45 `011`, 44 `0`, 43-41 I, 40 G, 39 D, 38 U, 37-33 COND, 32-27 DATA, 26-23 DREG, 22-0 COMPUTE.
+- Type 14: `000 100` G D UREG(39-32) ADDR(31-0). Type 17: `000 01111` UREG(39-32) DATA(31-0).
+- U: 0 = premodify (`*_pre`), 1 = postmodify (`*_post`), explicit in Table A-5. D: 0 = load, 1 = store (Table A-5 DMD by analogy, as FIELDS_V2 U1).
+- UREG: I 0x10-0x17, M 0x20-0x27, L 0x30-0x37, B 0x40-0x47 (Table A-9 render).
+- **None of the four types has a blank bit** (all 48 bits named on the renders), so the DOMAIN_V9 blank-field rule has nothing to check. The fixed opcode bits are checked, including Type 4 bit 44.
+
+## Paths changed
+
+- `decoder/src/decode_v9.cpp`: `lab::v9::decode`. `lab::v8::decode` runs first, and a word it accepts is returned converted (op indices 1:1). Rejected words with top bits `010` (Type 3), `011` (Type 4), `000 01111` (Type 17) or `000 100` (Type 14) are checked against the v0.9 rules.
+- `decoder/cases_v9.tsv`: 2460 rows, in the v8 columns plus `mreg` and `dag` before `comment`.
+  - 810 new rows: 245 ok, 557 unsupported, 8 bad_word.
+  - The 1650 v8 rows are prefixed `v0.8 regression |`. Four former v8 negatives are now ok (Type 14/17 with I0, M0, L7) and are marked `v0.8 unsupported, v0.9 ok`.
+- `decoder/FIELDS_V9.md`: citations, field table, the blank-field finding, hand examples, the Type 4/15 overlap, row inventory, uncertainties.
+- `decoder/tests/decoder_v9_test.cpp`: `decoder.v9.valid`, `.invalid`, `.sweep`, `.v8_equiv`.
+- `decoder/CMakeLists.txt`: the source, the test executable and 4 CTest entries.
+
+No new dependencies. The TSV generator and the mutation script are in scratch only and not committed: `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v9/gen_cases_v9.py` and `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v9/mutants_v9.py`.
+
+## Test oracle (independent of decode_v9.cpp)
+
+The oracle re-encodes. It reads a candidate v0.9 instruction off the field positions, then this file's own encoder builds the canonical word for it (G = 0, COND = TRUE, COMPUTE = 0, R or DAG1 ureg). The word is a v0.9 form only if the two words are equal. Every other word must equal the lifted `lab::v8::decode`.
+
+## Commands and results (GCC 13.3, 2026-12-27)
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh     # 342/342 passed (3 module.* skipped as before)
+    LAB_JOBS=4 python3 /tmp/claude-1000/s/467824994861/scratchpad/decoder-v9/mutants_v9.py <fresh dir>
+
+- **decoder.v9.valid:** 1950 checks, 0 failures.
+  - Each ok row is checked against the decoder, the oracle and the v8 rule, and must re-encode to its word.
+  - Coverage gates for each of the 11 new ops: at least 16 rows; all 8 I values; all 16 R values (Types 3/4); all 8 M values (Type 3); DATA 0/1/31/32/63 (Type 4); every DAG1 class with index 0 and 7 (dag ops).
+  - At least two load and two store Type 4/Type 15 overlap pairs; at least 700 v8 regression ok rows.
+- **decoder.v9.invalid:** 21,226 checks, 0 failures.
+  - The error rows; bits 48-63 on every ok word.
+  - Every COND ≠ TRUE and every COMPUTE bit, for Types 3/4 × U × D.
+  - Every non-R ureg in Type 3. G = 1 and Type 4 bit 44 = 1 for every I.
+  - Every non-R, non-DAG1 ureg in Types 14 (G = 0) and 17; every ureg with Type 14 G = 1.
+- **decoder.v9.sweep:** 37,650,384 checks, 0 failures.
+  - Single-bit flips of every ok word, against the oracle.
+  - Types 3 and 4: all 2^22 values of bits 44-23 × 4 COMPUTE values, with explicit expectations. Exactly 4096 (T3) and 32768 (T4) words are accepted, as predicted.
+  - Group 000: bits 44-32 (2^13) × 6 low words; exactly 576 v0.9 forms.
+  - 4,000,000 random words, seed 0x9009, biased to the four types; 784,876 accepted.
+- **decoder.v9.v8_equiv:** 56,528,412 checks, 0 failures.
+  - Outside the v0.9 forms, v9 equals v8 exactly. Inside them, v8 returns `unsupported` and v9 returns the oracle instruction.
+  - Inputs: TSV rows; every 47-40 × 39-24 (2^24) × 3 low fields; every Type 3/4 head × 39-24 with bit 23 set; 2,000,000 random words, seed 0x80009.
+- **Mutation check:** 78 of 78 mutants killed: 58 by `valid`, 20 by `invalid`, none by `sweep` alone and none by a build failure.
+  - Dispatch: v8 result ignored; each new path rejected; T3/T4 swapped; Type 14 selector loosened or narrowed; Type 17 selector narrowed; bad_word dropped.
+  - Type 3: COND unchecked or shifted; G / ureg / COMPUTE checks dropped or narrowed; U or D inverted or moved; I/M/RN moved, swapped, narrowed or dropped; ops swapped.
+  - Type 4: the same field mutants, plus bit 44 ignored, EQ accepted, DATA narrowed, moved, sign-extended or dropped, and mreg set.
+  - DAG1 ureg: DAG2 accepted; each group missing; I/M and L/B swapped; group 0101 accepted; index narrowed.
+  - Type 14/17: G ignored, D inverted or moved, UREG moved, ADDR/DATA narrowed, wrong op.
+  - from_v8 dropping each of the 15 fields.
+  - Equivalent mutants, not counted (listed in the script; two were run once and survived as expected):
+    - group 000 or default branch returning `unsupported` instead of the v8 error (v8 returns only `unsupported` below 2^48);
+    - from_v8 mapping every error to `unsupported`;
+    - group 0000 (R) accepted as I (R uregs are always taken by v8 first);
+    - 4-bit DAG1 index (bit 3 is already forced to 0).
+  - An earlier run killed two selector mutants only in `sweep`, and four "path dropped" mutants only by the build (unused-function warning). I added 48 group-000 neighbour rows and replaced those four with behavioural mutants. Both groups are now killed by the table modes.
+
+## Evidence
+
+- **DOC:** TR Rev 2.0 (sha256 `2395faeb…4c69`):
+  - A-33/A-34 and A-35/A-36 (Types 3 and 4), A-63, A-69, A-26 (Table A-9), A-18, A-20..A-22 (Table A-5: DMD, DMI, DMM, G, U), each checked on a render (PDF = page + 20);
+  - UM Table 3-4 (TRUE = 31).
+- **TEST:** the commands above.
+- **HYP / lab policy:** the D polarity (U1, by analogy with DMD); rejecting COND ≠ TRUE and COMPUTE ≠ 0 (contract scope, not a TR limit).
+
+## Uncertainty
+
+- No asm21k cross-check, by the independence rule. The D polarity of Types 3/4/14 is the main point worth confirming against assembler output.
+- Type 4 `imm` is the raw 6-bit field; sign extension is left to the machine (DOMAIN_V9 §1).
+
+## Blockers
+
+None. No root change needed.
+
+## Next check
+
+- Coordinator: compare `lab::v9::decode` with asm21k words for the V9 kernels, first of all:
+  - `R0 = DM(I0, M1)` → `507e00000000`;
+  - `DM(M5, I3) = R6` → `477e83000000`;
+  - `R2 = DM(I1, 1)` → `627e09000000`;
+  - `B0 = 0xC220` → `0f400000c220`;
+  - `I0 = DM(0xC210)` → `10100000c210`.
+- Which encoding asm21k picks for `DM(<small>, Ia)` (Type 4 or Type 15) is a question for the g21k lane. Both encodings decode correctly here.
