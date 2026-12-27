@@ -1148,3 +1148,230 @@ target edges among taken or rejected rows: −1 → unsupported_state 9, 0 ok 15
   never shows a push or pop. Not a disagreement; a note for hardware
   comparisons.
 - **No behavioural disagreement with DOMAIN_V6.**
+
+## Contract v0.7 (D-025): counter-based DO UNTIL LCE loops, loop stack, 4 V7 kernels
+
+Binding sources: include/lab/DOMAIN_V7.md (as amended in main 82f47d9, and
+V6/V5/V4/V3.1 through it), include/lab/contract_v7.hpp,
+integration/kernels/V7-KERNELS.md, D-025. Nothing in machine/, decoder/,
+research/g21k/ or integration/*.py was read. The v1 to v6 outputs are
+unchanged; `oracle.v7.repeat` re-pins all eleven of their hashes.
+
+### Files
+
+|Path|Purpose|
+|---|---|
+|v7_exact.py|Primary model: `execute_do` (DOMAIN_V7 §2 order: fields, bad_sequence, domain checks, push), `step_end` (§3 loop test), the 4 kernels from the V7-KERNELS.md dataflow/step formulas|
+|generate_v7.py|`--seed S --count N --mode ops|kernels` -> lab.v7ops.v1 / lab.v7kernels.v1|
+|tests/v7_second.py|Second method: loop records whose top-of-loop address is read from the PC stack slot the DO pushed, transactional DO, interval nesting test, decrement-then-test loop end; V7-KERNELS.md parser (labels, `LCNTR = n|Rk, DO lbl|(PC, n) UNTIL LCE`, assembler RELADDR encode/decode) and step interpreter with explicit PC and loop stacks|
+|tests/common_v7.py, tests/test_v7_{ops,kernels,repeat,mutation}.py|CTest `oracle.v7.ops`, `oracle.v7.kernels`, `oracle.v7.repeat`, `oracle.v7.mutation`|
+
+### Canonical outputs (TEST, Python 3.11.15 and 3.12.3, byte-identical)
+
+~~~bash
+python3 -I -B oracle/generate_v7.py --seed 21065 --count 1024 --mode ops     | sha256sum
+# e56aa39358d49a83a3e68469fbffcedd07975179e060c1d5d05386d94ace4bd3  (1069 rows: 45 fixed + 1024)
+python3 -I -B oracle/generate_v7.py --seed 21065 --count 1024 --mode kernels | sha256sum
+# d6e0ebe0072e39bf956a9828a7fb67154165ca2e8b3217bbbe228eba1d931486  (1041 rows: 17 fixed + 1024)
+~~~
+
+Bytes as v6, with `"mode":"v7-ops"|"v7-kernels"`.
+
+### lab.v7ops.v1 row (exact keys, in this order)
+
+Inputs (the Instruction and the Machine before the step):
+
+|key|type|meaning|
+|---|---|---|
+|`op`|string|`do_lce`, `do_lce_r` or `step_end`|
+|`imm`|hex8|Instruction::imm, the raw RELADDR (end − P, 24-bit two's complement); `00000000` for step_end. A few field rows carry imm ≥ 2^24|
+|`count`|hex8|Instruction::count (DATA) for do_lce; `00000000` for do_lce_r and step_end. A few field rows carry count ≥ 2^16|
+|`rx`|int|Instruction::rx for do_lce_r (0–15; a few rows 16–31 → bad_register); 0 otherwise|
+|`in`|object|do_lce_r with rx ≤ 15: `{"R<rx>": hex8}`, the count register; `{}` otherwise|
+|`pc`|hex8|Machine::pc: P for a DO; the innermost loop end e for step_end|
+|`stack_in`|list of hex6|Machine::pc_stack, bottom first, top last (runner `stk=`)|
+|`loops_in`|list of `{"end": hex6, "remaining": hex8}`|Machine::loop_stack, outermost first, innermost last (runner `lstk=`)|
+|`slots_in`|int 0/1/2|Machine::pending_slots (always 0 for step_end); pending_target is irrelevant (a DO in a slot is bad_sequence)|
+
+Every state is reachable: the top len(loops_in) entries of stack_in are the
+loops' top-of-loop addresses b (the PC stack entries pushed with them), every
+loop has 1 ≤ remaining ≤ 0xFFFF and b ≤ end < 2^24, and each inner loop obeys
+the §2 nesting rule against its outer loop (b_in − 1 ≥ b_out,
+end_in ≤ end_out − 3). Entries below them are random 24-bit call return
+addresses.
+
+Outcome:
+
+|key|ok row|error row|
+|---|---|---|
+|`status`|`"ok"`|`"unsupported"`, `"bad_register"`, `"bad_sequence"` or `"unsupported_state"`|
+|`stack_out`|list of hex6, top last|null|
+|`loops_out`|list of `{"end","remaining"}`, innermost last|null|
+|`next`|`{"pc": hex8, "slots": 0, "target": null}` (the v6 shape; a DO or a loop end never arms slots)|null|
+
+- **do_lce / do_lce_r** (execute() then step()): next.pc = P + 1; the push
+  adds `{end: P + s24(imm), remaining: n}` and the PC stack entry P + 1.
+- **step_end**: a NOP at pc = innermost end has executed with no slot
+  pending. remaining > 1: remaining − 1, next.pc = the top of the PC stack (b).
+  remaining = 1: both stacks pop, next.pc = e + 1 (`01000000` when
+  e = 0xffffff, as v6). step_end rows are always ok.
+
+### lab.v7kernels.v1 row
+
+`{"kernel","inputs","out","state","steps","max_depth","max_loops","status_out_00000","status_out_7ffff"[,"error"]}`:
+lab.v6kernels.v1 with `max_loops` (deepest loop nesting) after `max_depth`.
+`max_depth` is the largest PC stack depth and **counts the top-of-loop
+entries the DOs push** (no kernel calls): pow_loop 1, two_step 1, nest_acc 2,
+mf_loop 1. In a rejected row every key from `out` to `status_out_7ffff` is
+null and `error` is `unsupported_number` (a float out of domain) or
+`unsupported_state` (an out-of-domain loop count at a DO). Slots: pow_loop
+`x, g, n`; two_step `x, a, b`; nest_acc `x, g, c, m`; mf_loop `a, s, k, d`;
+outputs `out` (mf_loop `a_out, s_out`), state `{}`. steps: pow_loop 8 + n,
+two_step 14, nest_acc 2m + 18, mf_loop 22.
+
+Inputs: pow_loop n ∈ 1..8 and nest_acc m ∈ 1..6 (the kernel domains), or a
+count the DO rejects (0, 0x10000, 0x80000000, 0xffffffff, or random
+> 0x10000). Counts 9..0xffff are contract-valid but outside the stated kernel
+domains and are not drawn. In nest_acc the PASS of x precedes the inner DO,
+so a NaN x with m = 0 is unsupported_number.
+
+### Method
+
+- **Primary (v7_exact).** execute_do: imm ≥ 2^24 or DATA ≥ 2^16 →
+  unsupported; do_lce_r rx > 15 → bad_register; slots ≠ 0 → bad_sequence;
+  then n (DATA or R[rx]) ∉ [1, 0xffff], e = P + s24(imm) ≤ P or ≥ 2^24, 6
+  loops, 28 PC stack entries, or (with a loop active) e > e_out − 3,
+  P < b_out (= PC stack top) or P > e_out − 3 → unsupported_state; commit
+  push. step_end: `remaining > 1` → decrement and pc = stack top, else pop
+  both and pc + 1. Kernels from the dataflow, with `passes(n) = range(n)`
+  and the same count check at each DO.
+- **Second (tests/v7_second.py)**, no code shared with v3..v7_exact: loop
+  records `{slot, last, left}` whose top-of-loop address is read from the
+  PC stack slot; the DO works on a deep copy; nesting is "P and e both in
+  range(top_out, last_out − 3 + 1)"; the end test decrements `left` first and
+  loops back while non-zero. Kernels: listings parsed (`LCNTR = n|Rk, DO
+  lbl|(PC, n) UNTIL LCE`; other LCNTR/UNTIL forms are parse errors), the end
+  label assembled to RELADDR = lbl − P (24 bits) and sign-extended back,
+  executed with the v6 listing machinery, a branch while a loop is active is
+  unsupported_state (after bad_sequence), the loop test runs after each
+  non-branch instruction executed with no slot pending; I7 ∈ {0, 1} × both
+  start statuses; both stacks empty at `ok`.
+- **Facts checked through the interpreter (`oracle.v7.kernels`):** RELADDR
+  fields pow_loop 1, two_step 2, nest_acc outer 5 and inner 1 (executed
+  twice), mf_loop 3 (`(PC, 3)`); the pow_loop body runs n times, each mf_loop
+  body line 4 times.
+- **Agreement (TEST):** every row of ops seeds 21065 and 7 (1024 each) and
+  kernels seeds 21065 (1024) and 3 (512) agrees with the second method in
+  every outcome key (ops) and in out, state, steps, max_depth, max_loops,
+  both statuses and the error class (kernels).
+- **Mutations (`oracle.v7.mutation`, TEST), 15, all caught:** body runs
+  n + 1 times; n − 1 times; end = P + 1 + rel; inner pop pops the outer
+  loop; loop back to the bottom PC stack entry; nesting end limit off by one
+  (e_out − 2); nesting top limit off by one (b_out − 1); count 0 accepted;
+  32-bit register count accepted; 7 loop levels; 29 PC stack entries;
+  e = P accepted; slot check before the field checks; nest_acc max_loops 1;
+  mf_loop d not updated.
+
+### Drawing
+
+PRNG SplitMix64(seed XOR 0x5637000000000000).
+
+**ops.** 45 fixed rows (FIXED_OPS, asserted on status, next pc, loops_out,
+stack_out) cover every edge below by hand, then round robin over
+`do_lce do_lce_r step_end do_lce do_lce_r`. A state: loop depth 0 (5/16),
+1–4 (7/16), 5 (2/16), 6 (2/16) (step_end at least 1); a reachable nesting
+drawn inside-out (innermost span 0, 1–3 or 4–40; per level a top gap 0–3 and
+an end gap 0–3 beyond the required 3; 1/16 with the outermost end at
+2^24 − 1 − 0..2); remaining 1 (2/8), 2, 0xffff or uniform; PC stack total 27
+(2/16), 28 (1/16) or depth + 0..3, filled with random call entries below.
+DO pc/imm with a loop active: in-domain inside the innermost body (8/16),
+e = e_in − 3 / e_in − 2, P = b_in / b_in − 1, P = e_in − 3, e = e_in, or
+near-random; with no loop: ordinary, rel 0, negative rel, e = 2^24 − 1 /
+2^24, imm 0x7fffff / 0x800000 near 2^23, pc near 0 or 2^24. Counts: DATA 0
+(1/16), 1 (2/16), 0xffff, 2–16 (4/16), uniform; R[rx] 0, 1, 0xffff,
+0x10000, 0xffffffff / 0x80000000, random > 0x10000 (1/16 each), 1–16
+(4/16), uniform. Field rows: imm ≥ 2^24, DATA ≥ 2^16, rx 16–31 (1/64 each).
+slots_in 1 or 2 with probability 1/32 each. step_end: remaining of the
+innermost loop 1 (4/8), 2, 0xffff or 3..0xffff. Duplicate inputs are
+redrawn.
+
+**kernels.** 17 fixed rows (FIXED_KERNELS: hand values for out, steps,
+max_depth, max_loops, some statuses, and rejections), then round robin.
+pow_loop: v6 loop6-style gains, 2^±k toward overflow / tiny, x = +0, invalid,
+rejected count (2/16), tie. two_step: y1 = 0, b = +0, overflow, invalid,
+x = +0, exact powers of two. nest_acc: 2^±k gains, y ⊕ c = 0, invalid,
+rejected m (2/16, a quarter with an invalid x), exact values. mf_loop: d =
+j·k (zero in pass j ≤ 4), s ⊕ d = 0, invalid, a toward overflow, exact
+values, a = +0.
+
+### Seed 21065 counts (TEST, fixed rows included)
+
+| op | ok | unsupported | bad_register | bad_sequence | unsupported_state |
+|---|---|---|---|---|---|
+| do_lce | 159 | 13 | 0 | 28 | 237 |
+| do_lce_r | 148 | 9 | 6 | 25 | 230 |
+| step_end | 214 | 0 | 0 | 0 | 0 |
+
+DO rows outside delay slots and with valid fields: count 0 rejected 26
+(DATA) / 24 (register); count 1 ok 17 / 15; 0xffff ok 13 / 19; register
+0x10000 rejected 18, > 0x10000 rejected 43. rel 0 rejected 20, rel 1 ok 33,
+negative rel rejected 43. e = 2^24 − 1 ok 14, e = 2^24 rejected 23. Depth 0
+ok 151, depth 5 ok 36, depth 6 rejected 91. PC stack 27 ok 44, 28 rejected
+47. Nesting (other checks passing): e = e_out − 3 ok 52, e_out − 2 rejected
+27; P = b_out ok 34, b_out − 1 rejected 13; P = e_out − 3 rejected 34;
+same end rejected 36. step_end (last pass, nested): (yes, no) 46, (yes, yes)
+57, (no, no) 50, (no, yes) 61.
+
+| kernel | ok | unsupported_number | unsupported_state | detail (ok rows) |
+|---|---|---|---|---|
+| pow_loop | 170 | 47 | 46 | n = 1..8: 28 18 30 11 25 21 26 11 |
+| two_step | 197 | 61 | 0 | steps 14 |
+| nest_acc | 177 | 59 | 25 | m = 1..6: 36 33 27 28 22 31 |
+| mf_loop | 190 | 69 | 0 | steps 22 |
+
+### Manual confirmations (DOC; same UM and TR files as v0.4)
+
+- **TR p. A-58 (Type 12):** opcode `000 01100 DATA` / RELADDR in 23–0, and
+  (p. A-59) `000 01101 UREG`: bits 47–40 00001100 / 00001101, as DOMAIN_V7
+  §1. Function: "The loop start address is pushed on the PC stack. The loop
+  end address and the LCE termination condition are pushed on the loop
+  address stack. … The loop executes until the CURLCNTR reaches zero."
+  Examples `LCNTR=100, DO fmax UNTIL LCE;` and `LCNTR=R12, DO (PC,16) UNTIL
+  LCE;`. Agree.
+- **TR p. A-59:** RELADDR "Specifies the end-of-loop address relative to the
+  DO LOOP instruction address. The Assembler also accepts an absolute address
+  and converts the absolute address to the equivalent relative address";
+  DATA and UREG "a 16-bit value". Agree (e = P + s24(imm); register count
+  ≤ 0xffff).
+- **UM p. 3-24:** "The PC stack holds return addresses for subroutines,
+  interrupt service routines, and top-of-loop addresses for loops"; the
+  Program Sequencer pops it at "terminations of loops". Agree (one PC stack
+  shared with calls, 28-entry domain).
+- **UM pp. 3-25/3-26:** the DO pushes "the address of the last loop
+  instruction" and "the top-of-loop address, which is the address of the
+  instruction following the DO UNTIL instruction, onto the PC stack"; on a
+  false test the next fetch is "from the top-of-loop address stored on the top
+  of the PC stack"; on a true test "the next instruction after the end of the
+  loop and pops the loop stack and PC stack" (Tables 3-9, 3-10). Agree
+  (b = P + 1; exit to e + 1).
+- **UM p. 3-27 (General Restrictions):** "Nested loops cannot terminate on the
+  same instruction"; "The last three instructions of a loop cannot be a
+  branch". The contract's e ≤ e_out − 3 and "no branch while a loop is
+  active" are stricter. Agree.
+- **UM pp. 3-28/3-29 (Tables 3-11, 3-12) and pp. 3-31/3-32 (Tables 3-13,
+  3-14):** one-instruction loops with 3 and 2 iterations execute the body 3
+  and 2 times, two-instruction loops with 2 and 1 iterations 2 and 1 times;
+  the short-loop handling only adds NOP cycles. Agree (body exactly n times).
+- **UM p. 3-21:** a DO inside a delayed branch's slots "does a sequential
+  operation after executing the loop and does not jump to the label … the
+  loop is restricted inside the delay branch". Agree (bad_sequence).
+- **UM p. 3-32:** "The loop address stack is six levels deep"; **UM p. 3-34:**
+  "The loop counter stack is six levels deep by 32-bits wide"; **UM
+  pp. 3-36/3-37 (Figure 3-3):** with six nested loops the counter stack is
+  full and "the processor discards any data written to LCNTR". Agree (6).
+- **UM p. 3-35:** "A value of 0 in LCNTR causes a loop to execute 2^32
+  times". The exclusion of n = 0 is a boundedness choice: agree.
+- **UM pp. 3-33…3-35:** the loop address stack pops "two instructions before
+  the end of the last loop iteration"; CURLCNTR is decremented while e − 2
+  executes. Not observable in v0.7 (DOMAIN_V7 §3, HV-lcnt): agree.
+- **No behavioural disagreement with DOMAIN_V7** (notes in HANDOFF.md).
