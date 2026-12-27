@@ -1,6 +1,7 @@
 // machine.v3.float: mul_f32 / add_f32 / sub_f32 under DOMAIN_V3 rounding.
 // Boundary vectors (hand-derived) and seeded random vectors against ref_v3.hpp
 // (exact multi-word integers), with the host FPU as a third check on ok cases.
+// v0.3.1 (D-021): ties round to even, +0 * (+0 or positive) = +0 is in domain.
 // argv: seed count.
 #include "check_v3.hpp"
 #include "ref_v3.hpp"
@@ -23,12 +24,20 @@ const char* cls_name(ref3::Cls c) {
     case ref3::Cls::zero: return "zero";
     case ref3::Cls::tiny: return "tiny";
     case ref3::Cls::overflow: return "overflow";
-    case ref3::Cls::tie: return "tie";
   }
   return "?";
 }
 
-std::uint64_t seen[3][6];
+// Coverage buckets: the five classes, plus in-domain ties and in-domain +0 products.
+constexpr unsigned n_bucket = 7;
+const char* const bucket_name[n_bucket] = {"ok", "operand", "zero", "tiny", "overflow", "tie_even",
+                                           "zero_product"};
+unsigned bucket(const ref3::Res& r) {
+  if (r.cls == ref3::Cls::ok && r.tie) return 5;
+  if (r.cls == ref3::Cls::ok && r.bits == 0u) return 6;
+  return static_cast<unsigned>(r.cls);
+}
+std::uint64_t seen[3][n_bucket];
 
 ref3::Res reference(Op op, std::uint32_t x, std::uint32_t y) {
   return op == Op::mul_f32 ? ref3::mul(x, y) : op == Op::add_f32 ? ref3::add(x, y) : ref3::sub(x, y);
@@ -37,7 +46,7 @@ unsigned opi(Op op) { return op == Op::mul_f32 ? 0u : op == Op::add_f32 ? 1u : 2
 
 void check(Op op, std::uint32_t x, std::uint32_t y, const char* why, std::uint64_t idx = 0) {
   const ref3::Res want = reference(op, x, y);
-  ++seen[opi(op)][static_cast<unsigned>(want.cls)];
+  ++seen[opi(op)][bucket(want)];
   Machine m = sentinel_machine();
   m.r[4] = x;
   m.r[7] = y;
@@ -54,7 +63,7 @@ void check(Op op, std::uint32_t x, std::uint32_t y, const char* why, std::uint64
       ex.status.az = false; ex.status.an = (want.bits >> 31) != 0u;
       ex.status.av = ex.status.ac = ex.status.as = ex.status.ai = false; ex.status.af = true;
     }
-    // third check: host binary32 arithmetic (RN-even = RN away from ties)
+    // third check: host binary32 arithmetic (round to nearest, ties to even)
     const float fx = std::bit_cast<float>(x), fy = std::bit_cast<float>(y);
     const float h = op == Op::mul_f32 ? fx * fy : op == Op::add_f32 ? fx + fy : fx - fy;
     if (std::bit_cast<std::uint32_t>(h) != want.bits) {
@@ -72,11 +81,11 @@ void check(Op op, std::uint32_t x, std::uint32_t y, const char* why, std::uint64
 }
 
 void expect(Op op, std::uint32_t x, std::uint32_t y, ref3::Cls cls, std::uint32_t bits,
-            unsigned line) {
+            unsigned line, bool tie = false) {
   const ref3::Res r = reference(op, x, y);
-  if (r.cls != cls || (cls == ref3::Cls::ok && r.bits != bits)) {
-    std::fprintf(stderr, "FAIL line %u: hand value disagrees with reference: %s %08x\n", line,
-                 cls_name(r.cls), r.bits);
+  if (r.cls != cls || (cls == ref3::Cls::ok && r.bits != bits) || r.tie != tie) {
+    std::fprintf(stderr, "FAIL line %u: hand value disagrees with reference: %s %08x tie=%d\n", line,
+                 cls_name(r.cls), r.bits, r.tie ? 1 : 0);
     ++failures;
   }
   check(op, x, y, "boundary");
@@ -120,11 +129,21 @@ int main(int argc, char** argv) {
   expect(M, 0x7f000000u, 0x40000000u, Cls::overflow, 0, __LINE__);       // 2^128 exactly
   expect(M, 0x3f800001u, 0x3f000001u, Cls::ok, 0x3f000002u, __LINE__);
   expect(M, 0x3f800001u, 0x3fbfffffu, Cls::ok, 0x3fc00000u, __LINE__);  // (1+u)(1.5-u)=1.5+0.5u-u^2: below the tie
-  expect(M, 0x3f800001u, 0x3fc00000u, Cls::tie, 0, __LINE__);           // (1+u)*1.5 = 1.5+1.5u: tie
-  expect(M, 0x3f800003u, 0x3fc00000u, Cls::tie, 0, __LINE__);           // 1.5+4.5u: tie
-  expect(M, 0xbf800001u, 0x3fc00000u, Cls::tie, 0, __LINE__);           // negative tie
-  expect(M, 0x00000000u, 0x3f800000u, Cls::zero, 0, __LINE__);          // +0 * 1: zero result
-  expect(M, 0x00000000u, 0x00000000u, Cls::zero, 0, __LINE__);
+  // v0.3.1: ties to even (were Cls::tie rejections), +0 products (were Cls::zero)
+  expect(M, 0x3f800001u, 0x3fc00000u, Cls::ok, 0x3fc00002u, __LINE__, true);  // 1.5+1.5u: tie, up to even
+  expect(M, 0x3fc00000u, 0x3f800001u, Cls::ok, 0x3fc00002u, __LINE__, true);  // operands swapped
+  expect(M, 0x3f800003u, 0x3fc00000u, Cls::ok, 0x3fc00004u, __LINE__, true);  // 1.5+4.5u: tie, down to even
+  expect(M, 0xbf800001u, 0x3fc00000u, Cls::ok, 0xbfc00002u, __LINE__, true);  // negative tie
+  expect(M, 0x00000000u, 0x3f800000u, Cls::ok, 0x00000000u, __LINE__);  // +0 * 1 = +0
+  expect(M, 0x3f800000u, 0x00000000u, Cls::ok, 0x00000000u, __LINE__);  // 1 * +0 = +0
+  expect(M, 0x00000000u, 0x00000000u, Cls::ok, 0x00000000u, __LINE__);  // +0 * +0 = +0
+  expect(M, 0x00000000u, 0x7f7fffffu, Cls::ok, 0x00000000u, __LINE__);  // +0 * max
+  expect(M, 0x00800000u, 0x00000000u, Cls::ok, 0x00000000u, __LINE__);  // min normal * +0
+  expect(M, 0x00000000u, 0xbf800000u, Cls::zero, 0, __LINE__);          // +0 * -1 = -0: rejected
+  expect(M, 0xbf800000u, 0x00000000u, Cls::zero, 0, __LINE__);          // -1 * +0: rejected
+  expect(M, 0xff7fffffu, 0x00000000u, Cls::zero, 0, __LINE__);          // -max * +0: rejected
+  expect(M, 0x00800000u, 0x3f000000u, Cls::tiny, 0, __LINE__);          // 2^-127: still tiny
+  expect(M, 0x5f800000u, 0x5f800000u, Cls::overflow, 0, __LINE__);      // 2^64 * 2^64
   expect(M, 0x80000000u, 0x3f800000u, Cls::operand, 0, __LINE__);       // -0
   expect(M, 0x00000001u, 0x3f800000u, Cls::operand, 0, __LINE__);       // subnormal
   expect(M, 0x7f800000u, 0x3f800000u, Cls::operand, 0, __LINE__);       // inf
@@ -133,21 +152,23 @@ int main(int argc, char** argv) {
   expect(M, 0xc0400000u, 0x3eaaaaabu, Cls::ok, 0xbf800000u, __LINE__);  // -3 * (1/3 rounded up) -> -1
 
   expect(A, 0x3f800000u, 0x3f800000u, Cls::ok, 0x40000000u, __LINE__);
-  expect(A, 0x3f800000u, 0x33800000u, Cls::tie, 0, __LINE__);           // 1 + 2^-24
+  expect(A, 0x3f800000u, 0x33800000u, Cls::ok, 0x3f800000u, __LINE__, true);  // 1 + 2^-24: tie, down to even
   expect(A, 0x3f800000u, 0x33800001u, Cls::ok, 0x3f800001u, __LINE__);  // just above tie
   expect(A, 0x3f800000u, 0x337fffffu, Cls::ok, 0x3f800000u, __LINE__);  // just below tie
-  expect(A, 0x3f800001u, 0x33800000u, Cls::tie, 0, __LINE__);           // odd + half: still a tie
+  expect(A, 0x3f800001u, 0x33800000u, Cls::ok, 0x3f800002u, __LINE__, true);  // odd + half: up to even
+  expect(A, 0xbf800000u, 0xb3800000u, Cls::ok, 0xbf800000u, __LINE__, true);  // -1 - 2^-24: negative tie
   expect(A, 0x3f800000u, 0x00800000u, Cls::ok, 0x3f800000u, __LINE__);  // huge exponent gap
   expect(A, 0x7f7fffffu, 0x00800000u, Cls::ok, 0x7f7fffffu, __LINE__);  // max gap (253)
   expect(A, 0xff7fffffu, 0x00800000u, Cls::ok, 0xff7fffffu, __LINE__);
   expect(A, 0x3f800000u, 0xa0000000u, Cls::ok, 0x3f800000u, __LINE__);  // 1 - tiny: rounds back to 1
   expect(A, 0x3f800000u, 0xb3800000u, Cls::ok, 0x3f7fffffu, __LINE__);  // 1 - 2^-24 exact (below 1, finer ulp)
-  expect(A, 0x3f800000u, 0xb3000000u, Cls::tie, 0, __LINE__);           // 1 - 2^-25: tie below 1
+  expect(A, 0x3f800000u, 0xb3000000u, Cls::ok, 0x3f800000u, __LINE__, true);  // 1 - 2^-25: tie, 3f7fffff odd
   expect(A, 0x3f800000u, 0xbf800000u, Cls::zero, 0, __LINE__);          // 1 + -1
   expect(A, 0x00000000u, 0x00000000u, Cls::zero, 0, __LINE__);
   expect(A, 0x00000000u, 0xbf800000u, Cls::ok, 0xbf800000u, __LINE__);  // +0 + -1
   expect(A, 0x7f7fffffu, 0x7f7fffffu, Cls::overflow, 0, __LINE__);
-  expect(A, 0x7f7fffffu, 0x73000000u, Cls::tie, 0, __LINE__);           // max + 2^103 (half ulp): tie
+  expect(A, 0x7f7fffffu, 0x73000000u, Cls::overflow, 0, __LINE__, true);  // max + half ulp: tie to 2^128 (UM p. 2-8)
+  expect(A, 0x7f7ffffeu, 0x73000000u, Cls::ok, 0x7f7ffffeu, __LINE__, true);  // even LSB: tie stays below
   expect(A, 0x7f7fffffu, 0x72ffffffu, Cls::ok, 0x7f7fffffu, __LINE__);  // just below the tie
   expect(A, 0x7f7fffffu, 0x73000001u, Cls::overflow, 0, __LINE__);      // just above: rounds to 2^128
   expect(A, 0x7f7fffffu, 0x73800000u, Cls::overflow, 0, __LINE__);      // max + ulp = 2^128
@@ -155,8 +176,8 @@ int main(int argc, char** argv) {
   expect(A, 0x01000000u, 0x80800000u, Cls::ok, 0x00800000u, __LINE__);  // 2^-125 - 2^-126 = 2^-126
   expect(A, 0x00800000u, 0x00800000u, Cls::ok, 0x01000000u, __LINE__);
   expect(A, 0xc0000000u, 0x3f800000u, Cls::ok, 0xbf800000u, __LINE__);  // -2 + 1
-  expect(A, 0x4b800000u, 0x3f800000u, Cls::tie, 0, __LINE__);           // 2^24 + 1
-  expect(A, 0x4b800000u, 0x40400000u, Cls::tie, 0, __LINE__);           // 2^24 + 3
+  expect(A, 0x4b800000u, 0x3f800000u, Cls::ok, 0x4b800000u, __LINE__, true);  // 2^24 + 1 -> 2^24
+  expect(A, 0x4b800000u, 0x40400000u, Cls::ok, 0x4b800002u, __LINE__, true);  // 2^24 + 3 -> 2^24 + 4
   expect(A, 0x4b800000u, 0x40000000u, Cls::ok, 0x4b800001u, __LINE__);  // 2^24 + 2 exact
   expect(A, 0x80000000u, 0x3f800000u, Cls::operand, 0, __LINE__);
   expect(A, 0x3f800000u, 0x7f800000u, Cls::operand, 0, __LINE__);
@@ -167,7 +188,10 @@ int main(int argc, char** argv) {
   expect(S, 0x3f800000u, 0x00000000u, Cls::ok, 0x3f800000u, __LINE__);
   expect(S, 0x00000000u, 0x00000000u, Cls::zero, 0, __LINE__);
   expect(S, 0x3f800000u, 0x33800000u, Cls::ok, 0x3f7fffffu, __LINE__);  // 1 - 2^-24 exact
-  expect(S, 0x3f800000u, 0x33000000u, Cls::tie, 0, __LINE__);
+  expect(S, 0x3f800000u, 0x33000000u, Cls::ok, 0x3f800000u, __LINE__, true);  // 1 - 2^-25: tie, to even
+  expect(S, 0x3f800001u, 0xb3800000u, Cls::ok, 0x3f800002u, __LINE__, true);  // (1+u) - (-2^-24)
+  expect(S, 0xc0400000u, 0xc0400000u, Cls::zero, 0, __LINE__);          // x - x: still rejected
+  expect(S, 0x7f7fffffu, 0xf3000000u, Cls::overflow, 0, __LINE__, true);  // max - (-half ulp)
   expect(S, 0x00800001u, 0x00800000u, Cls::tiny, 0, __LINE__);
   expect(S, 0xff7fffffu, 0x7f7fffffu, Cls::overflow, 0, __LINE__);
   expect(S, 0x3f800000u, 0x80000001u, Cls::operand, 0, __LINE__);
@@ -208,10 +232,17 @@ int main(int argc, char** argv) {
   // coverage: every class for every op
   for (unsigned o = 0; o < 3; ++o) {
     std::printf("op%u:", o);
-    for (unsigned c = 0; c < 6; ++c) {
-      std::printf(" %s=%llu", cls_name(static_cast<Cls>(c)), static_cast<unsigned long long>(seen[o][c]));
+    for (unsigned c = 0; c < n_bucket; ++c) {
+      std::printf(" %s=%llu", bucket_name[c], static_cast<unsigned long long>(seen[o][c]));
+      if (c == 6 && o != 0) {  // add/sub have no in-domain zero result
+        if (seen[o][c] != 0u) {
+          std::fprintf(stderr, "FAIL op%u produced an in-domain zero\n", o);
+          ++failures;
+        }
+        continue;
+      }
       if (seen[o][c] < 20u) {
-        std::fprintf(stderr, "FAIL coverage op%u class %s\n", o, cls_name(static_cast<Cls>(c)));
+        std::fprintf(stderr, "FAIL coverage op%u class %s\n", o, bucket_name[c]);
         ++failures;
       }
     }

@@ -37,7 +37,8 @@ constexpr unsigned bit_length(std::uint64_t v) {
 }
 
 // Round mag * 2^(ebase - 150) (mag > 0) to nearest binary32 with sign `neg`,
-// applying DOMAIN_V3 exclusions 3-5 (tiny before rounding, overflow, tie).
+// ties to even (v0.3.1, UM p. 2-8), applying DOMAIN_V3 exclusions 3-4 (tiny
+// before rounding, overflow after rounding).
 // Precondition: mag < 2^63.
 constexpr F32 round_rn(bool neg, std::uint64_t mag, int ebase) {
   const unsigned n = bit_length(mag);
@@ -54,8 +55,7 @@ constexpr F32 round_rn(bool neg, std::uint64_t mag, int ebase) {
     const std::uint64_t half = std::uint64_t{1} << (k - 1u);
     er = ebase + static_cast<int>(k);
     if (er < 1) return {false, 0u};                 // tiny (|e| < 2^-126), before rounding
-    if (rem == half) return {false, 0u};            // exact tie
-    if (rem > half) {
+    if (rem > half || (rem == half && (q & 1u) != 0u)) {  // nearest; tie -> LSB 0
       ++q;
       if (q == (std::uint64_t{1} << 24)) { q >>= 1; ++er; }
     }
@@ -67,7 +67,11 @@ constexpr F32 round_rn(bool neg, std::uint64_t mag, int ebase) {
 
 constexpr F32 f32_mul(std::uint32_t x, std::uint32_t y) {
   if (!in_n0(x) || !in_n0(y)) return {false, 0u};
-  if (x == 0u || y == 0u) return {false, 0u};       // e = 0
+  if (x == 0u || y == 0u) {                         // e = 0 (v0.3.1 zero products)
+    const std::uint32_t other = x == 0u ? y : x;    // +0 or in N
+    if ((other & sign_bit) != 0u) return {false, 0u};  // -0 product: MN not stated
+    return {true, 0u};                              // +0
+  }
   // |x*y| = Sx*Sy * 2^(ex+ey-300) = P * 2^(ebase-150)
   const int ebase = static_cast<int>(bexp(x)) + static_cast<int>(bexp(y)) - 150;
   return round_rn(((x ^ y) & sign_bit) != 0u, sig(x) * sig(y), ebase);
@@ -110,11 +114,17 @@ constexpr bool f32_less(std::uint32_t x, std::uint32_t y) {
 
 static_assert(f32_mul(0x3f800000u, 0x3f000000u).bits == 0x3f000000u);
 static_assert(f32_add(0x3f800000u, 0x3f800000u).bits == 0x40000000u);
-static_assert(f32_add(0x3f800000u, 0x33800000u).ok == false);  // 1 + 2^-24: tie
+static_assert(f32_add(0x3f800000u, 0x33800000u).bits == 0x3f800000u);  // 1 + 2^-24: tie, even
+static_assert(f32_add(0x3f800001u, 0x33800000u).bits == 0x3f800002u);  // odd + half: up to even
+static_assert(f32_mul(0x3fc00000u, 0x3f800001u).bits == 0x3fc00002u);  // 1.5 + 1.5u: tie, even
+static_assert(f32_mul(0x00000000u, 0x3f800000u).ok && f32_mul(0x00000000u, 0x3f800000u).bits == 0u);
+static_assert(f32_mul(0x00000000u, 0x00000000u).ok && f32_mul(0x00000000u, 0x00000000u).bits == 0u);
+static_assert(f32_mul(0x00000000u, 0xbf800000u).ok == false);  // would be -0
+static_assert(f32_mul(0xbf800000u, 0x00000000u).ok == false);
 static_assert(f32_add(0x3f800000u, 0x33800001u).bits == 0x3f800001u);
 static_assert(f32_sub(0x3f800000u, 0x3f800000u).ok == false);  // zero
 static_assert(f32_mul(0x3f800001u, 0x3f800001u).bits == 0x3f800002u);
-static_assert(f32_add(0x7f7fffffu, 0x73000000u).ok == false);  // max + half ulp (2^103): tie
+static_assert(f32_add(0x7f7fffffu, 0x73000000u).ok == false);  // max + half ulp: tie -> 2^128, overflow
 static_assert(f32_add(0x7f7fffffu, 0x72ffffffu).bits == 0x7f7fffffu);
 static_assert(f32_add(0x7f7fffffu, 0x73000001u).ok == false);  // overflow
 static_assert(f32_less(0xbf800000u, 0x00000000u) && !f32_less(0x3f800000u, 0x3f800000u));
