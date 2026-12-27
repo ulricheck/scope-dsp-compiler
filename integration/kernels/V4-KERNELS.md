@@ -53,7 +53,21 @@ mf_mac3:
 Dataflow: p1 = a ⊗ b; (p2 = c ⊗ d ∥ t = p1 ⊕ e); o = t ⊕ p2. Steps 11.
 
 ### mf_mac3_sub (mf_mul_sub)
-As mf_mac3, with line 7 replaced by `F2 = F0 * F4, F9 = F8 - F12;`.
+Slots as mf_mac3.
+```
+mf_mac3_sub:
+        R1 = DM(0xC100, I7);
+        R5 = DM(0xC102, I7);
+        R0 = DM(0xC104, I7);
+        R4 = DM(0xC106, I7);
+        R12 = DM(0xC108, I7);
+        F8 = F1 * F5;
+        F2 = F0 * F4, F9 = F8 - F12;
+        F3 = F9 + F2;
+        JUMP ret_sync (DB);
+        DM(0xC10A, I7) = R3;
+        NOP;
+```
 Dataflow: p1 = a ⊗ b; (p2 = c ⊗ d ∥ t = p1 ⊖ e); o = t ⊕ p2. Steps 11.
 
 ### midside (addsub_f32)

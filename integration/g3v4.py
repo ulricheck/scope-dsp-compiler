@@ -489,6 +489,14 @@ def cmd_asm(ctx: Ctx) -> None:
     for f in ("asm21k_words.tsv", "asm21k_words_v4.tsv"):
         for r in read_tsv(ctx.root / "research/g21k/fixtures" / f, ["source", "line", "text", "word"]):
             rows.append(dict(text=r["text"], word=r["word"], where=f"{r['source']}:{r['line']}"))
+    rej_hdr = ["expect", "got", "match", "word", "tr_word", "tr_verdict", "text", "message", "reason"]
+    n_rej = 0
+    for r in read_tsv(ctx.root / "research/g21k/fixtures/asm21k_reject_v4.tsv", rej_hdr):
+        if r["got"] == "accept":                      # words asm21k emits for forms outside (or inside) v0.4
+            check(re.fullmatch(r"[0-9a-f]{12}", r["word"]) is not None, f"reject_v4 word {r['word']!r}")
+            rows.append(dict(text=r["text"], word=r["word"], where=f"reject_v4:{r['text']}"))
+            n_rej += 1
+    check(n_rej >= 40, f"asm: only {n_rej} accepted words in asm21k_reject_v4.tsv")
     out = ctx.runner.run([f"decode {r['word']}" for r in rows])
     pos, neg, newpos = 0, 0, {}
     for r, rep in zip(rows, out):
@@ -511,7 +519,7 @@ def cmd_asm(ctx: Ctx) -> None:
     for c in CONDS:
         for d in ("db", "nd"):
             check(c == "always" and d == "db" or newpos.get(f"jump_{c}_{d}", 0) >= 1, f"asm: no asm21k word for jump {c} {d}")
-    ctx.summary.update(asm_rows=len(rows), v4_kernel_words=n_v4, asm_agree_ok=pos, asm_agree_rejected=neg,
+    ctx.summary.update(asm_rows=len(rows), v4_kernel_words=n_v4, reject_v4_accepted_words=n_rej, asm_agree_ok=pos, asm_agree_rejected=neg,
                        asm_new_forms=dict(sorted(newpos.items())))
 
 
