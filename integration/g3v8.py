@@ -139,6 +139,8 @@ def op8(op: str, x: int, y: int, st: int):
     v = fx * _pow2(s)
     if v != 0 and not _pow2(-126) <= abs(v) < _pow2(31):
         return None
+    if op.startswith("trunc") and -1 < v < 0:
+        return None                                      # DOMAIN_V8 §4 amendment (HV-truncneg)
     q = rne_int(v) if op.startswith("fix") else int(v)    # int(Fraction) truncates toward zero
     check(-(1 << 31) <= q < 1 << 31, "internal: conversion range")
     return q & M32, set_alu(st, az=int(q == 0), an=int(q < 0))
@@ -765,6 +767,9 @@ def cmd_selftest(_a) -> None:
     eq(op8("fix_f32", 0xC0200000, 0, 0)[0], 0xFFFFFFFE, "FIX -2.5")
     eq(op8("fix_f32", 0x3E800000, 0, 0), (0, B["af"] | B["az"]), "FIX 0.25")
     eq(op8("trunc_f32", 0xC0300000, 0, 0)[0], 0xFFFFFFFE, "TRUNC -2.75")
+    eq(op8("trunc_f32", 0xBF000000, 0, 0), None, "TRUNC -0.5 excluded")
+    eq(op8("fix_f32", 0xBF000000, 0, 0)[0], 0, "FIX -0.5 ties to even 0")
+    eq(op8("fix_by_f32", 0, 0x80, 0), None, "scale checked on a zero operand")
     eq(op8("fix_by_f32", 0xBF800000, 31, 0), None, "FIX -1 BY 31 = -2^31 rejected")
     eq(op8("fix_by_f32", 0x3F000000, 31, 0)[0], 0x40000000, "FIX 0.5 BY 31")
     eq(op8("fix_f32", 0x4EFFFFFF, 0, 0)[0], 0x7FFFFF80, "FIX largest < 2^31")

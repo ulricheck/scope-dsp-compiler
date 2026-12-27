@@ -101,7 +101,8 @@ Cited: TR pp. B-32, B-33, B-47 and B-48. ±0 mixtures cannot occur, because
 ## 4. Conversions
 
 - **Scale:** s = sy for the `_by` forms, otherwise s = 0. s must satisfy
-  −128 ≤ s ≤ 127, otherwise `unsupported_number`. This is a lab bound: the
+  −128 ≤ s ≤ 127, otherwise `unsupported_number`. The scale is checked first, even when
+  the operand is zero (`FIX +0 BY 128` is rejected). This is a lab bound: the
   width of the exponent adder is not stated, and every useful scale fits.
 - **v** is the exact rational value x · 2ˢ, where x is the operand (the
   binary32 value of R[rx], or sx for FLOAT).
@@ -114,6 +115,12 @@ Cited: TR pp. B-32, B-33, B-47 and B-48. ±0 mixtures cannot occur, because
     p. B-40, AU) out of the domain.
   - The upper bound is the AV rule of TR p. B-40: "exponent + scale bias is
     > 157". It also excludes v = −2³¹, which that rule flags as an overflow.
+  - **TRUNC only (amendment, oracle lane):** −1 < v < 0 is also
+    `unsupported_number`. TR p. B-39 says "negative underflows that are
+    rounded by truncation return –1", and it is not clear whether that covers
+    the TRUNC instruction (which "always truncates toward 0") or only FIX
+    with TRUNC = 1. HV-truncneg. FIX of −1 < v < 0 is unaffected: round to
+    nearest gives 0 or −1 either way.
 - **Result:**
   - FIX: r = v rounded to the nearest integer, ties to even (TRUNC = 0; TR
     p. B-39 "rounds … to nearest (IEEE)"; UM p. 2-8). HV-fixtie.
