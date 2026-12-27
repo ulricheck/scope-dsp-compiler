@@ -27,7 +27,8 @@ SEED = 21065
 COUNT = 1024
 # Pinned after review of the oracle lane commit (see STATUS.md / DECISIONS.md).
 # v0.3.1 (D-021) re-pins; v0.3 pins were ops 01892e8f..., kernels c0d7da26...
-ORACLE_V3_SHA256 = {"ops": None, "kernels": None}
+ORACLE_V3_SHA256 = {"ops": "5cecf5a3549b4781e2fca718c85b97dd31aa56961e1dd3e9ae3b2149fd5c1927",
+                    "kernels": "2be4cd8f8c46e5feaf27b75a7586b1f700a6d36a9e7441778e66deb0ba6fcc37"}
 STOP = 0x8192
 ENTRY = 0x9000
 I32 = 1 << 32

@@ -63,7 +63,9 @@ interpreter alone.
   F1 = 1.0, from ASTAT with MU = 1. The contract predicts F2 = 00000000,
   MN = MU = MV = MI = 0. TR p. B-62 could also be read as MU = 1 for a zero
   result. If the hardware sets MU, amend DOMAIN_V3 so that +0 products set
-  mu = 1. Only the mul status rule and the harness model change; the kernels
+  mu = 1, and check the sticky MUS too (UM p. 2-36 sets them together;
+  machine lane). The contract predicts ASTAT 7f87f from 7ffff; the literal
+  reading predicts 7fa7f. Only the mul status rule and the harness model change; the kernels
   do not.
 - **HV-tie (D-021, DOC):** `F2 = F0 + F1` with 1.0 + 2⁻²⁴ should give
   3f800000 (to even), and 1.0 + 2⁻²³ + 2⁻²⁴ should give 3f800002.

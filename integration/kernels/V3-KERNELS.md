@@ -76,10 +76,13 @@ the delay slots.
 
 ## v0.3.1 domain effect (D-021)
 
-- A gain, att, level, k or g of +0 is now in domain whenever the other
-  multiplicand is +0 or positive. The product is +0, so for example onepole
-  with k = +0 holds y1, and graph_fb_comb with g = +0 passes x.
-- A +0 gain on a negative input still gives a rejected −0 product.
+- A gain, att, level, k or g of +0 is now in domain only when the other
+  multiplicand is +0 or positive, because the product is then +0. Examples
+  (oracle lane, 684b0d8):
+  - onepole with k = +0 holds y1 only if d = x ⊖ y1 > 0;
+  - graph_fb_comb with g = +0 passes x only if z ≥ 0;
+  - mixer2 and graph_att_mix with level = +0 need s > 0.
+- A +0 factor times a negative value gives −0, which is still rejected.
 - Exact ties in any float op round to even.
 - Still rejected: zero sums. These include mixer2 with a = −b, muladd with
   a·b = −c, onepole at rest (x = y1) and phase_acc with s = 1.
