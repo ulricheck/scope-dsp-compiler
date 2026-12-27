@@ -178,7 +178,8 @@ CondResult evaluate(Cond c, const Status& s) {
     case Cond::ne: return s.az ? CondResult::skipped : CondResult::taken;
     default: break;
   }
-  if (s.az && s.an) return CondResult::unknown;  // Table 3-4 readings disagree
+  if (s.az && s.an) return CondResult::unknown;   // excluded by DOMAIN_V3
+  if (!s.af && s.av) return CondResult::unknown;  // fixed-overflow branch of Table 3-4 (D-020)
   bool t = false;
   switch (c) {
     case Cond::lt: t = s.an; break;
@@ -218,7 +219,8 @@ Error execute(Machine& m, const Instruction& ins) {
   //  1 unsupported (unknown op/cond; cond on a non-compute op; delayed != (op == jump);
   //    jump target >= 2^24)
   //  2 bad_register (indices the op uses)
-  //  3 condition: az&&an for LT/GE/LE/GT -> unsupported_state; false -> ok, no change
+  //  3 condition: (az&&an) or (!af&&av) for LT/GE/LE/GT -> unsupported_state;
+  //    false -> ok, no change
   //  4 bad_sequence (jump while pending)
   //  5 unsupported_state (L[ireg] != 0)
   //  6 bad_address

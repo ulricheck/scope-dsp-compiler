@@ -11,11 +11,12 @@ const Op computes[] = {Op::mul_f32, Op::mul_ssfr, Op::add_f32, Op::sub_f32,
                        Op::pass_f32, Op::comp_f32, Op::add_i32};
 
 // expected: 1 taken, 0 skipped, -1 unsupported_state (written as explicit cases)
-int expected(Cond c, bool az, bool an) {
+int expected(Cond c, bool az, bool an, bool av, bool af) {
   if (c == Cond::always) return 1;
   if (c == Cond::eq) return az;
   if (c == Cond::ne) return !az;
   if (az && an) return -1;
+  if (!af && av) return -1;  // D-020
   if (c == Cond::lt) return an;
   if (c == Cond::ge) return !an;
   if (c == Cond::le) return an || az;
@@ -38,7 +39,7 @@ int main() {
           if (op == Op::mul_ssfr) m.r[1] = m.r[2] = domain ? 0x40000000u : 0x80000000u;
           const Machine before = m;
           const Error e = exec_atomic(m, ins3(op, 3, 1, 2, c), __LINE__);
-          const int x = expected(c, az, an);
+          const int x = expected(c, az, an, av, af);
           Error want = Error::ok;
           if (x < 0) want = Error::unsupported_state;
           else if (x == 1 && !domain && op != Op::add_i32) want = Error::unsupported_number;
@@ -97,6 +98,34 @@ int main() {
     n.op = Op::nop;
     n.cond = Cond::lt;
     MT_ERR(exec_atomic(m, n, __LINE__), Error::unsupported);
+  }
+  // D-020 explicit cases: af = 0 and av = 1 makes LT/GE/LE/GT unsupported_state
+  // whatever az/an are; av = 1 with af = 1 stays evaluable; EQ/NE unaffected.
+  {
+    const Cond ordered[] = {Cond::lt, Cond::ge, Cond::le, Cond::gt};
+    for (Cond c : ordered)
+      for (unsigned zn = 0; zn < 4; ++zn) {
+        Machine m = sentinel_machine();
+        m.r[1] = 0x3f800000u;
+        m.status.az = zn & 1u; m.status.an = zn & 2u; m.status.av = true; m.status.af = false;
+        MT_ERR(exec_atomic(m, ins3(Op::pass_f32, 3, 1, 0, c), __LINE__), Error::unsupported_state);
+        m.status.af = true;  // float last: AV is a float overflow flag, condition evaluable
+        const Machine b = m;
+        const Error e = exec_atomic(m, ins3(Op::pass_f32, 3, 1, 0, c), __LINE__);
+        const bool az = zn & 1u, an = zn & 2u;
+        const int x = expected(c, az, an, true, true);
+        MT_ERR(e, x < 0 ? Error::unsupported_state : Error::ok);
+        if (x == 1) MT_CHECK(m.r[3] == 0x3f800000u && !m.status.av);
+        if (x == 0) MT_CHECK(m == b);
+      }
+    // The machine.v3 example from D3-1: 0x7FFFFFFF + 1 leaves av = 1, an = 1, af = 0.
+    Machine m = sentinel_machine();
+    m.r[0] = 0x7fffffffu; m.r[1] = 1u; m.r[2] = 0x3f800000u;
+    MT_ERR(exec_atomic(m, ins3(Op::add_i32, 4, 0, 1), __LINE__), Error::ok);
+    MT_CHECK(m.status.av && m.status.an && !m.status.af && !m.status.az);
+    for (Cond c : ordered) MT_ERR(exec_atomic(m, ins3(Op::pass_f32, 5, 2, 0, c), __LINE__), Error::unsupported_state);
+    MT_ERR(exec_atomic(m, ins3(Op::pass_f32, 5, 2, 0, Cond::ne), __LINE__), Error::ok);  // EQ/NE unaffected
+    MT_CHECK(m.r[5] == 0x3f800000u);
   }
   // Every register field each op uses is bounds-checked (bad_register), and the
   // fields it does not use are ignored (field table in contract_v3.hpp).

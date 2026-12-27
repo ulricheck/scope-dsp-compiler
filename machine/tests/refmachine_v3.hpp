@@ -20,6 +20,7 @@ inline int cond_value(Cond c, const Status& s) {
   if (c == Cond::always) return 1;
   if (c == Cond::eq) return s.az ? 1 : 0;
   if (c == Cond::ne) return s.az ? 0 : 1;
+  if (!s.af && s.av) return -1;  // D-020: fixed-point overflow branch not modelled
   const int idx = (s.az ? 2 : 0) + (s.an ? 1 : 0);  // 0: -, 1: an, 2: az, 3: both
   //                         {none, an, az, both}
   static const int lt[4] = {0, 1, 0, -1};
