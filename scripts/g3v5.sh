@@ -29,7 +29,8 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           contract.v5 integration.v5.selftest integration.v5.tsv integration.v5.asm integration.v5.ops
           integration.v5.jumps integration.v5.kernels integration.v5.negative integration.v5.protocol
           integration.v5.v4-ops integration.v5.v4-jumps integration.v5.v4-kernels integration.v5.v3-ops
-          integration.v5.v3-cond integration.v5.v3-kernels)
+          integration.v5.v3-cond integration.v5.v3-kernels
+          decoder.v5.valid decoder.v5.invalid decoder.v5.sweep decoder.v5.v4_equiv machine.v5.jumppc machine.v5.overlap machine.v5.random machine.v5.program machine.v5.atomic machine.v5.v4same oracle.v5.ops oracle.v5.kernels oracle.v5.repeat oracle.v5.mutation)
 for cfg in Debug Release; do
   dir=build-g3d-${cfg,,}
   
