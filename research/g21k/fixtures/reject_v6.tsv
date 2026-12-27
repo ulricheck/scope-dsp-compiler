@@ -1,0 +1,61 @@
+expect	text	reason
+accept	RTS (LR);	TR A-55 documents LR; DOMAIN_V6 s.1 keeps RTS (LR) unsupported
+accept	IF EQ RTS (LR);	LR with condition; contract unsupported
+accept	RTS (DB, LR);	TR A-55 modifier list (DB, LR); contract unsupported (LR)
+accept	RTS (LR), F0 = F1 + F2;	LR with parallel compute; contract unsupported (LR)
+accept	IF NE RTS (DB, LR), ELSE F0 = F1 + F2;	LR with ELSE compute; contract unsupported (LR)
+accept	RTI;	TR A-55 Type 11 RTI; contract unsupported
+accept	RTI (DB);	delayed RTI; contract unsupported
+accept	IF EQ RTI, ELSE F0 = F1 + F2;	RTI with ELSE compute; contract unsupported
+reject	RTI (LR);	TR A-55: LR is an RTS modifier only
+accept	JUMP (PC, 2) (LA), F0 = F1 + F2;	Type 9 A bit (TR A-48); contract unsupported (LA)
+accept	JUMP (PC, 2) (CI), F0 = F1 + F2;	Type 9 CI bit (TR A-48); contract unsupported (CI)
+accept	IF EQ JUMP (PC, 2) (DB, LA), ELSE F0 = F1 + F2;	Type 9 J and A together; contract unsupported (LA)
+accept	IF NE JUMP (PC, -2) (DB, CI), ELSE F0 = F1 + F2;	Type 9 J and CI together; contract unsupported (CI)
+reject	CALL (PC, 2) (LA), F0 = F1 + F2;	TR A-48: LA is a JUMP modifier only
+reject	CALL (PC, 2) (CI), F0 = F1 + F2;	TR A-48: CI is a JUMP modifier only
+reject	CALL 0x9000 (LA);	TR A-45: LA is a JUMP modifier only
+reject	CALL 0x9000 (CI);	TR A-45: CI is a JUMP modifier only
+reject	CALL 0x9000 (DB, LA);	TR A-45: LA is a JUMP modifier only
+accept	JUMP 0x9000 (LA);	Type 8 direct LA (TR A-45); contract unsupported
+accept	JUMP 0x9000 (CI);	Type 8 direct CI (TR A-45); contract unsupported
+accept	IF EQ JUMP (PC, 2), R1 = R1 + R2;	TR A-48 allows a conditional branch with parallel compute; DOMAIN_V6 s.2 unsupported (HV-par)
+accept	IF GT CALL (PC, -3) (DB), F0 = F0 * F1;	conditional call + parallel compute; DOMAIN_V6 s.2 unsupported (HV-par)
+accept	IF LT RTS, F0 = PASS F1;	conditional return + parallel compute; DOMAIN_V6 s.2 unsupported (HV-par)
+accept	IF NE RTS (DB), COMP(F0, F1);	conditional delayed return + parallel compute; unsupported (HV-par)
+reject	JUMP (PC, 2), ELSE R1 = R1 + R2;	TR A-48: a condition must be specified with ELSE
+reject	CALL (PC, 2), ELSE F0 = F1 + F2;	TR A-48: ELSE without a condition
+reject	CALL (PC, 2) (DB), ELSE F0 = F1 + F2;	TR A-48: ELSE without a condition, delayed
+reject	RTS, ELSE F0 = F1 + F2;	TR A-55: ELSE without a condition
+reject	RTS (DB), ELSE F0 = F1 + F2;	TR A-55: ELSE without a condition, delayed
+reject	IF TRUE JUMP (PC, 2), ELSE F0 = F1 + F2;	ELSE with TRUE: DOMAIN_V6 s.2 unsupported (compute can never run)
+reject	IF TRUE RTS, ELSE F0 = F1 + F2;	ELSE with TRUE on RTS: unsupported
+reject	JUMP (PC, 32), F0 = F1 + F2;	6-bit RELADDR out of range (+32), TR A-48
+reject	JUMP (PC, -33), F0 = F1 + F2;	6-bit RELADDR out of range (-33)
+reject	JUMP (PC, 0x20), F0 = F1 + F2;	6-bit RELADDR out of range (0x20, the TR A-53 example value)
+reject	JUMP (PC, 63) (DB), F0 = F1 + F2;	6-bit RELADDR out of range (+63)
+reject	JUMP (PC, 64), F0 = F1 + F2;	6-bit RELADDR out of range (+64, wraps to 0 if masked)
+reject	IF EQ JUMP (PC, 32), ELSE F0 = F1 + F2;	6-bit RELADDR out of range, ELSE form
+reject	IF NE JUMP (PC, -33) (DB), ELSE F0 = F1 + F2;	6-bit RELADDR out of range, delayed ELSE form
+reject	CALL (PC, 32), F0 = F1 + F2;	6-bit RELADDR out of range, CALL
+reject	CALL (PC, -33) (DB), F0 = F1 + F2;	6-bit RELADDR out of range, delayed CALL
+reject	IF GT CALL (PC, 100), ELSE F0 = F1 + F2;	6-bit RELADDR out of range (+100)
+accept	JUMP (M8, I12);	Type 9 indirect (TR A-48); contract unsupported (Md, Ic)
+accept	JUMP (M8, I12) (DB);	Type 9 indirect delayed; contract unsupported
+accept	JUMP (M8, I12), F0 = F1 + F2;	Type 9 indirect with compute; contract unsupported
+accept	IF EQ JUMP (M8, I12), ELSE F0 = F1 + F2;	Type 9 indirect with ELSE; contract unsupported
+accept	CALL (M9, I13) (DB);	Type 9 indirect CALL; contract unsupported
+reject	JUMP (M0, I0);	TR A-48: indirect branch uses DAG2 (PMI/PMM)
+reject	CALL (PC, 2), R0 = DM(I0, M0);	TR A-52: Type 10 is IF COND JUMP ..., ELSE only
+reject	RTS, R0 = DM(I0, M0);	TR A-55: Type 11 has no data access
+reject	IF EQ RTS, ELSE R0 = DM(I0, M0);	TR A-55: Type 11 has no data access
+accept	RTS, F0 = RECIPS F1;	in-TR compute outside the v0.6 op set: contract unsupported
+accept	JUMP (PC, 3), R2 = LSHIFT R3 BY R4;	in-TR shifter compute outside the v0.6 op set: contract unsupported
+reject	IF EQ JUMP (PC, 3), ELSE F0 = F1 * F2, F3 = F4 + F5;	TR Table B-9: multifunction operands outside F3-0/F7-4/F11-8/F15-12
+undefined	JUMP (PC, 2), NOP;	NOP as the compute clause: TR syntax has no such form; tests whether Type 9 can carry a zero compute
+undefined	RTS, NOP;	NOP as the compute clause of RTS
+undefined	IF EQ JUMP (PC, 2), ELSE NOP;	ELSE NOP: cop = nop with E = 1 is unsupported in DOMAIN_V6 s.2
+accept	IF EQ JUMP (PC, 2);	short offset without compute: is it ever Type 9? (expected Type 8 PC-relative)
+accept	CALL (PC, -1) (DB);	short offset without compute, CALL (expected Type 8 PC-relative)
+accept	IF FOREVER RTS;	FOREVER spelling of TRUE (UM Table 3-4)
+reject	RTS (DB) (DB);	duplicated modifier

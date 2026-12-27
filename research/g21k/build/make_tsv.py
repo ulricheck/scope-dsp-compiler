@@ -58,6 +58,20 @@ def cdump_words(path):
     return words
 
 
+RELADDR6 = 0x3F << 27
+
+
+def short_pcrel_pending(lw, w):
+    """True if the listing word is the object word with a 6-bit PC-relative field still 0.
+
+    2026-12-27 (contract v0.6, OBS): for Type 9 PC-relative (000 01001) and Type 10
+    (111) words whose RELADDR (bits 32:27) is a label, a21000 lists the word with
+    RELADDR = 0 and writes the resolved field into the object without a relocation
+    entry. Only that field may differ.
+    """
+    return (w >> 40 == 0x09 or w >> 45 == 0b111) and lw & RELADDR6 == 0 and (lw ^ w) & ~RELADDR6 == 0
+
+
 def listing(path):
     out = []
     with open(path, encoding="latin-1") as f:
@@ -93,7 +107,7 @@ def main(fixdir, outdir, tsv, reloc_tsv):
                 raise SystemExit("%s:%d listing addr/line %d/%d mismatch" % (stem, line, addr, lline))
             if i in relocs:
                 rrows.append((name, line, text, "%012x" % w, relocs[i]))
-            elif lw != w:
+            elif lw != w and not short_pcrel_pending(lw, w):
                 raise SystemExit("%s:%d listing %012x != object %012x" % (stem, line, lw, w))
             rows.append((name, line, text, "%012x" % w))
     with open(tsv, "w", encoding="utf-8", newline="\n") as f:

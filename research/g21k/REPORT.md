@@ -164,8 +164,71 @@ word in `pcrel_probe.tsv` lands on its label. That is a statement about the
 tool's convention. Hardware confirmation (UM p. 3-17 "current PC") would still
 need an authorized measurement, or another ADI DOC that names the address.
 
+## Contract v0.6 research: calls, returns, Type 9/11 with compute (OBS/TEST, 2026-12-27)
+
+Inputs: main `6f1a2a5` (D-024), `include/lab/DOMAIN_V6.md`, `integration/kernels/V6-KERNELS.md`.
+Repro: `build/assemble_v6.sh` (TEST-RESULTS R12). As before, this is what ADI's
+assembler writes (assembler convention), not hardware behaviour.
+
+**Kernels.** All 4 V6 kernels (call_gain, nest_db, loop6, cond_call) assemble
+and link verbatim, with 0 errors and 0 warnings, into 51 words (`fixtures/v6_words.tsv`).
+51/51 TR-decoded meanings match the listing. Key words:
+- `CALL call_gain_mul;` → `06be00009007` (R_ADDR24, absolute after linking);
+- `CALL (PC, nest_db_outer) (DB);` → `07be04000007`;
+- `CALL (PC, nest_db_inner), F0 = F0 + F3;` → `09be20081003` (+4);
+- `RTS (DB), F0 = F0 * F1;` → `0a3e04130001`;
+- `IF GT RTS, ELSE F0 = PASS F3;` → `0a24020a1030`;
+- `IF NE JUMP (PC, loop6_top), ELSE F0 = F0 + F1;` → `0921f2081001` (−2);
+- `JUMP (PC, cond_call_ret) (DB), F0 = PASS F1;` → `093e1c0a1010` (+3).
+
+**Bit positions as emitted (`tests/check_v6.py fields` asserts these on committed words):**
+
+| Type | Bits as emitted | TR text | Verdict |
+|---|---|---|---|
+| 9 PC-relative | 47:40 = 000 01001, B 39 (CALL = 1), A 38 (LA), COND 37:33, RELADDR 32:27 (two's complement), J 26 (DB), E 25 (ELSE), CI 24, bit 23 = 0, COMPUTE 22:0 | 000 01001 B A COND RELADDR(6) J E CI COMPUTE (TR A-48..A-51) | **agree** |
+| 11 | 47:40 = 000 01010 (RTS) / 000 01011 (RTI), COND 37:33, J 26, E 25, LR 24, bits 39:38, 32:27 and 23 = 0, COMPUTE 22:0 | 000 0101x COND J E LR COMPUTE (TR A-55) | **agree** |
+| 8 CALL | as JUMP with B = 1 (bit 39): direct `06be…`, PC-relative `07be…` | TR A-45..A-47 | agree |
+
+There is no disagreement with the TR field layout. Across 126 corpus rows and 30
+accepted negative rows, every word equals the TR-built word (`tr_check.py`).
+
+**Findings:**
+1. **`JUMP/CALL (PC, n)` without a compute never becomes Type 9.** Short
+   offsets give Type 8 PC-relative (`IF EQ JUMP (PC, 2);` → `070000000002`,
+   `CALL (PC, -1) (DB);` → `07be04ffffff`). A compute clause always selects
+   Type 9, whatever the offset. A compute of `NOP` (`JUMP (PC, 2), NOP;`,
+   `RTS, NOP;`, `ELSE NOP`) is a syntax error. So g21k cannot write a Type 9
+   word with an all-zero compute, and it writes E = 1 only when a compute is present.
+2. **6-bit offsets out of range wrap modulo 64 and stay Type 9.** There is no
+   error and no switch to Type 8: `(PC, 32)` and `(PC, 0x20)` → −32,
+   `(PC, -33)` → +31, `(PC, 63)` → −1, `(PC, 64)` → 0, `(PC, 100)` → −28. This
+   holds for JUMP and CALL, with or without ELSE. (Label operands are range-checked,
+   REPORT v0.5 finding 7.)
+3. **Type 9 label operands are resolved by the assembler, without a relocation.**
+   The listing shows RELADDR = 0 for them; the object holds the resolved field.
+   `make_tsv.py` now allows exactly that difference, and only in bits 32:27
+   (`short_pcrel_pending`). Type 8 `(PC, lbl)` uses R_PCRLONG, and `CALL lbl` uses R_ADDR24.
+4. **Accepted silently although the TR or the contract excludes them:**
+   - ELSE without a condition: `JUMP/CALL (PC, n), ELSE …` and `RTS, ELSE …`
+     encode COND = TRUE with E = 1. `IF TRUE … ELSE` gives the same words. DOMAIN_V6 §2 makes these `unsupported`.
+   - A conditional branch with a parallel compute (no ELSE) is accepted with E = 0, e.g.
+     `IF EQ JUMP (PC, 2), R1 = R1 + R2;` → `090010001112`. The TR allows it; the contract excludes it (HV-par).
+   - `RTI (LR)` → `0b3e01000000` (LR bit on RTI).
+   - LA on Type 9 CALL (`09fe10081012`), although Type 8 `CALL … (LA)` is
+     rejected ("The loop abort modifier is illegal on call instructions").
+   - CI on CALL (Type 9 `09be11…`, Type 8 direct `06be01009000`).
+5. **Return addresses.** The assembler encodes nothing about the return
+   address. CALL differs from JUMP only in B (bit 39), and `(DB)` sets J (bit 26)
+   for both. `RTS (LR)` only sets bit 24. g21k gives no evidence for the
+   P + 1 / P + 3 rule (DOMAIN_V6 §3): that rule is UM DOC, and the PC stack is hardware.
+6. **Rejected as the TR says:** Type 8 CALL with LA, indirect jumps through DAG1
+   (`JUMP (M0, I0)`), a data access in a Type 11 or CALL compute, multifunction
+   operands outside the Table B-9 sets, and duplicated modifiers. The DAG2 indirect forms
+   `JUMP (M8, I12)` and similar are accepted with the TR words; the contract keeps them `unsupported`.
+
 ## Remaining uncertainty
 
 - Everything rests on A-1 and A-4 (ISA-COMPATIBILITY, last section).
 - U1–U3 in TEST-RESULTS: TR field positions for Type 6 DATAEX and Type 19 I come from pdftotext layout, and the checker's coverage is limited.
 - The licence status of the ADI–FSF agreement is unconfirmed (LICENSE-REVIEW).
+- v0.6: g21k confirms only the encoding. Whether a parallel compute runs under a false condition (HV-par), the return address and PC-stack behaviour are not shown by any assembler output.

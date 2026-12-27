@@ -93,6 +93,33 @@ LAB_JOBS=4 bash scripts/test.sh
 - **Corpus.** `asm21k_words_v5.tsv` 76 rows (object words; 17 label rows relocated, final words in `asm21k_linked_v5.tsv`), **76/76 agree** with the TR builder, 0 warnings. 28 numeric `(PC, n)` (7 conditions × delayed/nondelayed, 0, ±1, ±2, large, 0x7FFFFF and −0x800000 accepted), 17 label rows forward/backward, 26 overlap rows (14 rn = ra two-part, 6 rn = ra three-part, 6 rn = rs three-part), 5 NOPs.
 - **Negatives.** `asm21k_reject_v5.tsv` 45 rows: **42 accepted (8 with warning), 3 rejected.** ra = rs: 8/8 accepted with "Destination register in dual add/subtract is the same." Rejected: Type 10 with (DB), CALL (PC) (LA), CALL (PC) (DB, LA). 11 differ from our TR reading, all silently accepted: numeric 6-bit RELADDR out of range wraps (32 → −32, −33 → +31, 40 → −24); 24-bit out of range wraps or truncates (0x1000000 → 0); ELSE without a condition; CALL (PC) (CI); JUMP (PC) (LA, CI) and (DB, LA, CI). The TR A-53 example `JUMP(PC, 0x20)` is itself out of the 6-bit range (encodes −32).
 
+## Contract v0.6 follow-up (D-024, coordinator): TEST, 2026-12-27
+
+- **Base.** `git merge --no-edit main` fast-forwarded lab/g21k from aae4464 to main `6f1a2a5`. Inputs: `include/lab/DOMAIN_V6.md`, `include/lab/contract_v6.hpp`, `integration/kernels/V6-KERNELS.md`.
+- **Paths changed** (all under `research/g21k/`):
+  - new: `build/assemble_v6.sh`, `build/v6_tsv.py`, `fixtures/v6/*.asm` (4), `fixtures/f14_v6.asm`, `fixtures/reject_v6.tsv`, `tests/check_v6.py`, `CMakeLists.txt`;
+  - outputs: `fixtures/v6_words.tsv`, `v6_check.tsv`, `asm21k_words_v6.tsv`, `asm21k_relocs_v6.tsv`, `asm21k_linked_v6.tsv`, `tr_check_v6.tsv`, `asm21k_reject_v6.tsv`;
+  - edited: `build/tr_check.py` (Type 11 compute/ELSE/(DB, LR); the Type 9 indirect E bit set only for ELSE), `build/make_tsv.py` (`short_pcrel_pending`: the listing may show a Type 9/10 label RELADDR as 0), `build/assemble_fixtures.sh` (skips `*_v6.asm`), `build/run_all.sh` (runs `assemble_v6.sh` last), REPORT, TEST-RESULTS (R12), BUILD and this file.
+- **Commands:**
+  - `research/g21k/build/assemble_v6.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, all 7 tables "same" on rerun;
+  - `assemble_v4.sh` and `assemble_v5.sh` rerun: all 13 tables same; `assemble_fixtures.sh m32` plus `tr_check.py`: the v1 words, relocs, linked9000 and tr_check tables are byte-identical;
+  - `python3 -B -I research/g21k/tests/check_v6.py . {kernels|corpus|reject|fields}`: 4/4 pass, also through CTest in a scratch project that adds `research/g21k`;
+  - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 191/191 passed, 3 skipped by design. The new research tests are not part of this count (see Coordinator action).
+- **Kernels.** **4/4 assembled and linked verbatim, 0 errors, 0 warnings, 51 words:** call_gain 9, nest_db 17, loop6 11, cond_call 14. **TR meaning: 51/51 agree.** `v6_words.tsv` `line` = listing line + 5.
+- **Corpus.** `asm21k_words_v6.tsv` has 126 rows (10 relocated: 4 R_ADDR24 `CALL lbl` and 6 R_PCRLONG `CALL (PC, lbl)`). **126/126 agree** with the TR builder.
+- **Negatives.** `asm21k_reject_v6.tsv` has 60 rows: **49 accepted, 11 rejected.** 21 rows differ from our TR reading, and all of them are accepted silently:
+  - 10 are 6-bit offsets that wrap modulo 64 and stay Type 9;
+  - 7 have ELSE without a condition or with IF TRUE;
+  - 1 is `RTI (LR)`;
+  - 3 are CALL with LA or CI.
+- **Bit positions (OBS/TEST): they agree with the TR.**
+  - Type 9: B 39, A 38, COND 37:33, RELADDR 32:27, J 26, E 25, CI 24, COMPUTE 22:0.
+  - Type 11 (01010 RTS / 01011 RTI): COND 37:33, J 26, E 25, LR 24, COMPUTE 22:0.
+  - `JUMP/CALL (PC, n)` without a compute is always Type 8. NOP as a compute is a syntax error.
+- **Coordinator action.** To run `research.g21k.v6.{kernels,corpus,reject,fields}` in the lab build, add `research/g21k` to the component list in the root `CMakeLists.txt`. That file is root-owned. Minimal change: append `research/g21k` to the `foreach(component IN ITEMS ...)` list. The tests need only Python.
+- **Evidence:** the tables are TEST, the field positions OBS of g21k plus TR DOC (A-45..A-51, A-55). The return address (P + 1 / P + 3), PC-stack behaviour and HV-par are **not** evidenced by this lane.
+- **Next check:** the decoder lane can diff `decoder/cases_v6.tsv` against `asm21k_linked_v6.tsv`. The lab assembler/lint must reject the 21 silently accepted forms, in particular 6-bit wrap and ELSE with TRUE, which g21k emits as E = 1 with COND = TRUE.
+
 ## Evidence
 
 - TEST: the tables in `fixtures/` and the commands above.
@@ -112,6 +139,7 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 
 ## Next checks
 
+0. **v0.6:** wire `research/g21k` into the root build (above). Integration can read `fixtures/v6_words.tsv` and `asm21k_linked_v6.tsv`/`asm21k_reject_v6.tsv`.
 0. **v0.5:**
    - Integration can read `fixtures/v5_words.tsv` for the V5 kernels and `asm21k_linked_v5.tsv` (linked at 0x9000) for jump_pc and overlap decoder cases.
    - A decoder/assembler for the lab should range-check RELADDR itself; g21k does not for numeric operands (6- and 24-bit).

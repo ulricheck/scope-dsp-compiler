@@ -1,0 +1,61 @@
+expect	got	match	word	tr_word	tr_verdict	text	message	reason
+accept	accept	as expected	0a3e01000000	0a3e01000000	agree	RTS (LR);	-	TR A-55 documents LR; DOMAIN_V6 s.1 keeps RTS (LR) unsupported
+accept	accept	as expected	0a0001000000	0a0001000000	agree	IF EQ RTS (LR);	-	LR with condition; contract unsupported
+accept	accept	as expected	0a3e05000000	0a3e05000000	agree	RTS (DB, LR);	-	TR A-55 modifier list (DB, LR); contract unsupported (LR)
+accept	accept	as expected	0a3e01081012	0a3e01081012	agree	RTS (LR), F0 = F1 + F2;	-	LR with parallel compute; contract unsupported (LR)
+accept	accept	as expected	0a2007081012	0a2007081012	agree	IF NE RTS (DB, LR), ELSE F0 = F1 + F2;	-	LR with ELSE compute; contract unsupported (LR)
+accept	accept	as expected	0b3e00000000	0b3e00000000	agree	RTI;	-	TR A-55 Type 11 RTI; contract unsupported
+accept	accept	as expected	0b3e04000000	0b3e04000000	agree	RTI (DB);	-	delayed RTI; contract unsupported
+accept	accept	as expected	0b0002081012	0b0002081012	agree	IF EQ RTI, ELSE F0 = F1 + F2;	-	RTI with ELSE compute; contract unsupported
+reject	accept	DIFFERS	0b3e01000000	-	not-in-tr: LR is an RTS modifier only (TR A-55)	RTI (LR);	-	TR A-55: LR is an RTS modifier only
+accept	accept	as expected	097e10081012	097e10081012	agree	JUMP (PC, 2) (LA), F0 = F1 + F2;	-	Type 9 A bit (TR A-48); contract unsupported (LA)
+accept	accept	as expected	093e11081012	093e11081012	agree	JUMP (PC, 2) (CI), F0 = F1 + F2;	-	Type 9 CI bit (TR A-48); contract unsupported (CI)
+accept	accept	as expected	094016081012	094016081012	agree	IF EQ JUMP (PC, 2) (DB, LA), ELSE F0 = F1 + F2;	-	Type 9 J and A together; contract unsupported (LA)
+accept	accept	as expected	0921f7081012	0921f7081012	agree	IF NE JUMP (PC, -2) (DB, CI), ELSE F0 = F1 + F2;	-	Type 9 J and CI together; contract unsupported (CI)
+reject	accept	DIFFERS	09fe10081012	09fe10081012	agree	CALL (PC, 2) (LA), F0 = F1 + F2;	-	TR A-48: LA is a JUMP modifier only
+reject	accept	DIFFERS	09be11081012	09be11081012	agree	CALL (PC, 2) (CI), F0 = F1 + F2;	-	TR A-48: CI is a JUMP modifier only
+reject	reject	as expected	-	-	-	CALL 0x9000 (LA);	%asm21000 - neg.asm, line 2: User Error CALL 0x9000 (LA); The loop abort modifier is illegal on call instructions. No object code or listing file has been produced.	TR A-45: LA is a JUMP modifier only
+reject	accept	DIFFERS	06be01009000	06be01009000	agree	CALL 0x9000 (CI);	-	TR A-45: CI is a JUMP modifier only
+reject	reject	as expected	-	-	-	CALL 0x9000 (DB, LA);	%asm21000 - neg.asm, line 2: User Error CALL 0x9000 (DB, LA); The loop abort modifier is illegal on call instructions. No object code or listing file has been produced.	TR A-45: LA is a JUMP modifier only
+accept	accept	as expected	067e00009000	067e00009000	agree	JUMP 0x9000 (LA);	-	Type 8 direct LA (TR A-45); contract unsupported
+accept	accept	as expected	063e01009000	063e01009000	agree	JUMP 0x9000 (CI);	-	Type 8 direct CI (TR A-45); contract unsupported
+accept	accept	as expected	090010001112	090010001112	agree	IF EQ JUMP (PC, 2), R1 = R1 + R2;	-	TR A-48 allows a conditional branch with parallel compute; DOMAIN_V6 s.2 unsupported (HV-par)
+accept	accept	as expected	09a5ec130001	09a5ec130001	agree	IF GT CALL (PC, -3) (DB), F0 = F0 * F1;	-	conditional call + parallel compute; DOMAIN_V6 s.2 unsupported (HV-par)
+accept	accept	as expected	0a02000a1010	0a02000a1010	agree	IF LT RTS, F0 = PASS F1;	-	conditional return + parallel compute; DOMAIN_V6 s.2 unsupported (HV-par)
+accept	accept	as expected	0a200408a001	0a200408a001	agree	IF NE RTS (DB), COMP(F0, F1);	-	conditional delayed return + parallel compute; unsupported (HV-par)
+reject	accept	DIFFERS	093e12001112	-	not-in-tr: ELSE without a condition (TR A-48)	JUMP (PC, 2), ELSE R1 = R1 + R2;	-	TR A-48: a condition must be specified with ELSE
+reject	accept	DIFFERS	09be12081012	-	not-in-tr: ELSE without a condition (TR A-48)	CALL (PC, 2), ELSE F0 = F1 + F2;	-	TR A-48: ELSE without a condition
+reject	accept	DIFFERS	09be16081012	-	not-in-tr: ELSE without a condition (TR A-48)	CALL (PC, 2) (DB), ELSE F0 = F1 + F2;	-	TR A-48: ELSE without a condition, delayed
+reject	accept	DIFFERS	0a3e02081012	-	not-in-tr: ELSE without a condition (TR A-55)	RTS, ELSE F0 = F1 + F2;	-	TR A-55: ELSE without a condition
+reject	accept	DIFFERS	0a3e06081012	-	not-in-tr: ELSE without a condition (TR A-55)	RTS (DB), ELSE F0 = F1 + F2;	-	TR A-55: ELSE without a condition, delayed
+reject	accept	DIFFERS	093e12081012	-	not-in-tr: ELSE without a condition (TR A-48)	IF TRUE JUMP (PC, 2), ELSE F0 = F1 + F2;	-	ELSE with TRUE: DOMAIN_V6 s.2 unsupported (compute can never run)
+reject	accept	DIFFERS	0a3e02081012	-	not-in-tr: ELSE without a condition (TR A-55)	IF TRUE RTS, ELSE F0 = F1 + F2;	-	ELSE with TRUE on RTS: unsupported
+reject	accept	DIFFERS	093f00081012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	JUMP (PC, 32), F0 = F1 + F2;	-	6-bit RELADDR out of range (+32), TR A-48
+reject	accept	DIFFERS	093ef8081012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	JUMP (PC, -33), F0 = F1 + F2;	-	6-bit RELADDR out of range (-33)
+reject	accept	DIFFERS	093f00081012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	JUMP (PC, 0x20), F0 = F1 + F2;	-	6-bit RELADDR out of range (0x20, the TR A-53 example value)
+reject	accept	DIFFERS	093ffc081012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	JUMP (PC, 63) (DB), F0 = F1 + F2;	-	6-bit RELADDR out of range (+63)
+reject	accept	DIFFERS	093e00081012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	JUMP (PC, 64), F0 = F1 + F2;	-	6-bit RELADDR out of range (+64, wraps to 0 if masked)
+reject	accept	DIFFERS	090102081012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	IF EQ JUMP (PC, 32), ELSE F0 = F1 + F2;	-	6-bit RELADDR out of range, ELSE form
+reject	accept	DIFFERS	0920fe081012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	IF NE JUMP (PC, -33) (DB), ELSE F0 = F1 + F2;	-	6-bit RELADDR out of range, delayed ELSE form
+reject	accept	DIFFERS	09bf00081012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	CALL (PC, 32), F0 = F1 + F2;	-	6-bit RELADDR out of range, CALL
+reject	accept	DIFFERS	09befc081012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	CALL (PC, -33) (DB), F0 = F1 + F2;	-	6-bit RELADDR out of range, delayed CALL
+reject	accept	DIFFERS	09a522081012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	IF GT CALL (PC, 100), ELSE F0 = F1 + F2;	-	6-bit RELADDR out of range (+100)
+accept	accept	as expected	083f00000000	083f00000000	agree	JUMP (M8, I12);	-	Type 9 indirect (TR A-48); contract unsupported (Md, Ic)
+accept	accept	as expected	083f04000000	083f04000000	agree	JUMP (M8, I12) (DB);	-	Type 9 indirect delayed; contract unsupported
+accept	accept	as expected	083f00081012	083f00081012	agree	JUMP (M8, I12), F0 = F1 + F2;	-	Type 9 indirect with compute; contract unsupported
+accept	accept	as expected	080102081012	080102081012	agree	IF EQ JUMP (M8, I12), ELSE F0 = F1 + F2;	-	Type 9 indirect with ELSE; contract unsupported
+accept	accept	as expected	08bf4c000000	08bf4c000000	agree	CALL (M9, I13) (DB);	-	Type 9 indirect CALL; contract unsupported
+reject	reject	as expected	-	-	-	JUMP (M0, I0);	%asm21000 - neg.asm, line 2: User Error JUMP (M0, I0); Illegal program memory modify register. %asm21000 - neg.asm, line 2: User Error JUMP (M0, I0); Illegal program memory index register. No object code or listing file has been produced.	TR A-48: indirect branch uses DAG2 (PMI/PMM)
+reject	reject	as expected	-	-	-	CALL (PC, 2), R0 = DM(I0, M0);	%asm21000 - neg.asm, line 2: Syntax Error CALL (PC, 2), R0 = DM(I0, M0); -------------------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	TR A-52: Type 10 is IF COND JUMP ..., ELSE only
+reject	reject	as expected	-	-	-	RTS, R0 = DM(I0, M0);	%asm21000 - neg.asm, line 2: Syntax Error RTS, R0 = DM(I0, M0); ----------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	TR A-55: Type 11 has no data access
+reject	reject	as expected	-	-	-	IF EQ RTS, ELSE R0 = DM(I0, M0);	%asm21000 - neg.asm, line 2: Syntax Error IF EQ RTS, ELSE R0 = DM(I0, M0); ---------------------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	TR A-55: Type 11 has no data access
+accept	accept	as expected	0a3e000c4010	0a3e000c4010	agree	RTS, F0 = RECIPS F1;	-	in-TR compute outside the v0.6 op set: contract unsupported
+accept	accept	as expected	093e18200234	093e18200234	agree	JUMP (PC, 3), R2 = LSHIFT R3 BY R4;	-	in-TR shifter compute outside the v0.6 op set: contract unsupported
+reject	reject	as expected	-	-	-	IF EQ JUMP (PC, 3), ELSE F0 = F1 * F2, F3 = F4 + F5;	%asm21000 - neg.asm, line 2: User Error IF EQ JUMP (PC, 3), ELSE F0 = F1 * F2, F3 = F4 + F5; Illegal multiplier y operand, only registers (r4 - r7) allowed. %asm21000 - neg.asm, line 2: User Error IF EQ JUMP (PC, 3), ELSE F0 = F1 * F2, F3 = F4 + F5; Illegal alu x operand, only registers (r8 - r11) allowed. %asm21000 - neg.asm, line 2: User Error IF EQ JUMP (PC, 3), ELSE F0 = F1 * F2, F3 = F4 + F5; Illegal alu y operand, only registers (r12 - r15) allowed. No object code or listing file has been produced.	TR Table B-9: multifunction operands outside F3-0/F7-4/F11-8/F15-12
+undefined	reject	n/a	-	-	-	JUMP (PC, 2), NOP;	%asm21000 - neg.asm, line 2: Syntax Error JUMP (PC, 2), NOP; --------------^--- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	NOP as the compute clause: TR syntax has no such form; tests whether Type 9 can carry a zero compute
+undefined	reject	n/a	-	-	-	RTS, NOP;	%asm21000 - neg.asm, line 2: Syntax Error RTS, NOP; -----^--- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	NOP as the compute clause of RTS
+undefined	reject	n/a	-	-	-	IF EQ JUMP (PC, 2), ELSE NOP;	%asm21000 - neg.asm, line 2: Syntax Error IF EQ JUMP (PC, 2), ELSE NOP; -------------------------^--- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	ELSE NOP: cop = nop with E = 1 is unsupported in DOMAIN_V6 s.2
+accept	accept	as expected	070000000002	070000000002	agree	IF EQ JUMP (PC, 2);	-	short offset without compute: is it ever Type 9? (expected Type 8 PC-relative)
+accept	accept	as expected	07be04ffffff	07be04ffffff	agree	CALL (PC, -1) (DB);	-	short offset without compute, CALL (expected Type 8 PC-relative)
+accept	accept	as expected	0a3e00000000	0a3e00000000	agree	IF FOREVER RTS;	-	FOREVER spelling of TRUE (UM Table 3-4)
+reject	reject	as expected	-	-	-	RTS (DB) (DB);	%asm21000 - neg.asm, line 2: Syntax Error RTS (DB) (DB); ---------^---- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	duplicated modifier
