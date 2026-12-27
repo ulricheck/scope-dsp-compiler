@@ -482,7 +482,7 @@ def cmd_loops(ctx: Ctx) -> None:
         S = dict(r=regs, st=0, pc=P, pend=pend, stk=stk, loops=loops)
         if rnd(6) == 0:                                  # a branch while loops may be active
             e = v6.blank(["jump", "jump_pc6", "call", "rts"][rnd(4)])
-            e.update(imm=0x10 if e["op"] != "jump_pc6" else 1, count=0)
+            e.update(imm={"jump": 0x10, "call": 0x10, "jump_pc6": 1, "rts": 0}[e["op"]], count=0)
         L += _state_lines(S) + [exec_e(e), "dump"]
         meta.append(("exec", len(L) - 2, e, S))
     # loop-end stepping: a NOP at pc, with pc at / not at the innermost end
@@ -635,7 +635,7 @@ def cmd_negative(ctx: Ctx) -> None:
     L, meta = [], []
     one, half, two = v4.ONE, 0x3F000000, 0x40000000
     mf = ks["mf_loop"]
-    inp = {"a": half, "s": one, "k": half, "d": one}
+    inp = {"a": half, "s": one, "k": half, "d": 0x3F400000}   # d = 0.75 never hits 0
 
     def run(name, inputs, seed, *, replace=None, extra=()):
         lines, _ = v4.kernel_lines(name, ks[name], inputs, 0, 0, seed, replace=replace, slots=SLOTS[name])
