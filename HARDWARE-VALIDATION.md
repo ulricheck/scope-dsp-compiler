@@ -110,6 +110,7 @@ interpreter alone.
   (round toward zero). Round to nearest would give 0x4B800002.
 - **HV-fixtie (D-027, DOC):** FIX of 2.5 and of 3.5 gives 2 and 4 with TRUNC = 0.
 - **HV-cvtaf (D-027, reading):** after FIX, TRUNC and FLOAT, ASTAT AF = 1.
+- **HV-truncneg (D-027, open):** TRUNC of −0.5 (0xBF000000). Is the result 0 or −1? Excluded until run.
 - **HV-sub (D-027, DOC + inference):** after `R2 = R0 - R1` with R0 = 1 and R1 = 2,
   AC = 0. With R0 = 2 and R1 = 1, AC = 1. The +CI−1 form follows the same
   convention.
