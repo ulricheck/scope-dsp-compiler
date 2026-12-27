@@ -177,34 +177,45 @@ def kernel_model(name: str, v: dict, st: int):
 
 # ----------------------------------------------------------------- text
 OFF = r"(-?0x[0-9A-Fa-f]+|-?\d+)"
-DO_RX = re.compile(rf"^LCNTR = (0x[0-9A-Fa-f]+|\d+|[A-Z]+\d*), DO (\(PC, ?{OFF}\)|[A-Za-z_]\w*) UNTIL LCE;$")
+DO_RX = re.compile(rf"^LCNTR = (-?0x[0-9A-Fa-f]+|-?\d+|[A-Z]+\d*), DO (\(PC, ?(?:{OFF}|[A-Za-z_]\w*)\)|"
+                   rf"0x[0-9A-Fa-f]+|[A-Za-z_]\w*) UNTIL (NOT )?LCE;$")
 
 
 def text_expect(text: str, wrap: bool = False):
-    """Expected v0.7 logical instruction (imm None = label resolved by the assembler), or None if outside v0.7."""
+    """Expected v0.7 logical instruction (imm None = label resolved by the assembler), or None if outside v0.7.
+
+    wrap=True models asm21k quirks seen by the g21k lane (ec41ab9) on accepted probe rows: UNTIL NOT LCE encodes
+    as LCE; counts are truncated to 16 bits; LCNTR = R16 is a symbol, i.e. an immediate 0; Fk is the Rk ureg code;
+    an absolute numeric end address is stored raw in RELADDR; 24-bit offsets wrap."""
     t = text.strip()
     m = DO_RX.match(t)
     if m:
         src, end = m.group(1), m.group(2)
-        if re.fullmatch(r"R(\d+)", src):
-            k = int(src[1:])
-            if k > 15:
-                return None
+        if m.group(4) and not wrap:
+            return None                                 # UNTIL NOT LCE: not a v0.7 text form
+        reg = re.fullmatch(r"([RF])(\d+)", src)
+        if reg and int(reg.group(2)) <= 15 and (reg.group(1) == "R" or wrap):
             e = blank("do_lce_r")
-            e["rx"] = k
-        elif re.fullmatch(r"0x[0-9A-Fa-f]+|\d+", src):
+            e["rx"] = int(reg.group(2))
+        elif reg and wrap:
+            e = blank("do_lce")                         # asm21k: R16 is an undefined symbol -> 0
+        elif re.fullmatch(r"-?0x[0-9A-Fa-f]+|-?\d+", src):
             n = int(src, 0)
-            if n >= 1 << 16 and not wrap:
+            if not 0 <= n < 1 << 16 and not wrap:
                 return None
             e = blank("do_lce")
             e["count"] = n & 0xFFFF
         else:
             return None                                 # other universal registers: outside v0.7
-        if end.startswith("("):
+        if m.group(3) is not None:
             n = int(m.group(3), 0)
             if not -(1 << 23) <= n < 1 << 23 and not wrap:
                 return None
             e["imm"] = n & 0xFFFFFF
+        elif end.startswith("0x"):
+            if not wrap:
+                return None                             # absolute numeric end: TR says relative, asm21k stores raw
+            e["imm"] = int(end, 16) & 0xFFFFFF
         else:
             e["imm"] = None
         return e
@@ -754,6 +765,12 @@ def cmd_selftest(_a) -> None:
     eq(text_expect("LCNTR = I0, DO (PC, 3) UNTIL LCE;"), None, "other ureg")
     eq(text_expect("DO end UNTIL EQ;"), None, "type 13")
     eq(text_expect("LCNTR = 5;"), None, "LCNTR alone")
+    eq(text_expect("LCNTR = 3, DO (PC, lf_pc) UNTIL LCE;"), dict(blank("do_lce"), count=3, imm=None), "(PC, lbl)")
+    eq(text_expect("LCNTR = -1, DO (PC, 2) UNTIL LCE;"), None, "negative count")
+    eq(text_expect("LCNTR = -1, DO (PC, 2) UNTIL LCE;", wrap=True)["count"], 0xFFFF, "asm21k count truncation")
+    eq(text_expect("LCNTR = R16, DO (PC, 2) UNTIL LCE;", wrap=True), dict(blank("do_lce"), imm=2), "asm21k R16")
+    eq(text_expect("LCNTR = 5, DO 0x9005 UNTIL LCE;", wrap=True)["imm"], 0x9005, "asm21k absolute end raw")
+    eq(text_expect("LCNTR = 5, DO (PC, 2) UNTIL NOT LCE;"), None, "NOT LCE")
     eq(text_expect("F0 = F0 * F1;")["count"], 0, "v6 forms carry count 0")
     # kernels
     eq(kernel_model("pow_loop", {"x": one, "g": two, "n": 3}, 0)[:3], ({"out": 0x41000000}, {}, 11), "pow_loop")
