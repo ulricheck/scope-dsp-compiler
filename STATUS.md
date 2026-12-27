@@ -636,3 +636,72 @@ Merged through `integration/g2` into main at this commit.
   - O5-3: at pc 0xFFFFFF a delayed out-of-range jump_pc gives bad_address
     because the pc + 1 check comes first (NOTES_V5.md).
 
+## 2026-12-27 · G3e, contract v0.6 (D-024): ACCEPTED
+
+- **Owner instruction:** "go ahead with v0.6".
+- **Contract:** 6f1a2a5, amended in 3c40d55 (execute() field checks) and
+  1173998 (citations, not-taken pc rule, STKY note).
+  - New ops: call, call_pc, rts, jump_pc6, call_pc6. The return address is
+    P + 1 nondelayed and P + 3 delayed. The PC stack holds at most 28
+    entries.
+  - Type 9/11 compute: with ELSE it runs exactly when the condition is false.
+    A parallel compute is allowed only under TRUE; the conditional form is
+    excluded (HV-par).
+- **Lanes** (each touched only its own folder; none disagreed with the
+  contract):
+
+  | Lane | Commit | Result |
+  |---|---|---|
+  | g21k | 2adf951 | 4 kernels, 51 words; corpus 126 rows; 60 probes. The Type 9/11 bit layout agrees with the TR. |
+  | decoder | 120d07b | cases_v6 554 rows; full sweep of 2²³ compute fields; v5 equivalence; 46/46 mutants killed. |
+  | machine | 751e6d9 | 6 machine.v6 tests; 61/63 mutants killed (2 equivalent). |
+  | oracle | b8fb179 | Second method runs the listings with an explicit PC stack; 11/11 mutants killed. |
+
+  The decoder and g21k lanes derived the same Type 9/11 bit positions
+  independently: one from TR page renders, the other from assembler output.
+- **Assembler findings (OBS, g21k):** asm21k accepts 21 forms the contract
+  excludes, with no error or warning:
+  - ELSE without a condition;
+  - RTI (LR);
+  - LA/CI on Type 9 calls;
+  - the HV-par form.
+
+  It also wraps 6-bit offsets modulo 64. A lab assembler must reject all of
+  these.
+- **Harness** (g3v6.py: e6e558c, 1173998, plus the negative fix):
+  - pins: ops a05b382a…, kernels f561a0a0…;
+  - the v0.5, v0.4 and v0.3 suites are re-run on the v6 machine with
+    identical counts.
+- **Evidence (TEST):**
+  - asm: 896 words, 618 agree ok and 278 are rejected. The rejected words
+    include all 21 excluded forms; 16 wrapped offsets match.
+  - ops: 1,058 oracle rows agree with the coordinator model, and the machine
+    matches both.
+  - branches: 1,400 random executions against the coordinator model.
+  - kernels: 3,236 ok and 924 rejected runs, with exact steps and an empty
+    final stack. Both branches of nest_db and cond_call run, and loop6 covers
+    n = 1..8. Rejected runs replay bit-identically.
+  - negative: 17 scenarios (empty-stack RTS, CALL at depth 28, depth 27
+    preserving older entries, a branch in a delay slot, suppressed words
+    after a taken RTS, the ELSE fall-through, 10 field checks).
+- **Integration mutation:** 16/17 faults caught, 1 equivalent (a parallel
+  compute under a false condition is unreachable after the field checks).
+  The caught faults are:
+  - return addresses P+1, P+2 or P for delayed and nondelayed calls;
+  - stack limit 27 or 29;
+  - RTS popping the bottom of the stack, or not popping;
+  - ELSE compute running when taken or always, or the compute dropped on a
+    taken branch;
+  - an unsigned 6-bit offset, or offsets measured from P+1;
+  - in the decoder: E ignored, conditional + parallel compute allowed,
+    jump/call swapped, or RELADDR at the wrong bits.
+- **Gate:** `scripts/g3v6.sh` on clean trees gives 227/227 in Debug and
+  Release (3 module tests skipped by design). Wall time 241 s, RSS 433 MB.
+  research/g21k is now part of the root build.
+- **Open:**
+  - HV-call and HV-par;
+  - machine lane O6-1: the UM forbids branches only in a jump's delay slots,
+    and the contract is stricter;
+  - O6-3: a delayed call at 0xFFFFFF gives bad_address through step()
+    (as O5-3).
+
