@@ -1,0 +1,10 @@
+# sharc-kc kernel ABI manifest v1 (contract v0.8 float ABS, NEG, MIN, MAX).
+kernel rect_limit
+code_base 0x9000
+ret_sync 0x8192
+slot 0 in    sync_in  f32 0xC100
+slot 1 ceil  param    f32 0xC300
+slot 2 decay param    f32 0xC301
+slot 3 env   state    f32 0xC200
+slot 4 out   sync_out f32 0xC104
+slot 5 rect  sync_out f32 0xC106

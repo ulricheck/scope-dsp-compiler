@@ -1,0 +1,12 @@
+# sharc-kc kernel ABI manifest v1 (contract v0.8 carry chain: + CI, - Ry + CI - 1).
+kernel phase64
+code_base 0x9000
+ret_sync 0x8192
+slot 0 inc_lo param    i32 0xC300
+slot 1 inc_hi param    i32 0xC301
+slot 2 det_lo param    i32 0xC302
+slot 3 det_hi param    i32 0xC303
+slot 4 ph_lo  state    i32 0xC200
+slot 5 ph_hi  state    i32 0xC201
+slot 6 out    sync_out i32 0xC104
+slot 7 out2   sync_out i32 0xC106

@@ -3,12 +3,10 @@ contract_fast	fast-math flags { contract } are not supported
 fdiv	opcode 'fdiv' is outside the supported IR subset
 loop	the trip count %5 is only known to lie in [1, 2147483647]; DOMAIN_V7 needs 1..65535
 double	opcode 'fpext' is outside the supported IR subset
-clamp	intrinsic @llvm.maxnum.f32 is not supported
 global	global variables are not supported
 nsw	nsw/nuw flags are not supported
 volatile	volatile/atomic loads are not supported
 array	opcode 'getelementptr' is outside the supported IR subset
-fneg	opcode 'fneg' is outside the supported IR subset
 oge	a compare must have exactly one use, as the condition of a select
 two_functions	more than one function definition
 pressure	register pressure exceeds max_regs=16
@@ -24,3 +22,21 @@ recursion	recursive call
 helper_int	internal call arguments are passed in F registers
 int_phi	only float phi nodes are supported
 switch	terminator 'switch' is not supported
+sitofp_wide	is not provably within [-2^24, 2^24]
+uitofp	opcode 'uitofp' is outside the supported IR subset
+fptoui	opcode 'fptoui' is outside the supported IR subset
+fptosi_i64	only fptosi float to i32
+icmp_ult	unsigned predicate ult: COMP(Rx, Ry) compares signed values
+icmp_ult_br	not a COMP(Rx, Ry) compare either: unsigned predicate ult
+icmp_i64	only i32 compares are supported
+icmp_two_uses	an integer compare must have exactly one use
+i64_mul	opcode 'mul' is outside the supported IR subset
+shl_31	shifts are supported only as i64 shl/lshr by exactly 32
+ashr	opcode 'ashr' is outside the supported IR subset
+sext	opcode 'sext' is outside the supported IR subset
+select_i64	only float and i32 selects are supported
+umin	intrinsic @llvm.umin.i32 is not supported
+copysign	intrinsic @llvm.copysign.f32 is not supported
+sub_nsw	nsw/nuw flags are not supported
+fneg_nsz	fast-math flags { nsz } are not supported
+builtin_sig	@__sharc_fix_q31 must be declared i32(float)

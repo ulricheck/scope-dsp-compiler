@@ -1,0 +1,15 @@
+# sharc-kc kernel ABI manifest v1 (contract v0.8 integer ALU and logic).
+kernel iclamp
+code_base 0x9000
+ret_sync 0x8192
+slot 0  in   sync_in  i32 0xC100
+slot 1  lo   param    i32 0xC300
+slot 2  hi   param    i32 0xC301
+slot 3  mask param    i32 0xC302
+slot 4  lim  param    i32 0xC303
+slot 5  q    sync_out i32 0xC104
+slot 6  over sync_out i32 0xC106
+slot 7  mag  sync_out i32 0xC108
+slot 8  par  sync_out i32 0xC10A
+slot 9  cl   sync_out i32 0xC10C
+slot 10 sel  sync_out i32 0xC10E

@@ -1,0 +1,13 @@
+# sharc-kc kernel ABI manifest v1 (contract v0.8 TRUNC, FIX, FLOAT, COMP(Rx, Ry)).
+kernel quant
+code_base 0x9000
+ret_sync 0x8192
+slot 0 in    sync_in  f32 0xC100
+slot 1 steps param    f32 0xC300
+slot 2 step  param    f32 0xC301
+slot 3 knee  param    i32 0xC302
+slot 4 sh    param    i32 0xC303
+slot 5 code  sync_out i32 0xC104
+slot 6 rcode sync_out i32 0xC106
+slot 7 tcode sync_out i32 0xC108
+slot 8 recon sync_out f32 0xC10A

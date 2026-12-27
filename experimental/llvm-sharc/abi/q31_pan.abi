@@ -1,0 +1,11 @@
+# sharc-kc kernel ABI manifest v1 (contract v0.8 conversions: FLOAT/FIX BY).
+kernel q31_pan
+code_base 0x9000
+ret_sync 0x8192
+slot 0 in   sync_in  i32 0xC100
+slot 1 pan  param    f32 0xC300
+slot 2 aux  sync_in  i32 0xC102
+slot 3 sh   param    i32 0xC301
+slot 4 outl sync_out i32 0xC104
+slot 5 outr sync_out i32 0xC106
+slot 6 outa sync_out i32 0xC108

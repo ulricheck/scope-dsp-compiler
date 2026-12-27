@@ -13,6 +13,7 @@
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>
+#include <llvm/IR/IntrinsicInst.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include "sharc_kc.hpp"
@@ -63,6 +64,18 @@ static std::string float_text(std::uint32_t bits) {
   return b;
 }
 
+bool is_v8_op(MOp op) {
+  switch (op) {
+    case MOp::isub: case MOp::iadd_ci: case MOp::isub_ci: case MOp::icomp: case MOp::ipass: case MOp::iand:
+    case MOp::ior: case MOp::ixor: case MOp::inot: case MOp::imin: case MOp::imax: case MOp::iclip: case MOp::fneg:
+    case MOp::fabs: case MOp::fmin: case MOp::fmax: case MOp::fix: case MOp::fix_by: case MOp::trunc:
+    case MOp::trunc_by: case MOp::ffloat: case MOp::ffloat_by:
+      return true;
+    default:
+      return false;
+  }
+}
+
 static bool is_pseudo(MOp op) {
   return op == MOp::label || op == MOp::loop_end || op == MOp::fentry || op == MOp::exit || op == MOp::copy;
 }
@@ -77,7 +90,7 @@ static bool foldable(const MInst& m) {
     case MOp::fcomp: case MOp::mf_mul_add: case MOp::mf_mul_sub: case MOp::addsub: case MOp::mf_mul_addsub:
       return m.cond == Cond::always;
     default:
-      return false;
+      return is_v8_op(m.op) && m.cond == Cond::always;  // DOMAIN_V8 §1: every v0.8 op may be the cop
   }
 }
 
@@ -114,6 +127,13 @@ struct Lowering {
   int cur_loop = -1;                        // outermost loop of the block being lowered
   std::vector<int> params;                  // helper parameter vregs
   int ret_vreg = -1;
+  // Contract v0.8 (IR-SUBSET-V8.md): i64 values as (lo, hi) vreg pairs, -1 =
+  // a half known to be zero; i32 values that share another value's vreg
+  // (never tied by a select); v0.8 computes lowered as the IF-conditional
+  // compute of their single select user.
+  std::map<const llvm::Value*, std::pair<int, int>> pair_of;
+  std::set<const llvm::Value*> alias;
+  std::set<const llvm::Instruction*> deferred;
 
   Lowering(const CheckedKernel& kk, const CheckedFunction& f, std::vector<Diagnostic>& d, Labels& l, std::string p)
       : k(kk), cf(f), diags(d), labels(l), prefix(std::move(p)) {
@@ -203,11 +223,186 @@ struct Lowering {
       case P::FCMP_OLE: case P::FCMP_ULE: return Cond::le;
       case P::FCMP_OGT: case P::FCMP_UGT: return Cond::gt;
       case P::FCMP_OGE: case P::FCMP_UGE: return Cond::ge;
+      // COMP(Rx, Ry) on i32 (IR-SUBSET-V8.md §1): AZ = equal, AN = signed less.
+      case P::ICMP_EQ: return Cond::eq;
+      case P::ICMP_NE: return Cond::ne;
+      case P::ICMP_SLT: return Cond::lt;
+      case P::ICMP_SLE: return Cond::le;
+      case P::ICMP_SGT: return Cond::gt;
+      case P::ICMP_SGE: return Cond::ge;
       default: return Cond::always;
     }
   }
 
+  // ---- contract v0.8 helpers
+  int zero() { return imm_vreg(0u, "constant 0"); }
+  static const llvm::Function* intrinsic_fn(const llvm::Instruction* I) {
+    auto* C = llvm::dyn_cast<llvm::CallInst>(I);
+    return C && C->getCalledFunction() && C->getCalledFunction()->isIntrinsic() ? C->getCalledFunction() : nullptr;
+  }
+  // The v0.8 op of an instruction that lowers to exactly one compute
+  // (IR-SUBSET-V8.md §1-§4), or false.
+  static bool v8_kind(const llvm::Instruction* I, MOp& op) {
+    const bool i32 = I->getType()->isIntegerTy(32);
+    switch (I->getOpcode()) {
+      case llvm::Instruction::Sub: op = MOp::isub; return i32;
+      case llvm::Instruction::And: op = MOp::iand; return i32;
+      case llvm::Instruction::Or: op = MOp::ior; return i32;
+      case llvm::Instruction::Xor: {
+        auto all_ones = [](const llvm::Value* v) {
+          auto* c = llvm::dyn_cast<llvm::ConstantInt>(v);
+          return c && c->isMinusOne();
+        };
+        op = all_ones(I->getOperand(0)) || all_ones(I->getOperand(1)) ? MOp::inot : MOp::ixor;
+        return i32;
+      }
+      case llvm::Instruction::FNeg: op = MOp::fneg; return true;
+      case llvm::Instruction::FPToSI: op = MOp::trunc; return true;
+      case llvm::Instruction::SIToFP: op = MOp::ffloat; return true;
+      case llvm::Instruction::Call: {
+        if (const llvm::Function* f = intrinsic_fn(I)) {
+          switch (f->getIntrinsicID()) {
+            case llvm::Intrinsic::smin: op = MOp::imin; return true;
+            case llvm::Intrinsic::smax: op = MOp::imax; return true;
+            case llvm::Intrinsic::fabs: op = MOp::fabs; return true;
+            case llvm::Intrinsic::minnum: op = MOp::fmin; return true;
+            case llvm::Intrinsic::maxnum: op = MOp::fmax; return true;
+            default: return false;
+          }
+        }
+        const llvm::Function* f = llvm::cast<llvm::CallInst>(I)->getCalledFunction();
+        if (!f || !f->isDeclaration()) return false;
+        switch (builtin_of(f->getName().str())) {
+          case Builtin::float_q31: case Builtin::float_by: op = MOp::ffloat_by; return true;
+          case Builtin::fix_q31: case Builtin::fix_by: op = MOp::fix_by; return true;
+          case Builtin::float_: op = MOp::ffloat; return true;
+          case Builtin::fix: op = MOp::fix; return true;
+          case Builtin::trunc_by: op = MOp::trunc_by; return true;
+          case Builtin::clip: op = MOp::iclip; return true;
+          default: return false;
+        }
+      }
+      default: return false;
+    }
+  }
+  // Builds (does not emit) the single v0.8 compute of I; operands (and
+  // constant loads) are materialised now; d is left to the caller.
+  MInst simple_v8(const llvm::Instruction* I) {
+    MInst m;
+    v8_kind(I, m.op);
+    auto scale = [&](std::int32_t s) {
+      return imm_vreg(static_cast<std::uint32_t>(s), "constant " + std::to_string(s) + " (scale)");
+    };
+    switch (I->getOpcode()) {
+      case llvm::Instruction::Xor:
+        if (m.op == MOp::inot) {
+          auto* c = llvm::dyn_cast<llvm::ConstantInt>(I->getOperand(0));
+          m.a = operand(I->getOperand(c && c->isMinusOne() ? 1 : 0));
+          m.comment = "xor with -1";
+          return m;
+        }
+        [[fallthrough]];
+      case llvm::Instruction::Sub: case llvm::Instruction::And: case llvm::Instruction::Or:
+        m.a = operand(I->getOperand(0));
+        m.b = operand(I->getOperand(1));
+        if (m.op == MOp::isub) m.comment = "i32 sub, wraps mod 2^32 (ALUSAT=0)";
+        return m;
+      case llvm::Instruction::FNeg:
+        m.a = operand(I->getOperand(0));
+        m.comment = "fneg (operand +0 is outside the domain)";
+        return m;
+      case llvm::Instruction::FPToSI:
+        m.a = operand(I->getOperand(0));
+        m.comment = "fptosi: both round toward zero";
+        return m;
+      case llvm::Instruction::SIToFP:
+        m.a = operand(I->getOperand(0));
+        m.comment = "sitofp of a value within +-2^24: exact";
+        return m;
+      default: break;
+    }
+    auto* C = llvm::cast<llvm::CallInst>(I);
+    const llvm::Function* f = C->getCalledFunction();
+    m.a = operand(C->getArgOperand(0));
+    if (f->isIntrinsic()) {
+      if (C->arg_size() == 2 && f->getIntrinsicID() != llvm::Intrinsic::abs) m.b = operand(C->getArgOperand(1));
+      m.comment = f->getName().str();
+      return m;
+    }
+    const Builtin bk = builtin_of(f->getName().str());
+    if (bk == Builtin::float_q31) m.b = scale(-31);
+    else if (bk == Builtin::fix_q31) m.b = scale(31);
+    else if (C->arg_size() == 2) m.b = operand(C->getArgOperand(1));
+    m.comment = f->getName().str();
+    return m;
+  }
+  void emit_v8(const llvm::Instruction* I) {
+    MInst m = simple_v8(I);
+    m.d = fresh();
+    code.push_back(m);
+    vreg_of[I] = m.d;
+  }
+  MInst op3(MOp op, int d, int a, int b, const std::string& comment) {
+    MInst m;
+    m.op = op;
+    m.d = d;
+    m.a = a;
+    m.b = b;
+    m.comment = comment;
+    return m;
+  }
+  std::pair<int, int> pair64(const llvm::Value* v) {
+    if (auto* c = llvm::dyn_cast<llvm::ConstantInt>(v)) {
+      const std::uint64_t x = c->getZExtValue();
+      auto h = [&](std::uint32_t w) { return w ? imm_vreg(w, "constant " + std::to_string(w)) : -1; };
+      return {h(static_cast<std::uint32_t>(x)), h(static_cast<std::uint32_t>(x >> 32))};
+    }
+    return pair_of.at(v);
+  }
+  int half(int h) { return h < 0 ? zero() : h; }
+  // i64 as two 32-bit halves (IR-SUBSET-V8.md §2). add/sub: the low half
+  // sets AC and the high half reads it in the very next instruction.
+  void lower_i64(const llvm::Instruction* I) {
+    switch (I->getOpcode()) {
+      case llvm::Instruction::ZExt: pair_of[I] = {operand(I->getOperand(0)), -1}; return;
+      case llvm::Instruction::Shl: pair_of[I] = {-1, pair64(I->getOperand(0)).first}; return;
+      case llvm::Instruction::LShr: pair_of[I] = {pair64(I->getOperand(0)).second, -1}; return;
+      case llvm::Instruction::Trunc:
+        vreg_of[I] = half(pair64(I->getOperand(0)).first);
+        alias.insert(I);
+        return;
+      default: break;
+    }
+    const auto a = pair64(I->getOperand(0)), b = pair64(I->getOperand(1));
+    const unsigned opc = I->getOpcode();
+    if (opc == llvm::Instruction::Add || opc == llvm::Instruction::Sub) {
+      const bool add = opc == llvm::Instruction::Add;
+      const int al = half(a.first), bl = half(b.first), ah = half(a.second), bh = half(b.second);
+      const int lo = fresh(), hi = fresh();
+      code.push_back(op3(add ? MOp::iadd : MOp::isub, lo, al, bl, add ? "i64 add, low half (sets AC)" : "i64 sub, low half (AC = no borrow)"));
+      code.push_back(op3(add ? MOp::iadd_ci : MOp::isub_ci, hi, ah, bh, add ? "i64 add, high half with carry" : "i64 sub, high half with borrow"));
+      pair_of[I] = {lo, hi};
+      return;
+    }
+    const MOp op = opc == llvm::Instruction::And ? MOp::iand : opc == llvm::Instruction::Or ? MOp::ior : MOp::ixor;
+    auto h = [&](int x, int y, const char* which) {
+      if (op == MOp::iand && (x < 0 || y < 0)) return -1;
+      if (x < 0) return y;
+      if (y < 0) return x;
+      const int d = fresh();
+      code.push_back(op3(op, d, x, y, std::string("i64 logic, ") + which + " half"));
+      return d;
+    };
+    const int lo = h(a.first, b.first, "low");
+    const int hi = h(a.second, b.second, "high");
+    pair_of[I] = {lo, hi};
+  }
+
   void lower_inst(const llvm::Instruction* I) {
+    if (I->getType()->isIntegerTy(64) || (I->getOpcode() == llvm::Instruction::Trunc)) {
+      lower_i64(I);
+      return;
+    }
     switch (I->getOpcode()) {
       case llvm::Instruction::Load: {
         auto* L = llvm::cast<llvm::LoadInst>(I);
@@ -272,6 +467,13 @@ struct Lowering {
         vreg_of[I] = m.d;
         break;
       }
+      case llvm::Instruction::Sub: case llvm::Instruction::And: case llvm::Instruction::Or:
+      case llvm::Instruction::Xor: case llvm::Instruction::FNeg: case llvm::Instruction::FPToSI:
+      case llvm::Instruction::SIToFP:
+        emit_v8(I);
+        break;
+      case llvm::Instruction::ICmp:
+        break;  // emitted together with its select or branch (COMP(Rx, Ry))
       case llvm::Instruction::Add: {
         MInst m;
         m.op = MOp::iadd;
@@ -290,6 +492,21 @@ struct Lowering {
           lower_call(C, k.func_index(callee));
           break;
         }
+        if (callee->isIntrinsic() && callee->getIntrinsicID() == llvm::Intrinsic::abs) {
+          // llvm.abs(x) = MAX(x, 0 - x): exact for every x, abs(INT_MIN) =
+          // INT_MIN (IR-SUBSET-V8.md §2; fixed ABS is outside contract v0.8).
+          const int x = operand(C->getArgOperand(0));
+          const int z = zero();
+          const int t = fresh(), r = fresh();
+          code.push_back(op3(MOp::isub, t, z, x, "llvm.abs: 0 - x"));
+          code.push_back(op3(MOp::imax, r, x, t, "llvm.abs: MAX(x, 0 - x)"));
+          vreg_of[I] = r;
+          break;
+        }
+        if (callee->isIntrinsic() || builtin_of(callee->getName().str()) != Builtin::mul_ssfr) {
+          emit_v8(I);
+          break;
+        }
         MInst m;
         m.op = MOp::mul_ssfr;
         m.a = operand(C->getArgOperand(0));
@@ -304,19 +521,50 @@ struct Lowering {
         break;  // emitted together with its select
       case llvm::Instruction::Select: {
         auto* S = llvm::cast<llvm::SelectInst>(I);
-        auto* F = llvm::cast<llvm::FCmpInst>(S->getCondition());
-        const Cond c = cond_of(F->getPredicate());
+        auto* F = llvm::cast<llvm::CmpInst>(S->getCondition());
+        const bool icmp = llvm::isa<llvm::ICmpInst>(F);
+        const bool is_int = S->getType()->isIntegerTy(32);
+        Cond c = cond_of(F->getPredicate());
         const llvm::Value* tv = S->getTrueValue();
         const llvm::Value* fv = S->getFalseValue();
+        if (icmp && is_int) {
+          // select (icmp slt/sle/sgt/sge a, b), a|b, b|a = MIN/MAX(a, b) exactly.
+          const llvm::Value* x = F->getOperand(0);
+          const llvm::Value* y = F->getOperand(1);
+          const bool less = c == Cond::lt || c == Cond::le, more = c == Cond::gt || c == Cond::ge;
+          if ((less || more) && ((tv == x && fv == y) || (tv == y && fv == x))) {
+            const bool mn = (tv == x) == less;
+            const int d = fresh();
+            code.push_back(op3(mn ? MOp::imin : MOp::imax, d, operand(x), operand(y),
+                               std::string("select of icmp ") + llvm::CmpInst::getPredicateName(F->getPredicate()).str() +
+                                   (mn ? " as MIN" : " as MAX")));
+            vreg_of[I] = d;
+            break;
+          }
+        }
+        // A v0.8 compute used only here becomes the IF-conditional compute;
+        // on the false side the condition is negated (valid in the domain).
+        const llvm::Instruction* fold = nullptr;
+        if (auto* ti = llvm::dyn_cast<llvm::Instruction>(tv); ti && deferred.count(ti)) {
+          fold = ti;
+        } else if (auto* fi = llvm::dyn_cast<llvm::Instruction>(fv); fi && deferred.count(fi)) {
+          fold = fi;
+          std::swap(tv, fv);
+          c = negate(c);
+        }
         int ca = operand(F->getOperand(0));
         int cb = operand(F->getOperand(1));
-        int t = operand(tv);
+        MInst body;
+        int t = -1;
+        if (fold) body = simple_v8(fold);
+        else t = operand(tv);
         int f = operand(fv);
         int base = f;
-        const bool f_reusable = llvm::isa<llvm::Instruction>(fv) && !llvm::isa<llvm::PHINode>(fv) && last_use_is(fv, S);
+        const bool f_reusable = llvm::isa<llvm::Instruction>(fv) && !llvm::isa<llvm::PHINode>(fv) && !alias.count(fv) &&
+                                last_use_is(fv, S);
         if (!f_reusable) {
           MInst cp;
-          cp.op = MOp::fpass;
+          cp.op = is_int ? MOp::ipass : MOp::fpass;
           cp.d = fresh();
           cp.a = f;
           cp.comment = "copy false value (still live afterwards)";
@@ -324,19 +572,25 @@ struct Lowering {
           base = cp.d;
         }
         MInst cmp;
-        cmp.op = MOp::fcomp;
+        cmp.op = icmp ? MOp::icomp : MOp::fcomp;
         cmp.a = ca;
         cmp.b = cb;
-        cmp.comment = "fcmp " + std::string(llvm::CmpInst::getPredicateName(F->getPredicate()).str());
+        cmp.comment = (icmp ? "icmp " : "fcmp ") + std::string(llvm::CmpInst::getPredicateName(F->getPredicate()).str());
         code.push_back(cmp);
         MInst m;
-        m.op = MOp::cond_fpass;
+        if (fold) {
+          m = body;
+          m.comment = "select: " + (body.comment.empty() ? std::string("the v0.8 compute") : body.comment) +
+                      " if condition holds";
+        } else {
+          m.op = is_int ? MOp::ipass : MOp::cond_fpass;
+          m.a = t;
+          m.comment = "select: true value if condition holds";
+        }
         m.cond = c;
         m.d = fresh();
-        m.a = t;
         m.tie_src = base;
         m.tied_to_a = true;
-        m.comment = "select: true value if condition holds";
         code.push_back(m);
         vreg_of[I] = m.d;
         break;
@@ -490,7 +744,19 @@ struct Lowering {
       const_vreg.clear();
       cur_loop = outermost(bb);
       for (auto& I : *bb) {
-        if (llvm::isa<llvm::PHINode>(&I) || I.isTerminator() || cf.absorbed(&I)) continue;
+        auto* S = llvm::dyn_cast<llvm::SelectInst>(&I);
+        if (!S) continue;
+        for (const llvm::Value* v : {S->getTrueValue(), S->getFalseValue()}) {
+          auto* vi = llvm::dyn_cast<llvm::Instruction>(v);
+          MOp op;
+          if (vi && vi->getParent() == bb && vi->hasOneUse() && !cf.absorbed(vi) && v8_kind(vi, op)) {
+            deferred.insert(vi);
+            break;
+          }
+        }
+      }
+      for (auto& I : *bb) {
+        if (llvm::isa<llvm::PHINode>(&I) || I.isTerminator() || cf.absorbed(&I) || deferred.count(&I)) continue;
         lower_inst(&I);
       }
       const llvm::Instruction* term = bb->getTerminator();
@@ -564,13 +830,15 @@ struct Lowering {
         lower_guard(git->second, git->second.in == next);
         continue;
       }
-      auto* F = llvm::cast<llvm::FCmpInst>(br->getCondition());
+      auto* F = llvm::cast<llvm::CmpInst>(br->getCondition());
+      const bool icmp = llvm::isa<llvm::ICmpInst>(F);
       const Cond c = cond_of(F->getPredicate());
       MInst cmp;
-      cmp.op = MOp::fcomp;
+      cmp.op = icmp ? MOp::icomp : MOp::fcomp;  // icmp: COMP(Rx, Ry), contract v0.8
       cmp.a = operand(F->getOperand(0));
       cmp.b = operand(F->getOperand(1));
-      cmp.comment = "branch on fcmp " + std::string(llvm::CmpInst::getPredicateName(F->getPredicate()).str());
+      cmp.comment = std::string(icmp ? "branch on icmp " : "branch on fcmp ") +
+                    llvm::CmpInst::getPredicateName(F->getPredicate()).str();
       code.push_back(cmp);
       const llvm::BasicBlock* t = br->getSuccessor(0);
       const llvm::BasicBlock* f = br->getSuccessor(1);
@@ -597,7 +865,7 @@ struct Pairing {
 
   static bool barrier(const MInst& m) {
     return is_pseudo(m.op) || is_branch(m.op) || m.op == MOp::do_loop || m.op == MOp::fcomp ||
-           m.op == MOp::cond_fpass || m.op == MOp::iadd;
+           m.op == MOp::cond_fpass || m.op == MOp::iadd || is_v8_op(m.op);
   }
   static std::vector<int> uses_of(const MInst& m) {
     std::vector<int> u;
@@ -887,7 +1155,7 @@ struct Alloc {
     };
     // Ties of conditional PASS: the result inherits the false value's register.
     for (const MInst& m : code)
-      if (m.op == MOp::cond_fpass && m.tie_src >= 0 && find(m.d) != find(m.tie_src))
+      if ((m.op == MOp::cond_fpass || is_v8_op(m.op)) && m.tie_src >= 0 && find(m.d) != find(m.tie_src))
         parent[static_cast<std::size_t>(find(m.d))] = find(m.tie_src);
     // Copy coalescing (phi, argument and result copies).
     for (std::size_t i = 0; i < code.size(); ++i) {
@@ -1308,6 +1576,29 @@ static std::string compute_text(const MInst& m) {
     case MOp::mf_mul_addsub:
       return F(m.d) + " = " + F(m.a) + " * " + F(m.b) + ", " + F(m.d2) + " = " + F(m.a2) + " + " + F(m.b2) + ", " + F(m.d3) +
              " = " + F(m.a2) + " - " + F(m.b2);
+    // contract v0.8 (syntax as TR Tables B-1/B-2, accepted by asm21k)
+    case MOp::isub: return R(m.d) + " = " + R(m.a) + " - " + R(m.b);
+    case MOp::iadd_ci: return R(m.d) + " = " + R(m.a) + " + " + R(m.b) + " + CI";
+    case MOp::isub_ci: return R(m.d) + " = " + R(m.a) + " - " + R(m.b) + " + CI - 1";
+    case MOp::icomp: return "COMP(" + R(m.a) + ", " + R(m.b) + ")";
+    case MOp::ipass: return R(m.d) + " = PASS " + R(m.a);
+    case MOp::iand: return R(m.d) + " = " + R(m.a) + " AND " + R(m.b);
+    case MOp::ior: return R(m.d) + " = " + R(m.a) + " OR " + R(m.b);
+    case MOp::ixor: return R(m.d) + " = " + R(m.a) + " XOR " + R(m.b);
+    case MOp::inot: return R(m.d) + " = NOT " + R(m.a);
+    case MOp::imin: return R(m.d) + " = MIN(" + R(m.a) + ", " + R(m.b) + ")";
+    case MOp::imax: return R(m.d) + " = MAX(" + R(m.a) + ", " + R(m.b) + ")";
+    case MOp::iclip: return R(m.d) + " = CLIP " + R(m.a) + " BY " + R(m.b);
+    case MOp::fneg: return F(m.d) + " = -" + F(m.a);
+    case MOp::fabs: return F(m.d) + " = ABS " + F(m.a);
+    case MOp::fmin: return F(m.d) + " = MIN(" + F(m.a) + ", " + F(m.b) + ")";
+    case MOp::fmax: return F(m.d) + " = MAX(" + F(m.a) + ", " + F(m.b) + ")";
+    case MOp::fix: return R(m.d) + " = FIX " + F(m.a);
+    case MOp::fix_by: return R(m.d) + " = FIX " + F(m.a) + " BY " + R(m.b);
+    case MOp::trunc: return R(m.d) + " = TRUNC " + F(m.a);
+    case MOp::trunc_by: return R(m.d) + " = TRUNC " + F(m.a) + " BY " + R(m.b);
+    case MOp::ffloat: return F(m.d) + " = FLOAT " + R(m.a);
+    case MOp::ffloat_by: return F(m.d) + " = FLOAT " + R(m.a) + " BY " + R(m.b);
     default: return "?";
   }
 }
@@ -1337,7 +1628,7 @@ std::string inst_text(const MInst& m, const MachineKernel& mk) {
       return "LCNTR = " + (m.count_reg ? R(m.a) : std::to_string(m.imm)) + ", DO " +
              mk.labels.at(static_cast<std::size_t>(m.label) + 0) + " UNTIL LCE;";
     case MOp::label: case MOp::loop_end: case MOp::fentry: case MOp::exit: case MOp::copy: return "";
-    default: return compute_text(m) + ";";
+    default: return (is_v8_op(m.op) ? ifc : std::string()) + compute_text(m) + ";";
   }
 }
 
@@ -1492,8 +1783,49 @@ static std::string compute7(const MInst& m, LogicalInst7& l) {
     case MOp::mf_mul_addsub:
       l.rn = u(m.d); l.rx = u(m.a); l.ry = u(m.b); l.ra = u(m.d2); l.rs = u(m.d3); l.rxa = u(m.a2); l.rya = u(m.b2);
       return "mf_mul_addsub";
+    default: break;
+  }
+  // contract v0.8 (lab::v8::Op names and field usage, contract_v8.hpp)
+  const bool one = m.op == MOp::ipass || m.op == MOp::inot || m.op == MOp::fneg || m.op == MOp::fabs ||
+                   m.op == MOp::fix || m.op == MOp::trunc || m.op == MOp::ffloat;
+  if (m.op == MOp::icomp) { l.rx = u(m.a); l.ry = u(m.b); return "comp_i32"; }
+  if (!is_v8_op(m.op)) return "";
+  l.rn = u(m.d);
+  l.rx = u(m.a);
+  if (!one) l.ry = u(m.b);
+  switch (m.op) {
+    case MOp::isub: return "sub_i32";
+    case MOp::iadd_ci: return "add_ci_i32";
+    case MOp::isub_ci: return "sub_ci_i32";
+    case MOp::ipass: return "pass_i32";
+    case MOp::iand: return "and_i32";
+    case MOp::ior: return "or_i32";
+    case MOp::ixor: return "xor_i32";
+    case MOp::inot: return "not_i32";
+    case MOp::imin: return "min_i32";
+    case MOp::imax: return "max_i32";
+    case MOp::iclip: return "clip_i32";
+    case MOp::fneg: return "neg_f32";
+    case MOp::fabs: return "abs_f32";
+    case MOp::fmin: return "min_f32";
+    case MOp::fmax: return "max_f32";
+    case MOp::fix: return "fix_f32";
+    case MOp::fix_by: return "fix_by_f32";
+    case MOp::trunc: return "trunc_f32";
+    case MOp::trunc_by: return "trunc_by_f32";
+    case MOp::ffloat: return "float_i32";
+    case MOp::ffloat_by: return "float_by_i32";
     default: return "";
   }
+}
+
+bool uses_v8(const MachineKernel& mk) {
+  for (const MInst& m : mk.code) {
+    if (is_v8_op(m.op)) return true;
+    for (const MInst& c : m.cop)
+      if (is_v8_op(c.op)) return true;
+  }
+  return false;
 }
 
 std::vector<LogicalInst7> logical_listing7(const CheckedKernel& k, const MachineKernel& mk) {

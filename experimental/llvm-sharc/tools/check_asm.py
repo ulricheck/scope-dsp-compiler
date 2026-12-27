@@ -3,10 +3,12 @@
 with abi/<k>.abi and compare the assembly with expected/<k>.s, the contract
 v0.7 logical listing with expected/<k>.v7.tsv and, for the original kernels
 (without --v7), the contract v0.2 listing (or the refusal note) with
-expected/<k>.tsv / expected/<k>.nolisting. Also checks structural
+expected/<k>.tsv / expected/<k>.nolisting. With --v8 (contract v0.8
+kernels) the v0.8 listing is compared with expected/<k>.v8.tsv, and the v0.7
+listing must be refused (exit 3, no file). Also checks structural
 properties independent of the expected text.
 Variants compile an existing kernel with extra sharc-kc options (VARIANTS).
-Usage: check_asm.py <sharc-kc> <llvm-sharc dir> <kernel> [--v7] [--update]"""
+Usage: check_asm.py <sharc-kc> <llvm-sharc dir> <kernel> [--v7 | --v8] [--update]"""
 import os
 import re
 import subprocess
@@ -67,28 +69,34 @@ def main():
         return 1
     kc, root, k = sys.argv[1:4]
     update = "--update" in sys.argv[4:]
-    v7 = "--v7" in sys.argv[4:]
+    v8 = "--v8" in sys.argv[4:]
+    v7 = "--v7" in sys.argv[4:] or v8
     src, extra = VARIANTS.get(k, (k, []))
     exp = os.path.join(root, "expected")
     with tempfile.TemporaryDirectory() as td:
-        s_path, l_path, l7_path = (os.path.join(td, k + x) for x in (".s", ".tsv", ".v7.tsv"))
+        s_path, l_path, l7_path, l8_path = (os.path.join(td, k + x) for x in (".s", ".tsv", ".v7.tsv", ".v8.tsv"))
         cmd = [kc, os.path.join(root, "kernels", src + ".ll"), "--abi", os.path.join(root, "abi", src + ".abi"),
                "-o", s_path, "--listing7", l7_path] + extra
-        if not v7:
+        if v8:
+            cmd += ["--listing8", l8_path]
+        elif not v7:
             cmd += ["--listing", l_path]
         p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode not in (0, 3):
             print(f"FAIL: sharc-kc exit {p.returncode}\n{p.stderr}")
             return 1
+        if v8 and (p.returncode != 3 or os.path.exists(l7_path) or "uses contract v0.8 forms" not in p.stderr):
+            print(f"FAIL: a v0.8 kernel must refuse the v0.7 listing (exit {p.returncode})\n{p.stderr}")
+            return 1
         asm = open(s_path).read()
-        listing7 = open(l7_path).read()
+        listing7 = open(l8_path if v8 else l7_path).read()
         listing = open(l_path).read() if (p.returncode == 0 and not v7) else None
         note = p.stderr.strip().split("note: ", 1)[-1] + "\n" if p.returncode == 3 else None
     errors, n = structural(asm, src)  # a variant keeps the source kernel's entry label
     if errors:
         print("FAIL structural:\n  " + "\n  ".join(errors))
         return 1
-    targets = [(os.path.join(exp, k + ".s"), asm), (os.path.join(exp, k + ".v7.tsv"), listing7)]
+    targets = [(os.path.join(exp, k + ".s"), asm), (os.path.join(exp, k + (".v8.tsv" if v8 else ".v7.tsv")), listing7)]
     if not v7:
         if listing is not None:
             targets.append((os.path.join(exp, k + ".tsv"), listing))
@@ -106,7 +114,9 @@ def main():
         if want != text:
             print(f"FAIL: {os.path.basename(path)} differs\n--- expected\n{want}--- got\n{text}")
             return 1
-    if v7:
+    if v8:
+        print(f"OK {k}: {n} instructions, contract v0.8 listing")
+    elif v7:
         print(f"OK {k}: {n} instructions, contract v0.7 listing")
     else:
         print(f"OK {k}: {n} instructions, listing {'yes' if listing else 'no (' + note.strip() + ')'}, v0.7 listing")

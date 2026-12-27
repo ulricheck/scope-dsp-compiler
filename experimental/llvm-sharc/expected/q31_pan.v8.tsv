@@ -1,0 +1,23 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	source
+009000	dm_load	always	0	0	0	7	0000c100	0	0	0	0	0	nop	0	00000000	R0 = DM(0xC100, I7);
+009001	load_imm	always	1	0	0	0	ffffffe1	0	0	0	0	0	nop	0	00000000	R1 = 0xFFFFFFE1;
+009002	float_by_i32	always	2	0	1	0	00000000	0	0	0	0	0	nop	0	00000000	F2 = FLOAT R0 BY R1;
+009003	dm_load_abs	always	0	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	R0 = DM(0xC300);
+009004	load_imm	always	1	0	0	0	3f800000	0	0	0	0	0	nop	0	00000000	R1 = 0x3F800000;
+009005	sub_f32	always	3	1	0	0	00000000	0	0	0	0	0	nop	0	00000000	F3 = F1 - F0;
+009006	mul_f32	always	1	2	3	0	00000000	0	0	0	0	0	nop	0	00000000	F1 = F2 * F3;
+009007	load_imm	always	3	0	0	0	0000001f	0	0	0	0	0	nop	0	00000000	R3 = 0x0000001F;
+009008	fix_by_f32	always	4	1	3	0	00000000	0	0	0	0	0	nop	0	00000000	R4 = FIX F1 BY R3;
+009009	dm_store	always	4	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	DM(0xC104, I7) = R4;
+00900a	mul_f32	always	1	2	0	0	00000000	0	0	0	0	0	nop	0	00000000	F1 = F2 * F0;
+00900b	fix_by_f32	always	2	1	3	0	00000000	0	0	0	0	0	nop	0	00000000	R2 = FIX F1 BY R3;
+00900c	dm_store	always	2	0	0	7	0000c106	0	0	0	0	0	nop	0	00000000	DM(0xC106, I7) = R2;
+00900d	dm_load_abs	always	1	0	0	0	0000c301	0	0	0	0	0	nop	0	00000000	R1 = DM(0xC301);
+00900e	dm_load	always	2	0	0	7	0000c102	0	0	0	0	0	nop	0	00000000	R2 = DM(0xC102, I7);
+00900f	float_by_i32	always	3	2	1	0	00000000	0	0	0	0	0	nop	0	00000000	F3 = FLOAT R2 BY R1;
+009010	mul_f32	always	2	0	3	0	00000000	0	0	0	0	0	nop	0	00000000	F2 = F0 * F3;
+009011	load_imm	always	0	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	R0 = 0x00000000;
+009012	sub_i32	always	3	0	1	0	00000000	0	0	0	0	0	nop	0	00000000	R3 = R0 - R1;
+009013	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	JUMP ret_sync (DB);
+009014	fix_by_f32	always	0	2	3	0	00000000	0	0	0	0	0	nop	0	00000000	R0 = FIX F2 BY R3;
+009015	dm_store	always	0	0	0	7	0000c108	0	0	0	0	0	nop	0	00000000	DM(0xC108, I7) = R0;

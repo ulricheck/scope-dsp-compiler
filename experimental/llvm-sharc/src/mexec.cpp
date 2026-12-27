@@ -11,6 +11,8 @@
 //   jumps, calls:  DOMAIN_V4..V6 (nondelayed: next instruction is the target;
 //                  Type 9/11 compute in parallel, or ELSE when not taken)
 //   DO UNTIL LCE:  DOMAIN_V7 architectural model (body runs n times)
+//   v0.8 ALU:      DOMAIN_V8 §2-§4 (fixed-point flags with AC/AV, CI from AC,
+//                  COMP(Rx, Ry), CLIP, ABS/NEG/MIN/MAX, FIX/TRUNC/FLOAT [BY])
 #include <bit>
 #include <functional>
 #include <map>
@@ -41,7 +43,7 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
   }
   std::uint32_t r[16] = {};
   bool valid[16] = {};
-  bool AZ = false, AN = false, AF = false, AV = false;
+  bool AZ = false, AN = false, AF = false, AV = false, AC = false;
   auto rd = [&](int x) -> std::uint32_t {
     if (x < 0 || x > 15 || !valid[x]) { bad("read of undefined register"); return 0; }
     return r[x];
@@ -78,6 +80,83 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
     if (op == MOp::fmul && v == 0.0f && (a < 0.0f || b < 0.0f)) bad("negative zero product");
     return v;
   };
+  // Contract v0.8 ALU ops (DOMAIN_V8 §2-§4). Returns false after a domain error.
+  auto fixed = [&](std::uint32_t v, bool av, bool ac) {
+    AZ = v == 0; AN = (v >> 31) != 0; AV = av; AC = ac; AF = false;
+  };
+  auto v8 = [&](const MInst& m, std::vector<Write>& w) -> bool {
+    const bool two = !(m.op == MOp::ipass || m.op == MOp::inot || m.op == MOp::fneg || m.op == MOp::fabs ||
+                       m.op == MOp::fix || m.op == MOp::trunc || m.op == MOp::ffloat);
+    const std::uint32_t x = rd(m.a), y = two ? rd(m.b) : 0u;
+    const std::int32_t sx = static_cast<std::int32_t>(x), sy = static_cast<std::int32_t>(y);
+    const std::uint64_t c = AC ? 1u : 0u;
+    auto out_of_int = [](std::int64_t v) { return v < INT32_MIN || v > INT32_MAX; };
+    std::uint32_t v = 0;
+    switch (m.op) {
+      case MOp::isub: {
+        v = x - y;
+        fixed(v, out_of_int(static_cast<std::int64_t>(sx) - sy), x >= y);
+        break;
+      }
+      case MOp::iadd_ci: {
+        const std::uint64_t wide = static_cast<std::uint64_t>(x) + y + c;
+        v = static_cast<std::uint32_t>(wide);
+        fixed(v, out_of_int(static_cast<std::int64_t>(sx) + sy + static_cast<std::int64_t>(c)), (wide >> 32) != 0);
+        break;
+      }
+      case MOp::isub_ci: {
+        const std::uint64_t wide = static_cast<std::uint64_t>(x) + static_cast<std::uint32_t>(~y) + c;
+        v = static_cast<std::uint32_t>(wide);
+        fixed(v, out_of_int(static_cast<std::int64_t>(sx) - sy + static_cast<std::int64_t>(c) - 1), (wide >> 32) != 0);
+        break;
+      }
+      case MOp::icomp:
+        AZ = x == y; AN = sx < sy; AV = false; AC = false; AF = false;
+        return true;
+      case MOp::ipass: v = x; fixed(v, false, false); break;
+      case MOp::iand: v = x & y; fixed(v, false, false); break;
+      case MOp::ior: v = x | y; fixed(v, false, false); break;
+      case MOp::ixor: v = x ^ y; fixed(v, false, false); break;
+      case MOp::inot: v = ~x; fixed(v, false, false); break;
+      case MOp::imin: v = sx < sy ? x : y; fixed(v, false, false); break;
+      case MOp::imax: v = sx > sy ? x : y; fixed(v, false, false); break;
+      case MOp::iclip: {
+        auto cr = v8_clip(sx, sy);
+        if (!cr) { bad("CLIP operand 0x80000000"); return false; }
+        v = static_cast<std::uint32_t>(*cr);
+        fixed(v, false, false);
+        break;
+      }
+      case MOp::fneg: case MOp::fabs: case MOp::fmin: case MOp::fmax: {
+        if (!f32_value_in_domain(x) || (two && !f32_value_in_domain(y))) { bad("float operand outside N0"); return false; }
+        if (m.op == MOp::fneg && x == 0u) { bad("negation of +0"); return false; }
+        if (m.op == MOp::fneg) v = x ^ 0x80000000u;
+        else if (m.op == MOp::fabs) v = x & 0x7fffffffu;
+        else v = (m.op == MOp::fmin) == (f(x) < f(y)) ? x : y;
+        AZ = v == 0u; AN = m.op != MOp::fabs && (v >> 31) != 0; AF = true; AV = false; AC = false;
+        break;
+      }
+      case MOp::fix: case MOp::fix_by: case MOp::trunc: case MOp::trunc_by: {
+        auto fr = v8_fix(x, m.op == MOp::fix_by || m.op == MOp::trunc_by ? sy : 0, m.op == MOp::trunc || m.op == MOp::trunc_by);
+        if (!fr) { bad("FIX/TRUNC input outside DOMAIN_V8 §4"); return false; }
+        v = static_cast<std::uint32_t>(*fr);
+        AZ = v == 0u; AN = *fr < 0; AF = true; AV = false; AC = false;
+        break;
+      }
+      case MOp::ffloat: case MOp::ffloat_by: {
+        auto lr = v8_float(sx, m.op == MOp::ffloat_by ? sy : 0);
+        if (!lr) { bad("FLOAT input outside DOMAIN_V8 §4"); return false; }
+        v = *lr;
+        AZ = v == 0u; AN = sx < 0; AF = true; AV = false; AC = false;
+        break;
+      }
+      default:
+        bad("unexpected v0.8 op");
+        return false;
+    }
+    w.push_back({m.d, v});
+    return true;
+  };
   // Executes a compute op; returns false if it is not a compute.
   std::function<bool(const MInst&)> compute = [&](const MInst& m) -> bool {
     std::vector<Write> w;
@@ -86,7 +165,7 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
         std::uint32_t o;
         const float v = fop(m.op, rd(m.a), rd(m.b), o);
         w.push_back({m.d, o});
-        if (m.op != MOp::fmul) { AZ = v == 0.0f; AN = v < 0.0f; AF = true; AV = false; }
+        if (m.op != MOp::fmul) { AZ = v == 0.0f; AN = v < 0.0f; AF = true; AV = false; AC = false; }
         break;
       }
       case MOp::mf_mul_add: case MOp::mf_mul_sub: case MOp::addsub: case MOp::mf_mul_addsub: {
@@ -104,7 +183,7 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
         if (m.op == MOp::mf_mul_add) w.push_back({m.d2, sa});
         if (m.op == MOp::mf_mul_sub) w.push_back({m.d2, sd});
         if (m.op == MOp::addsub || m.op == MOp::mf_mul_addsub) { w.push_back({m.d2, sa}); w.push_back({m.d3, sd}); }
-        AZ = false; AN = an; AF = true; AV = false;
+        AZ = false; AN = an; AF = true; AV = false; AC = false;
         break;
       }
       case MOp::iadd: {
@@ -112,6 +191,7 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
         w.push_back({m.d, v});
         AZ = v == 0; AN = (v >> 31) != 0; AF = false;
         AV = ((~(x ^ y) & (x ^ v)) >> 31) != 0;
+        AC = (static_cast<std::uint64_t>(x) + y) >> 32 != 0;
         break;
       }
       case MOp::mul_ssfr: {
@@ -124,13 +204,13 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
         const std::uint32_t v = rd(m.a);
         if (!f32_value_in_domain(v)) bad("PASS operand outside domain");
         w.push_back({m.d, v});
-        AZ = f(v) == 0.0f; AN = f(v) < 0.0f; AF = true; AV = false;
+        AZ = f(v) == 0.0f; AN = f(v) < 0.0f; AF = true; AV = false; AC = false;
         break;
       }
       case MOp::fcomp: {
         const std::uint32_t ab = rd(m.a), bb = rd(m.b);
         if (!f32_value_in_domain(ab) || !f32_value_in_domain(bb)) bad("COMP operand outside domain");
-        AZ = f(ab) == f(bb); AN = f(ab) < f(bb); AF = true; AV = false;
+        AZ = f(ab) == f(bb); AN = f(ab) < f(bb); AF = true; AV = false; AC = false;
         break;
       }
       case MOp::cond_fpass: {
@@ -139,14 +219,21 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
           const std::uint32_t v = rd(m.a);
           if (!f32_value_in_domain(v)) bad("PASS operand outside domain");
           w.push_back({m.d, v});
-          AZ = f(v) == 0.0f; AN = f(v) < 0.0f; AF = true; AV = false;
+          AZ = f(v) == 0.0f; AN = f(v) < 0.0f; AF = true; AV = false; AC = false;
         } else {
           (void)rd(m.d);
         }
         break;
       }
       default:
-        return false;
+        if (!is_v8_op(m.op)) return false;
+        if (m.cond != Cond::always) {
+          // IF cond v0.8 compute, tied to the register holding the false value.
+          if (m.d != m.tie_src) { bad("tied register mismatch"); break; }
+          if (!cond(m.cond)) { (void)rd(m.d); break; }
+        }
+        if (!v8(m, w)) return true;
+        break;
     }
     for (auto& x : w) {
       if (x.reg < 0 || x.reg > 15) { bad("bad destination register"); continue; }

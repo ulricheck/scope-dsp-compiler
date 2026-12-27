@@ -116,6 +116,19 @@ ExecResult interpret(const CheckedKernel& k, std::vector<std::uint32_t>& slot_wo
 bool f32_value_in_domain(std::uint32_t bits);
 // 1.31 SSFR per include/lab/DOMAIN_V2.md; returns nullopt for excluded inputs.
 std::optional<std::int32_t> ssfr_mul(std::int32_t x, std::int32_t y);
+// Contract v0.8 conversions and CLIP, exactly as include/lab/DOMAIN_V8.md
+// sections 2 and 4 (integer arithmetic only). nullopt marks an input outside
+// the contract domain (`unsupported_number`).
+//   v8_fix:   FIX Fx BY s (trunc = false, round to nearest even) or
+//             TRUNC Fx BY s (trunc = true, toward zero; -1 < v < 0 excluded)
+//   v8_float: FLOAT Rx BY s, round toward zero to binary32
+//   v8_clip:  CLIP Rx BY Ry (x or y = 0x80000000 excluded)
+std::optional<std::int32_t> v8_fix(std::uint32_t fbits, std::int32_t s, bool trunc);
+std::optional<std::uint32_t> v8_float(std::int32_t x, std::int32_t s);
+std::optional<std::int32_t> v8_clip(std::int32_t x, std::int32_t y);
+// Builtins of kernels/sharc_kernel.h (IR-SUBSET-V8.md §4).
+enum class Builtin { none, mul_ssfr, float_q31, fix_q31, float_, float_by, fix, fix_by, trunc_by, clip };
+Builtin builtin_of(const std::string& name);
 
 // -------------------------------------------------------------- machine IR
 enum class MOp {
@@ -146,8 +159,26 @@ enum class MOp {
   loop_end,       // the previous instruction ends loop `label`
   fentry,         // function entry: defines the parameter registers
   exit,           // kernel exit (replaced by jump_db and its delay slots)
-  copy            // Fd = Fa before register allocation (removed or PASS)
+  copy,           // Fd = Fa before register allocation (removed or PASS)
+  // contract v0.8 Type 2 ALU computes (all may carry IF cond, then tied like cond_fpass)
+  isub,           // Rd = Ra - Rb
+  iadd_ci,        // Rd = Ra + Rb + CI
+  isub_ci,        // Rd = Ra - Rb + CI - 1
+  icomp,          // COMP(Ra, Rb)
+  ipass,          // Rd = PASS Ra
+  iand, ior, ixor,// Rd = Ra AND/OR/XOR Rb
+  inot,           // Rd = NOT Ra
+  imin, imax,     // Rd = MIN/MAX(Ra, Rb)
+  iclip,          // Rd = CLIP Ra BY Rb
+  fneg,           // Fd = -Fa
+  fabs,           // Fd = ABS Fa
+  fmin, fmax,     // Fd = MIN/MAX(Fa, Fb)
+  fix, fix_by,    // Rd = FIX Fa [BY Rb]
+  trunc, trunc_by,// Rd = TRUNC Fa [BY Rb]
+  ffloat, ffloat_by // Fd = FLOAT Ra [BY Rb]
 };
+// True for the contract v0.8 compute ops above.
+bool is_v8_op(MOp op);
 
 enum class Cond { eq, ne, lt, ge, le, gt, always };
 const char* cond_name(Cond c);
@@ -231,7 +262,11 @@ struct LogicalInst7 {
   std::uint32_t pm = 0;
   std::string source;
 };
+// The same listing format carries the lab::v8::Op names for v0.8 ops
+// (DOMAIN_V8 §6: the 16 v0.7 fields are kept); uses_v8 reports whether any
+// instruction needs contract v0.8.
 std::vector<LogicalInst7> logical_listing7(const CheckedKernel& k, const MachineKernel& mk);
+bool uses_v8(const MachineKernel& mk);
 std::string listing7_tsv(const std::vector<LogicalInst7>& l);
 
 // Helpers used by tools/tests.

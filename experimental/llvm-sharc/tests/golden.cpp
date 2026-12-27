@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <map>
 #include <string>
 
 #include <llvm/AsmParser/Parser.h>
@@ -16,6 +18,7 @@
 #include <llvm/IR/Module.h>
 
 #include "sharc_kc.hpp"
+#include "v8_inputs.hpp"
 
 namespace hostk {
 extern bool ssfr_excluded;
@@ -28,6 +31,7 @@ void phase_acc(const float*, float*, float*);
 void phase_u32(const std::uint32_t*, std::uint32_t*, std::uint32_t*);
 void gain_q31(const std::int32_t*, const std::int32_t*, std::int32_t*);
 bool native_v7(const std::string&, std::vector<std::uint32_t>&);
+bool native_v8(const std::string&, std::vector<std::uint32_t>&);
 }  // namespace hostk
 
 namespace {
@@ -290,12 +294,203 @@ int helper_cfg_test(Rng& rng) {
 
 }  // namespace
 
+// Contract v0.8 lowering paths through hand-written IR (IR interpreter vs
+// lane-local executor, 4 option sets, both I7 values): every icmp predicate
+// that COMP(Rx, Ry) expresses in an i32 select, a float select and a branch
+// (diamond and triangle, both operand orders); the MIN/MAX select patterns;
+// IF-conditional v0.8 computes on the true and the false side; i64 logic and
+// add/sub with constant halves; llvm.abs at INT_MIN; sitofp proven by a mask;
+// and the two former negative cases fneg/clamp (now accepted).
+int v8_ir_case(const std::string& name, const std::string& ir, const std::string& abi_text, Rng& rng,
+               const std::function<void(Words&, Rng&, int)>& g, unsigned min_valid) {
+  sharc::Abi abi;
+  std::string err;
+  if (!sharc::parse_abi(abi_text, abi, err)) { std::fprintf(stderr, "FAIL v8 %s abi: %s\n", name.c_str(), err.c_str()); return 1; }
+  llvm::LLVMContext ctx;
+  llvm::SMDiagnostic d;
+  auto mod = llvm::parseAssemblyString(ir, d, ctx);
+  std::vector<sharc::Diagnostic> diags;
+  auto ck = mod ? sharc::check_kernel(*mod, abi, diags) : std::nullopt;
+  std::vector<sharc::MachineKernel> mks;
+  for (int o = 0; o < 4 && ck; ++o) {
+    sharc::CompileOptions opt;
+    if (o == 1) opt.pcrel = false;
+    if (o == 2) opt.multifunction = false;
+    if (o == 3) opt.short_branches = false;
+    if (auto mk = sharc::compile(*ck, diags, opt)) mks.push_back(*mk);
+  }
+  if (mks.size() != 4) {
+    const std::string why = !mod ? d.getMessage().str() : diags.empty() ? std::string() : diags[0].message;
+    std::fprintf(stderr, "FAIL v8 %s does not compile: %s\n", name.c_str(), why.c_str());
+    return 1;
+  }
+  unsigned valid = 0;
+  for (int v = 0; v < 600; ++v) {
+    Words w(abi.slots.size(), 0);
+    g(w, rng, v);
+    Words a = w;
+    if (!sharc::interpret(*ck, a).in_domain) continue;
+    ++valid;
+    for (std::size_t o = 0; o < mks.size(); ++o) {
+      Words b = w;
+      const sharc::ExecResult r = sharc::machine_execute(*ck, mks[o], b, static_cast<unsigned>(v & 1));
+      if (!r.in_domain || a != b) {
+        std::fprintf(stderr, "FAIL v8 %s option %zu vector %d: %s in %08x %08x out %08x vs %08x\n", name.c_str(), o, v,
+                     r.why.c_str(), w[0], w[1], a.back(), b.back());
+        return 1;
+      }
+    }
+  }
+  if (valid < min_valid) { std::fprintf(stderr, "FAIL v8 %s: only %u in-domain vectors\n", name.c_str(), valid); return 1; }
+  return 0;
+}
+
+int v8_ir_tests(Rng& rng) {
+  int bad = 0, n = 0;
+  const std::string abi_ii = "kernel t\nslot 0 a sync_in i32 0xC100\nslot 1 b sync_in i32 0xC102\nslot 2 out sync_out i32 0xC104\n";
+  const std::string abi_ff = "kernel t\nslot 0 a sync_in f32 0xC100\nslot 1 b sync_in f32 0xC102\nslot 2 out sync_out f32 0xC104\n";
+  const std::string abi_if = "kernel t\nslot 0 a sync_in i32 0xC100\nslot 1 b sync_in i32 0xC102\nslot 2 out sync_out f32 0xC104\n";
+  auto ints = [](Words& w, Rng& r, int v) {
+    static const std::uint32_t e[] = {0u, 1u, 0xffffffffu, 0x7fffffffu, 0x80000000u};
+    w[0] = v % 7 < 5 ? e[v % 5] : r.u32();
+    w[1] = v % 3 == 0 ? w[0] : v % 3 == 1 ? r.u32() : (v % 2 ? w[0] + 1u : w[0] - 1u);
+  };
+  auto floats = [](Words& w, Rng& r, int v) {
+    w[0] = W(r.normal_f32());
+    w[1] = v % 4 == 0 ? w[0] : v % 4 == 1 ? (w[0] ^ 0x80000000u) : W(r.normal_f32());
+  };
+  const char* preds[] = {"eq", "ne", "slt", "sle", "sgt", "sge"};
+  const std::string hdr = "define void @t(ptr %pa, ptr %pb, ptr %po) {\nentry:\n";
+  const std::string li = "  %a = load i32, ptr %pa, align 4\n  %b = load i32, ptr %pb, align 4\n";
+  for (const char* p : preds) {
+    for (int sw = 0; sw < 2; ++sw) {
+      const std::string cmp = std::string("  %c = icmp ") + p + (sw ? " i32 %b, %a\n" : " i32 %a, %b\n");
+      // i32 select whose false value stays live (copy with PASS Rx)
+      bad += v8_ir_case(std::string("isel_") + p, hdr + li + "  %k = xor i32 %a, %b\n" + cmp +
+                        "  %s = select i1 %c, i32 %a, i32 %k\n  %r = add i32 %s, %k\n  store i32 %r, ptr %po, align 4\n  ret void\n}\n",
+                        abi_ii, rng, ints, 300);
+      // float values selected by an integer compare
+      bad += v8_ir_case(std::string("fsel_") + p, hdr + li + cmp +
+                        "  %fa = call float @__sharc_float_q31(i32 %a)\n  %fb = call float @__sharc_float_q31(i32 %b)\n"
+                        "  %s = select i1 %c, float %fa, float %fb\n  %r = call i32 @__sharc_fix_by(float %s, i32 30)\n"
+                        "  store i32 %r, ptr %po, align 4\n  ret void\n}\n"
+                        "declare float @__sharc_float_q31(i32)\ndeclare i32 @__sharc_fix_by(float, i32)\n",
+                        abi_ii, rng, ints, 300);
+      // branches: diamond and triangle
+      for (int tri = 0; tri < 2; ++tri) {
+        std::string ir = hdr + li + cmp + "  br i1 %c, label %then, label %" + (tri ? "join" : "else") + "\nthen:\n"
+                         "  %t1 = sub i32 %a, %b\n  %t2 = and i32 %t1, 255\n  %t3 = sitofp i32 %t2 to float\n  br label %join\n";
+        if (!tri) ir += "else:\n  %e1 = or i32 %a, 65535\n  %e2 = call float @__sharc_float(i32 %e1)\n  br label %join\n";
+        ir += std::string("join:\n  %r = phi float [ %t3, %then ], [ ") + (tri ? "1.0, %entry" : "%e2, %else") +
+              " ]\n  store float %r, ptr %po, align 4\n  ret void\n}\ndeclare float @__sharc_float(i32)\n";
+        bad += v8_ir_case(std::string("ibr_") + p + (tri ? "_tri" : "_dia"), ir, abi_if, rng, ints, 200);
+      }
+      n += 4;
+    }
+  }
+  // MIN/MAX select patterns (8 forms)
+  for (const char* p : {"slt", "sle", "sgt", "sge"})
+    for (int sw = 0; sw < 2; ++sw) {
+      bad += v8_ir_case(std::string("minmax_") + p, hdr + li + "  %c = icmp " + p + " i32 %a, %b\n  %s = select i1 %c, i32 " +
+                        (sw ? "%b, i32 %a" : "%a, i32 %b") + "\n  store i32 %s, ptr %po, align 4\n  ret void\n}\n",
+                        abi_ii, rng, ints, 500);
+      ++n;
+    }
+  // IF-conditional v0.8 computes, true and false side, int and float
+  for (int side = 0; side < 2; ++side) {
+    const std::string sel = side ? "  %s = select i1 %c, i32 %k, i32 %m\n" : "  %s = select i1 %c, i32 %m, i32 %k\n";
+    bad += v8_ir_case(std::string("ifc_and_") + (side ? "f" : "t"), hdr + li + "  %k = add i32 %a, 3\n  %c = icmp slt i32 %a, %b\n"
+                      "  %m = and i32 %k, %b\n" + sel + "  store i32 %s, ptr %po, align 4\n  ret void\n}\n", abi_ii, rng, ints, 500);
+    const std::string fsel = side ? "  %s = select i1 %c, float %y, float %m\n" : "  %s = select i1 %c, float %m, float %y\n";
+    bad += v8_ir_case(std::string("ifc_max_") + (side ? "f" : "t"), hdr + "  %x = load float, ptr %pa, align 4\n  %y = load float, ptr %pb, align 4\n"
+                      "  %c = fcmp ogt float %x, %y\n  %m = call float @llvm.maxnum.f32(float %x, float 0.5)\n" + fsel +
+                      "  store float %s, ptr %po, align 4\n  ret void\n}\ndeclare float @llvm.maxnum.f32(float, float)\n", abi_ff, rng, floats, 300);
+    n += 2;
+  }
+  // i64 logic and add/sub with constants (zero halves folded)
+  bad += v8_ir_case("i64_const", hdr + li + "  %x = zext i32 %a to i64\n  %h = zext i32 %b to i64\n  %hs = shl i64 %h, 32\n"
+                    "  %p = or i64 %hs, %x\n  %q = add i64 %p, 4294967297\n  %u = xor i64 %q, -4294967296\n"
+                    "  %v = and i64 %u, 1095216660735\n  %w = sub i64 %v, 8589934591\n  %z = lshr i64 %w, 32\n"
+                    "  %t = trunc i64 %z to i32\n  %l = trunc i64 %w to i32\n  %r = xor i32 %t, %l\n  store i32 %r, ptr %po, align 4\n  ret void\n}\n",
+                    abi_ii, rng, ints, 500);
+  // llvm.abs without poison at INT_MIN (abs(INT_MIN) = INT_MIN)
+  bad += v8_ir_case("abs_intmin", hdr + li + "  %m = call i32 @llvm.abs.i32(i32 %a, i1 false)\n  %r = sub i32 %m, %b\n"
+                    "  store i32 %r, ptr %po, align 4\n  ret void\n}\ndeclare i32 @llvm.abs.i32(i32, i1)\n", abi_ii, rng, ints, 500);
+  // former negative cases: maxnum/minnum with constants, fneg
+  bad += v8_ir_case("clamp_const", hdr + "  %x = load float, ptr %pa, align 4\n  %y = load float, ptr %pb, align 4\n"
+                    "  %m = call float @llvm.maxnum.f32(float %y, float -1.0)\n  %n = call float @llvm.minnum.f32(float %m, float 1.0)\n"
+                    "  %r = fmul float %x, %n\n  store float %r, ptr %po, align 4\n  ret void\n}\n"
+                    "declare float @llvm.maxnum.f32(float, float)\ndeclare float @llvm.minnum.f32(float, float)\n", abi_ff, rng, floats, 500);
+  bad += v8_ir_case("fneg_mul", hdr + "  %x = load float, ptr %pa, align 4\n  %y = load float, ptr %pb, align 4\n"
+                    "  %n = fneg float %x\n  %r = fmul float %y, %n\n  store float %r, ptr %po, align 4\n  ret void\n}\n", abi_ff, rng, floats, 500);
+  n += 4;
+  std::printf("v0.8 IR       %d hand-written cases x 4 option sets checked%s\n", n, bad ? " (FAILURES)" : "");
+  return bad;
+}
+
+// Contract v0.8 kernels: whole input vectors from v8_inputs.hpp (domain
+// edges first). The IR interpreter runs first; a vector it marks out of the
+// domain is skipped (counted). For an in-domain vector the native C build
+// must not hit an excluded builtin input, and native == interpreter ==
+// lane-local executor (I7 = 0/1) == every option variant, bit for bit.
+int run_v8(const std::string& k, const sharc::CheckedKernel& ck, const sharc::MachineKernel& mk,
+           const std::vector<sharc::MachineKernel>& variants, const sharc::Abi& abi, std::uint64_t seed, unsigned nvec) {
+  bool stateful = false;
+  for (auto& s : abi.slots) stateful |= s.kind == sharc::SlotKind::state;
+  const unsigned samples = stateful ? 16 : 1;
+  std::uint64_t h = 1469598103934665603ull;
+  for (char ch : k) h = (h ^ static_cast<unsigned char>(ch)) * 1099511628211ull;
+  v8in::Rng rng(seed * 1000003u + h);
+  unsigned valid = 0, skipped = 0;
+  int bad = 0;
+  std::map<std::string, unsigned> why;  // first out-of-domain reason per skipped vector
+  for (unsigned v = 0; v < nvec; ++v) {
+    Words cur(abi.slots.size(), 0);
+    bool ok = true;
+    for (unsigned n = 0; n < samples && ok; ++n) {
+      v8in::gen(k, cur, rng, v, n == 0);
+      Words a = cur, b = cur, c0 = cur, c1 = cur;
+      const sharc::ExecResult ri = sharc::interpret(ck, b);
+      if (!ri.in_domain) { ++why[ri.why]; ok = false; break; }
+      hostk::ssfr_excluded = false;
+      hostk::native_v8(k, a);
+      if (hostk::ssfr_excluded) { fail(k, v, n, "native builtin input excluded, but the IR interpreter is in domain"); ++bad; ok = false; break; }
+      const sharc::ExecResult r0 = sharc::machine_execute(ck, mk, c0, 0);
+      const sharc::ExecResult r1 = sharc::machine_execute(ck, mk, c1, 1);
+      if (!r0.in_domain || !r1.in_domain) { fail(k, v, n, "executor left domain: " + r0.why + r1.why); ++bad; ok = false; break; }
+      for (std::size_t o = 0; o < variants.size(); ++o) {
+        Words cv = cur;
+        const sharc::ExecResult rv = sharc::machine_execute(ck, variants[o], cv, static_cast<unsigned>(o & 1u));
+        if (!rv.in_domain || cv != c0) { fail(k, v, n, "option variant " + std::to_string(o) + " differs: " + rv.why); ++bad; }
+      }
+      for (auto& s : abi.slots) {
+        if (s.kind != sharc::SlotKind::sync_out && s.kind != sharc::SlotKind::state) continue;
+        const std::uint32_t x = a[s.arg];
+        if (b[s.arg] != x || c0[s.arg] != x || c1[s.arg] != x) {
+          char m[200];
+          std::snprintf(m, sizeof m, "slot %s native %08x interp %08x exec(I7=0) %08x exec(I7=1) %08x", s.name.c_str(), x,
+                        b[s.arg], c0[s.arg], c1[s.arg]);
+          fail(k, v, n, m);
+          ++bad;
+        }
+      }
+      cur = b;  // state carries to the next sample
+    }
+    if (ok) ++valid; else ++skipped;
+  }
+  std::printf("%-13s vectors %u in-domain %u skipped %u samples/vector %u (v0.8)\n", k.c_str(), nvec, valid, skipped, samples);
+  for (auto& [w, n] : why) std::printf("              skipped %5u: %s\n", n, w.c_str());
+  if (valid < nvec / 2) { std::fprintf(stderr, "FAIL %s: too few in-domain vectors\n", k.c_str()); ++bad; }
+  return bad;
+}
+
 int main(int argc, char** argv) {
   if (argc != 3) { std::fprintf(stderr, "usage: %s <seed> <vectors>\n", argv[0]); return 1; }
   const std::uint64_t seed = std::strtoull(argv[1], nullptr, 10);
   const unsigned nvec = static_cast<unsigned>(std::strtoul(argv[2], nullptr, 10));
   const char* kernels[] = {"gain_f32", "attenuverter", "mixer2", "muladd", "onepole", "phase_acc", "phase_u32", "gain_q31",
-                           "clip_knee", "biquad", "ms_width", "pow_n", "smooth8", "decay_nest", "shaper2", "comp_knee"};
+                           "clip_knee", "biquad", "ms_width", "pow_n", "smooth8", "decay_nest", "shaper2", "comp_knee",
+                           "q31_pan", "iclamp", "phase64", "rect_limit", "quant"};
   const std::string dir = LS_DIR;
   for (const char* kn : kernels) {
     const std::string k = kn;
@@ -325,6 +520,11 @@ int main(int argc, char** argv) {
       auto mv = sharc::compile(*ck, d, opt);
       if (!mv) { std::fprintf(stderr, "kernel %s variant %d does not compile\n", k.c_str(), o); return 1; }
       variants.push_back(*mv);
+    }
+    if (v8in::is_v8_kernel(k)) {
+      const int bad = run_v8(k, *ck, *mk, variants, abi, seed, nvec);
+      failures += bad;
+      continue;
     }
     bool stateful = false;
     for (auto& s : abi.slots) stateful |= s.kind == sharc::SlotKind::state;
@@ -382,6 +582,7 @@ int main(int argc, char** argv) {
   failures += predicate_tests(prng);
   failures += branch_predicate_tests(prng);
   failures += helper_cfg_test(prng);
+  failures += v8_ir_tests(prng);
   if (failures) { std::fprintf(stderr, "%d failures\n", failures); return 1; }
   std::puts("llvm_sharc.golden: OK");
   return 0;

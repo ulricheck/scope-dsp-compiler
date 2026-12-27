@@ -5,14 +5,15 @@
 # The table is a self-generated test fixture: llvm_sharc.v7.emulator decodes
 # these words with the real lab::v7 decoder and checks them against sharc-kc's
 # own v0.7 listing. Tests never run this script or the assembler.
-# usage: asm21k_words.sh BUILD_DIR OUT_DIR
+# usage: asm21k_words.sh BUILD_DIR OUT_DIR [SRC_DIR]
 #   BUILD_DIR  route-2 build (binutils/app/asm21k, asm/a21000, link/ld21k)
 #   OUT_DIR    fresh directory outside the lab checkout
+#   SRC_DIR    directory of .s files (default: expected/; a scratch probe dir for syntax checks)
 # Pipeline as research/g21k/build/assemble_v7.sh: asm21k -pp (rc 134 "double
 # free" tolerated if K.cpp exists), a21000 -adsp21060, ld21k -a a8_lab.ach with
 # the a8_ret_sync stub (ret_sync at PM 0x8192, kernels at 0x9000).
 set -euo pipefail
-[ $# -eq 2 ] || { echo "usage: $0 BUILD_DIR OUT_DIR" >&2; exit 2; }
+[ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: $0 BUILD_DIR OUT_DIR [SRC_DIR]" >&2; exit 2; }
 BUILD=$(realpath "$1"); OUT=$2
 HERE=$(dirname "$(realpath "$0")"); LS=$(realpath "$HERE/.."); TOP=$(git -C "$HERE" rev-parse --show-toplevel)
 FIX=$TOP/research/g21k/fixtures/a8
@@ -20,7 +21,8 @@ FIX=$TOP/research/g21k/fixtures/a8
 mkdir -p "$OUT"; OUT=$(realpath "$OUT")
 case "$OUT" in "$TOP"*) echo "OUT_DIR inside the lab checkout" >&2; exit 2;; esac
 mkdir -p "$OUT/src" "$OUT/w" "$OUT/adi/21k/etc"
-cp "$LS"/expected/*.s "$OUT/src/"
+SRC=${3:-$LS/expected}
+cp "$SRC"/*.s "$OUT/src/"
 rm -f "$OUT"/src/graph_*.s   # graph outputs are covered by llvm_sharc.graph
 chmod a-w "$OUT"/src/*
 cp "$FIX/a8_lab.ach" "$FIX/a8_ret_sync.asm" "$OUT/w/"
@@ -46,6 +48,12 @@ exit $fail
 RUN
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v "$BUILD:/b:ro" -v "$OUT:/o" sharc-lab-g21k-multilib:1 bash /o/run.sh | tee "$OUT/run.log"
-python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words.tsv"
-if cmp -s "$OUT/asm21k_words.tsv" "$LS/expected/asm21k_words.tsv"; then echo "same: asm21k_words.tsv"
-else echo "DIFFERS or new: $OUT/asm21k_words.tsv (copy to expected/ after review)"; fi
+# Contract v0.8 kernels (those with an expected <k>.v8.tsv) go to their own
+# table, so the v0.7 fixture of llvm_sharc.v7.emulator stays as it was.
+V8=$(cd "$SRC" && ls -- *.v8.tsv 2>/dev/null | sed 's/\.v8\.tsv$//' | paste -sd, -)
+python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words.tsv" --exclude "$V8"
+python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words_v8.tsv" --only "$V8"
+for t in asm21k_words.tsv asm21k_words_v8.tsv; do
+  if cmp -s "$OUT/$t" "$LS/expected/$t"; then echo "same: $t"
+  else echo "DIFFERS or new: $OUT/$t (copy to expected/ after review)"; fi
+done

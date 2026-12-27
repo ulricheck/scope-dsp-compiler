@@ -1,0 +1,5 @@
+# NEGATIVE case manifest (v0.8).
+kernel select_i64
+slot 0 a   sync_in  i32 0xC100
+slot 1 b   sync_in  i32 0xC102
+slot 2 out sync_out i32 0xC104
