@@ -73,3 +73,13 @@ the delay slots.
      fresh machine run with `max_steps = RunResult.steps`. That run must
      return `step_limit`.
    - The failing step must lie on a compute op of the listing.
+
+## v0.3.1 domain effect (D-021)
+
+- A gain, att, level, k or g of +0 is now in domain whenever the other
+  multiplicand is +0 or positive. The product is +0, so for example onepole
+  with k = +0 holds y1, and graph_fb_comb with g = +0 passes x.
+- A +0 gain on a negative input still gives a rejected −0 product.
+- Exact ties in any float op round to even.
+- Still rejected: zero sums. These include mixer2 with a = −b, muladd with
+  a·b = −c, onepole at rest (x = y1) and phase_acc with s = 1.

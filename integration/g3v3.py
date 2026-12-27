@@ -26,8 +26,8 @@ from pathlib import Path
 SEED = 21065
 COUNT = 1024
 # Pinned after review of the oracle lane commit (see STATUS.md / DECISIONS.md).
-ORACLE_V3_SHA256 = {"ops": "01892e8fc7d22323c96419432d8cb2e0f774443d8d35c31c333392e29d158746",
-                    "kernels": "c0d7da26d7078f7a55298ae123a35737a786f303b3ba179fcc8e977e3d1a34b3"}
+# v0.3.1 (D-021) re-pins; v0.3 pins were ops 01892e8f..., kernels c0d7da26...
+ORACLE_V3_SHA256 = {"ops": None, "kernels": None}
 STOP = 0x8192
 ENTRY = 0x9000
 I32 = 1 << 32
@@ -73,8 +73,20 @@ def f32_val(b: int):
     return -v if b >> 31 else v
 
 
+def f32_tie(e: Fraction) -> bool:
+    """True iff nonzero e (not tiny) lies exactly halfway between adjacent binary32 values."""
+    a = abs(e)
+    if a < Fraction(1, 1 << 126):
+        return False
+    E = a.numerator.bit_length() - a.denominator.bit_length()
+    E += 1 if Fraction(2) ** (E + 1) <= a else 0
+    E -= 1 if Fraction(2) ** E > a else 0
+    sc = a / (Fraction(2) ** (E - 23))
+    return sc - sc.numerator // sc.denominator == Fraction(1, 2)
+
+
 def rn32(e: Fraction):
-    """Round-to-nearest binary32 bits of exact e, or None for zero/tiny/overflow/tie."""
+    """Round-to-nearest-even (UM p. 2-8) binary32 bits of exact e, or None for zero/tiny/overflow."""
     if e == 0:
         return None
     sign, a = (1, -e) if e < 0 else (0, e)
@@ -88,9 +100,7 @@ def rn32(e: Fraction):
     sc = a / (Fraction(2) ** (E - 23))               # in [2^23, 2^24)
     q = sc.numerator // sc.denominator
     rem = sc - q
-    if rem == Fraction(1, 2):
-        return None                                   # tie (exclusion 5)
-    if rem > Fraction(1, 2):
+    if rem > Fraction(1, 2) or (rem == Fraction(1, 2) and q & 1):   # v0.3.1: ties to even
         q += 1
         if q == 1 << 24:
             q, E = 1 << 23, E + 1
@@ -142,6 +152,10 @@ def op_model(op: str, x: int, y: int, st: int):
     if op == "comp_f32":
         return None, set_alu(st, az=int(fx == fy), an=int(fx < fy))
     e = {"mul_f32": fx * fy, "add_f32": fx + fy, "sub_f32": fx - fy}[op]
+    if op == "mul_f32" and e == 0:                    # v0.3.1: +0 product unless the other operand is negative
+        if (x | y) >> 31:
+            return None
+        return 0, set_mul(st, 0)
     r = rn32(e)
     if r is None:
         return None
@@ -196,7 +210,7 @@ KERNELS = {
 }
 
 
-def kernel_model(name: str, inputs: dict, st: int):
+def kernel_model(name: str, inputs: dict, st: int, trace: list | None = None):
     """(out, new_state or None, status) or None (unsupported_number)."""
     slots, flow = KERNELS[name]
     env = dict(inputs, ONE=F1, HALF=0x3F000000)
@@ -216,6 +230,8 @@ def kernel_model(name: str, inputs: dict, st: int):
         r = op_model(op, env[a], env[b], st)
         if r is None:
             return None
+        if trace is not None and op == "mul_f32" and r[0] == 0:
+            trace.append("zero_product")
         if dst != "-":
             env[dst] = r[0]
         st = r[1]
@@ -451,6 +467,7 @@ def h5(v) -> int:
 
 def oracle_ops(ctx: Ctx) -> list[dict]:
     rows, ok, rej = [], 0, 0
+    cov = {"mul_zero_ok": 0, "mul_negzero_rej": 0}
     for k, r in enumerate(ctx.oracle("ops")["rows"]):
         op = r["op"]
         check(op in ("mul_f32", "add_f32", "sub_f32", "pass_f32", "comp_f32", "add_i32", "mul_ssfr"), f"op row {k}")
@@ -463,8 +480,18 @@ def oracle_ops(ctx: Ctx) -> list[dict]:
             check(r["status_out"] is None and r.get("error") == "unsupported_number", f"op row {k}: rejected format")
             check(mine is None, f"op row {k} {r}: oracle rejects, coordinator model gives {mine}")
             rej += 1
+            fx, fy = f32_val(x), f32_val(y)
+            if op == "mul_f32" and fx is not None and fy is not None and fx * fy == 0:
+                cov["mul_negzero_rej"] += 1
             rows.append(dict(op=op, x=x, y=y, si=si, res=None))
             continue
+        if op in ("mul_f32", "add_f32", "sub_f32"):
+            e = {"mul_f32": f32_val(x) * f32_val(y), "add_f32": f32_val(x) + f32_val(y),
+                 "sub_f32": f32_val(x) - f32_val(y)}[op]
+            if f32_tie(e):
+                cov[f"{op}_tie_ok"] = cov.get(f"{op}_tie_ok", 0) + 1
+            if op == "mul_f32" and e == 0:
+                cov["mul_zero_ok"] += 1
         res = None if op == "comp_f32" else h8(r["result"])
         check(op != "comp_f32" or r["result"] == "-", f"op row {k}: comp result")
         so = h5(r["status_out"])
@@ -472,12 +499,15 @@ def oracle_ops(ctx: Ctx) -> list[dict]:
         ok += 1
         rows.append(dict(op=op, x=x, y=y, si=si, res=(res, so)))
     check(ok >= COUNT // 2 and rej >= 16, f"oracle ops: ok {ok}, rejected {rej}")
-    ctx.summary.update(oracle_ops_ok=ok, oracle_ops_rejected=rej)
+    for op in ("mul_f32", "add_f32", "sub_f32"):                       # v0.3.1 coverage (D-021)
+        check(cov.get(f"{op}_tie_ok", 0) >= 16, f"oracle ops: {op} has {cov.get(f'{op}_tie_ok', 0)} in-domain ties")
+    check(cov["mul_zero_ok"] >= 16 and cov["mul_negzero_rej"] >= 8, f"oracle ops: zero-product coverage {cov}")
+    ctx.summary.update(oracle_ops_ok=ok, oracle_ops_rejected=rej, oracle_ops_cov=dict(sorted(cov.items())))
     return rows
 
 
 def oracle_kernels(ctx: Ctx) -> list[dict]:
-    rows, per = [], {}
+    rows, per, zero_in = [], {}, {}
     for k, r in enumerate(ctx.oracle("kernels")["rows"]):
         name = r["kernel"]
         check(name in KERNELS, f"kernel row {k}: {name!r}")
@@ -486,8 +516,9 @@ def oracle_kernels(ctx: Ctx) -> list[dict]:
         check(set(r["inputs"]) == want_in, f"kernel row {k}: inputs {sorted(r['inputs'])} != {sorted(want_in)}")
         inputs = {s: h8(v) for s, v in r["inputs"].items()}
         res = {}
+        tr: list = []
         for si in (0, 0x7FFFF):
-            res[si] = kernel_model(name, inputs, si)
+            res[si] = kernel_model(name, inputs, si, tr if si == 0 else None)
         if r["out"] is None:
             check(r.get("error") == "unsupported_number", f"kernel row {k}: rejected format")
             check(res[0] is None and res[0x7FFFF] is None, f"kernel row {k} {r}: model gives {res[0]}")
@@ -499,12 +530,17 @@ def oracle_kernels(ctx: Ctx) -> list[dict]:
                 check(res[si] == (o, st, h5(r[key])), f"kernel row {k} {name} init {si:05x}: model {res[si]} != "
                       f"oracle {(r['out'], r['state'], r[key])}")
             rows.append(dict(kernel=name, inputs=inputs, res=res))
+            if "zero_product" in tr:
+                zero_in[name] = zero_in.get(name, 0) + 1
         c = per.setdefault(name, [0, 0])
         c[0 if r["out"] is not None else 1] += 1
     for name, (ok, rej) in per.items():
         check(ok >= 16, f"oracle kernels: {name} has only {ok} in-domain rows")
     check(set(per) == set(KERNELS), "oracle kernels: missing kernels")
+    for name in ("gain_f32", "attenuverter", "mixer2", "onepole", "graph_fb_comb", "graph_att_mix"):
+        check(zero_in.get(name, 0) >= 4, f"oracle kernels: {name} has {zero_in.get(name, 0)} in-domain zero-product rows")
     ctx.summary["oracle_kernel_rows"] = {n: v for n, v in sorted(per.items())}
+    ctx.summary["oracle_kernel_zero_product_ok"] = dict(sorted(zero_in.items()))
     return rows
 
 
@@ -738,6 +774,10 @@ def cmd_negative(ctx: Ctx) -> None:
     scen.append(("phase_acc", ins, {}, "ok"))
     ins = {"dp": 0x3F000000, "phase": 0x3F000000}  # s = 1.0 -> t = 0 -> unsupported_number
     scen.append(("phase_acc", ins, {}, "unsupported_number"))
+    scen.append(("gain_f32", {"a": 0x3FC00000, "b": 0}, {}, "ok"))                 # v0.3.1 +0 product
+    scen.append(("onepole", {"x": 0x3F800000, "k": 0, "y1": 0x3F000000}, {}, "ok"))
+    scen.append(("attenuverter", {"in": 0xBF800000, "att": 0}, {}, "unsupported_number"))   # -0 product
+    scen.append(("mixer2", {"a": 0x3F800000, "b": 0x33800000, "level": 0x3F800000}, {}, "ok"))   # tie
     L, meta = [], []
     for k, (name, ins, kw, want) in enumerate(scen):
         for i7 in (0, 1):
@@ -772,12 +812,22 @@ def cmd_selftest(_a) -> None:
     eq(op_model("add_f32", one, one, 0), (two, B["af"]), "1+1")
     eq(op_model("sub_f32", one, two, 0), (0xBF800000, B["af"] | B["an"]), "1-2")
     eq(op_model("sub_f32", one, one, 0), None, "1-1 = 0 rejected")
-    eq(op_model("add_f32", one, 0x33800000, 0), None, "1 + 2^-24 is a tie")
+    eq(op_model("add_f32", one, 0x33800000, 0), (one, B["af"]), "1 + 2^-24 tie, to even (down)")
+    eq(op_model("add_f32", 0x3F800001, 0x33800000, 0), (0x3F800002, B["af"]), "tie, to even (up)")
+    eq(op_model("sub_f32", one, 0x33000000, 0), (one, B["af"]), "1 - 2^-25 tie, to even")
+    eq(op_model("mul_f32", 0x3FC00000, 0x3F800001, 0), (0x3FC00002, 0), "1.5 * (1+u) tie, to even (up)")
+    eq(op_model("add_f32", 0x7F7FFFFF, 0x73000000, 0), None, "MAX tie overflows")
     eq(op_model("add_f32", one, 0x33800001, 0), (0x3F800001, B["af"]), "1 + just above half ulp rounds up")
     eq(op_model("add_f32", one, 0x337FFFFF, 0), (one, B["af"]), "1 + just below half ulp rounds down")
     eq(op_model("mul_f32", 0x7F000000, two, 0), None, "overflow")
     eq(op_model("mul_f32", 0x00800000, half, 0), None, "tiny")
-    eq(op_model("mul_f32", 0, one, 0), None, "zero product rejected in v0.3")
+    eq(op_model("mul_f32", 0, one, 0x7FFFF), (0, 0x7FFFF & ~MUL_MASK), "+0 product, mul flags cleared")
+    eq(op_model("mul_f32", one, 0, 0), (0, 0), "1 * +0")
+    eq(op_model("mul_f32", 0, 0, 0), (0, 0), "+0 * +0")
+    eq(op_model("mul_f32", 0, 0xBF800000, 0), None, "+0 * -1 = -0 rejected")
+    eq(op_model("mul_f32", 0xBF800000, 0, 0), None, "-1 * +0 = -0 rejected")
+    eq(f32_tie(Fraction(1) + Fraction(1, 1 << 24)), True, "tie detect")
+    eq(f32_tie(Fraction(3, 10)), False, "no tie")
     eq(op_model("mul_f32", 0x80000000, one, 0), None, "-0 operand")
     eq(op_model("mul_f32", half, half, 0x7FFFF), (0x3E800000, 0x7FFFF & ~(B["mv"] | B["mu"] | B["mi"] | B["mn"])),
        "mul flags only touch mn..mi")
@@ -797,6 +847,9 @@ def cmd_selftest(_a) -> None:
     eq(r, (0x3F600000, 0x3F600000, B["af"]), "phase no wrap")
     r = kernel_model("phase_acc", {"phase": 0x3F600000, "dp": 0x3E800000}, 0)   # 1.125 -> 0.125
     eq(r, (0x3E000000, 0x3E000000, B["af"]), "phase wrap")
+    eq(kernel_model("gain_f32", {"a": 0x3FC00000, "b": 0}, 0x7FFFF), (0, None, 0x7FFFF & ~MUL_MASK), "gain 0")
+    eq(kernel_model("attenuverter", {"in": 0xBF800000, "att": 0}, 0), None, "negative in, att 0 -> -0")
+    eq(kernel_model("onepole", {"x": one, "k": 0, "y1": half}, 0), (half, half, B["af"]), "onepole k = 0 holds y1")
     eq(kernel_model("phase_u32", {"phase": 0xFFFFFFFF, "dp": 2}, 0)[:2], (1, 1), "u32 wrap")
     eq(text_expect("IF LT F1 = PASS F2;")["cond"], "lt", "text cond")
     eq(text_expect("COMP(F2, F0);")["rx"], 2, "text comp")
