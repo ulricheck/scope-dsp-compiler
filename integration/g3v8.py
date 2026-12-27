@@ -29,7 +29,8 @@ from g3v3 import Fail, check, splitmix, parse_dump, diff_state, read_tsv, h5, h8
 
 SEED = 21065
 COUNT = 1024
-ORACLE_V8_SHA256 = {"ops": None, "kernels": None}
+ORACLE_V8_SHA256 = {"ops": "9786f53e7280154e489643f8287563ca72610041a5bdcf385e6bdd00f5229e4e",
+                    "kernels": "f8a40694660b9eb36d6403e28c16c2e3d72c34debc25cb4ade08db700117b1f2"}
 STOP, ENTRY, RUN_LIMIT = 0x8192, 0x9000, 128
 M32 = 0xFFFFFFFF
 NEW_FIX = ("sub_i32", "add_ci_i32", "sub_ci_i32", "pass_i32", "comp_i32", "and_i32", "or_i32", "xor_i32", "not_i32",
