@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# G3c acceptance (contract v0.4): clean Debug and Release trees, GCC 13, all earlier gates + v0.3 + v0.4 tests.
+set -euo pipefail
+export CC="${CC:-/usr/bin/gcc-13}"
+export CXX="${CXX:-/usr/bin/g++-13}"
+cd "$(dirname "$0")/.."
+j=${LAB_JOBS:-4}
+[[ $j =~ ^[1-9][0-9]*$ ]] || exit 2
+expected=(contract vectors decoder.valid decoder.invalid machine.product machine.alias
+          machine.errors oracle.exact oracle.repeat integration.selftest integration.tsv
+          integration.review integration.protocol integration.g2 integration.alias
+          integration.negative contract.v2 decoder.v2.valid decoder.v2.invalid
+          decoder.v2.sweep machine.v2.ssfr machine.v2.memory machine.v2.branch machine.v2.kernel
+          machine.v2.atomic oracle.v2.exact oracle.v2.repeat oracle.v2.rejected integration.v2.selftest
+          integration.v2.tsv integration.v2.review integration.v2.kernel integration.v2.ssfr
+          integration.v2.negative integration.v2.protocol mismatch.stimulus mismatch.discriminate
+          mismatch.reject integration.g21k.v1 integration.g21k.v2
+          contract.v3 decoder.v3.valid decoder.v3.invalid decoder.v3.sweep
+          machine.v3.float machine.v3.flags machine.v3.cond machine.v3.memory machine.v3.kernels
+          machine.v3.atomic machine.v3.random oracle.v3.exact oracle.v3.repeat oracle.v3.kernels
+          integration.v3.selftest integration.v3.tsv integration.v3.asm integration.v3.ops
+          integration.v3.cond integration.v3.kernels integration.v3.negative integration.v3.protocol
+          machine.v3.v031 contract.v4 integration.v4.selftest integration.v4.tsv integration.v4.asm
+          integration.v4.ops integration.v4.jumps integration.v4.kernels integration.v4.negative
+          integration.v4.protocol integration.v4.v3-ops integration.v4.v3-cond integration.v4.v3-kernels)
+for cfg in Debug Release; do
+  dir=build-g3c-${cfg,,}
+  
+  rm -rf "$dir"
+  cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE=$cfg >/dev/null
+  grep -q 'CMAKE_CXX_COMPILER:FILEPATH=.*g++-1[3-9]' "$dir/CMakeCache.txt" || { echo "not GCC 13+"; exit 1; }
+  cmake --build "$dir" --parallel "$j" >/dev/null
+  listed=$(ctest --test-dir "$dir" -N)
+  for t in "${expected[@]}"; do
+    grep -qE "Test +#[0-9]+: $t\$" <<<"$listed" || { echo "MISSING ctest $t in $cfg"; exit 1; }
+  done
+  echo "== $cfg ($dir): $(grep -c 'Test *#' <<<"$listed") tests listed"
+  ctest --test-dir "$dir" --output-on-failure --parallel "$j"
+done

@@ -97,3 +97,30 @@ else()
     add_test(NAME integration.v3.${_c} COMMAND ${_g3v3} ${_c})
   endforeach()
 endif()
+
+# ---------------------------------------------------------------- G3c (contract v0.4, D-022)
+add_test(NAME integration.v4.selftest
+         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/g3v4.py selftest)
+set(_lab_v4_missing "")
+foreach(_f IN ITEMS decoder/cases_v4.tsv decoder/src/decode_v4.cpp machine/NOTES_V4.md
+                    oracle/generate_v4.py research/g21k/fixtures/v4_words.tsv
+                    research/g21k/fixtures/asm21k_words_v4.tsv)
+  if(NOT EXISTS "${PROJECT_SOURCE_DIR}/${_f}")
+    list(APPEND _lab_v4_missing ${_f})
+  endif()
+endforeach()
+if(_lab_v4_missing)
+  message(STATUS "integration: G3c (v0.4) blocked, missing: ${_lab_v4_missing}")
+else()
+  add_executable(lab_runner_v4 runner_v4.cpp)
+  target_link_libraries(lab_runner_v4 PRIVATE lab_contract lab_decoder lab_machine)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(lab_runner_v4 PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  set(_g3v4 ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/g3v4.py
+          --runner $<TARGET_FILE:lab_runner_v4> --root ${PROJECT_SOURCE_DIR}
+          --work ${CMAKE_CURRENT_BINARY_DIR}/g3v4-work)
+  foreach(_c IN ITEMS tsv asm ops jumps kernels negative protocol v3-ops v3-cond v3-kernels)
+    add_test(NAME integration.v4.${_c} COMMAND ${_g3v4} ${_c})
+  endforeach()
+endif()
