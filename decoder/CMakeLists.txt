@@ -1,4 +1,4 @@
-# SHARC Lab decoder lane (G1, G3, G3b, G3c, G3d, G3e, G3f). Owned by the decoder worker.
+# SHARC Lab decoder lane (G1, G3, G3b, G3c, G3d, G3e, G3f, G3g). Owned by the decoder worker.
 add_library(lab_decoder STATIC src/decode.cpp)
 target_link_libraries(lab_decoder PUBLIC lab_contract)
 target_compile_options(lab_decoder PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
@@ -77,3 +77,14 @@ add_test(NAME decoder.v7.valid COMMAND decoder_v7_test valid "${LAB_DECODER_CASE
 add_test(NAME decoder.v7.invalid COMMAND decoder_v7_test invalid "${LAB_DECODER_CASES_V7}")
 add_test(NAME decoder.v7.sweep COMMAND decoder_v7_test sweep "${LAB_DECODER_CASES_V7}")
 add_test(NAME decoder.v7.v6_equiv COMMAND decoder_v7_test v6_equiv "${LAB_DECODER_CASES_V7}")
+
+# G3g: contract v0.8 decoder (lab::v8::decode, D-027).
+target_sources(lab_decoder PRIVATE src/decode_v8.cpp)
+add_executable(decoder_v8_test tests/decoder_v8_test.cpp)
+target_link_libraries(decoder_v8_test PRIVATE lab_decoder)
+target_compile_options(decoder_v8_test PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+set(LAB_DECODER_CASES_V8 "${CMAKE_CURRENT_SOURCE_DIR}/cases_v8.tsv")
+add_test(NAME decoder.v8.valid COMMAND decoder_v8_test valid "${LAB_DECODER_CASES_V8}")
+add_test(NAME decoder.v8.invalid COMMAND decoder_v8_test invalid "${LAB_DECODER_CASES_V8}")
+add_test(NAME decoder.v8.sweep COMMAND decoder_v8_test sweep "${LAB_DECODER_CASES_V8}")
+add_test(NAME decoder.v8.v7_equiv COMMAND decoder_v8_test v7_equiv "${LAB_DECODER_CASES_V8}")
