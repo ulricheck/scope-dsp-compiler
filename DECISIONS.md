@@ -177,3 +177,18 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - Licence: run the tools and commit our own fixtures and outputs. No g21k code
   or patches in the repo. Owner questions are in research/g21k/LICENSE-REVIEW.md,
   Q1–Q4.
+
+**D-019 · 2026-12-27 · Contract v0.3 (owner-approved scope: A8 kernels + NOP).**
+- New `include/lab/contract_v3.hpp` (namespace lab::v3) and binding
+  `DOMAIN_V3.md`. v0.1 and v0.2 stay frozen.
+- The kernel set is `integration/kernels/V3-KERNELS.md`: 11 A8 kernels whose
+  linked words come from asm21k (`research/g21k/fixtures/a8_words.tsv`).
+- Float mul, add and sub round to nearest. The domain excludes non-N0
+  operands, zero, tiny and overflowing results, and **exact ties** (conservative
+  until each lane cites a ties-to-even statement).
+- Conditions EQ and NE are supported. LT, GE, LE and GT are supported except
+  when az ∧ an, which gives `unsupported_state`.
+- Independence:
+  - The decoder lane must not read the asm21k or A8 files.
+  - The oracle derives results from V3-KERNELS.md and DOMAIN_V3.md only.
+  - Integration compares all three.
