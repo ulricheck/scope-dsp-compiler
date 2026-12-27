@@ -90,8 +90,11 @@ CND = v4.CND
 JPC_RX = re.compile(rf"^{CND}JUMP \(PC, ?(-?0x[0-9A-Fa-f]+|-?\d+|[A-Za-z_]\w*)\)( \(DB\))?;$")
 
 
-def text_expect(text: str):
-    """Expected v0.5 logical instruction (imm None = label resolved by the linker), or None if outside v0.5."""
+def text_expect(text: str, wrap: bool = False):
+    """Expected v0.5 logical instruction (imm None = label resolved by the linker), or None if outside v0.5.
+
+    wrap=True models the asm21k quirk (g21k lane, aae4464): numeric (PC, n) outside 24-bit two's complement is
+    silently truncated to the low 24 bits; the word is then an ordinary jump_pc."""
     t = text.strip()
     m = JPC_RX.match(t)
     if m:
@@ -100,7 +103,7 @@ def text_expect(text: str):
         g = m.group(2)
         if re.match(r"^-?(0x|\d)", g):
             n = int(g, 0)
-            if not -(1 << 23) <= n < 1 << 23:
+            if not -(1 << 23) <= n < 1 << 23 and not wrap:
                 return None
             e["imm"] = n & 0xFFFFFF
         else:
@@ -284,20 +287,26 @@ def cmd_asm(ctx: Ctx) -> None:
         for name, ws in ks.items():
             rows += [dict(text=w["text"], word=w["word"], where=f"{tag}:{name}@{w['addr']:06x}") for w in ws]
     fx = ctx.root / "research/g21k/fixtures"
-    for f in ("asm21k_words.tsv", "asm21k_words_v4.tsv", "asm21k_words_v5.tsv"):
+    for f in ("asm21k_words.tsv", "asm21k_words_v4.tsv"):
         for r in read_tsv(fx / f, ["source", "line", "text", "word"]):
             rows.append(dict(text=r["text"], word=r["word"], where=f"{r['source']}:{r['line']}"))
+    # v5 corpus: linked words (label rows carry the final displacement, not the object-file target)
+    for r in read_tsv(fx / "asm21k_linked_v5.tsv", ["source", "line", "pm_addr", "text", "word"]):
+        rows.append(dict(text=r["text"], word=r["word"], where=f"{r['source']}:{r['line']}@{r['pm_addr']}",
+                         pm=int(r["pm_addr"], 16)))
     rej_hdr = ["expect", "got", "match", "word", "tr_word", "tr_verdict", "text", "message", "reason"]
     for f in ("asm21k_reject_v4.tsv", "asm21k_reject_v5.tsv"):
         for r in read_tsv(fx / f, rej_hdr):
             if r["got"] == "accept":
-                rows.append(dict(text=r["text"], word=r["word"], where=f"{f}:{r['text']}"))
+                rows.append(dict(text=r["text"], word=r["word"], where=f"{f}:{r['text']}", wrap=True))
     out = ctx.runner.run([f"decode {r['word']}" for r in rows])
     pos = neg = 0
     newf: dict = {}
     for r, rep in zip(rows, out):
         st, got = v4.decode_fields(rep)
-        e = text_expect(r["text"])
+        e = text_expect(r["text"], wrap=r.get("wrap", False))
+        if r.get("wrap") and e is not None and text_expect(r["text"]) is None:
+            newf["asm21k_wrapped_offsets"] = newf.get("asm21k_wrapped_offsets", 0) + 1
         where = f"{r['where']} {r['text']!r} {r['word']} -> {rep!r}"
         if e is None:
             check(st != "ok", f"v5 decoder accepts a word outside v0.5: {where}")
