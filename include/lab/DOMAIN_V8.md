@@ -153,7 +153,8 @@ Cited: TR pp. B-32, B-33, B-47 and B-48. ±0 mixtures cannot occur, because
     - computation units "ignore the eight LSBs" (UM p. 2-7);
     - the ALU and multiplier flush them under RND32 = 1 (UM pp. 2-15 and
       2-33);
-    - 32-bit DM stores take bits 39:8.
+    - 32-bit DM data occupies the upper 32 bits of the 40-bit DM bus (UM
+      pp. 1-13, 5-11).
   - The lab Machine keeps the 32 MSBs and models the extension as zero, as
     before. Only the 8 hidden LSBs differ from hardware, and nothing in
     scope can observe them. HV-float40 confirms this.
