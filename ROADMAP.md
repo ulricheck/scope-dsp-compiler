@@ -10,7 +10,8 @@
 | MM-001 behavioural track | **offline tooling ready** (ba0f640) | operator capture (R8/R9) | reports and HANDOFFs merged, tests green |
 | G3 dependency-driven expansion | **accepted for the original gain kernel** (main da63f6a, D-011) | `scripts/g3.sh` 65/65 Debug and Release |
 | G4 original-kernel feasibility | **offline prep merged** (8b8dc33): labgain.dsp writer, encoder 8/8+29/29+11272 external, syncCycles 6, upstream loader host-only clean. Next: no-op module writer option; owner-gated operator trial A6 Q2 (R4–R7) | — |
-| A8 LLVM | **PoC merged** (e64bdf7): strategy B; 8 kernels compile, 3 emulator-verified; next: assemble A8 output with asm21k; contract v0.3 for the rest | — |
+| A8 LLVM | **PoC merged** (e64bdf7); all 11 outputs asm21k-assembled (f869f02) and **emulator-verified under contract v0.3** (G3b) | — |
+| G3b contract v0.3 | **accepted** (D-019, D-020): `scripts/g3v3.sh` 134/134 Debug+Release | v0.3.1: ties, +0 (owner) |
 | G5 hardware validation | not authorized | HARDWARE-VALIDATION.md |
 
 ## Next milestones (recommended order)

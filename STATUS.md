@@ -439,3 +439,50 @@ operator run).
   - `fcmp ult` → COMP+LT differs for NaN, which is outside A8's domain.
 - **TR self-contradiction:** the example on p. A-65 uses a bare TCOUNT ureg.
 - Debug 112/112.
+
+## 2026-12-27 · G3b (contract v0.3, A8 kernel set): ACCEPTED
+
+Lane commits (each diff checked to touch only its owned folder):
+
+| Lane | Commit | Summary |
+|---|---|---|
+| decoder | 0f0ac23 | 14 ops, 7 conditions; 129 cases (50 ok); 2.05 M sweep checks; 17/18 hand mutants |
+| oracle | 6e7c399 | ops: 1148 rows, sha 01892e8f…8746. kernels: 1059 rows, sha c0d7da26…34b3. Two independent exact methods |
+| machine | f48a8bf + cfa9552 (D-020) | exact integer float; 100 k + 3 × 10⁶ float vectors; 13 376 kernel runs; 45 hand mutants |
+
+Merged through `integration/g2` into main at this commit.
+
+- **Gate:** `LAB_JOBS=8 bash scripts/g3v3.sh`, Debug 134/134 and Release
+  134/134, clean trees, GCC 13.3. Wall time 82 s, peak RSS 435 MB (TEST).
+- **integration.v3:**
+  - **tsv:** 129/129 decoder rows.
+  - **asm:** 352 asm21k words (84 A8-linked plus 268 synthetic). 146 decode
+    exactly as their text says; 206 lie outside v0.3 and are rejected.
+  - **ops:** 1148 oracle rows executed, results and 19-bit status exact,
+    aliasing every 8th.
+  - **cond:** 448 coordinator-derived cases.
+  - **kernels:** 3816 runs of all 11 A8 kernels from the asm21k words
+    (I7 = 0 and 1, initial status 00000 and 7ffff, guard words) agree with the
+    oracle and the coordinator model. 420 rejected runs fail on a compute op,
+    with the state equal to a replay stopped at the failing step.
+  - **negative:** 24 scenarios. **protocol:** 10 rejects.
+- The coordinator's third exact model agrees with all 2207 oracle rows.
+- **Fault injection:** 14 faults in decoder v3 and machine v3.
+  - 11 caught by integration.v3 and 2 by lane static_asserts.
+  - 1 equivalent mutant survives: `rem >= half` is unreachable after the tie
+    check.
+  - Controls clean.
+- **Coordinator harness fixes during integration:** the text parser now handles
+  `F1 = 1.5;` (Type 17 float literal) and `IF TRUE`.
+- **D-020:** fixed-overflow conditions → `unsupported_state` (machine lane
+  D3-1).
+- **Consequence:** A8's remaining five kernels (mixer2, muladd, onepole,
+  phase_acc, phase_u32) and the three fused graphs are now emulator-verified
+  from asm21k-linked words. All 11 A8 outputs are verified.
+- **Open, batched for v0.3.1:**
+  - lift float ties (UM p. 2-8; machine and oracle lanes);
+  - the +0 results question (owner);
+  - tiny-before-rounding is stricter than the hardware (oracle note);
+  - the UM/TR wording on fixed AV (oracle note; TR followed).
+- Still no hardware or simulator trace. MODE1 RND32, TRUNC and ALUSAT are
+  assumed.
