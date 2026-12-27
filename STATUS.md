@@ -613,7 +613,7 @@ Merged through `integration/g2` into main at this commit.
   - asm: 670 asm21k words, 408 agree ok and 262 are rejected. The new forms
     are jump_pc under every condition, delayed and nondelayed (17 negative
     offsets), and 32 overlap words.
-  - ops: 1,136 execs, including 449 overlap rows (322 in domain).
+  - ops: 1,136 execs, including 538 overlap rows (322 in domain, 216 rejected).
   - jumps: 1,358 jump_pc execs, including the range edges.
   - kernels: 3,284 ok and 928 rejected runs. clip_hi_pc runs both branches
     and repeat_gain_pc covers n = 1..8. 50 mf_overlap rows are rejected by
