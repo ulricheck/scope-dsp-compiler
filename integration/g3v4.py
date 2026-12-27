@@ -25,7 +25,8 @@ from g3v3 import B, MUL_MASK, Fail, check, f32_val, splitmix, parse_dump, diff_s
 
 SEED = 21065
 COUNT = 1024
-ORACLE_V4_SHA256 = {"ops": None, "kernels": None}
+ORACLE_V4_SHA256 = {"ops": "16f8a2689c64af6b8776721dba2888c71765d5064ee05c21a84b0e2cde6eb9dc",
+                    "kernels": "91ab443609c5682740e445f7e78176454e72931e0414619e8944b85d2639a3a1"}
 STOP, ENTRY, RUN_LIMIT = 0x8192, 0x9000, 128
 ONE = 0x3F800000
 V3_OPS = v3.OPS
