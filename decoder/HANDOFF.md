@@ -695,3 +695,102 @@ None.
 ## Next check
 
 - The coordinator compares `lab::v7::decode` with the asm21k words for the V7 kernels through integration. The cases worth checking first: a `LCNTR = Rk` word (UREG at 39-32, 31-24 zero), an immediate count with the DATA high byte non-zero (e.g. 0x0100), and a loop whose end is given as a label (so the assembler fills in RELADDR).
+
+---
+
+# Decoder lane handoff (G3g, contract v0.8, D-027)
+
+- **Base commit:** `lab/decoder` was at `d3efe18`. `git merge --ff-only main` fast-forwarded it to main `cc84bde` (contract v0.8).
+- Only `decoder/` changed. The v0.1-v0.7 decoders, their TSVs and their tests are unchanged.
+- **Independence:** I did not read `integration/kernels/V8-KERNELS.md`, the g21k v8 outputs, `research/g21k/`, `experimental/` or the other lanes' folders. The opcodes come from TR Tables B-1/B-2 (pp. B-3..B-5), which I checked on page renders. The compute field layout comes from TR p. B-2. Citations per opcode are in FIELDS_V8.md.
+
+## Opcodes derived (compute field 19-12; CU 21-20 = 00; bit 22 = 0)
+
+All 20 opcodes in DOMAIN_V8 §1 agree with the TR. The two left to this lane, from TR Table B-2 (cont.), p. B-5:
+
+| op | Syntax | OPCODE | Neighbours (unsupported) |
+|---|---|---|---|
+| min_f32 | `Fn = MIN(Fx, Fy)` | `1110 0001` (0xE1) | `1110 0000` COPYSIGN |
+| max_f32 | `FN = MAX(Fx, Fy)` (TR typo) | `1110 0010` (0xE2) | `1110 0011` CLIP Fx BY Fy |
+
+Fields: RN 11-8, RX 7-4, RY 3-0. For the BY forms, RX holds the operand and RY the scale (B-39, B-41). COMP's RN and RY of the seven one-operand forms must be 0 (FIELDS_V3 U2).
+
+## Paths changed
+
+- `decoder/src/decode_v8.cpp`: `lab::v8::decode`, added to `lab_decoder`.
+  - `lab::v7::decode` runs first. A word it accepts is returned converted, so v0.7 words decode identically by construction.
+  - Rejected Type 2 / Type 9 PC-relative / Type 11 RTS words are re-examined and accepted only with a v0.8 compute field, under the v0.6 field rules (blank bits, COND set, A = CI = LR = 0, ELSE rules).
+- `decoder/cases_v8.tsv`: 1650 rows. The header and columns are unchanged from v7. 980 new rows (374 ok, 598 unsupported, 8 bad_word) plus the 670 v7 rows, prefixed `v0.7 regression |`. Nine former v7 negatives are now ok and marked `v0.7 unsupported, v0.8 ok`.
+- `decoder/FIELDS_V8.md`: citations, opcode table with table and detail pages, the still-unsupported table, hand examples, row inventory, uncertainties.
+- `decoder/tests/decoder_v8_test.cpp`: `decoder.v8.valid`, `decoder.v8.invalid`, `decoder.v8.sweep`, `decoder.v8.v7_equiv`.
+- `decoder/CMakeLists.txt`: the source, the test executable and 4 CTest entries.
+
+No new dependencies. The TSV generator and the mutation script are scratch-only and not committed (task instruction): `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v8/gen_cases_v8.py` and `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v8/mutants_v8.py`.
+
+## Test oracle (independent of decode_v8.cpp)
+
+The test has its own copy of the 22 opcodes and their register uses. For a Type 2/9/11 word with such a compute field, it substitutes the field with `0x001000` (R0 = R0 + R0, a v0.3 form) and asks `lab::v7::decode`, which checks every non-compute bit. On success it patches in the v0.8 (c)op and its registers. Every other word must equal the lifted `lab::v7::decode`, which has its own oracle in decoder_v7_test.cpp.
+
+## Commands and results (GCC 13.3, 2026-12-27)
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh                       # Debug: 273/273 passed (3 module.* skip as before)
+    LAB_JOBS=4 python3 /tmp/claude-1000/s/467824994861/scratchpad/decoder-v8/mutants_v8.py <fresh dir>
+
+- **decoder.v8.valid:** 1452 checks, 0 failures.
+  - Each ok row is checked against the decoder, against the oracle and against the v7 rule.
+  - Coverage gates per new op: ≥ 11 standalone rows covering all 7 conditions, and ≥ 6 cop rows covering RTS / JUMP (PC) / CALL (PC), without and with ELSE.
+  - Every value 0-15 appears in each of RN/RX/RY. There are ≥ 343 v7 regression ok rows.
+- **decoder.v8.invalid:** 2,634,749 checks, 0 failures.
+  - The error rows; bits 48-63 on every ok word.
+  - Every CU=00 opcode 0x00-0xEF that is neither v0.3 nor v0.8, × 4096 register combinations × (Type 2 TRUE, Type 2 LE, RTS cop). Opcodes 0xF0-0xFF are the v0.4 dual add/subtract field and are covered by the sweep oracle instead.
+  - Every non-zero unused field × 7 conditions.
+  - Every out-of-set COND code × 22 ops.
+- **decoder.v8.sweep:** 72,027,296 checks, 0 failures.
+  - Single-bit flips of every ok word against the oracle.
+  - 22 ops × 32 COND codes × 4096 register combinations with explicit expectations: exactly 415,744 accepted, as predicted.
+  - Every compute field (2^23) under 8 heads (Type 2 TRUE/LT/code 3; Type 9 JUMP TRUE, CALL GT DB ELSE, EQ without ELSE; Type 11 RTS DB, IF NE RTS ELSE) against the oracle.
+  - 2,000,000 random words, seed 0x8008, biased to Types 2/9/11 with new opcodes; 143,021 accepted.
+- **decoder.v8.v7_equiv:** 71,207,666 checks, 0 failures. A v7-accepted word must decode identically. A v7-rejected word must give the same error, or be accepted only as Type 2 / 9 / 11 with a v0.8 (c)op.
+  - Deterministic part: TSV rows, every 47-40 × 39-24 (2^24) × 3 low fields, every Type 2 compute field under TRUE/GE, and Type 9/11 control bits (2^17) × 8 fields. 69,079,462 words matched v7, and 128,204 were accepted only by v0.8.
+  - Random part, seed 0x70008: 2,000,000 words, all identical to v7.
+- **Mutation check:** 98 of 98 mutants killed, none by a build failure: 66 by `valid` and 32 by `invalid`, so the fast table modes alone kill every mutant. One earlier run killed "branch cond unchecked" only in `sweep`. I added Type 9/11 rows with an out-of-set COND and no ELSE so that `invalid` catches it.
+  - Dispatch: v7 result ignored, each new path dropped, Type 9/11 swapped, indirect Type 9 accepted, bad_word dropped.
+  - Compute field: bit 22 / CU ignored, CU bit 21 only, OPC at 18-11, unused RN/RY accepted, RX/RY swapped, RN at 12-9, RN/RX/RY dropped.
+  - Opcode table: each of the 22 cases removed; MIN/MAX and FIX/TRUNC swapped; FLOAT BY as FLOAT; wrong field uses (COMP takes RN, PASS/–Fx/FLOAT take RY, FIX BY drops RY); –Rx, ABS Rx, CLIP Fx and COPYSIGN accepted.
+  - Type 2: blank 39-38 / 32-23 ignored, blank checked only at 32-24, COND unchecked or at 36-32, GT code 19, NE as EQ, code 3 accepted.
+  - Branch tail: ELSE rule dropped or half-dropped either way, cop not recorded, cond dropped/unchecked, J dropped or inverted, E from bit 24, field 22-1.
+  - Type 9: A / CI / bit 23 ignored, B ignored or inverted, RELADDR at 32-28 or dropped. Type 11: 39-38 / 32-27 / 32-28 / LR / 23 ignored, wrong op.
+  - from_v7 dropping each of the 14 fields.
+  - Equivalent mutants, not run: writing RN/RY unconditionally (the field is already forced to 0), and the default branch returning `unsupported` instead of the v7 error.
+
+## Evidence
+
+- **DOC:** TR Rev 2.0 (sha256 `2395faeb…4c69`):
+  - B-2: compute field;
+  - B-3, B-4, B-5: Tables B-1/B-2, checked on renders (PDF 107-109);
+  - detail pages B-7, B-8, B-9, B-11, B-18..B-25, B-32, B-33, B-39, B-41, B-47, B-48;
+  - A-32, A-50, A-56: Types 2, 9 and 11 (unchanged from v0.3/v0.6);
+  - UM Table 3-4: COND codes.
+- **TEST:** the commands above.
+- **HYP:** the unused-field policy (U2) assumes assemblers emit 0 in unused register fields.
+
+## Uncertainty
+
+- Not cross-checked against the g21k corpus, by the independence rule. DOMAIN_V8 §1 asks for that cross-check, and the coordinator does it against asm21k.
+- The unused-field policy is a lab policy (FIELDS_V3 U2), not a TR statement.
+- The TR prints `FN = MAX(Fx, Fy)`, which I read as a typo. It does not affect the encoding.
+- No ambiguous ISA encoding blocked a v0.8 form, so nothing was invented.
+
+## Blockers
+
+None.
+
+## Next check
+
+- Coordinator: compare `lab::v8::decode` with the asm21k words for the V8 kernels. Worth checking first:
+  - `F1 = MIN(F3, F4)` / `MAX` (0xE1/0xE2);
+  - `R0 = FIX F1 BY R2` (scale in RY);
+  - `COMP(R3, R9)` (RN = 0);
+  - `R6 = PASS R11` (RY = 0);
+  - a v0.8 op as an RTS ELSE cop.
+- If asm21k emits non-zero unused fields, revisit U2.
