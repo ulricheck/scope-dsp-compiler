@@ -1594,3 +1594,11 @@ TRUNC rejected for −1 < v < 0: 8 rows.
 - **TR p. B-39** "negative underflows that are rounded by truncation return
   –1 (0xFF FFFF FF00)": reported as a possible disagreement; DOMAIN_V8 now
   excludes TRUNC of −1 < v < 0 (e69634b, HV-truncneg), implemented here.
+
+## A8 (LLVM sharc-kc) kernels: C-semantics rows `lab.a8kernels.v1`
+
+The schema, the outcome classes (`ok`, `ok_or_rejected`, `rejected`), the C-semantics choices and the drawing are
+in [A8-KERNELS-SCHEMA.md](A8-KERNELS-SCHEMA.md). The files are `a8/<kernel>.tsv` (14) and `a8/MANIFEST.sha256`,
+written by `generate_a8.py --seed 21065 --count 150 --out oracle/a8`. The primary is `a8_exact.py`
+(Fractions through v3_exact/v8_exact). The second is `tests/a8_second.py` (integers only, with no oracle
+imports). The CTests are `oracle.a8.rows`, `oracle.a8.second` and `oracle.a8.mutation`.
