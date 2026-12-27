@@ -984,3 +984,160 @@ Observations only, each with a minimal example in NOTES_V6.md:
   `next`) and the lab.v6kernels.v1 rows (call_gain, nest_db, loop6,
   cond_call), including `steps` and `max_depth`. The runner's `stack`
   command must map to Machine::pc_stack, top last.
+
+# Machine lane handoff (contract v0.7, D-025)
+
+- Branch: lab/machine. Base commit: b478030 (main, contract v0.7 D-025 plus
+  the DOMAIN_V7 §2 field-check amendment 82f47d9 and the §3 address-bound
+  amendment), merged into 751e6d9.
+- Paths changed (machine/ only): CMakeLists.txt, execute_v7.cpp,
+  NOTES_V7.md, HANDOFF.md, tests/check_v7.hpp, tests/gen_v7.hpp,
+  tests/ref_v7.hpp, tests/stub7.hpp, tests/stub_decoder_v7.cpp,
+  tests/loop_v7.cpp, tests/fields_v7.cpp, tests/random_v7.cpp,
+  tests/program_v7.cpp, tests/atomic_v7.cpp, tests/v6same_v7.cpp.
+- Provides: `lab::v7::execute`, `step` and `run` in lab_machine. The object
+  references `lab::v7::decode` (decoder lane) as an external symbol only.
+  The test stub (`machine_stub_decoder_v7`, made-up tag 0xDA) is never
+  linked into lab_machine. No new dependencies.
+- CTest names: machine.v7.loop, machine.v7.fields, machine.v7.random,
+  machine.v7.program, machine.v7.atomic, machine.v7.v6same.
+- v0.1 to v0.6 sources and tests are unchanged.
+
+## What changed
+
+- execute_v7.cpp = execute_v6.cpp in `lab::v7`, plus:
+  - do_lce / do_lce_r: e = P + s24(imm), push b = P + 1 on the PC stack
+    and {e, n} on the loop stack; count 1..0xFFFF, ≤ 6 loops, PC stack
+    < 28, nesting e ≤ e_out − 3, b_out ≤ P ≤ e_out − 3; all field checks
+    of the amendment before bad_register and bad_sequence; a DO in a slot
+    is bad_sequence;
+  - every branch op with a loop active is unsupported_state (after
+    bad_sequence, before the condition);
+  - step(): at the innermost end, loop back to pc_stack.back() while
+    remaining > 1, else pop both and go to e + 1. The address bound there
+    follows the loop rule (the §3 amendment).
+- The order of checks, the step rules, the manual table and the
+  observations are in NOTES_V7.md.
+
+## Commands
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+    CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B <fresh-dir> -DCMAKE_BUILD_TYPE=Release
+    cmake --build <fresh-dir> --parallel 4 && ctest --test-dir <fresh-dir> --parallel 4
+    ./build/machine/machine_v7_random_test <seed> <count>
+    ./build/machine/machine_v7_program_test <seed> <count>
+    ./build/machine/machine_v7_atomic_test <seed> <count>
+    ./build/machine/machine_v7_v6same_test <seed> <count>
+
+## Results (TEST, 2026-12-27, Ubuntu 24.04, GCC 13.3.0, /usr/bin/g++-13)
+
+- Debug (scripts/test.sh): 235/235 passed (3 module.* tests skipped as
+  before), including the 6 machine.v7.* tests. 0 warnings. Integration
+  G3f is still blocked on missing decoder/oracle/g21k files (expected).
+- Release (fresh tree, -O3 -DNDEBUG, /usr/bin/g++-13): 235/235 passed,
+  0 warnings.
+- machine.v7.loop and machine.v7.fields (5280 sweep cases) pass.
+- machine.v7.random, seed 21065, 200k cases. Outcomes (ok / unsupported /
+  bad_register / unsupported_number / unsupported_state / bad_sequence):
+  - do_lce 4585 / 2912 / 0 / 0 / 11750 / 5451;
+  - do_lce_r 2220 / 2532 / 391 / 0 / 14386 / 5322;
+  - 2504 nested pushes, 3901 loop-backs, 1701 loop exits, 42385
+    branches rejected inside loops, 47608 step errors at a loop end;
+  - execute() and step() match ref_v7 on the whole machine.
+- machine.v7.program, seed 21065, 20k programs: ok 6597, unsupported_state
+  10424, step_limit 532, bad_sequence 308, bad_address 199 and the other
+  classes. 124993 steps in total. 1378 runs reached loop depth ≥ 3 and
+  40 reached ≥ 6. 3451 ran a loop and ended ok. All equal to the
+  reference run loop.
+- machine.v7.atomic, seed 21065, 40k cases: every execute and step error
+  class was reached, including every class of both DO ops and 4945 errors
+  at a loop end. The machine was identical on every error.
+- machine.v7.v6same, seed 21065, 200k v0.6 instructions: v7 equals v6
+  through execute() and step(), and the loop stack stayed empty.
+- Seeds 1, 2 and 3 in Release: random 10⁶, program 10⁵, atomic 10⁵ and
+  v6same 5·10⁵ cases all passed.
+- Mutation check (manual; script in scratch, not committed; Release tree;
+  machine.v7.* only): **43 of 47 mutants of execute_v7.cpp killed (42 by
+  a test, 1 by the build). The 4 survivors are equivalent.**
+  - DO domain: each bound off by one or dropped (e ≤ P, e ≥ 2²⁴, n = 0,
+    n > 0xFFFF, depth 6, PC stack 28, e_out − 3 both ways, b_out both
+    ways, the missing-PC-stack guard); b pushed as P; remaining n + 1;
+    end relative to P + 1 or sign-extended as 23 bits; count from DATA
+    for do_lce_r; the push at the front; the PC stack push only when
+    not nested;
+  - field checks: each amendment rule dropped (imm, count, rx on do_lce,
+    count on do_lce_r, count on non-DO ops); rx bound 17; DO missing from
+    `is_do`;
+  - DO bad_sequence dropped; the branch-in-loop rule dropped, put before
+    bad_sequence, or only for taken branches;
+  - step: loop-back at remaining > 2 or > 0; no decrement; loop-back to
+    b + 1; no PC stack pop; exit to e + 2; the loop tested in a slot; the
+    bound always applied at e, never applied at e, or waived for a taken
+    branch at e; the missing-PC-stack guard dropped or widened; an
+    unrelated depth limit on loop-back;
+  - Equivalent survivors: P > e_out − 3 changed to − 2 or − 4 (implied by
+    the end rule, O7-1, which DOMAIN_V7 now notes); an rx < 16 check on
+    do_lce (rx ≠ 0 is already unsupported); the loop rule skipped when the
+    condition is unknown (that gives unsupported_state too, without
+    change).
+  - The mutant that removed do_lce_r from the `known_op` switch failed to
+    build under -Wswitch -Werror. The runtime variant (`is_do` without
+    do_lce_r) was killed.
+  - The source was restored and checked with `cmp`.
+
+## Evidence
+
+- DOC (full table with page citations in NOTES_V7.md):
+  - TR pp. A-58/A-59 (Type 12 forms, RELADDR relative to the DO address,
+    a 16-bit count);
+  - UM p. 3-25 (b = the instruction after the DO is pushed on the PC
+    stack) and Tables 3-9/3-10, p. 3-26 (loop-back and termination);
+  - UM pp. 3-28…3-32 Tables 3-11…3-14 (short loops run the body n times);
+  - UM pp. 3-32 and 3-34 (six levels), p. 3-35 (LCNTR = 0 means 2³²);
+  - UM p. 3-27 (General Restrictions); UM pp. 3-20/3-21 (DO in a delay
+    branch);
+  - UM pp. 3-33…3-35 (pops and the CURLCNTR decrement at e − 2: the
+    representation difference, HV-lcnt).
+- TEST: the commands above at the reported commit.
+
+## Manual check: no disagreement with DOMAIN_V7
+
+Observations only, each with a minimal example in NOTES_V7.md:
+- O7-1: P ≤ e_out − 3 follows from e ≤ e_out − 3 and e > P. Equivalent
+  mutants confirm this; DOMAIN_V7 now says so too.
+- O7-2: a slot pending at a loop end follows the slot bookkeeping, and the
+  loop is not tested. This is unreachable in the domain.
+- O7-3: a loop stack with no PC stack entry gives unsupported_state at its
+  end and at a nested DO. This is a lab rule for constructed machines.
+- O7-4: settled by the §3 address-bound amendment; both e = 0xFFFFFF
+  cases are tested, plus a branch at e.
+- O7-5 (**question for the coordinator**): on a DO, the lane ignores rn,
+  ry, ireg, ra, rs, rxa and rya and checks only the fields the amendment
+  lists. If "any other field" was meant to cover these, it is a
+  one-line change. Integration cannot see the difference.
+- O7-6: the UM p. 3-25 "last instruction resides at location e − 2"
+  wording is ambiguous; it does not affect the model.
+- O7-7: away from the loop end, the v0.4 branch waiver of the bound
+  stays.
+- O7-8: remaining 0 in a constructed machine exits like remaining 1.
+
+## Uncertainty
+
+- HV-lcnt: CURLCNTR / loop-stack timing differs from `remaining`. It is not
+  observable in v0.7.
+- The nesting distance (3) and the ban on branches in loops are lab
+  rules, stricter than the UM.
+- n = 0 (2³² passes) and n > 0xFFFF from a register stay excluded.
+
+## Blockers
+
+- None. Scratch work was in a lane-named directory only
+  (`machine-v7/`).
+
+## Next check
+
+- Integration v7: link lab_machine with the real lab_decoder and replay
+  the lab.v7ops.v1 rows (do_lce/do_lce_r: `loops_in`/`loops_out`,
+  `stack_in`/`stack_out`, `next`; the `step_end` rows) and the
+  lab.v7kernels.v1 rows including `max_loops`. The runner's `loops`
+  command must map to Machine::loop_stack, innermost last.
