@@ -88,6 +88,8 @@ slot is pending:
 - Otherwise pc advances as in v0.6.
 - Only the innermost loop is tested. The nesting rules make an outer end
   unreachable while an inner loop is active.
+- **Unused register fields** (rn, ry, ireg, ra, rs, rxa, rya) on a DO are ignored, as
+  on v0.6 ops (machine O7-5). The decoder never sets them.
 - **Address bound (amends the v0.4 step rule):** when the instruction at pc is
   the innermost loop end, step() determines the next pc by the loop rule
   first. It returns `bad_address`, Machine unchanged, only if that next pc
