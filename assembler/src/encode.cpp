@@ -1,0 +1,351 @@
+// SHARC Lab assembler lane (D-028): encoder. Every bit position below is cited to a TR page
+// render (ADSP-21065L SHARC DSP Technical Reference); assembler/ENCODING.md has the full table.
+#include "lab_assembler/encode.hpp"
+
+#include <array>
+#include <string_view>
+
+namespace lab::assembler {
+namespace {
+
+using lab::v8::Cond;
+using lab::v8::Instruction;
+using lab::v8::Op;
+using u64 = std::uint64_t;
+
+constexpr int kOpCount = static_cast<int>(Op::float_by_i32) + 1;
+
+constexpr std::array<const char*, kOpCount> kOpNames = {
+    "mul_f32",      "mul_ssfr",     "add_f32",      "sub_f32",     "pass_f32",   "comp_f32",
+    "add_i32",      "dm_load",      "dm_store",     "dm_load_abs", "dm_store_abs", "load_imm",
+    "jump",         "nop",          "mf_mul_add",   "mf_mul_sub",  "addsub_f32", "mf_mul_addsub",
+    "jump_pc",      "call",         "call_pc",      "rts",         "jump_pc6",   "call_pc6",
+    "do_lce",       "do_lce_r",     "sub_i32",      "add_ci_i32",  "sub_ci_i32", "pass_i32",
+    "comp_i32",     "and_i32",      "or_i32",       "xor_i32",     "not_i32",    "min_i32",
+    "max_i32",      "clip_i32",     "abs_f32",      "neg_f32",     "min_f32",    "max_f32",
+    "fix_f32",      "trunc_f32",    "fix_by_f32",   "trunc_by_f32", "float_i32", "float_by_i32"};
+
+// COND codes: UM Table 3-4 (pp. 3-13..3-15). TR Table A-2 (pp. A-13/A-14) gives the names only.
+// TRUE = 31, EQ = 0, LT = 1, LE = 2, NE = 16, GE = 17, GT = 18.
+constexpr std::array<unsigned, 7> kCondCode = {31, 0, 16, 1, 17, 2, 18};
+constexpr std::array<const char*, 7> kCondNames = {"always", "eq", "ne", "lt", "ge", "le", "gt"};
+
+// Field-usage classes (contract_v8.hpp "Field usage").
+enum Use : unsigned {
+  U_RN = 1u << 0, U_RX = 1u << 1, U_RY = 1u << 2, U_IREG = 1u << 3, U_IMM = 1u << 4,
+  U_DELAYED = 1u << 5, U_RA = 1u << 6, U_RS = 1u << 7, U_RXA = 1u << 8, U_RYA = 1u << 9,
+  U_COP = 1u << 10, U_COUNT = 1u << 11, U_COND = 1u << 12,
+};
+
+// Single-function compute: CU (bits 21-20) and OPCODE (bits 19-12), TR p. B-2.
+struct Single { Op op; unsigned cu; unsigned opcode; unsigned use; };
+constexpr unsigned R3 = U_RN | U_RX | U_RY;
+constexpr unsigned R2 = U_RN | U_RX;
+constexpr unsigned RC = U_RX | U_RY;
+constexpr std::array<Single, 29> kSingle = {{
+    // Multiplier, TR Table B-3 (pp. B-50/B-51): Fn = Fx*Fy 0011 0000; Rn = Rx*Ry mod2 = 01yx f00r,
+    // (SSFR) = y=1 x=1 f=1 r=1 (TR Table B-4, p. B-52) -> 0111 1001.
+    {Op::mul_f32, 1, 0x30, R3},
+    {Op::mul_ssfr, 1, 0x79, R3},
+    // Floating-point ALU, TR Table B-2 (pp. B-4/B-5).
+    {Op::add_f32, 0, 0x81, R3},
+    {Op::sub_f32, 0, 0x82, R3},
+    {Op::comp_f32, 0, 0x8A, RC},
+    {Op::neg_f32, 0, 0xA2, R2},
+    {Op::abs_f32, 0, 0xB0, R2},
+    {Op::pass_f32, 0, 0xA1, R2},
+    {Op::fix_by_f32, 0, 0xD9, R3},
+    {Op::fix_f32, 0, 0xC9, R2},
+    {Op::trunc_by_f32, 0, 0xDD, R3},
+    {Op::trunc_f32, 0, 0xCD, R2},
+    {Op::float_by_i32, 0, 0xDA, R3},
+    {Op::float_i32, 0, 0xCA, R2},
+    {Op::min_f32, 0, 0xE1, R3},
+    {Op::max_f32, 0, 0xE2, R3},
+    // Fixed-point ALU, TR Table B-1 (pp. B-3/B-4).
+    {Op::add_i32, 0, 0x01, R3},
+    {Op::sub_i32, 0, 0x02, R3},
+    {Op::add_ci_i32, 0, 0x05, R3},
+    {Op::sub_ci_i32, 0, 0x06, R3},
+    {Op::comp_i32, 0, 0x0A, RC},
+    {Op::pass_i32, 0, 0x21, R2},
+    {Op::and_i32, 0, 0x40, R3},
+    {Op::or_i32, 0, 0x41, R3},
+    {Op::xor_i32, 0, 0x42, R3},
+    {Op::not_i32, 0, 0x43, R2},
+    {Op::min_i32, 0, 0x61, R3},
+    {Op::max_i32, 0, 0x62, R3},
+    {Op::clip_i32, 0, 0x63, R3},
+}};
+
+const Single* find_single(Op op) {
+  for (const auto& s : kSingle)
+    if (s.op == op) return &s;
+  return nullptr;
+}
+
+constexpr unsigned kMfUse = U_RN | U_RX | U_RY | U_RA | U_RXA | U_RYA;
+constexpr unsigned kAddsubUse = U_RA | U_RS | U_RXA | U_RYA;
+constexpr unsigned kMfAddsubUse = kMfUse | U_RS;
+
+bool valid_op(Op op) {
+  const int v = static_cast<int>(op);
+  return v >= 0 && v < kOpCount;
+}
+
+// Register fields used by a compute op (for cop checks and Type 2).
+unsigned compute_use(Op op) {
+  if (const Single* s = find_single(op)) return s->use;
+  switch (op) {
+    case Op::mf_mul_add:
+    case Op::mf_mul_sub: return kMfUse;
+    case Op::addsub_f32: return kAddsubUse;
+    case Op::mf_mul_addsub: return kMfAddsubUse;
+    default: return 0;
+  }
+}
+
+Encoded fail(EncodeError e, std::string why) { return Encoded{std::nullopt, e, std::move(why)}; }
+Encoded ok(u64 w) { return Encoded{w, EncodeError::ok, {}}; }
+
+// Checks that every field not in `use` is at its default. `use` may include U_COP (cop/else).
+Encoded check_unused(const Instruction& i, unsigned use) {
+  auto bad = [](const char* f) { return fail(EncodeError::bad_field, std::string("unused field ") + f + " is not at its default"); };
+  if (!(use & U_RN) && i.rn != 0) return bad("rn");
+  if (!(use & U_RX) && i.rx != 0) return bad("rx");
+  if (!(use & U_RY) && i.ry != 0) return bad("ry");
+  if (!(use & U_IREG) && i.ireg != 0) return bad("ireg");
+  if (!(use & U_IMM) && i.imm != 0) return bad("imm");
+  if (!(use & U_DELAYED) && i.delayed) return bad("delayed");
+  if (!(use & U_RA) && i.ra != 0) return bad("ra");
+  if (!(use & U_RS) && i.rs != 0) return bad("rs");
+  if (!(use & U_RXA) && i.rxa != 0) return bad("rxa");
+  if (!(use & U_RYA) && i.rya != 0) return bad("rya");
+  if (!(use & U_COP) && i.cop != Op::nop) return fail(EncodeError::bad_cop, "cop is only allowed on rts, jump_pc6 and call_pc6");
+  if (!(use & U_COP) && i.else_compute) return fail(EncodeError::bad_else, "else_compute is only allowed on rts, jump_pc6 and call_pc6");
+  if (!(use & U_COUNT) && i.count != 0) return bad("count");
+  if (!(use & U_COND) && i.cond != Cond::always) return fail(EncodeError::bad_cond, "this op takes no condition");
+  return ok(0);
+}
+
+Encoded check_regs(const Instruction& i, unsigned use) {
+  auto bad = [](const char* f, unsigned v) { return fail(EncodeError::bad_register, std::string(f) + " = " + std::to_string(v) + " > 15"); };
+  if ((use & U_RN) && i.rn > 15) return bad("rn", i.rn);
+  if ((use & U_RX) && i.rx > 15) return bad("rx", i.rx);
+  if ((use & U_RY) && i.ry > 15) return bad("ry", i.ry);
+  if ((use & U_RA) && i.ra > 15) return bad("ra", i.ra);
+  if ((use & U_RS) && i.rs > 15) return bad("rs", i.rs);
+  if ((use & U_RXA) && i.rxa > 15) return bad("rxa", i.rxa);
+  if ((use & U_RYA) && i.rya > 15) return bad("rya", i.rya);
+  return ok(0);
+}
+
+// The 23-bit COMPUTE field (bits 22-0 of Types 2, 9 and 11), register fields taken from `c`
+// for op `op`. Register/bank/overlap checks only; unused-field checks are the caller's.
+Encoded compute_bits(Op op, const Instruction& c) {
+  const unsigned use = compute_use(op);
+  if (use == 0) return fail(EncodeError::bad_cop, std::string(op_name(op)) + " is not a compute op");
+  if (auto r = check_regs(c, use); r.error != EncodeError::ok) return r;
+  if (const Single* s = find_single(op)) {
+    // Single-function compute field, TR p. B-2: bit 22 = 0, CU 21-20, OPCODE 19-12,
+    // RN 11-8, RX 7-4, RY 3-0. Unused RN (COMP) / RY (one-operand) stay 0.
+    const unsigned rn = (use & U_RN) ? c.rn : 0, rx = c.rx, ry = (use & U_RY) ? c.ry : 0;
+    return ok((u64{s->cu} << 20) | (u64{s->opcode} << 12) | (u64{rn} << 8) | (u64{rx} << 4) | u64{ry});
+  }
+  if (op == Op::addsub_f32) {
+    // Dual add/subtract (floating point), TR p. B-98: bit 22 = 0, 21-20 = 00, 19-16 = 1111,
+    // FS 15-12, FA 11-8, FX 7-4, FY 3-0.
+    if (c.ra == c.rs) return fail(EncodeError::bad_overlap, "addsub_f32 with ra == rs (two ALU results to one register)");
+    return ok((u64{0xF} << 16) | (u64{c.rs} << 12) | (u64{c.ra} << 8) | (u64{c.rxa} << 4) | u64{c.rya});
+  }
+  // Parallel multiplier/ALU forms: banks of TR p. B-101 Table B-9 / p. B-105 Table B-11.
+  if (c.rx > 3) return fail(EncodeError::bad_bank, "multiplier x operand must be F0-F3");
+  if (c.ry < 4 || c.ry > 7) return fail(EncodeError::bad_bank, "multiplier y operand must be F4-F7");
+  if (c.rxa < 8 || c.rxa > 11) return fail(EncodeError::bad_bank, "ALU x operand must be F8-F11");
+  if (c.rya < 12) return fail(EncodeError::bad_bank, "ALU y operand must be F12-F15");
+  const u64 operands = (u64{c.rx} << 6) | (u64{c.ry - 4} << 4) | (u64{c.rxa - 8} << 2) | u64{c.rya - 12};
+  if (op == Op::mf_mul_addsub) {
+    // Parallel multiplier and dual add/subtract (floating point), TR p. B-104:
+    // bit 22 = 1, 21-20 = 11, FS 19-16, FM 15-12, FA 11-8, FXM 7-6, FYM 5-4, FXA 3-2, FYA 1-0.
+    if (c.ra == c.rs) return fail(EncodeError::bad_overlap, "mf_mul_addsub with ra == rs (two ALU results to one register)");
+    return ok((u64{1} << 22) | (u64{3} << 20) | (u64{c.rs} << 16) | (u64{c.rn} << 12) | (u64{c.ra} << 8) | operands);
+  }
+  // Parallel multiplier & ALU (floating point), TR p. B-101: bit 22 = 1, OPCODE 21-16,
+  // FM 15-12, FA 11-8, FXM 7-6, FYM 5-4, FXA 3-2, FYA 1-0. OPCODE from TR Table B-10 (p. B-103):
+  // Fm = F3-0 * F7-4, Fa = F11-8 + F15-12 -> 011000; ... - ... -> 011001.
+  const unsigned opc = (op == Op::mf_mul_add) ? 0x18u : 0x19u;
+  return ok((u64{1} << 22) | (u64{opc} << 16) | (u64{c.rn} << 12) | (u64{c.ra} << 8) | operands);
+}
+
+// COND field value, bits 37-33 in Types 2, 8, 9, 11 (TR pp. A-32, A-46/A-47, A-50, A-56).
+std::optional<unsigned> cond_code(Cond c) {
+  const int v = static_cast<int>(c);
+  if (v < 0 || v >= static_cast<int>(kCondCode.size())) return std::nullopt;
+  return kCondCode[static_cast<std::size_t>(v)];
+}
+
+}  // namespace
+
+const char* to_string(EncodeError e) {
+  switch (e) {
+    case EncodeError::ok: return "ok";
+    case EncodeError::bad_op: return "bad_op";
+    case EncodeError::bad_register: return "bad_register";
+    case EncodeError::bad_bank: return "bad_bank";
+    case EncodeError::bad_cond: return "bad_cond";
+    case EncodeError::bad_range: return "bad_range";
+    case EncodeError::bad_overlap: return "bad_overlap";
+    case EncodeError::bad_field: return "bad_field";
+    case EncodeError::bad_cop: return "bad_cop";
+    case EncodeError::bad_else: return "bad_else";
+  }
+  return "?";
+}
+
+const char* op_name(Op op) {
+  return valid_op(op) ? kOpNames[static_cast<std::size_t>(op)] : "?";
+}
+
+std::optional<Op> op_from_name(const std::string& name) {
+  for (int i = 0; i < kOpCount; ++i)
+    if (name == kOpNames[static_cast<std::size_t>(i)]) return static_cast<Op>(i);
+  return std::nullopt;
+}
+
+const char* cond_name(Cond c) {
+  const int v = static_cast<int>(c);
+  return (v >= 0 && v < 7) ? kCondNames[static_cast<std::size_t>(v)] : "?";
+}
+
+std::optional<Cond> cond_from_name(const std::string& name) {
+  for (int i = 0; i < 7; ++i)
+    if (name == kCondNames[static_cast<std::size_t>(i)]) return static_cast<Cond>(i);
+  return std::nullopt;
+}
+
+bool is_compute_op(Op op) { return valid_op(op) && compute_use(op) != 0; }
+
+Encoded encode_compute(const Instruction& c) {
+  if (!valid_op(c.op)) return fail(EncodeError::bad_op, "op value out of range");
+  const unsigned use = compute_use(c.op);
+  if (use == 0) return fail(EncodeError::bad_op, std::string(op_name(c.op)) + " is not a compute op");
+  if (auto r = check_unused(c, use | U_COND); r.error != EncodeError::ok) return r;
+  if (!cond_code(c.cond)) return fail(EncodeError::bad_cond, "condition value out of range");
+  return compute_bits(c.op, c);
+}
+
+Encoded encode(const Instruction& i) {
+  if (!valid_op(i.op)) return fail(EncodeError::bad_op, "op value out of range");
+  const auto cc = cond_code(i.cond);
+  if (!cc) return fail(EncodeError::bad_cond, "condition value out of range");
+  const u64 cond = u64{*cc} << 33;
+
+  // Type 2 compute, TR p. A-32: bits 47-40 = 000 00001, COND 37-33, COMPUTE 22-0.
+  if (is_compute_op(i.op)) {
+    Encoded c = encode_compute(i);
+    if (c.error != EncodeError::ok) return c;
+    return ok((u64{0x01} << 40) | cond | *c.word);
+  }
+
+  switch (i.op) {
+    case Op::nop:
+      // Type 21, TR p. A-77: all defined bits 0 (bits 47-39 = 000 00000 0); blank bits 0.
+      if (auto r = check_unused(i, 0); r.error != EncodeError::ok) return r;
+      return ok(0);
+
+    case Op::dm_load:
+    case Op::dm_store: {
+      // Type 15, TR p. A-66: 47-45 = 101, G 44 (0 = DM), I 43-41, D 40 (0 read, 1 write;
+      // TR Table A-5 p. A-20 DMD), UREG 39-32 (R0-R15 = 0x00-0x0F, TR Table A-9 p. A-26),
+      // DATA 31-0.
+      if (auto r = check_unused(i, U_RN | U_IREG | U_IMM); r.error != EncodeError::ok) return r;
+      if (i.rn > 15) return fail(EncodeError::bad_register, "rn > 15");
+      if (i.ireg > 7) return fail(EncodeError::bad_register, "ireg > 7 (DM uses DAG1 I0-I7)");
+      const u64 d = (i.op == Op::dm_store) ? 1 : 0;
+      return ok((u64{0x5} << 45) | (u64{i.ireg} << 41) | (d << 40) | (u64{i.rn} << 32) | u64{i.imm});
+    }
+
+    case Op::dm_load_abs:
+    case Op::dm_store_abs: {
+      // Type 14, TR p. A-63: 47-45 = 000, 44-42 = 100, G 41 (0 = DM), D 40, UREG 39-32, ADDR 31-0.
+      if (auto r = check_unused(i, U_RN | U_IMM); r.error != EncodeError::ok) return r;
+      if (i.rn > 15) return fail(EncodeError::bad_register, "rn > 15");
+      const u64 d = (i.op == Op::dm_store_abs) ? 1 : 0;
+      return ok((u64{0x4} << 42) | (d << 40) | (u64{i.rn} << 32) | u64{i.imm});
+    }
+
+    case Op::load_imm:
+      // Type 17, TR p. A-69: 47-40 = 000 01111, UREG 39-32, DATA 31-0.
+      if (auto r = check_unused(i, U_RN | U_IMM); r.error != EncodeError::ok) return r;
+      if (i.rn > 15) return fail(EncodeError::bad_register, "rn > 15");
+      return ok((u64{0x0F} << 40) | (u64{i.rn} << 32) | u64{i.imm});
+
+    case Op::jump:
+    case Op::jump_pc:
+    case Op::call:
+    case Op::call_pc: {
+      // Type 8, TR pp. A-46 (direct, 44-40 = 00110) and A-47 (PC-relative, 00111):
+      // B 39 (1 = call), A 38 = 0, COND 37-33, J 26 (1 = delayed), CI 24 = 0, ADDR/RELADDR 23-0.
+      if (auto r = check_unused(i, U_IMM | U_DELAYED | U_COND); r.error != EncodeError::ok) return r;
+      if (i.imm >= (1u << 24)) return fail(EncodeError::bad_range, "imm >= 2^24");
+      const bool rel = (i.op == Op::jump_pc || i.op == Op::call_pc);
+      const bool b = (i.op == Op::call || i.op == Op::call_pc);
+      return ok((u64{rel ? 0x07u : 0x06u} << 40) | (u64{b} << 39) | cond | (u64{i.delayed} << 26) | u64{i.imm});
+    }
+
+    case Op::rts:
+    case Op::jump_pc6:
+    case Op::call_pc6: {
+      const bool is_rts = (i.op == Op::rts);
+      const unsigned cop_use = (i.cop == Op::nop) ? 0 : compute_use(i.cop);
+      if (i.cop != Op::nop && (!valid_op(i.cop) || cop_use == 0))
+        return fail(EncodeError::bad_cop, "cop must be nop or an in-scope compute op");
+      if (auto r = check_unused(i, cop_use | U_COP | U_DELAYED | U_COND | (is_rts ? 0u : U_IMM)); r.error != EncodeError::ok) return r;
+      // DOMAIN_V6 s.2 (TR pp. A-48, A-55: "a condition must be specified if an ELSE compute
+      // clause is specified"); conditional branch + parallel compute is excluded (HV-par).
+      if (i.else_compute && i.cop == Op::nop) return fail(EncodeError::bad_else, "ELSE without a compute");
+      if (i.else_compute && i.cond == Cond::always) return fail(EncodeError::bad_else, "ELSE requires a condition other than TRUE");
+      if (!i.else_compute && i.cop != Op::nop && i.cond != Cond::always)
+        return fail(EncodeError::bad_else, "conditional branch with a parallel compute (no ELSE) is outside the contract (HV-par)");
+      u64 compute = 0;
+      if (i.cop != Op::nop) {
+        Encoded c = compute_bits(i.cop, i);
+        if (c.error != EncodeError::ok) return c;
+        compute = *c.word;
+      }
+      const u64 e = i.else_compute ? 1 : 0;
+      if (is_rts) {
+        // Type 11 RTS, TR p. A-56: 47-40 = 000 01010, COND 37-33, J 26, E 25, LR 24 = 0, COMPUTE 22-0.
+        return ok((u64{0x0A} << 40) | cond | (u64{i.delayed} << 26) | (e << 25) | compute);
+      }
+      // Type 9 PC-relative, TR p. A-50: 47-40 = 000 01001, B 39, A 38 = 0, COND 37-33,
+      // RELADDR 32-27 (6-bit two's complement, TR p. A-51), J 26, E 25, CI 24 = 0, COMPUTE 22-0.
+      if (i.imm >= 64) return fail(EncodeError::bad_range, "imm >= 64 (6-bit RELADDR)");
+      const bool b = (i.op == Op::call_pc6);
+      return ok((u64{0x09} << 40) | (u64{b} << 39) | cond | (u64{i.imm} << 27) | (u64{i.delayed} << 26) | (e << 25) | compute);
+    }
+
+    case Op::do_lce: {
+      // Type 12 immediate, TR p. A-58: 47-40 = 000 01100, DATA 39-24, RELADDR 23-0.
+      // count = 0 is encodable (DATA is any 16-bit value); DOMAIN_V7 s.2 rejects it at run time.
+      if (auto r = check_unused(i, U_IMM | U_COUNT); r.error != EncodeError::ok) return r;
+      if (i.imm >= (1u << 24)) return fail(EncodeError::bad_range, "imm >= 2^24");
+      if (i.count >= (1u << 16)) return fail(EncodeError::bad_range, "count >= 2^16");
+      return ok((u64{0x0C} << 40) | (u64{i.count} << 24) | u64{i.imm});
+    }
+
+    case Op::do_lce_r: {
+      // Type 12 ureg, TR p. A-59: 47-40 = 000 01101, UREG 39-32 (R0-R15 only, DOMAIN_V7),
+      // 31-24 blank (0), RELADDR 23-0.
+      if (auto r = check_unused(i, U_IMM | U_RX); r.error != EncodeError::ok) return r;
+      if (i.rx > 15) return fail(EncodeError::bad_register, "rx > 15");
+      if (i.imm >= (1u << 24)) return fail(EncodeError::bad_range, "imm >= 2^24");
+      return ok((u64{0x0D} << 40) | (u64{i.rx} << 32) | u64{i.imm});
+    }
+
+    default: break;
+  }
+  return fail(EncodeError::bad_op, "unhandled op");
+}
+
+}  // namespace lab::assembler

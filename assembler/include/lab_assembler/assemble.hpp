@@ -1,0 +1,84 @@
+#pragma once
+// SHARC Lab assembler lane (D-028): text assembler for the contract v0.3-v0.8 spellings used by
+// integration/kernels/V3..V8-KERNELS.md, sharc-kc .s output and the research/g21k corpora.
+// One statement (terminated by ';') is one 48-bit PM word. See assembler/ENCODING.md for the
+// accepted syntax and every rejection decision.
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "lab/contract_v8.hpp"
+
+namespace lab::assembler {
+
+struct Frame {
+  // PM address of the first word. Default as the g21k fixtures (lab9000.ach): 0x9000.
+  std::uint32_t base = 0x9000;
+  // External symbols and their link addresses. Default: ret_sync = 0x8192 (GAIN.md, D-011).
+  std::map<std::string, std::uint32_t> externs = {{"ret_sync", 0x8192}};
+  // asm21k object-file imitation (for comparing with unlinked .doj words): base 0, every
+  // external resolves to 0, and a 24-bit PC-relative label/external field (Type 8 (PC, lbl),
+  // Type 12 DO lbl) holds the raw symbol value, which the linker later turns into lbl - P.
+  bool object_style = false;
+};
+
+struct Options {
+  Frame frame{};
+  // Continue after a rejected statement: it keeps its PM slot (word 0, ok = false) so that later
+  // labels and addresses stay aligned. Program::ok() is still false.
+  bool keep_going = false;
+};
+
+enum class RelocKind {
+  abs24,    // Type 8 direct ADDR (JUMP/CALL <addr24>)
+  pcrel24,  // Type 8 (PC, <reladdr24>) and Type 12 DO end: field = symbol - P
+  pcrel6,   // Type 9 (PC, <reladdr6>): field = symbol - P (always resolved locally)
+};
+
+struct Reloc {
+  std::uint32_t addr = 0;   // PM address of the word
+  std::size_t index = 0;    // index into Program::items
+  std::string symbol;
+  RelocKind kind = RelocKind::abs24;
+  bool external = false;    // true for .EXTERN / Frame::externs symbols (e.g. ret_sync)
+  std::uint32_t value = 0;  // resolved symbol address in this frame
+};
+
+struct Item {
+  std::uint32_t addr = 0;
+  std::uint64_t word = 0;
+  bool ok = false;          // false: rejected (only with keep_going)
+  int line = 0;             // 1-based source line of the statement's first token
+  std::string text;         // statement text, whitespace-normalised, with ';'
+  std::string error;        // diagnostic when !ok
+  lab::v8::Instruction ins{};
+};
+
+struct Diagnostic {
+  int line = 0;
+  std::string text;
+  std::string message;
+};
+
+struct Program {
+  std::vector<Item> items;
+  std::vector<Reloc> relocs;
+  std::map<std::string, std::uint32_t> labels;  // label -> PM address in this frame
+  std::vector<Diagnostic> errors;
+  bool ok() const { return errors.empty(); }
+};
+
+Program assemble(std::string_view source, const Options& options = {});
+
+// Assembles exactly one statement (no labels) at `addr`; symbols resolve through `frame.externs`
+// plus `labels`. Convenience for tests and probes.
+Item assemble_statement(std::string_view statement, std::uint32_t addr,
+                        const std::map<std::string, std::uint32_t>& labels = {},
+                        const Frame& frame = {});
+
+std::string listing(const Program& p);      // "ADDR WORD  line  text" per word, then relocations
+std::string hex12(std::uint64_t word);      // 12 lowercase hex digits
+
+}  // namespace lab::assembler
