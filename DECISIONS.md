@@ -372,3 +372,8 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   - the coordinator checks encoder → decoder → machine round trips and
     compares the encoder against the asm21k corpora.
 - **Not covered:** general C still needs strategy C (D-026).
+
+**D-029 · 2026-12-27 · PROPOSED: contract v0.9 = DAG1 addressing and circular buffers.**
+- See PROPOSAL-V9.md: forms F1–F7, the exclusions, and the ambiguities
+  A9-1…A9-5, which are kept out of scope.
+- Awaiting owner approval. No lane has started.
