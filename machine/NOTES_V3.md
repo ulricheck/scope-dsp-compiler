@@ -79,7 +79,7 @@ bits.
 | Condition read from the status before the instruction | UM p. 2-17: "updates a flag at the end of the cycle in which the status is generated, and the new value is available on the next cycle" | confirmed |
 | Condition false → no effect | TR p. A-32 Type 2: "The instruction is executed if the specified condition tests true" | confirmed |
 | EQ = az, NE = ¬az | UM Table 3-4 row 0 (p. 3-13) and row 16 (p. 3-14); "Numbers 16 through 30 are the compliments of numbers 0 through 14" (p. 3-14) | confirmed |
-| LT/GE/LE/GT | UM p. 3-13 to 3-15 Table 3-4, rows 1, 2, 17, 18 with footnotes 1–4 (rendered) | **disagreement D3-1 below** |
+| LT/GE/LE/GT | UM p. 3-13 to 3-15 Table 3-4, rows 1, 2, 17, 18 with footnotes 1–4 (rendered) | D3-1 below; **resolved by D-020** (¬af ∧ av now → `unsupported_state`) |
 | Type 14 absolute DM: A = addr32, no I or L register | TR p. A-63: "The entire data memory or program memory address is specified in the instruction. Data memory addresses are 32 bits wide" | confirmed |
 | Type 17 load_imm: R[rn] = data32, extension 0 | TR p. A-69: "If the register is 40 bits wide, the data is placed in the most significant 32 bits, and the least significant 8 bits are loaded with 0s" | confirmed |
 | NOP | TR p. A-77: "A null operation; only increments the fetch address" | confirmed |
@@ -106,7 +106,7 @@ separate and does not refer back to it.
 
 ## Disagreements with DOMAIN_V3 (behaviour unchanged, as instructed)
 
-**D3-1. LT/GE/LE/GT when af = 0 and av = 1.** The rendered footnotes read:
+**D3-1. LT/GE/LE/GT when af = 0 and av = 1 — accepted, resolved by D-020 (main ffa7b62).** Since this revision the machine returns `unsupported_state` for LT/GE/LE/GT when ¬af ∧ av at evaluation, in addition to az ∧ an; with af = 1 an AV bit does not block evaluation. Tested in machine.v3.cond (all four conditions × all az/an, plus the add_i32 0x7FFFFFFF + 1 example). Original finding: The rendered footnotes read:
 
 1. LT: `[NOT AF and (AN xor (AV and NOT ALUSAT)) or (AF and AN and NOT AZ)] = 1`
 2. LE: `[NOT AF and (AN xor (AV and NOT ALUSAT)) or (AF and AN)] or NOT AZ = 1`
@@ -167,7 +167,7 @@ and AOS, the PASS/COMP flags, EQ/NE, or condition-false semantics.
    contract_v3.hpp). Unused fields are ignored, as in v0.2. For example, rn
    of comp_f32 and rx/ry/ireg of load_imm are not checked.
 3. condition:
-   - LT/GE/LE/GT with az ∧ an → `unsupported_state`;
+   - LT/GE/LE/GT with az ∧ an, or with ¬af ∧ av (D-020) → `unsupported_state`;
    - false → `ok` with no change and no numeric check.
 4. `bad_sequence`: a jump while a delay slot is pending.
 5. `unsupported_state`: Type 15 with L[ireg] ≠ 0.

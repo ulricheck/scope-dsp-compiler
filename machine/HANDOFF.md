@@ -343,3 +343,35 @@ All in NOTES_V3.md, with pages. Summary:
   and both I7 values.
 - Coordinator: decide on D3-1 (extend unsupported_state to ¬af ∧ av, or
   model it) and on lifting exclusion 5 (UM p. 2-8).
+
+## D-020 amendment (2026-12-27)
+
+- The `git merge --ff-only main` (main ffa7b62) failed because main does not
+  yet contain f48a8bf, so the histories diverge. I did not rebase or merge, to
+  avoid rewriting the reported commit or committing outside machine/. The
+  amendment is built on f48a8bf, using DOMAIN_V3 as read from
+  `git show main:include/lab/DOMAIN_V3.md`. The only DOMAIN_V3 change
+  relevant to this lane is the conditions section.
+- What changed:
+  - execute_v3.cpp: LT, GE, LE and GT now return `unsupported_state` when
+    ¬af ∧ av, in addition to az ∧ an. The check sits at precedence step 3,
+    as before.
+  - refmachine_v3.hpp: updated to match.
+  - machine.v3.cond: the expectation now includes av and af. New explicit
+    cases cover:
+    - af = 0 ∧ av = 1 for all four conditions × all four az/an
+      combinations;
+    - av = 1 with af = 1 staying evaluable;
+    - the 0x7FFFFFFF + 1 example (add_i32), where LT/GE/LE/GT give
+      unsupported_state and NE is still evaluated.
+  - NOTES_V3.md: D3-1 is marked resolved by D-020, and the precedence text
+    is updated.
+- Results:
+  - Debug: 120/120.
+  - Clean Release: 120/120, 0 warnings.
+  - machine.v3.random, seed 21065: unsupported_state 25104 (previously
+    14157), ok 128510.
+- Mutation check: two mutants, both killed by machine.v3.cond and
+  machine.v3.random:
+  - removing the new check;
+  - widening it to `av` alone.
