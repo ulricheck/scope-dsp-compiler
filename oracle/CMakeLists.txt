@@ -54,3 +54,10 @@ foreach(t IN ITEMS ops kernels repeat mutation)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v8_${t}.py)
   set_tests_properties(oracle.v8.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
 endforeach()
+
+# A8 (LLVM sharc-kc) kernels: C-semantics rows lab.a8kernels.v1 for the 14 v0.4-v0.8 kernels.
+foreach(t IN ITEMS rows second mutation)
+  add_test(NAME oracle.a8.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_a8_${t}.py)
+  set_tests_properties(oracle.a8.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
+endforeach()

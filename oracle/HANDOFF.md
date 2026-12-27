@@ -905,3 +905,198 @@ None in the oracle lane.
   and the status, `exec` the op with cond/rn/rx/ry, and compare status,
   the written register (or none) and status_out; run the linked V8 words for
   every kernel row with I7 ∈ {0, 1} and both start statuses.
+
+# Oracle handoff (A8 kernels, lab.a8kernels.v1)
+
+- **Base commit:** b00f9f9 (main, fast-forwarded into lab/oracle).
+- **Paths changed (oracle/ only):**
+  - new: a8_exact.py, generate_a8.py, A8-KERNELS-SCHEMA.md, a8/*.tsv (14)
+    and a8/MANIFEST.sha256, tests/a8_second.py, tests/common_a8.py,
+    tests/test_a8_{rows,second,mutation}.py;
+  - edited: CMakeLists.txt (3 CTests), ORACLE.md (a pointer section) and
+    HANDOFF.md.
+  - No older file or output changed. The v1–v8 hashes are still pinned by
+    oracle.v8.repeat, which passes.
+- **Dependencies:** none beyond the Python 3.10+ stdlib.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_a8.py --seed 21065 --count 150 --check oracle/a8   # exit 0
+python3 -I -B oracle/generate_a8.py --seed 21065 --count 150 --stats
+(cd oracle/a8 && sha256sum -c MANIFEST.sha256)
+CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+ctest --test-dir build -R 'oracle\.a8\.' --output-on-failure
+~~~
+
+## Results (TEST, 2026-12-27, GCC 13, Debug)
+
+- **Lane tests:** oracle.a8.rows, oracle.a8.second and oracle.a8.mutation
+  pass, run alone and in the full run.
+- **Full run:** `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` gave
+  100% passed, 0 failed out of 336.
+  - The three `module.*` tests were skipped by design, as on the base.
+  - The first full run had one failure: a wrong hand value of mine in
+    test_a8_second, shaper2 `edge:tie`. I had expected 0x40700001. The row
+    holds 0x40700002, which is correct: x·k = 1.5 + 1.5 ulp is a tie and
+    rounds to even, +2 ulp. I fixed the hand value; no row changed.
+
+| kernel | rows | ok | ok_or_rejected | rejected |
+|---|---|---|---|---|
+| clip_knee | 172 | 146 | 8 | 18 |
+| clip_knee_abs | 172 | 150 | 4 | 18 |
+| comp_knee | 168 | 141 | 14 | 13 |
+| biquad | 157 | 125 | 0 | 32 |
+| ms_width | 158 | 126 | 0 | 32 |
+| pow_n | 170 | 151 | 0 | 19 |
+| smooth8 | 158 | 127 | 0 | 31 |
+| decay_nest | 158 | 146 | 0 | 12 |
+| shaper2 | 158 | 121 | 0 | 37 |
+| q31_pan | 192 | 151 | 0 | 41 |
+| iclamp | 164 | 146 | 0 | 18 |
+| phase64 | 158 | 158 | 0 | 0 |
+| rect_limit | 166 | 121 | 14 | 31 |
+| quant | 187 | 109 | 11 | 67 |
+| total | 2338 | 1918 | 51 | 369 |
+
+- **Ties:** rows whose non-rejected evaluation contains at least one
+  binary32 or FIX halfway case (`--stats`):
+  - clip_knee 31, clip_knee_abs 28, comp_knee 17;
+  - biquad 41, ms_width 60, pow_n 3, smooth8 66, decay_nest 15, shaper2 31;
+  - q31_pan 52, quant 78.
+- **Error class:** every rejected row is `unsupported_number`.
+- **Manifest** (`a8/MANIFEST.sha256`; the sha256 of the manifest file itself
+  is printed by `sha256sum oracle/a8/MANIFEST.sha256`):
+
+~~~
+375454bbf4f668bbe4bbcac91b732ff199dac62885b13020b2b453b81c7a349a  biquad.tsv
+eb0acdfa5fd54f06de926e964e68bfc17c0cc7c726262b47584dbd51bb2f3d82  clip_knee.tsv
+0492ef73bf5dc6fb0f6ec0bb0cf2552d906b91424a0aa50af5514ab44861ac36  clip_knee_abs.tsv
+14d75ecbc646cc8fa6b2d9b60776893703d5ec80199c25a2fe773b6872006714  comp_knee.tsv
+fbbd547782f3cdeb24be59cdcdf1b9dd89822c715a964cbf772fac43262ff23e  decay_nest.tsv
+deb741127189997143f039ee9c86fbad917ccc06eb5799acc5083d18f227fc04  iclamp.tsv
+0bd7f2c8216952eb1029de9c3f2d6f688638122a4631ac190ffa672441dcd301  ms_width.tsv
+ebb3e3e0e5353f9c995868abc7317b5ae91f0a0f1bf01791eced21edc61023bd  phase64.tsv
+58fece6212c05c64ad803abb8b395308b7d08e48bf3de67f1000d59d44656482  pow_n.tsv
+0cdc19586c2b80ba711e17c42e83f5ff6c9edb46f7ef8e07e8f2c2d53f9f0551  q31_pan.tsv
+111246498036584cc4d52a19d28c8fb4c40928041f29ed965ba89012f6c43f70  quant.tsv
+ded6529f913f3b93a17cf5ee9d795d8bcbb1680e7f84cfa9151f1098526d36bf  rect_limit.tsv
+a796842aaefeef8fbfbcfac3e199461720e73b9a94d0178673d68fbf2753d805  shaper2.tsv
+26529525377805b061e55c6787e7f6be7cbdf207de22c3acf6dc5a399754d24b  smooth8.tsv
+~~~
+
+## Tests
+
+- **oracle.a8.rows:**
+  - the writer runs twice with the CMake interpreter, then with python3.11
+    and python3.12; all four trees are byte-identical to `oracle/a8`;
+  - `--check` passes and the manifest digests match;
+  - schema checks:
+    - the slot comment lines equal the `.abi` manifests;
+    - header and column order, and hex8 values;
+    - no duplicate input row, and every row has a valid outcome and error;
+    - each kernel has ≥ 150 rows and ≥ 100 `ok` rows;
+    - the HANDOFF domain-edge tags are present.
+- **oracle.a8.second:**
+  - the integer method agrees on every committed row (outcome and every
+    output word);
+  - the two methods also agree on seed 3, 60 rows per kernel;
+  - 26 fixed rows are checked against hand values;
+  - both methods detect abs(INT_MIN) as C UB.
+- **oracle.a8.mutation:** 27 mutations, all caught:
+  - 25 are model mutations of a8_exact.py. Each mutant disagrees with the
+    second method on 2…157 committed rows and changes the TSV bytes.
+    iclamp_unsigned also trips a generator assertion.
+  - 2 are writer mutations of generate_a8.py: the bytes change.
+  - The mutations cover:
+    - the clip_knee arm and compare;
+    - unselected-arm probing (comp_knee, rect_limit, quant, and all arms);
+    - biquad reassociation and state shift; shaper2 reassociation;
+    - the ms_width output sign;
+    - the pow_n guard 65534; smooth8 with 7 steps; decay_nest with an inner
+      count of 2;
+    - q31_pan: FLOAT RN instead of RZ, FIX scale 30, sh not negated;
+    - iclamp: mask, `>=` select, unsigned compare;
+    - phase64: no carry, det added;
+    - rect_limit: env with MIN;
+    - quant: fptosi as FIX, a clamp of 2²⁴ − 1, the 0.75 constant, `>=`
+      knee.
+  - Each mutant is a temporary copy of oracle/*.py (tempfile, deleted
+    afterwards). The committed files are never modified, and no mutant is
+    committed.
+  - I also ran it by hand with
+    `TMPDIR=/tmp/claude-1000/s/467824994861/scratchpad/oracle-a8`; the log is
+    `/tmp/claude-1000/s/467824994861/scratchpad/oracle-a8/mutation.log`.
+
+## Evidence
+
+- [TEST] Two independent exact computations agree on all 2338 committed rows
+  and on the seed-3 rows: Fractions through v3/v8_exact, and pure integer
+  bit manipulation in tests/a8_second.py, which imports no oracle module.
+  Byte-identical under Python 3.11 and 3.12.
+- [DOC] Semantics come only from the kernel C sources, the .abi manifests,
+  experimental/llvm-sharc/HANDOFF.md (input domains), IR-SUBSET-V8.md §3–§4
+  (builtins, fptosi → TRUNC, sitofp → FLOAT) and DOMAIN_V3…V8.
+- Not read or used: the sharc-kc interpreter, the native harness
+  (tests/host_kernels.cpp), expected/*.s, expected/*.tsv, the decoder and
+  the machine.
+- [HYP] The rows are not yet compared with the lab machine or the assembler
+  words. That is the coordinator's three-way check.
+
+## Uncertainty (read before the three-way check)
+
+- **ok_or_rejected (new class).** For 51 rows, C executes only in-domain
+  operations, but the arm it does not select contains an out-of-domain one.
+  - The listing decides the result:
+    - an IF-conditional compute or a real branch gives the outputs;
+    - evaluating both select values rejects.
+  - Example: the coordinator's suggested rejection "rect_limit with in = +0"
+    is **not** a C-guaranteed rejection. `x < 0.0f ? -l : l` selects `l`,
+    and the HANDOFF listing uses `IF LT F3 = -F3`, so the false condition
+    performs no domain check (DOMAIN_V8 §5). Only the sharc-kc IR
+    interpreter's unconditional fneg marks it out of domain. These rows are
+    `ok_or_rejected` with the C outputs.
+  - in = −0 is `rejected`: ABS operand outside N0.
+- **quant fptosi.** I followed IR-SUBSET-V8 §3 (fptosi → TRUNC with the
+  HV-truncneg domain). C itself defines `(int)(-0.5f)` as 0, but the rows
+  say `rejected`. |x| ≥ 2³¹ is C UB, and `__sharc_fix(x)` is out of domain
+  on the same value, so those rows are `rejected` too.
+- **iclamp abs(INT_MIN).** It is C UB. Such inputs are not drawn, although
+  the listing (0 − d, MAX) would give INT_MIN.
+- **pow_n with the guard false.** `out = in` involves no float op, so g and
+  in may be anything for C. The draws keep `in` valid, so a listing that
+  copies with PASS does not matter. g = NaN with n = 0 is `ok`.
+- **Speculation assumption.** `ok` assumes the listing executes only
+  operations of the C source, possibly from both arms. A listing that
+  introduces new float operations (none expected under strict FP) could
+  still reject.
+- **I7 and slot layout.**
+  - A row is I7-independent: sync slots at addr + I7, params and state at
+    addr, as in MEMORY-MODEL.md.
+  - State outputs are the new values at addr (biquad x1' x2' y1' y2',
+    smooth8 state', phase64 ph_lo' ph_hi', rect_limit env').
+  - clip_knee_abs uses clip_knee.abi, because there is no
+    clip_knee_abs.abi.
+- **No status, steps or stack depth.** These depend on the listing. If the
+  coordinator wants final statuses, a listing-level oracle (as in
+  lab.v8kernels.v1) is the next step.
+- **No FMA and no reassociation.** biquad, quant and shaper2 are evaluated
+  with the C parentheses. The mutation test shows that reassociation is
+  detected.
+
+## Blockers
+
+None. No root contract change is needed.
+
+## Next check
+
+The coordinator's three-way check, per row, with I7 = 0 and 1:
+1. assemble the A8 listing with the lab assembler;
+2. run it on lab::v8::run with the slot inputs placed as described above;
+3. require the TSV outputs for `ok`; either those outputs or
+   `unsupported_number` for `ok_or_rejected`; and `unsupported_number` for
+   `rejected`.
+
+Mismatches would show listing differences from the C (for example a select
+lowered with both arms evaluated) or machine errors. Report each one with
+its kernel, idx and inputs.
