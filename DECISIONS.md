@@ -309,3 +309,20 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   These are stops, not inventions.
 - The internal counter representation (`remaining`, decremented at e) is not
   observable in v0.7 (HV-lcnt).
+
+**D-026 · 2026-12-27 · LLVM strategy B confirmed; emission of v0.4–v0.7 forms follows G3f.**
+- Owner instruction: "yes, strategy B, and do LLVM emission after v0.7".
+- Strategy B (restricted LLVM IR → SHARC translator, `experimental/llvm-sharc`,
+  research/llvm/REPORT.md §4) is the compiler path. A (g21k) stays a
+  reference and an assembler source. C (a full LLVM target) is deferred
+  until general C code is needed.
+- **Next A8 task, once G3f is accepted:** sharc-kc emits the contract
+  v0.4–v0.7 forms. These are:
+  - conditional and PC-relative jumps;
+  - multifunction and dual add/subtract;
+  - calls and returns;
+  - Type 9/11 branches with compute;
+  - DO UNTIL LCE loops.
+
+  Every emitted form must be checked through asm21k, the oracle and the lab
+  emulator, as in G3b.
