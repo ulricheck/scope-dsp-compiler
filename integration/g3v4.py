@@ -247,7 +247,7 @@ def text_expect(text: str):
     return e
 
 
-def parse_cases_v4(path: Path) -> list[dict]:
+def parse_cases_v4(path: Path, ops: tuple = OPS, compute: set = COMPUTE) -> list[dict]:
     raw = path.read_bytes()
     check(b"\r" not in raw and not raw.startswith(b"\xef\xbb\xbf"), f"{path}: CR/BOM")
     text = raw.decode("utf-8")
@@ -271,8 +271,8 @@ def parse_cases_v4(path: Path) -> list[dict]:
             rows.append(dict(line=n, word=w, status=st))
             continue
         op, cond = f[2], f[3]
-        check(op in OPS, f"{path}:{n}: op {op!r}")
-        check(cond in CONDS and (cond == "always" or op in COMPUTE or op == "jump"), f"{path}:{n}: cond {cond!r}")
+        check(op in ops, f"{path}:{n}: op {op!r}")
+        check(cond in CONDS and (cond == "always" or op in compute or op in ("jump", "jump_pc")), f"{path}:{n}: cond {cond!r}")
         exp = blank(op)
         exp["cond"] = cond
         for k, v in zip(base[4:], f[4:14]):
@@ -284,8 +284,8 @@ def parse_cases_v4(path: Path) -> list[dict]:
             else:
                 check(re.fullmatch(r"0|[1-9][0-9]?", v) is not None, f"{path}:{n}: {k}={v!r}")
                 exp[k] = int(v)
-        check(op != "jump" or exp["imm"] < 1 << 24, f"{path}:{n}: jump target")
-        check(op == "jump" or exp["delayed"] == 0, f"{path}:{n}: delayed only for jump")
+        check(op not in ("jump", "jump_pc") or exp["imm"] < 1 << 24, f"{path}:{n}: jump target")
+        check(op in ("jump", "jump_pc") or exp["delayed"] == 0, f"{path}:{n}: delayed only for jump")
         rows.append(dict(line=n, word=w, status=st, exp=exp))
     return rows
 
@@ -416,7 +416,7 @@ def oracle_kernels(ctx: Ctx) -> list[dict]:
 
 # ----------------------------------------------------------------- machine setup
 def kernel_lines(name: str, words: list[dict], inputs: dict, i7: int, st: int, seed: int, *,
-                 replace: dict | None = None):
+                 replace: dict | None = None, slots: list | None = None):
     g = splitmix(seed)
     rnd = lambda: next(g) & 0xFFFFFFFF
     L = ["reset"] + [f"pm {w['addr']:06x} {(replace or {}).get(w['addr'], w['word'])}" for w in words]
@@ -425,7 +425,7 @@ def kernel_lines(name: str, words: list[dict], inputs: dict, i7: int, st: int, s
         for a in range(base, base + 0x20):
             regions[a] = (1, 1)
             dm[a] = rnd()
-    for s, kind, b in SLOTS[name]:
+    for s, kind, b in (slots or SLOTS[name]):
         if kind in ("in", "out"):
             for a in (b, b + 1):
                 regions[a] = (1, 0) if kind == "in" else (1, 1)
@@ -451,9 +451,9 @@ def kernel_lines(name: str, words: list[dict], inputs: dict, i7: int, st: int, s
     return L, dict(r=regs, i=iregs, l=[0] * 8, st=st, pc=ENTRY, pend=(0, 0), dm=dm)
 
 
-def expected_after(name: str, init: dict, i7: int, out: dict, state: dict, st: int) -> dict:
+def expected_after(name: str, init: dict, i7: int, out: dict, state: dict, st: int, slots: list | None = None) -> dict:
     want = dict(init, dm=dict(init["dm"]), st=st, pc=STOP, pend=(0, STOP))
-    for s, kind, b in SLOTS[name]:
+    for s, kind, b in (slots or SLOTS[name]):
         if kind == "out":
             want["dm"][b + i7] = out[s]
         if kind == "state":
