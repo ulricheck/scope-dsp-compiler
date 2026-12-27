@@ -705,3 +705,45 @@ Merged through `integration/g2` into main at this commit.
   - O6-3: a delayed call at 0xFFFFFF gives bad_address through step()
     (as O5-3).
 
+
+## 2026-12-27 · G3f (contract v0.7, DO UNTIL LCE loops): ACCEPTED
+
+| Lane | Commit | Evidence |
+|---|---|---|
+| decoder | d3efe18 | cases_v7 670 rows (343 ok); valid/invalid/sweep/v6_equiv; 40/40 lane mutants |
+| machine | e3128c3 | loop/fields/random/program/atomic/v6same, seed 21065 plus seeds 1–3 in Release; 43/47 lane mutants killed, 4 equivalent |
+| oracle | bb95d5d | lab.v7ops.v1 1069 rows, lab.v7kernels.v1 1041 rows; second method agrees on 512 rows; 15/15 mutants; v1–v6 hashes re-pinned unchanged |
+| g21k | ec41ab9 | 4 kernels (47 words) and a 176-row corpus assembled and linked; TR-only encoder agrees on every word; 56 probe rows |
+
+- **Gate:** `LAB_JOBS=4 bash scripts/g3v7.sh`: Debug 268/268, Release 268/268,
+  clean trees, GCC 13 (TEST). The 3 module.* upstream tests skip by design.
+- **Three-way checks (TEST):**
+  - asm: 1163 asm21k words; 865 decode to the text meaning, 298 correctly
+    rejected;
+  - ops: 1069 oracle rows agree with the coordinator model and the machine;
+  - kernels: all 4 kernels from asm21k words, 734 ok runs plus 236
+    unsupported_number and 71 unsupported_state rejections, in agreement;
+  - loops: 1500 exec + 250 step cases; negative: 12 scenarios; all v3–v6
+    regressions reproduce their earlier counts.
+- **Coordinator mutation check:** 15/15 caught (scratchpad/mutc7):
+  - body runs n±1 times; end = P+1+rel; pc_stack not popped on exit;
+  - loop-back to b+1; b = P pushed; nesting limit off by one;
+  - count 0 or count > 0xFFFF accepted; branch allowed in a loop; 7 loops;
+  - decoder: count bits, UREG range and bits, unchecked blank bits.
+- **Contract amendments during G3f:**
+  - 82f47d9: full DO field checks;
+  - b478030: step() address bound at a loop end;
+  - db09d49: unused register fields on a DO are ignored (machine O7-5).
+- **asm21k observations (OBS, g21k lane):**
+  - it stores an absolute numeric end address raw (the TR says relative);
+  - `UNTIL NOT LCE` encodes as LCE;
+  - counts truncate to 16 bits;
+  - `LCNTR = R16` becomes an immediate 0;
+  - `(PC, n)` wraps modulo 2^24;
+  - a DO without UNTIL hangs a21000.
+
+  The harness models these on accepted probe rows only. A lab assembler
+  must reject them.
+- **Hardware checks still open:** HV-short, HV-lcnt, HV-dot and HV-lbr
+  (owner-gated).
+- **Next (D-026):** A8 sharc-kc emits the v0.4–v0.7 forms, emulator-verified.

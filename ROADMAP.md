@@ -15,6 +15,7 @@
 | G3c contract v0.4 | **accepted** (D-022): conditional/nondelayed jumps, float multifunction; `scripts/g3v4.sh` 161/161 Debug+Release | v0.5 candidates: PC-relative (assembler OBS in hand), MUL/ALU same-destination precedence, LLVM emission of the new forms |
 | G3d contract v0.5 | **accepted** (D-023): PC-relative jumps, MUL/ALU same-destination precedence; `scripts/g3v5.sh` 190/190 Debug+Release | HV-pcrel/HV-prec on hardware (owner-gated); next candidates: Types 9/10 short PC-relative, CALL/RTS, LLVM emission of v0.4/v0.5 forms |
 | G3e contract v0.6 | **accepted** (D-024): calls, returns, PC stack, Type 9/11 branch with compute; `scripts/g3v6.sh` 227/227 Debug+Release | HV-call/HV-par on hardware (owner-gated); next candidates: DO UNTIL loops (loop stacks), LLVM emission of v0.4–v0.6 forms, Type 4 compute + DM access |
+| G3f contract v0.7 | **accepted** (D-025): DO UNTIL LCE loops, loop stack; `scripts/g3v7.sh` 268/268 Debug+Release | HV-short/HV-lcnt/HV-dot/HV-lbr on hardware (owner-gated); next: A8 emission of v0.4–v0.7 forms (D-026) |
 | G5 hardware validation | not authorized | HARDWARE-VALIDATION.md |
 
 ## Next milestones (recommended order)
