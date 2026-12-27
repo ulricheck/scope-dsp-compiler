@@ -3,14 +3,18 @@
 //  - every value is an exact multiple-word integer N times 2^-300 (no alignment,
 //    no clamping, no 64-bit significand tricks);
 //  - rounding reads the guard bit and a sticky OR of all lower bits of N;
-//  - classification is reported by class so tests can require coverage.
+//  - classification is reported by class so tests can require coverage;
+//  - v0.3.1 (D-021): ties round to even (Res::tie marks an in-domain result
+//    reached from an exact halfway value) and mul by +0 with a non-negative
+//    other operand is in domain (+0); Cls::zero is now only the rejected
+//    zeros (x + (-x), 0 + 0, +0 * negative).
 #pragma once
 #include <array>
 #include <cstdint>
 
 namespace ref3 {
 
-enum class Cls { ok, operand, zero, tiny, overflow, tie };
+enum class Cls { ok, operand, zero, tiny, overflow };
 
 struct Big {  // magnitude, little-endian 32-bit words, 640 bits
   std::array<std::uint32_t, 20> w{};
@@ -79,25 +83,27 @@ inline Val val(std::uint32_t b) {
   return {(b >> 31) != 0u, shl((b & 0x7fffffu) | 0x800000u, e + 150u)};
 }
 
-struct Res { Cls cls; std::uint32_t bits; };
+struct Res { Cls cls; std::uint32_t bits; bool tie; };
 
 inline Res round_val(const Val& v) {
   const int p = top(v.mag);
-  if (p < 0) return {Cls::zero, 0};
+  if (p < 0) return {Cls::zero, 0, false};
   const int e = p - 300;  // value in [2^e, 2^(e+1))
-  if (e < -126) return {Cls::tiny, 0};
+  if (e < -126) return {Cls::tiny, 0, false};
   std::uint32_t q = 0;
   for (int k = 0; k < 24; ++k) q = (q << 1) | (bit(v.mag, p - k) ? 1u : 0u);
   const bool guard = bit(v.mag, p - 24), sticky = any_below(v.mag, p - 24);
   int ee = e;
-  if (guard && !sticky) return {Cls::tie, 0};
-  if (guard) {
+  const bool tie = guard && !sticky;
+  // round half to even: up if above half, or exactly half with an odd LSB
+  if (guard && (sticky || (q & 1u) != 0u)) {
     ++q;
     if (q == (1u << 24)) { q >>= 1; ++ee; }
   }
-  if (ee > 127) return {Cls::overflow, 0};
-  return {Cls::ok, (v.neg ? 0x80000000u : 0u) | (static_cast<std::uint32_t>(ee + 127) << 23) |
-                       (q & 0x7fffffu)};
+  if (ee > 127) return {Cls::overflow, 0, tie};
+  return {Cls::ok,
+          (v.neg ? 0x80000000u : 0u) | (static_cast<std::uint32_t>(ee + 127) << 23) | (q & 0x7fffffu),
+          tie};
 }
 
 inline Val sum(const Val& a, const Val& b) {
@@ -108,18 +114,22 @@ inline Val sum(const Val& a, const Val& b) {
 }
 
 inline Res add(std::uint32_t x, std::uint32_t y) {
-  if (!in_n0(x) || !in_n0(y)) return {Cls::operand, 0};
+  if (!in_n0(x) || !in_n0(y)) return {Cls::operand, 0, false};
   return round_val(sum(val(x), val(y)));
 }
 inline Res sub(std::uint32_t x, std::uint32_t y) {
-  if (!in_n0(x) || !in_n0(y)) return {Cls::operand, 0};
+  if (!in_n0(x) || !in_n0(y)) return {Cls::operand, 0, false};
   Val vy = val(y);
   vy.neg = !vy.neg;
   return round_val(sum(val(x), vy));
 }
 inline Res mul(std::uint32_t x, std::uint32_t y) {
-  if (!in_n0(x) || !in_n0(y)) return {Cls::operand, 0};
-  if (x == 0u || y == 0u) return {Cls::zero, 0};
+  if (!in_n0(x) || !in_n0(y)) return {Cls::operand, 0, false};
+  if (x == 0u || y == 0u) {
+    // +0 times +0 or a positive number is +0; a negative other operand gives -0 (rejected)
+    const std::uint32_t other = x == 0u ? y : x;
+    return (other >> 31) != 0u ? Res{Cls::zero, 0, false} : Res{Cls::ok, 0u, false};
+  }
   const unsigned ex = (x >> 23) & 0xffu, ey = (y >> 23) & 0xffu;
   const std::uint64_t sx = (x & 0x7fffffu) | 0x800000u, sy = (y & 0x7fffffu) | 0x800000u;
   // x*y = sx*sy * 2^(ex+ey-300)

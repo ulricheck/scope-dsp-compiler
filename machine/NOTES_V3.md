@@ -20,7 +20,8 @@ Float results are computed exactly with integer arithmetic. No host floating
 point is used in `execute_v3.cpp`.
 
 **mul:** P = Sx·Sy, which is below 2^48 and exact, with value
-P·2^(ex+ey−300).
+P·2^(ex+ey−300). With a +0 operand (v0.3.1), the result is +0 if the other
+operand's sign bit is 0, otherwise `unsupported_number`.
 
 **add/sub:**
 - The operand with the larger exponent is shifted left by
@@ -41,8 +42,9 @@ P·2^(ex+ey−300).
 bits.
 - er = the biased exponent of the unrounded value. tiny ⇔ er < 1, which
   means |e| < 2^−126 before rounding.
-- The remainder is compared with half an ulp: equal is a tie and rejected,
-  above rounds up with renormalisation on carry.
+- The remainder is compared with half an ulp. Above rounds up; exactly half
+  rounds up only if the kept LSB is 1, i.e. to even (v0.3.1). A carry
+  renormalises.
 - overflow ⇔ er > 254 after rounding. Every out-of-domain class returns the
   same `unsupported_number`.
 
@@ -64,10 +66,10 @@ bits.
 | add/sub round to nearest at the 32-bit boundary (TRUNC = 0, RND32 = 1) | TR p. B-26 (Fn = Fx + Fy) and p. B-27 (Fn = Fx − Fy): "Rounding is to nearest (IEEE) or by truncation, to a 32-bit or to a 40-bit boundary, as defined by the rounding mode and rounding boundary bits in MODE1"; UM p. 2-15 (TRUNC = 0 selects round-to-nearest; RND32 = 1 outputs 32-bit IEEE results and flushes the 8 input LSBs) | confirmed |
 | mul_f32 rounds to nearest | UM p. 2-33 ("TRUNC = 0 rounds to nearest"; RND32 = 1 "rounds the mantissa of the result to twenty-three bits"). TR p. B-62 (Fn = Fx * Fy) states no rounding | confirmed by UM; TR silent |
 | Exclusion 1 (operand ∉ N0) | TR p. B-26/B-27: "Denormal inputs are flushed to ±Zero. A NAN input returns an all 1s result"; UM p. 2-4 (flush and NaN form) | consistent (these cases would need the hardware's special-value rules) |
-| Exclusion 2 (e = 0) | TR p. B-26: AZ "Set if the postrounded result is … zero". The sign of an exact zero is not stated for x + (−x) | consistent, conservative |
+| Exclusion 2 (e = 0) | TR p. B-26: AZ "Set if the postrounded result is … zero". The sign of an exact zero is not stated for x + (−x) | consistent, conservative. v0.3.1: lifted for mul_f32 +0 products, see below |
 | Exclusion 3 (tiny before rounding) | TR p. B-26/B-27: "Postrounded denormal returns ±Zero", AZ and AU on a postrounded denormal; TR p. B-62: MU when the "unbiased exponent of the result is less than −126" | consistent. The manual tests after rounding; DOMAIN rejects before rounding, which is a superset of the ambiguous values |
 | Exclusion 4 (overflow) | TR p. B-26/B-27: "Postrounded overflow returns ±Infinity (round-to-nearest)", AV set; TR p. B-62: MV | consistent |
-| Exclusion 5 (tie) | **UM p. 2-8 states ties-to-even explicitly** (quoted below) | the manual settles the tie rule for floating point, so the exclusion can be lifted for mul/add/sub (coordinator decision) |
+| Exclusion 5 (tie) | **UM p. 2-8 states ties-to-even explicitly** (quoted below) | **lifted by D-021 (v0.3.1)**: mul/add/sub ties round to even; implemented |
 | Status for add/sub: az = 0, an = sign, av = ac = as = ai = 0 | TR p. B-26/B-27 flag lists: AZ is denormal or zero, so 0 in domain; AN negative; AV overflow, 0 in domain; AC and AS cleared; AI on NaN or Inf combinations, 0 in domain | confirmed |
 | af = 1 for float ALU ops, af = 0 for fixed | UM p. 2-19 "ALU Floating-Point Flag (AF)": "sets AF if the last operation was a floating-point operation. Otherwise, it clears AF"; UM p. 2-16 Table 2-3, bit 10 | confirmed. The TR flag lists do not mention AF |
 | Sticky bits unchanged for in-domain float ops | UM p. 2-17 Table 2-4 (AUS, AVS, AOS, AIS) and pp. 2-17/2-18 (AUS on underflow, AVS with AV, AIS with AI); UM p. 2-16 "Once set, a sticky flag remains high until explicitly cleared" | confirmed |
@@ -103,6 +105,48 @@ plausibly governs floating-point ALU and multiplier results; the TR's
 "(IEEE)" wording on pp. B-26/B-27 agrees. I would **not** use it for the SSFR
 fixed-point tie (v0.2 exclusion (b)). The MR rounding text (UM p. 2-31) is
 separate and does not refer back to it.
+
+## Contract v0.3.1 (D-021): independent manual check
+
+Implemented in `execute_v3.cpp` (`round_rn`, `f32_mul`) and tested in
+machine.v3.float and machine.v3.v031. Manuals re-read from the same PDFs
+(text layer via `pdftotext -layout`), printed pages:
+
+| v0.3.1 rule | Manual | Verdict |
+|---|---|---|
+| Ties round to the neighbour with LSB 0 | UM p. 2-8 "Round-Toward-Nearest" (quoted above); UM p. 2-7: both modes "follow the IEEE 754 standard definitions" | confirmed |
+| FLT_MAX + ½ ulp → overflow, rejected | UM p. 2-8: "a result that is halfway between the maximum floating-point value and Infinity rounds to Infinity"; TR p. B-26 / UM p. 2-35: overflow sets AV / MV | confirmed. Ties-to-even gives the same answer, since FLT_MAX has LSB 1 |
+| SSFR tie stays excluded | UM p. 2-8 sits in the float Data Formats text; MR rounding (UM p. 2-31) does not refer to it | agree, not lifted |
+| +0 product: result 00000000 | UM p. 2-4: IEEE 754/854 compatible "in all respects, except" (no inexact flag, NaN form, denormal flushing); none of the exceptions touches an exact zero product, so IEEE gives +0 for +0 × (+0 or positive) | confirmed |
+| mn = 0 | UM p. 2-35 "sets MN whenever the result … is negative. Otherwise, it clears MN"; TR p. B-62 "Set if the result is negative" | confirmed (+0 is not negative) |
+| mv = 0 | UM p. 2-35 (post-rounded overflow, unbiased exponent > 127); TR p. B-62 | confirmed |
+| mi = 0 | UM p. 2-36 MI: NaN input or "Infinity and Zero"; TR p. B-62 | confirmed (no ∞ in N0) |
+| **mu = 0** | UM p. 2-36 MU: "sets MU whenever the result … is smaller than the smallest number the processor can represent in the output format. Otherwise, it clears MU." and, for floating point, "whenever the post-rounded result underflows (unbiased exponent < –126). **Denormal operands are treated as 0s, so they never cause underflows.**" UM p. 2-4: underflow is tied to "denormal or underflow result"; an exact zero is neither. TR p. B-62: "Set if the unbiased exponent of the result is less than –126" | **agree with the contract** (reading below) |
+| −0 product stays rejected | UM p. 2-35 MN defines "negative", not the sign bit; MN of a −0 result is not stated | agree, conservative |
+| Zero sums stay rejected | Sign of x + (−x) not stated (TR pp. B-26/B-27) | agree |
+
+**MU on an exact zero (HV-zero).** My reading agrees with D-021, with one
+additional argument and one remaining risk:
+
+- *Support beyond D-021:* UM p. 2-36 says denormal operands "are treated as
+  0s, so they never cause underflows". That sentence only makes sense if a zero
+  operand never causes MU. A product with a +0 operand is therefore not an
+  underflow. This is the case D-021 admits, so the contract reading is the more
+  direct one.
+- *Remaining risk:* the parenthesis "(unbiased exponent < –126)" on UM p. 2-36
+  and the TR p. B-62 sentence are written in terms of the result exponent. The
+  encoded exponent field of +0 is 0, which would be an unbiased exponent of
+  −127 if read literally. A hardware implementation that tests only the
+  result exponent field would set MU for 0 × x. That is the HV-zero
+  observation. Minimal example: `F2 = F0 * F1`, F0 = 00000000,
+  F1 = 3f800000, ASTAT = 7ffff before. Contract and machine: F2 = 00000000,
+  ASTAT = 7f87f (mn, mv, mu, mi clear). The literal TR reading would give
+  ASTAT = 7fa7f (mu = 1). No change was made.
+- MUS (sticky) is set together with MU on underflow (UM p. 2-36). If HV-zero
+  showed MU = 1, MUS would also need checking. The contract keeps every STKY
+  bit unchanged.
+
+No disagreement with D-021, so no behaviour was changed beyond the contract.
 
 ## Disagreements with DOMAIN_V3 (behaviour unchanged, as instructed)
 
@@ -143,9 +187,8 @@ The overbars are on AF, ALUSAT and AZ.
 of AZ and AN)". X > Y is ¬AZ ∧ ¬AN, so the parenthetical is inconsistent.
 CACC is not modelled and nothing reads it.
 
-**D3-3. Ties-to-even is stated (UM p. 2-8, above).** This removes the stated
-reason for exclusion 5 for float ops. It stays implemented until the
-coordinator decides.
+**D3-3. Ties-to-even is stated (UM p. 2-8, above). Resolved by D-021
+(v0.3.1):** exclusion 5 is lifted for mul/add/sub and implemented.
 
 **D3-4. "AU" in the TR flag lists.** TR pp. B-6, B-26, B-27, B-31 and B-34
 list an "AU" flag. UM p. 2-16 Table 2-3 (ASTAT) has no AU bit, so it maps to

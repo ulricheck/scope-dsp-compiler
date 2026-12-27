@@ -375,3 +375,163 @@ All in NOTES_V3.md, with pages. Summary:
   machine.v3.random:
   - removing the new check;
   - widening it to `av` alone.
+
+# Machine lane handoff (contract v0.3.1, D-021)
+
+- Branch lab/machine. `git merge --no-edit main` fast-forwarded cfa9552 to
+  main 1df7a9b, so there is no merge commit. Base commit: 1df7a9b.
+- Paths changed (machine/ only):
+  - modified: execute_v3.cpp, tests/ref_v3.hpp, tests/float_v3.cpp,
+    CMakeLists.txt, NOTES_V3.md, HANDOFF.md;
+  - added: tests/v031_v3.cpp (CTest `machine.v3.v031`).
+- Behaviour (mul_f32, add_f32, sub_f32 only):
+  - `round_rn`: an exact tie rounds to the neighbour with LSB 0. The
+    FLT_MAX + ½ ulp tie carries to 2^128 and is rejected by the existing
+    overflow check.
+  - `f32_mul`: +0 × (+0 or positive), in either order, gives 00000000.
+    The existing mul status code then sets mn = mv = mu = mi = 0 and leaves
+    the ALU and STKY bits alone. +0 × negative is still `unsupported_number`.
+  - Unchanged: zero sums, tiny before rounding, overflow, operand checks,
+    conditions/D-020, and the SSFR tie (b).
+
+## Existing tests changed (they encoded the old tie or zero-product rejection)
+
+- `tests/ref_v3.hpp`:
+  - `Cls::tie` is removed and `Res` gains `bool tie`;
+  - rounding is now half-to-even;
+  - `mul` returns ok/+0 for a +0 operand with a non-negative other operand.
+  - `Cls::zero` now means only the rejected zeros. refmachine_v3.hpp and
+    kernels_v3.cpp use the reference unchanged, so they follow it
+    automatically.
+- `tests/float_v3.cpp`:
+  - The coverage guard now uses 7 buckets: ok, operand, zero, tiny, overflow,
+    tie_even and zero_product. Each needs ≥ 20 per op, and zero_product must
+    be 0 for add/sub.
+  - `expect` also checks the reference's tie flag.
+  - The host-FPU check now also covers ties.
+  - Hand vectors changed from rejection to a value:
+    - M 3f800001·3fc00000 → 3fc00002;
+    - M 3f800003·3fc00000 → 3fc00004;
+    - M bf800001·3fc00000 → bfc00002;
+    - M 0·3f800000 → 0;
+    - M 0·0 → 0;
+    - A 3f800000+33800000 → 3f800000;
+    - A 3f800001+33800000 → 3f800002;
+    - A 3f800000+b3000000 → 3f800000;
+    - A 4b800000+3f800000 → 4b800000;
+    - A 4b800000+40400000 → 4b800002;
+    - S 3f800000−33000000 → 3f800000.
+  - A 7f7fffff+73000000 changed from tie to overflow (still rejected).
+  - Added vectors:
+    - the swapped mul tie;
+    - 1·+0, +0·max and min·+0;
+    - +0·−1, −1·+0 and −max·+0 (rejected);
+    - tiny and overflow mul;
+    - a negative add tie;
+    - an even-LSB tie at max;
+    - an S tie and x − x;
+    - S max − (−½ulp) (overflow).
+- No other test was weakened. flags/cond/memory/kernels/atomic/random are
+  unchanged.
+
+## Commands
+
+    LAB_JOBS=8 bash scripts/test.sh
+    rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 \
+      cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+    cmake --build build-release --parallel 8 && ctest --test-dir build-release --parallel 8
+    ./build/machine/machine_v3_float_test <seed> <count>
+    ./build/machine/machine_v3_v031_test
+
+## Results (TEST, 2026-12-27, Ubuntu 24.04, GCC 13.3.0, both trees /usr/bin/g++-13)
+
+- Machine tests: 19/19 passed in Debug and in a clean Release build, with
+  0 warnings. That is the v0.1, v0.2 and v0.3 tests plus the new
+  machine.v3.v031.
+- Overall scripts/test.sh: 130/132 run, with 3 skipped (module.*, as before).
+  **2 failures outside machine/:**
+  - integration.v3.ops: oracle row mul_f32 x=3fc00000 y=3f800001
+    si=00000 has `result: null`, but the machine gives ok (3fc00002);
+  - integration.v3.kernels: gain_f32 row 1, i7=0, init 00000, where the
+    oracle rejects and the machine runs ok in 5 steps to 0x8192.
+  - Both still use the v0.3 rules: the oracle rows and `op_model` in
+    integration/g3v3.py. With machine/ stashed at the same base, all 8
+    integration.v3.* tests pass. They need the oracle lane's v0.3.1 rows
+    and the coordinator's g3v3 model update. I did not touch them.
+- machine.v3.float, seed 21065, 100k:
+
+  | bucket | mul | add | sub |
+  |---|---|---|---|
+  | ok | 10181 | 24037 | 24223 |
+  | operand | 2984 | 2978 | 2974 |
+  | zero (rejected) | 1034 | 1854 | 1758 |
+  | tiny | 8677 | 1735 | 1689 |
+  | overflow | 7695 | 1178 | 1138 |
+  | tie_even | 27 | 1581 | 1565 |
+  | zero_product | 2769 | 0 | 0 |
+
+  Seeds 1, 2 and 3 at 10^6 cases: pass. The mul tie_even count (27) is close
+  to the guard of 20 for this seed and count. It is deterministic, but a much
+  smaller count could trip the guard.
+- machine.v3.random, seed 21065: ok 129500 (previously 128510),
+  unsupported_number 8294 (previously 10430). Seeds 1, 2 and 3 at 300k: pass.
+- machine.v3.kernels, seed 21065 × 300: 12612 ok runs, 764 rejected. Seeds 1,
+  2 and 3 × 1000: pass.
+- Mutation check (manual, static_asserts stripped, all killed by runtime
+  tests):
+  - tie rejected;
+  - tie rounded away from zero;
+  - tie to odd;
+  - tie always down;
+  - −0 product accepted as +0, or as −0;
+  - +0 product rejected;
+  - +0 product with bits 1;
+  - +0 product setting mu;
+  - overflow bound off by one;
+  - zero sum accepted.
+
+  One equivalent mutant ("−0 product returns −0 bits" after the sign check)
+  cannot be killed. Source restored and verified with `cmp`.
+
+## Evidence
+
+- DOC: UM pp. 2-4, 2-7, 2-8, 2-31, 2-35, 2-36 and TR p. B-62, from the same
+  PDFs as before (pdftotext -layout). Details are in NOTES_V3.md, "Contract
+  v0.3.1 (D-021): independent manual check". No manual text was committed
+  beyond short quotes in NOTES.
+- TEST: the commands above at the commit reported.
+
+## Manual check: agreement, no disagreement
+
+- Ties to even (UM p. 2-8), FLT_MAX + ½ ulp to infinity (UM p. 2-8), and MN,
+  MV and MI on +0 (UM pp. 2-35/2-36, TR p. B-62): confirmed.
+- **MU on an exact +0 product: I agree with mu = 0.** There is an extra
+  supporting sentence that D-021 does not cite. UM p. 2-36 says "Denormal
+  operands are treated as 0s, so they never cause underflows", which implies
+  that a zero operand never sets MU. The residual risk is the literal
+  exponent test ("unbiased exponent < –126", UM p. 2-36 and TR p. B-62),
+  since +0 has an exponent field of 0. Minimal example for HV-zero:
+  `F2 = F0 * F1`, F0 = 00000000, F1 = 3f800000, ASTAT 7ffff before.
+  - Contract and machine: F2 = 00000000 and ASTAT 7f87f.
+  - The literal reading would give ASTAT 7fa7f.
+  - If the hardware sets MU, check MUS too: UM p. 2-36 sets MU and MUS
+    together.
+
+## Uncertainty
+
+- Everything is DOC and TEST; nothing is OBS. HV-zero and HV-tie are not
+  observed.
+- MODE1 is still assumed (RND32 = 1, TRUNC = 0, ALUSAT = 0).
+
+## Blockers
+
+- None for the machine lane. Integration needs oracle v0.3.1 rows and a g3v3
+  `op_model` update (coordinator/oracle).
+
+## Next check
+
+- After the oracle lane lands v0.3.1, rerun integration.v3.ops and
+  integration.v3.kernels. Expect the tie row 3fc00000·3f800001 = 3fc00002
+  with MUL bits clear, and gain_f32 with a +0 input to run ok.
+- On hardware access: HV-zero (MU, MUS) and HV-tie (1 + 2⁻²⁴ → 3f800000;
+  1 + 2⁻²³ + 2⁻²⁴ → 3f800002).
