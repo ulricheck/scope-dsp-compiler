@@ -39,6 +39,19 @@ A jump step proceeds as follows, in this order:
    replaced by NOPs. In the lab they are **not executed, not decoded and not
    counted as steps**, so the jump is one step. No cycle count is modelled.
 
+**execute() and step() split (as v0.2):**
+- `execute(m, jump)` does the following:
+  1. checks bad_sequence and the condition;
+  2. does nothing more if the condition is false, so pc is unchanged;
+  3. arms pending_slots = 2 and pending_target = imm if taken and delayed,
+     with pc unchanged;
+  4. sets **pc = imm** if taken and nondelayed.
+- `step` then adds pc = pc + 1 for a false condition and for a taken delayed
+  jump, exactly as for any other non-slot instruction. For a taken
+  nondelayed jump, step leaves pc as execute set it.
+- So `exec` of a taken nondelayed jump in the runner is observable as
+  pc = imm.
+
 `run` is unchanged: before each step it stops with `ok` if pc = stop_pc and
 pending_slots = 0, and otherwise with `step_limit` once steps = max_steps.
 A backward jump can therefore loop until `step_limit`.
