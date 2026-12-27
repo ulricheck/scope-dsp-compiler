@@ -155,7 +155,7 @@ the target address taken from the source, and two hypotheses:
 4. **Mechanism, 6-bit forms (Types 9 and 10).** These are resolved by the assembler with no relocation (`action.c` `reloc_pc_rel_short`: `rel_val = value - newpc`, where newpc is the address of the instruction being emitted). This is the same convention.
 5. **Consistency with the TR.** For DO loops, TR A-59/A-61 states the convention explicitly: "RELADDR specifies the end-of-loop address relative to the DO LOOP instruction address". g21k applies the same rule to Type 8, 9 and 10 jumps. The TR states no such sentence for jumps.
 6. **g21k defect (new, silent).** In an absolute expression, a **forward** label counts as 0 and no relocation is emitted. `JUMP (PC, back - fwd2)` with fwd2 defined later encodes 10 (the section offset of `back`) instead of −13. With both labels already defined, `(PC, fwd - start)` encodes the correct constant 7. Lab assembler tests must not use g21k for label-difference operands with forward references.
-7. Already known (TEST-RESULTS R4): there is no range check on numeric 24-bit PC-relative operands. The 6-bit forms do check ("PC relative short branch is out of range.").
+7. Already known (TEST-RESULTS R4): there is no range check on numeric 24-bit PC-relative operands. The 6-bit range check ("PC relative short branch is out of range.") is in `reloc_pc_rel_short` (`asm/action.c:879-880`), the label-resolution path. **Correction (TEST-RESULTS R11):** a numeric 6-bit operand is not checked and wraps silently, e.g. `IF EQ JUMP (PC, 32), ELSE R0 = R1 + R2;` encodes −32.
 
 **What this means for v0.5 (proposal only, for the coordinator):** g21k's
 convention is that `(PC, lbl)` encodes lbl − address of the jump. If v0.5

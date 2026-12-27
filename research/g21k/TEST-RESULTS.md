@@ -34,6 +34,7 @@ It exits 0 only if all 8 committed tables regenerate byte-identically (result 20
 - `asm21k_relocs.tsv`: 11 relocated rows (8 × `R_ADDR24`, 2 × `R_PCRLONG`, 1 CJUMP `R_ADDR24`).
 - `asm21k_linked9000.tsv`: all 268 rows linked by `ld21k` at PM 0x9000 (`fixtures/lab9000.ach`).
 - `a8_words.tsv` (84 rows), `a8_check.tsv`, `a8/` stub and `.ach`: see R9.
+- `v5_words.tsv` (29 rows), `v5_check.tsv`, `asm21k_words_v5.tsv` (76), `asm21k_relocs_v5.tsv` (17), `asm21k_linked_v5.tsv` (76), `tr_check_v5.tsv`, `asm21k_reject_v5.tsv` (45); inputs `v5/*.asm`, `f13_v5.asm` and `reject_v5.tsv`: see R11. `assemble_fixtures.sh` also skips `*_v5.asm`.
 - `v4_words.tsv` (78 rows), `v4_check.tsv`, `asm21k_words_v4.tsv` (57), `tr_check_v4.tsv`, `asm21k_reject_v4.tsv` (66), `pcrel_probe.tsv` (19); inputs `v4/*.asm`, `f12_v4.asm`, `reject_v4.tsv` and `pcrel/pcrel_probe.asm`: see R10. `f12_v4.asm` is not part of the 268-row v1 corpus. `assemble_fixtures.sh` skips `*_v4.asm`.
 - `asm21k_reject.tsv`, `tr_check.tsv`, `lane_compare.tsv`, `cc/kernels.{c,s}`, `cc/kernels_words.tsv`.
 
@@ -284,6 +285,58 @@ The 3 differences, as g21k observations rather than lab defects:
 - Details and source references: REPORT.md, "Contract v0.5 research".
 
 **Not checked:** execution and step counts (machine and oracle lanes), and route 3 for the v0.4 tables. Route 3 was byte-identical for every earlier table.
+
+### R11. Contract v0.5 (D-023) through route 2 (main `d2e7644`, 2026-12-27)
+
+**Repro:** `research/g21k/build/assemble_v5.sh <route-2 build> <fresh out dir>` (also the last step of `run_all.sh`). One `--network none` container, then host Python with `-I`. All 7 tables are compared byte for byte with `fixtures/`. TEST, 2026-12-27: all 7 "same" on a second run.
+
+**1. The 3 V5 kernels, verbatim** (`fixtures/v5/<kernel>.asm`, same 5 wrapper lines as R10, so `line` = listing line + 5).
+- Pipeline as R10: `asm21k -pp` (rc 134 tolerated), `a21000 -adsp21060 -l`, `cdump`, `ld21k -a fixtures/a8/a8_lab.ach K.obj a8_ret_sync.obj`. Entry 0x9000, `ret_sync` the NOP at 0x8192.
+- **3/3 assembled and linked, 0 rejected lines, 0 errors, 0 warnings. 29 words:** clip_hi_pc 9, repeat_gain_pc 11, mf_overlap 9.
+- **Relocations** are exactly the 4 `JUMP (PC, lbl)` rows, all `R_PCRLONG` (6). The object field holds the section-relative target (0 for `ret_sync`); `ld21k` writes target − own address.
+- **TR meaning check (`v5_check.tsv`, `build/v5_tsv.py`): 29/29 agree.** The decoder adds TR A-47 Type 8 PC-relative (00111, B = A = CI = 0) and reports target = P + sext24(RELADDR) with P = the jump's own address (DOMAIN_V5 §1). The listing meaning resolves the label. Rows:
+  - `IF LE JUMP (PC, clip_hi_pc_keep);` at 0x9003 → `070400000002` (+2 → 0x9005, COND 2, J = 0).
+  - `JUMP (PC, ret_sync) (DB);` → `073e04fff18c` (−3700, from 0x9006) in clip_hi_pc and mf_overlap; `073e04fff18a` (−3702, from 0x9008) in repeat_gain_pc.
+  - `IF NE JUMP (PC, repeat_gain_pc_loop) (DB);` at 0x9005 → `072004ffffff` (−1 → 0x9004).
+  - `F8 = F0 * F4, F8 = F8 + F12;` → `013e00588800` (011000, FM = FA = 8).
+  - `F9 = F0 * F4, F10 = F8 + F12, F9 = F8 - F12;` → `013e00799a00` (1 11, FS = FM = 9, FA = 10).
+- **Coincident destinations:** a21000 gives **no warning** for either mf_overlap line (rn = ra, rn = rs). `v5_check.tsv` has an `asm_warnings` column; it is `-` on all 29 rows.
+
+**2. Corpus `f13_v5.asm` → `asm21k_words_v5.tsv` (76 rows, object words), `asm21k_relocs_v5.tsv` (17), `asm21k_linked_v5.tsv` (76, linked at 0x9000 with `lab9000.ach`), `tr_check_v5.tsv`: 76/76 agree, 0 warnings.**
+
+| Group | Rows |
+|---|---|
+| `IF c JUMP (PC, n)` numeric: EQ NE LT GE LE GT TRUE and plain JUMP, nondelayed and delayed; n = 0, ±1, ±2, ±4096, ±0x123456, ±0x400000, 32, −33, 0x7FFFFE, −0x7FFFFF, and the extremes 0x7FFFFF / 8388607 and −0x800000 / −8388608 (both accepted, `…7fffff` / `…800000`) | 28 |
+| `(PC, lbl)`: forward and backward, every condition, delayed and nondelayed; displacements 0 (self), +1, +2, −2, −4, −6 … +0x25 / −0x2d, linked at known addresses | 17 |
+| `Fm = Fxm * Fym, Fm = Fxa ± Fya` (rn = ra), 12 register sets including rn = an operand, plus IF NE / IF LT | 14 |
+| `Fm = .., Fm = Fxa + Fya, Fs = ..` (rn = ra), incl. IF EQ | 6 |
+| `Fm = .., Fa = .., Fm = Fxa − Fya` (rn = rs), incl. IF GE | 6 |
+| NOP padding / label anchors | 5 |
+
+- `asm21k_words_v5.tsv` holds the **object** word, as `asm21k_words.tsv` does. For the 17 label rows that is the section-relative target, not the displacement. Use `asm21k_linked_v5.tsv` for the final words.
+- `tr_check.py` now builds `(PC, lbl)` as lbl − own address (DOMAIN_V5 §1), parses modifier lists like `(DB, LA)`, and covers Types 9/10 PC-relative (TR A-48..A-54, RELADDR 32:27). The v1 `tr_check.tsv` and all R10 tables regenerate unchanged, except `asm21k_reject_v4.tsv`: its 3 rows `JUMP 0x9000 (DB, LA)`, `(DB, CI)` and `(LA, CI)` go from `uncovered` to `agree` (same g21k words).
+
+**3. Negative and out-of-contract forms (`reject_v5.tsv` → `asm21k_reject_v5.tsv`, same columns as v4): 45 rows, 42 accepted (8 with a warning), 3 rejected.**
+
+| Result | Rows |
+|---|---|
+| ra = rs (`undefined`): 3-part float incl. rn = ra = rs and conditional, float and fixed dual add/sub, fixed SSFR 3-part | 8, **all accepted with the warning** "Destination register in dual add/subtract is the same."; words agree with the TR builder |
+| Type 9 PC-relative (`, compute` and `, ELSE compute`, DB/LA/CI, CALL, ±31/−32 edges, multifunction compute) | 8 accepted as expected, TR agree |
+| Type 10 PC-relative (ELSE DM read, write, compute + DM read) | 3 accepted as expected, TR agree |
+| `CALL (PC, n)` (DB, cond, 24-bit extremes) | 5 accepted as expected, TR agree |
+| `JUMP (PC, n)` (LA), (CI), (DB, LA), (DB, CI), cond | 6 accepted as expected, TR agree |
+| Rejected as expected | 3: Type 10 with (DB); `CALL (PC, 5) (LA)`; `CALL (PC, 5) (DB, LA)` |
+| **Differs from our TR reading (accepted)** | **11**, below |
+| TR A-53 example `IF NE JUMP(PC, 0x20), ELSE …` (`undefined`) | accepted as `ea21030daca3`: RELADDR field 100000 = **−32**, not +32 |
+
+The 11 differences (g21k observations, OBS/TEST):
+- **6-bit RELADDR is not range-checked for numeric operands; it wraps silently:** `(PC, 32)` → field −32 (`090102001012`), `(PC, −33)` → +31 (`0900fa001012`), Type 10 `(PC, 40)` → −24 (`e00140000000`). This corrects REPORT.md finding 7: the "out of range" error exists only for label operands. The TR's own Type 10 example uses 0x20, which does not fit its 6-bit two's-complement field.
+- **24-bit RELADDR, no range check (extends R4):** `0x800000` → `073e00800000` (= −2²³), `−0x800001` → `…7fffff` (+2²³−1), `0xFFFFFF` → `…ffffff` (−1), `0x1000000` → `…000000` (truncated to 0).
+- `JUMP (PC, 3), ELSE F0 = F1 + F2;` with no condition is accepted (`093e1a081012`: COND TRUE, E = 1). TR A-48: "a condition must be specified if an ELSE compute clause is specified."
+- `CALL (PC, 5) (CI)` accepted with CI set (`07be01000005`), as for absolute CALL in R10.
+- `JUMP (PC, 5) (LA, CI)` → `077e01000005` and `(DB, LA, CI)` → `077e05000005`: combinations the TR syntax does not list.
+
+**Not checked:** execution and step counts (machine and oracle lanes), route 3 for the v0.5 tables, and whether hardware adds RELADDR to the jump's own address (HV-pcrel; this lane shows only the assembler convention).
 
 ## Uncertainties
 

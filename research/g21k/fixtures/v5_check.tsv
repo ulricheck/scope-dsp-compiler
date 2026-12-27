@@ -1,0 +1,30 @@
+kernel	line	pm_addr	text	object_word	linked_word	reloc	tr_ref	tr_meaning	listing_meaning	verdict	asm_warnings
+clip_hi_pc	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+clip_hi_pc	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+clip_hi_pc	9	009002	COMP(F0, F1);	013e0008a001	013e0008a001	-	T2/B-1	flags <- compare F0, F1	flags <- compare F0, F1	agree	-
+clip_hi_pc	10	009003	IF LE JUMP (PC, clip_hi_pc_keep);	070400000005	070400000002	R_PCRLONG	T8pc	if LE: jump pc +2 -> 0x009005	if LE: jump pc +2 -> 0x009005	agree	-
+clip_hi_pc	11	009004	F0 = PASS F1;	013e000a1010	013e000a1010	-	T2/B-1	F0 <- pass F1	F0 <- pass F1	agree	-
+clip_hi_pc	13	009005	DM(0xC104, I7) = R0;	af000000c104	af000000c104	-	T15	DM[I7 + 0x0000c104] <- R0	DM[I7 + 0x0000c104] <- R0	agree	-
+clip_hi_pc	14	009006	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff18c	R_PCRLONG	T8pc	jump pc -3700 -> 0x008192 delayed	jump pc -3700 -> 0x008192 delayed	agree	-
+clip_hi_pc	15	009007	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+clip_hi_pc	16	009008	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+repeat_gain_pc	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+repeat_gain_pc	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+repeat_gain_pc	9	009002	R2 = DM(0xC302);	10020000c302	10020000c302	-	T14	R2 <- DM[abs 0x0000c302]	R2 <- DM[abs 0x0000c302]	agree	-
+repeat_gain_pc	10	009003	R3 = 0xFFFFFFFF;	0f03ffffffff	0f03ffffffff	-	T17	R3 <- imm 0xffffffff	R3 <- imm 0xffffffff	agree	-
+repeat_gain_pc	12	009004	R2 = R2 + R3;	013e00001223	013e00001223	-	T2/B-1	R2 <- R2 +r R3	R2 <- R2 +r R3	agree	-
+repeat_gain_pc	13	009005	IF NE JUMP (PC, repeat_gain_pc_loop) (DB);	072004000004	072004ffffff	R_PCRLONG	T8pc	if NE: jump pc -1 -> 0x009004 delayed	if NE: jump pc -1 -> 0x009004 delayed	agree	-
+repeat_gain_pc	14	009006	F0 = F0 * F1;	013e00130001	013e00130001	-	T2/B-62	F0 <- F0 *f F1	F0 <- F0 *f F1	agree	-
+repeat_gain_pc	15	009007	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+repeat_gain_pc	16	009008	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff18a	R_PCRLONG	T8pc	jump pc -3702 -> 0x008192 delayed	jump pc -3702 -> 0x008192 delayed	agree	-
+repeat_gain_pc	17	009009	DM(0xC104, I7) = R0;	af000000c104	af000000c104	-	T15	DM[I7 + 0x0000c104] <- R0	DM[I7 + 0x0000c104] <- R0	agree	-
+repeat_gain_pc	18	00900a	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+mf_overlap	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+mf_overlap	8	009001	R4 = DM(0xC102, I7);	ae040000c102	ae040000c102	-	T15	R4 <- DM[I7 + 0x0000c102]	R4 <- DM[I7 + 0x0000c102]	agree	-
+mf_overlap	9	009002	R8 = DM(0xC104, I7);	ae080000c104	ae080000c104	-	T15	R8 <- DM[I7 + 0x0000c104]	R8 <- DM[I7 + 0x0000c104]	agree	-
+mf_overlap	10	009003	R12 = DM(0xC106, I7);	ae0c0000c106	ae0c0000c106	-	T15	R12 <- DM[I7 + 0x0000c106]	R12 <- DM[I7 + 0x0000c106]	agree	-
+mf_overlap	11	009004	F8 = F0 * F4, F8 = F8 + F12;	013e00588800	013e00588800	-	T2/B-101	F8 <- F0 *f F4 || F8 <- F8 +f F12	F8 <- F0 *f F4 || F8 <- F8 +f F12	agree	-
+mf_overlap	12	009005	F9 = F0 * F4, F10 = F8 + F12, F9 = F8 - F12;	013e00799a00	013e00799a00	-	T2/B-104	F9 <- F0 *f F4 || F10 <- F8 +f F12 || F9 <- F8 -f F12	F9 <- F0 *f F4 || F10 <- F8 +f F12 || F9 <- F8 -f F12	agree	-
+mf_overlap	13	009006	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff18c	R_PCRLONG	T8pc	jump pc -3700 -> 0x008192 delayed	jump pc -3700 -> 0x008192 delayed	agree	-
+mf_overlap	14	009007	DM(0xC108, I7) = R8;	af080000c108	af080000c108	-	T15	DM[I7 + 0x0000c108] <- R8	DM[I7 + 0x0000c108] <- R8	agree	-
+mf_overlap	15	009008	DM(0xC10A, I7) = R9;	af090000c10a	af090000c10a	-	T15	DM[I7 + 0x0000c10a] <- R9	DM[I7 + 0x0000c10a] <- R9	agree	-
