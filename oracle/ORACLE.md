@@ -1375,3 +1375,222 @@ same end rejected 36. step_end (last pass, nested): (yes, no) 46, (yes, yes)
   the end of the last loop iteration"; CURLCNTR is decremented while e − 2
   executes. Not observable in v0.7 (DOMAIN_V7 §3, HV-lcnt): agree.
 - **No behavioural disagreement with DOMAIN_V7** (notes in HANDOFF.md).
+
+## Contract v0.8 (D-027): conversions, fixed-point ALU and logic, float ABS/NEG/MIN/MAX, 4 V8 kernels
+
+Binding sources: include/lab/DOMAIN_V8.md (as amended in main e69634b: TRUNC of
+−1 < v < 0 excluded, HV-truncneg; scale checked first; and V7/V6/V5/V4/V3.1 through it),
+include/lab/contract_v8.hpp, integration/kernels/V8-KERNELS.md, D-027.
+Nothing in machine/, decoder/, research/g21k/ or integration/*.py was read.
+The v1 to v7 outputs are unchanged; `oracle.v8.repeat` re-pins all thirteen
+of their hashes.
+
+### Files
+
+|Path|Purpose|
+|---|---|
+|v8_exact.py|Primary model: the 22 ops (Fraction values for floats and conversions), `execute` (DOMAIN_V8 §5 order: bad_register, condition, domain; unused fields ignored, §1), the 4 kernels from the V8-KERNELS.md dataflow|
+|generate_v8.py|`--seed S --count N --mode ops|kernels` -> lab.v8ops.v1 / lab.v8kernels.v1|
+|tests/v8_second.py|Second method: integer-only (unpacked significand/exponent, explicit shifted-out bits for FIX, significand truncation for FLOAT), adder bit formulas for AV/AC, CLIP as a clamp, flag-name sets, decision list for rows; V8-KERNELS.md parser (all v0.8 text forms, decimal immediates, `IF c <compute>`) on the v7 listing machine|
+|tests/common_v8.py, tests/test_v8_{ops,kernels,repeat,mutation}.py|CTest `oracle.v8.ops`, `oracle.v8.kernels`, `oracle.v8.repeat`, `oracle.v8.mutation`|
+
+### Canonical outputs (TEST, Python 3.11.15 and 3.12.3, byte-identical)
+
+~~~bash
+python3 -I -B oracle/generate_v8.py --seed 21065 --count 1024 --mode ops     | sha256sum
+# 3d0cba3e1ea1cc66532f09b51ada00708a3f97d9df0a0e768b570b7593385b6e  (1338 rows: 314 fixed + 1024)
+python3 -I -B oracle/generate_v8.py --seed 21065 --count 1024 --mode kernels | sha256sum
+# f8a40694660b9eb36d6403e28c16c2e3d72c34debc25cb4ade08db700117b1f2  (1056 rows: 32 fixed + 1024)
+~~~
+
+Bytes as v7, with `"mode":"v8-ops"|"v8-kernels"`.
+
+### lab.v8ops.v1 row (exact keys, in this order)
+
+|key|type|meaning|
+|---|---|---|
+|`op`|string|one of the 22 v0.8 op names (contract_v8.hpp)|
+|`cond`|string|`always` (TRUE), `eq`, `ne`, `lt`, `ge`, `le`, `gt`|
+|`rn`, `rx`, `ry`|int|Instruction fields. Unused fields are 0 except in 15 rows (1–31), which execute() ignores (DOMAIN_V8 §1, a decoder-only rule); a few rows carry a used field 16–31 (bad_register)|
+|`in`|object|`"R<k>"` -> hex8 for every register the op reads (rx, then ry for the two-operand, COMP and `_by` forms), each index once, only indices ≤ 15|
+|`status_in`|hex5|status before (DOMAIN_V3 bit order); AC is the carry in of add_ci/sub_ci|
+|`status`|string|`ok`, `bad_register`, `unsupported_state`, `unsupported_number` (never `unsupported`)|
+|`computed`|bool / null|the condition was true and the op executed|
+|`result`|object / null|`{"R<rn>": hex8}`; `{}` for comp_i32 and when not computed|
+|`status_out`|hex5 / null|status after; equals status_in when not computed|
+
+On error every key after `status` is null.
+
+### lab.v8kernels.v1 row
+
+Identical to lab.v7kernels.v1. Slots (listing order): cvt_gain `x, g` ->
+`out`; clamp_i `x, lo, hi, k` -> `q, c`; carry64 `a, b, lo, hi` -> `d`,
+state `{lo, hi}` (the new words); rect_lim `x, lim, s` -> `y, q, f`. steps
+11, 16, 14, 17 (straight line); max_depth = max_loops = 0. A rejected row has
+`error` = `unsupported_number` (no kernel has another rejection).
+
+### Method
+
+- **Primary (v8_exact).** Fixed adds: r = (x + (y or ¬y) + cin) mod 2^32
+  with cin = 1 (sub), AC (add_ci, sub_ci); AC = bit 32; AV = the exact signed
+  value sx ± sy (+ c − 1) outside int32; aos |= av. Float ops on
+  `v3.value_n0` (N0). FIX/TRUNC: v = value(x)·2^s as a Fraction, domain
+  v = 0 or 2^-126 ≤ |v| < 2^31, and for TRUNC also not −1 < v < 0
+  (HV-truncneg); RNE (floor plus a tie test) or `math.trunc`. FLOAT: x = 0 → +0; else v = sx·2^s, 2^-126 ≤ |v| < 2^128,
+  `rz32` = floor of |v|/2^(E−23). Scale s = sy in [−128, 127] (checked first).
+  `execute` order: unused fields ignored; used field > 15 →
+  bad_register; `v6.cond_true` (unsupported_state for LT/GE/LE/GT with
+  az ∧ an or ¬af ∧ av); false → no change; then the op. Kernels from the
+  dataflow; carry64 asserts d = old hi and R4 = old lo.
+- **Second (tests/v8_second.py)**, no code shared with v3..v8_exact: integers
+  only (no Fraction); AV from sign bits (same-sign addends, different result
+  sign), AC from the 33-bit sum; FIX rounds from the shifted-out remainder
+  (half and odd test); TRUNC rejects a negative v with floor(log2 |v|) < 0; FLOAT keeps the 24 leading significand bits; the row
+  evaluator is a decision list on a copy of the flag set; listings parsed and
+  executed instruction by instruction with I7 ∈ {0, 1} and both start
+  statuses (the v4..v7 listing machine).
+- **Agreement (TEST):** every row of ops seeds 21065 and 7 (1024 each) and
+  kernels seeds 21065 (1024) and 3 (512).
+- **Mutations (`oracle.v8.mutation`, TEST), 27, all caught** by the second
+  method and changing or breaking the generator: FLOAT RN instead of RZ; FIX
+  ties up; FIX ties to odd; TRUNC toward −∞; sub AC as borrow; sub_ci carry
+  inverted; add_ci ignores the carry; sub AV from the add formula; aos not
+  sticky; FIX af = 0; FLOAT af = 0; FIX accepts −2^31; FIX without the 2^-126
+  bound; TRUNC accepts −1 < v < 0; scale bound 128; FLOAT lower bound 2^-127; FLOAT upper bound
+  inclusive; CLIP accepts −2^31; COMP unsigned; MIN unsigned; ABS clears AS;
+  NEG accepts +0; float MIN picks the larger; false condition checks the
+  domain; nonzero unused field rejected; rect_lim without the IF GT PASS; cvt_gain
+  scale −32.
+
+### Drawing
+
+PRNG SplitMix64(seed XOR 0x5638000000000000).
+
+**ops.** 309 fixed rows (FIXED_OPS, asserted on status, result and
+status_out): 182 hand rows (every edge listed in DOMAIN_V8 §6: both c for
+add_ci/sub_ci, AV/AC edges, signed COMP/MIN/MAX, CLIP cases and −2^31, ABS/
+NEG/MIN/MAX incl. +0 and invalid operands, FIX/TRUNC ties ±0.5, ±1.5,
+±2.5, 3.5, −3.5, TRUNC −0.5 / −0.75 BY 0 / −2^-126 BY 125 rejected,
+TRUNC −1.0 → −1, FIX −0.5 → 0 and −0.75 → −1, ±2^31 and 2^31 − 2^7, 2^-126 bounds, s = −128/127/128/
+−129/−2^31, FLOAT 0x01000003 → 0x4b800001, 0x7fffffff → 0x4effffff, ±2^128
+and 2^-126 bounds; condition true/false/no domain check, unsupported_state
+after av = 1, az ∧ an; field and register order) plus 132 mechanical rows
+(per op: condition true, condition false, GT after av = 1, bad_register on
+each used field, each nonzero unused field (ignored: ok as the true condition)). Then round robin over the 22 ops
+plus the 6 conversions and 3 adders again. Integers: specials 3/16, small
+±300 4/16, random bit length 5/16, uniform 4/16; pairs y = x, −x, ¬x, CLIP
+with −2^31 or |x| = |y|. Floats: +0 1/16 (NEG 1/8), invalid 3/64, normal
+with exponent −10..10 or −126..127. FIX/TRUNC: scale edges 2/16, −40..40,
+or −128..127; v exponent −2..30 mostly, 31..33, −130..−122, −40..−3, ties
+(n + 1/2), ±2^31 and 2^31 − 2^7 edges, invalid / +0. FLOAT: 0, specials,
+25–32-bit magnitudes (7/16), 1–31 bits; scales near lead 127/128 and
+−126/−127, edges, uniform. Condition `always` 10/16; status 00000 / 7ffff
+1/4 each, av ∧ ¬af 1/8, random. Nonzero unused field 1/64 (ignored), register rows 1/64.
+Duplicate inputs are redrawn.
+
+**kernels.** 32 fixed rows (FIXED_KERNELS: hand values for out, state and
+some statuses, and rejections), then round robin. cvt_gain: 1.31 x with
+random bit length, |g| < 1, |g| ≥ 1 (FIX rejects), +0 / invalid g, ±1,
+tiny products, x = 0, ties. clamp_i: lo ≤ hi mostly, k / hi / x = lo =
+−2^31, k = ±x, k = 0. carry64: carry out of lo, hi overflow, lo + a = 2^32.
+rect_lim: lim > 0, x in ±2^±10, invalid or +0 x / lim, negative lim,
+s 25..40, tiny s or scale edges, |x| = lim, small values.
+
+### Seed 21065 counts (TEST, fixed rows included)
+
+| op | ok computed | ok not computed | unsupported | bad_register | unsupported_state | unsupported_number |
+|---|---|---|---|---|---|---|
+| sub_i32 | 65 | 9 | 0 | 5 | 4 | 0 |
+| add_ci_i32 | 47 | 9 | 0 | 4 | 19 | 0 |
+| sub_ci_i32 | 60 | 5 | 0 | 3 | 12 | 0 |
+| comp_i32 | 37 | 1 | 0 | 4 | 4 | 0 |
+| pass_i32 | 32 | 3 | 0 | 3 | 7 | 0 |
+| and_i32 | 24 | 5 | 0 | 4 | 8 | 0 |
+| or_i32 | 24 | 2 | 0 | 6 | 9 | 0 |
+| xor_i32 | 28 | 5 | 0 | 3 | 5 | 0 |
+| not_i32 | 28 | 6 | 0 | 3 | 5 | 0 |
+| min_i32 | 25 | 4 | 0 | 3 | 9 | 0 |
+| max_i32 | 29 | 6 | 0 | 3 | 3 | 0 |
+| clip_i32 | 32 | 5 | 0 | 4 | 7 | 4 |
+| abs_f32 | 31 | 2 | 0 | 4 | 8 | 5 |
+| neg_f32 | 27 | 5 | 0 | 3 | 4 | 6 |
+| min_f32 | 18 | 8 | 0 | 3 | 9 | 6 |
+| max_f32 | 24 | 4 | 0 | 4 | 7 | 5 |
+| fix_f32 | 66 | 10 | 0 | 3 | 6 | 8 |
+| trunc_f32 | 49 | 9 | 0 | 4 | 7 | 13 |
+| fix_by_f32 | 47 | 7 | 0 | 4 | 8 | 22 |
+| trunc_by_f32 | 38 | 12 | 0 | 4 | 9 | 23 |
+| float_i32 | 56 | 14 | 0 | 5 | 10 | 0 |
+| float_by_i32 | 38 | 9 | 0 | 5 | 10 | 27 |
+| total | 825 | 140 | 0 | 84 | 170 | 119 |
+
+Computed rows: ties fix 15, trunc 9, fix_by 6, trunc_by 7 (FIX results all
+even); |v| in [2^30, 2^31) 4/5/4/5; FLOAT operands > 24 bits 37 (30
+inexact) and 21 (15 inexact) for float_i32 / float_by_i32; carry in 0 / 1:
+add_ci 20 / 27, sub_ci 35 / 25; AV = 1: sub 7, add_ci 5, sub_ci 3.
+TRUNC rejected for −1 < v < 0: 8 rows.
+
+| kernel | ok | unsupported_number | detail |
+|---|---|---|---|
+| cvt_gain | 223 | 43 | out = 0 in 35 |
+| clamp_i | 215 | 47 | |
+| carry64 | 260 | 0 | every input in domain; aos set 52, carry out of lo 150 |
+| rect_lim | 157 | 111 | IF GT taken 42, not taken 115; 41 rejections are TRUNC of −1 < v < 0 |
+
+### Manual confirmations (DOC; same UM and TR files as v0.4)
+
+- **TR Table B-1 (pp. B-3/B-4), Table B-2 (pp. B-4/B-5):** opcodes
+  `Rn = Rx – Ry 0000 0010`, `+ CI 0000 0101`, `– Ry + CI – 1 0000 0110`,
+  `COMP(Rx, Ry) 0000 1010`, `PASS Rx 0010 0001`, `AND/OR/XOR 0100 0000/0001/0010`,
+  `NOT 0100 0011`, `MIN/MAX/CLIP 0110 0001/0010/0011`; `Fn = –Fx 1010 0010`,
+  `ABS Fx 1011 0000`, `FIX BY 1101 1001`, `FIX 1100 1001`, `TRUNC BY 1101 1101`,
+  `TRUNC 1100 1101`, `FLOAT BY 1101 1010`, `FLOAT 1100 1010`, and (left to
+  the decoder lane by DOMAIN_V8) `Fn = MIN(Fx, Fy) 1110 0001`,
+  `FN = MAX(Fx, Fy) 1110 0010`. Agree with DOMAIN_V8 §1.
+- **TR pp. B-7, B-8, B-9 (subtract, add with carry, subtract with borrow):**
+  "AV Set if the XOR of the carries of the two most significant adder stages
+  is 1"; "AC Set if the carry from the most significant adder stage is 1";
+  "AS Cleared"; B-9: "Subtracts with borrow (AC −1 from ASTAT)". Agree (the
+  ¬y + cin reading, HV-sub).
+- **TR p. B-11 (COMP):** "Sets the AZ flag if the two operands are equal,
+  and the AN flag if the operand in register Rx is smaller"; AV, AC, AS
+  cleared. Agree (signed; CACC not modelled).
+- **TR pp. B-18…B-25 (PASS, AND, OR, XOR, NOT, MIN, MAX, CLIP):** AZ "output
+  is all 0s", AN "most significant output bit is 1", AV/AC/AS cleared; CLIP
+  "Returns the fixed-point operand in Rx if the absolute value of the operand
+  in Rx is less than the absolute value of the fixed-point operand in Ry.
+  Otherwise, returns |Ry| if Rx is positive, and –|Ry| if Rx is negative."
+  Agree.
+- **UM p. 2-18:** "The ALU clears AC for fixed-point logic, PASS, MIN, MAX,
+  COMP, ABS, and CLIP operations. The ALU reads the AC flag in fixed-point
+  addition with carry operations and in fixed-point subtraction with carry";
+  **UM p. 2-19:** AS only for "ABS operations and the MANT operation"; AF
+  "set if the last operation was a floating-point operation". Agree.
+- **TR p. B-32 (`Fn = –Fx`):** "Complements the sign bit"; AZ ±Zero, AN
+  "result is negative", AV/AC/AS cleared. **TR p. B-33 (ABS):** sign bit to 0;
+  AZ "+Zero", AN cleared, AS "Set if the input operand is negative".
+  **TR pp. B-47/B-48 (MIN/MAX):** smaller / larger; AZ ±Zero, AN negative,
+  AS cleared. Agree (no rounding; ±0 mixtures are outside N0).
+- **TR p. B-39 (FIX/TRUNC):** "If the TRUNC bit=0, the FIX operation rounds
+  the mantissa towards the nearest integer. The TRUNC operation always
+  truncates toward 0"; "the fixed-point twos-complement integer in Ry is
+  added to the exponent … The result … is right-justified (32.0 format)".
+  **TR p. B-40:** AZ "fixed-point result is Zero", AN "negative", AV "if the
+  floating-point exponent + scale bias is >157 (127 + 31 – 1)", AU "if the
+  pre-rounded result is a denormal", AC/AS cleared; AF not listed. **UM
+  p. 2-8:** halfway rounds "to the number that has an LSB equal to 0". Agree
+  (|v| < 2^31, ties to even, af = 1 as the HV-cvtaf reading).
+- **TR p. B-41 (FLOAT):** "Rounding is to nearest (IEEE) or by truncation …
+  to a 40-bit boundary, regardless of the values of the rounding boundary
+  bits"; AZ only for denormal/zero, AV "unbiased exponent >127". **UM
+  p. 2-15:** "In fixed-point to floating-point conversion, the rounding
+  boundary is always forty bits, even if RND32=1"; RND32=1: the ALU "flushes
+  the eight LSBs of each input operand to 0s". **UM p. 2-5:** RND32=0 format
+  "eight bits of exponent and thirty-two bits of mantissa". **UM p. 2-7:**
+  units read 32-bit operands "ignoring the eight LSBs". **UM p. 2-33:** the
+  multiplier under RND32=1 "flushes the eight LSBs of each input operand".
+  **UM pp. 1-13, 5-11:** 32-bit data "is aligned to the upper 32 bits of
+  the DM Data bus". Agree (exact 40-bit value, consumers see RZ32).
+- **TR p. B-39** "negative underflows that are rounded by truncation return
+  –1 (0xFF FFFF FF00)": reported as a possible disagreement; DOMAIN_V8 now
+  excludes TRUNC of −1 < v < 0 (e69634b, HV-truncneg), implemented here.

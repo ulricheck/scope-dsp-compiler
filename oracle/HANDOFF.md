@@ -775,3 +775,133 @@ draft on main was not read).
   for step_end) and compare status, stk, lstk and pc; run the linked V7 words
   for every kernel row with I7 ∈ {0, 1} and both start statuses, comparing
   out, steps, statuses, max_depth, max_loops and the error class.
+
+# Oracle handoff (contract v0.8, D-027)
+
+- Base commit: cc84bde, then main e69634b merged (DOMAIN_V8 §4 amendment:
+  TRUNC of −1 < v < 0 unsupported_number, HV-truncneg; scale checked first),
+  then main a0a6dfe merged (DOMAIN_V8 §1: execute() ignores unused register
+  fields; only a used field > 15 is bad_register)
+- Paths changed (oracle/ only): v8_exact.py, generate_v8.py,
+  tests/v8_second.py, tests/common_v8.py,
+  tests/test_v8_{ops,kernels,repeat,mutation}.py, CMakeLists.txt (4 new
+  CTests oracle.v8.ops, .kernels, .repeat, .mutation), ORACLE.md (v0.8
+  section), HANDOFF.md. No earlier file changed.
+- Dependencies: none beyond Python 3.10+ stdlib.
+- Not read: machine/, decoder/, research/g21k/, integration/*.py.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v8.py --seed 21065 --count 1024 --mode ops     | sha256sum
+python3 -I -B oracle/generate_v8.py --seed 21065 --count 1024 --mode kernels | sha256sum
+CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+~~~
+
+## Results (TEST, 2026-12-27, GCC 13; same bytes with Python 3.11.15 and 3.12.3)
+
+- ops (lab.v8ops.v1): 3d0cba3e1ea1cc66532f09b51ada00708a3f97d9df0a0e768b570b7593385b6e,
+  1338 rows (314 fixed + 1024): 965 ok (825 computed, 140 condition false),
+  0 unsupported, 84 bad_register, 170 unsupported_state, 119
+  unsupported_number (8 of them TRUNC of −1 < v < 0). The 15 rows with a
+  nonzero unused field (the former 14 "unsupported" rows plus abs with
+  ry = 31) now give 12 ok, 1 condition false, 1 bad_register (not_i32 rx = 16,
+  ry = 17 ignored), 1 unsupported_number (invalid operand). Per-op table in ORACLE.md.
+- kernels (lab.v8kernels.v1): f8a40694660b9eb36d6403e28c16c2e3d72c34debc25cb4ade08db700117b1f2,
+  1056 rows (32 fixed + 1024): 855 ok, 201 unsupported_number. cvt_gain
+  223/43, clamp_i 215/47, carry64 260/0, rect_lim 157/111 (41 by the
+  TRUNC rule).
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` on main a0a6dfe plus
+  this change (root Python 3.11.15): 274 tests, 0 failed; the 3 module.*
+  tests are skipped by design. oracle.v8.ops, .kernels, .repeat and
+  .mutation are new.
+
+## Ops schema keys (lab.v8ops.v1, in row order)
+
+Inputs `op cond rn rx ry in status_in`; outcome `status computed result
+status_out`. rn/rx/ry ints; `in` = `"R<k>"` -> hex8 for every register read
+(rx, then ry where used; each index once; only ≤ 15); status hex5. `result`
+`{"R<rn>": hex8}`, `{}` for comp_i32 or a false condition. On error all
+outcome keys but `status` are null. Unused fields are ignored (DOMAIN_V8 §1,
+a0a6dfe: COMP's rn, ry of the one-operand forms); no row is `unsupported`.
+Errors: `bad_register` (a used field > 15), `unsupported_state`, `unsupported_number`. No bad_sequence (rows
+have no delay-slot state).
+
+## Evidence
+
+- TEST, two methods: v8_exact (Fraction values) and v8_second (integer
+  shifts, adder bit formulas, CLIP as a clamp; listings parsed and executed)
+  agree on every row of ops seeds 21065 and 7 and kernels seeds 21065 and 3.
+- TEST, 27 mutations caught (incl. TRUNC accepts −1 < v < 0) (FLOAT RN vs RZ, FIX ties up / to odd, TRUNC
+  toward −∞, sub AC as borrow, sub_ci/add_ci carry, AV formula, aos, af of
+  FIX and FLOAT, ±2^31 / 2^-126 / 2^128 bounds, scale 128, CLIP −2^31, COMP and
+  MIN unsigned, ABS AS, NEG +0, MIN/MAX swap, false-condition domain check,
+  nonzero unused field rejected, rect_lim PASS, cvt_gain scale).
+- TEST, oracle.v8.repeat re-pins the 13 v1–v7 hashes unchanged.
+- DOC: TR pp. B-3…B-5, B-7…B-11, B-18…B-25, B-32, B-33, B-39…B-41, B-47,
+  B-48; UM pp. 1-13, 2-5, 2-7, 2-8, 2-15, 2-18, 2-19, 2-33, 5-11 (quotes in
+  ORACLE.md).
+
+## Manual vs DOMAIN_V8 (reported; behaviour = DOMAIN_V8)
+
+1. **TRUNC of a small negative value. Resolved: DOMAIN_V8 e69634b excludes
+   TRUNC of −1 < v < 0 (HV-truncneg); fixed rows TRUNC −0.5, −0.75 BY 0 and
+   −2^-126 BY 125 rejected, TRUNC −1.0 → −1, FIX −0.5 → 0, FIX −0.75 → −1.**
+   Original report: TR p. B-39:
+   "All positive underflows return zero (0). Negative underflows that are
+   rounded-to-nearest return zero (0), and negative underflows that are
+   rounded by truncation return –1 (0xFF FFFF FF00)." DOMAIN_V8: TRUNC
+   rounds toward zero. If "underflow" means |v| < 1 and "rounded by
+   truncation" includes the TRUNC instruction, minimal example
+   `R0 = TRUNC F1` with F1 = 0xbf000000 (−0.5): contract 0x00000000
+   (az = 1); this TR sentence would give 0xffffffff (an = 1). The same page
+   says "The TRUNC operation always truncates toward 0", and −1 matches the
+   FIX-with-TRUNC=1 rounding "towards –Infinity", so I read the sentence as
+   describing FIX under TRUNC = 1 (out of scope). The oracle has fixed rows
+   `trunc -0.5` and `trunc -1.5` (→ −1); an HV check of TRUNC −0.5 would
+   settle it.
+2. **Wording only, UM p. 2-18:** "For fixed-point results, the ALU sets AV
+   and AOS whenever the XOR of the two most significant bits is 1." Read
+   literally (result bits 31 and 30) this would set AV for
+   `R0 = R1 - R2` with R1 = 0x40000000, R2 = 0 (no overflow). TR pp. B-7…B-9
+   say "carries of the two most significant adder stages"; DOMAIN_V8 and the
+   oracle follow the TR (AV = 0 there).
+3. **Wording only, TR p. B-11:** the CACC MSB "is set if the X operand is
+   greater than the Y operand (its value is the AND of AZ and AN)"; AZ ∧ AN
+   cannot both hold after COMP. CACC is not modelled, so no row depends on it.
+4. FIX/TRUNC and FLOAT (TR pp. B-40, B-41) do not list AF at all; af = 1 is
+   the HV-cvtaf reading of UM p. 2-19, as DOMAIN_V8 states.
+
+## Notes for the coordinator
+
+1. carry64 has no rejected rows by construction ("Every input is in
+   domain"), so "both ok and rejected rows per kernel" holds for the other
+   three only.
+2. rect_lim's q always has ≤ 24 significant bits, so its FLOAT is exact; the
+   RZ-vs-RN difference is exercised in cvt_gain (fixed row x = 0x7fffffff,
+   g = 1.0: RZ gives out 0x7fffff80; RN would give 1.0 and FIX would reject
+   2^31) and in the ops rows.
+3. Scale check order (confirmed in DOMAIN_V8 e69634b): the `_by` forms reject s ∉ [−128, 127] even when the
+   operand is +0 or 0 (`fix +0 by 128`, `float 0 by 128` are
+   unsupported_number).
+4. FIX results that are 0 from a negative v (−0.5 → 0) have an = 0,
+   az = 1 (an = "r < 0"); TRUNC never gives such a 0 now.
+5. rect_lim: the TRUNC rule rejects y · 2^s in (−1, 0), e.g. x = −0.5,
+   lim = 1, s = 0 (41 kernel rows).
+
+## Uncertainty
+
+- HV-sub, HV-fixtie, HV-cvtaf and HV-float40 stay open; rows follow the
+  contract readings.
+- Distributions are weighted toward edges and are not uniform.
+
+## Blockers
+
+None in the oracle lane.
+
+## Next check
+
+- Coordinator: pin both hashes; for each ops row set the registers in `in`
+  and the status, `exec` the op with cond/rn/rx/ry, and compare status,
+  the written register (or none) and status_out; run the linked V8 words for
+  every kernel row with I7 ∈ {0, 1} and both start statuses.
