@@ -87,3 +87,13 @@ See integration/kernels/V3-KERNELS.md. A kernel run is the sequential
 composition of the ops above, in PM order with delayed-branch semantics. A
 vector is in domain iff every executed op is in domain, including computed
 values that are never stored.
+
+## Text encodings for lanes and integration (binding)
+
+- **Status mask:** 19 bits, printed as 5 lowercase hex digits. Bit order from
+  bit 0: az av an ac as ai af mn mv mu mi aus avs aos ais mos mvs mus mis.
+  All set is `7ffff`.
+- **Kernel oracle rows:** give the final status for both initial statuses,
+  `00000` and `7ffff`. ALU and MUL ASTAT bits that the kernel does not write
+  keep their initial values, and sticky bits OR in.
+- **Values:** 8 lowercase hex digits (binary32 bits or int32 two's complement).

@@ -64,7 +64,7 @@ the delay slots.
 2. R registers that are not a destination in the kernel listing are unchanged,
    and so are all I and L registers. Destination registers are not compared
    individually; their effect is checked through the out and state slots.
-3. The full Status equals the oracle's, sticky bits included.
+3. The full Status equals the oracle's, sticky bits included. Both initial statuses `00000` and `7ffff` are run (DOMAIN_V3 text encodings).
 4. Out slot = o and state slot = new state. Every other DM word, including
    guard words around each slot, is unchanged.
 5. Out-of-domain vectors return `unsupported_number`. The oracle marks them
