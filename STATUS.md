@@ -829,3 +829,35 @@ Merged through `integration/g2` into main at this commit.
 - **Next:**
   - A8 phase 2: run the v0.8 emission kernels on `lab::v8::run`;
   - then the lab encoder/assembler (D-028).
+
+## 2026-12-27 · A8 LLVM: v0.8 emission merged (lab/llvm 3614037, D-026)
+
+- **Gate:** `LAB_JOBS=4 bash scripts/g3v8.sh` on the merge: Debug and
+  Release 327/327, including all 32 `llvm_sharc.*` tests (TEST, coordinator
+  rerun). The 3 module.* tests skip by design. The lane diff touches only
+  `experimental/llvm-sharc/`.
+- **Emitted forms (IR-SUBSET-V8.md):**
+  - integer: sub, AND/OR/XOR/NOT, smin/smax → MIN/MAX; `llvm.abs` as 0 − x
+    then MAX, which is exact including INT_MIN; i64 add/sub through the
+    carry chain;
+  - signed and equality icmp → COMP;
+  - float: fabs/fneg/minnum/maxnum;
+  - fptosi → TRUNC;
+  - sitofp → FLOAT only with a proven ±2²⁴ range;
+  - explicit q31/FIX/FLOAT/CLIP builtins defined by DOMAIN_V8;
+  - IF-conditional compute folds, and v0.8 cops in Type 9/11 branches.
+- **New kernels:** q31_pan, iclamp, phase64, rect_limit and quant (113
+  asm21k words; all 22 v0.8 ops are used).
+- **Evidence (TEST, lane):**
+  - real lab::v8 decode of the asm21k words, and runs on lab::v8::run
+    bit-exact against the IR interpreter and native C at I7 = 0/1;
+  - all older outputs byte-identical;
+  - 41 rejection cases;
+  - 23/24 lane mutants killed. The survivor is a defensive pairing barrier
+    that the lane argues is equivalent; the coordinator has not checked
+    that.
+- **Open:**
+  - phase64 relies on branches leaving AC unchanged (contract DOC, not yet on
+    hardware);
+  - the 14 A8 kernels of v0.4–v0.8 still need independent g21k/assembler-lane
+    assembly and oracle rows for a coordinator three-way check.
