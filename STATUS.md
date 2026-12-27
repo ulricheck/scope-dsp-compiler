@@ -861,3 +861,33 @@ Merged through `integration/g2` into main at this commit.
     hardware);
   - the 14 A8 kernels of v0.4–v0.8 still need independent g21k/assembler-lane
     assembly and oracle rows for a coordinator three-way check.
+
+## 2026-12-27 · D-028 lab encoder/assembler: ACCEPTED (lab/assembler 1691348)
+
+- **Gate:** `LAB_JOBS=4 bash scripts/g3v8.sh`: Debug 333/333 and Release
+  333/333. That includes `assembler.{unit,roundtrip,corpus,reject,kernels}`
+  and the new coordinator test `integration.asm.roundtrip` (TEST). The lane
+  diff touches only `assembler/`.
+- **Lane evidence (TEST):**
+  - Every in-contract g21k fixture word is reproduced bit for bit: 2319 of
+    2739 statement rows, 63 relocations, V4–V8 kernels (263 words), A8 84
+    words, the sharc-kc 17 programs (185 words) and 13 pcrel probes.
+  - All 6 asm21k reject tables are handled.
+  - The 420 statement rows not accepted were reviewed: 376 are forms outside
+    v0.8, and 44 are conditional branch + compute without ELSE (HV-par).
+  - Encodings come from the TR renders. The lane did not read decoder/.
+  - Lane mutation check: 254 mutants, 4 equivalent survivors.
+- **Coordinator round trip (integration.asm.roundtrip, seed 21065):**
+  - Every lab::v8::decode-ok word re-encodes to itself: 1716 case words,
+    989622 of 20M random words, 119414 of 394680 bit-flip words.
+  - 535871 encoder-accepted mutated Instructions all decode back equal.
+  - 0 disagreements on the domain in either direction.
+- **Assembler rejections (documented in assembler/HANDOFF.md):** LCNTR = 0
+  (UM p. 3-35: 2^32 passes), numeric DO ends (TR A-59 vs asm21k ambiguity),
+  UNTIL NOT LCE, ELSE without a condition, wrapping offsets, `Rx - Ry + CI`
+  without `- 1`, label arithmetic, inexact float literals.
+- **Encoder-level note:** `count = 0` is still encodable.
+- **Consequence:** g21k is out of the build path. It remains an offline test
+  reference only.
+- **Open:** the module writer still encodes only v0.2 forms. Packaging
+  lab-asm output (relocations, ret_sync) is G4 step 8.

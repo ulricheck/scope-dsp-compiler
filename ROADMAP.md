@@ -17,7 +17,7 @@
 | G3e contract v0.6 | **accepted** (D-024): calls, returns, PC stack, Type 9/11 branch with compute; `scripts/g3v6.sh` 227/227 Debug+Release | HV-call/HV-par on hardware (owner-gated); next candidates: DO UNTIL loops (loop stacks), LLVM emission of v0.4–v0.6 forms, Type 4 compute + DM access |
 | G3f contract v0.7 | **accepted** (D-025): DO UNTIL LCE loops, loop stack; `scripts/g3v7.sh` 268/268 Debug+Release | HV-short/HV-lcnt/HV-dot/HV-lbr on hardware (owner-gated); next: A8 emission of v0.4–v0.7 forms (D-026) |
 | G3g contract v0.8 | **accepted** (D-027): FIX/TRUNC/FLOAT, fixed ALU and logic, float ABS/NEG/MIN/MAX; `scripts/g3v8.sh` 321/321 Debug+Release | HV-float40/fixtie/cvtaf/sub/truncneg on hardware (owner-gated); next: shifter (SV/SZ/SS), DAG + circular buffers |
-| Lab encoder/assembler | **next after G3g** (D-028): all v0.3–v0.8 forms, labels and fixups; must reproduce every asm21k corpus word | takes g21k out of the build path; g21k stays as a test reference |
+| Lab encoder/assembler | **accepted** (D-028, 1691348): all v0.3–v0.8 forms; reproduces every in-contract asm21k word; integration.asm.roundtrip | g21k is out of the build path (test reference only); next: module writer packages lab-asm output |
 | G5 hardware validation | not authorized | HARDWARE-VALIDATION.md |
 
 ## Next milestones (recommended order)
