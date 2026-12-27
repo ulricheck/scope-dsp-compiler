@@ -581,3 +581,58 @@ Merged through `integration/g2` into main at this commit.
   - **Machine precedence:** a taken nondelayed jump at pc 0xFFFFFF succeeds
     (NOTES_V4.md).
 
+## 2026-12-27 · G3d, contract v0.5 (D-023): ACCEPTED
+
+- **Owner instruction:** "go ahead with v0.5".
+- **Contract:** d2e7644.
+  - jump_pc: target = the jump's own address + the signed 24-bit RELADDR.
+    Targets outside [0, 2²⁴) are unsupported_state; a false condition does
+    no range check.
+  - MUL/ALU same destination: the ALU write wins (UM p. 2-10). The discarded
+    product is still checked and still sets the MUL flags.
+  - ra = rs stays excluded.
+- **Lanes** (each touched only its own folder; none disagreed with the
+  contract):
+
+  | Lane | Commit | Result |
+  |---|---|---|
+  | g21k | aae4464 | 3 kernels, 29 words verbatim. Corpus: 76 linked words. 45 probes, 42 accepted. |
+  | decoder | a337e05 | cases_v5 312 rows; sweep; v4 equivalence; 35/35 mutants killed. |
+  | machine | e2d1116 | 6 machine.v5 tests; 46/47 mutants killed (1 equivalent). |
+  | oracle | b57eaff | Second method re-encodes `(PC, lbl)` itself; 9/9 mutants killed. |
+
+  The g21k lane found that asm21k silently truncates out-of-range numeric PC
+  offsets: 24-bit to the low 24 bits, 6-bit by wrapping. The harness models
+  this for the 4 accepted probe rows.
+- **Harness** (g3v5.py: f3f09f7, a1be53d, 976d1e5, plus the m=s threshold
+  fix):
+  - Pins: ops 723ce594…, kernels 8018e41f….
+  - The v0.4 and v0.3 suites are re-run on v5 (v4 ops, jumps and kernels;
+    v3 ops, cond and kernels) with identical counts.
+- **Evidence (TEST):**
+  - asm: 670 asm21k words, 408 agree ok and 262 are rejected. The new forms
+    are jump_pc under every condition, delayed and nondelayed (17 negative
+    offsets), and 32 overlap words.
+  - ops: 1,136 execs, including 449 overlap rows (322 in domain).
+  - jumps: 1,358 jump_pc execs, including the range edges.
+  - kernels: 3,284 ok and 928 rejected runs. clip_hi_pc runs both branches
+    and repeat_gain_pc covers n = 1..8. 50 mf_overlap rows are rejected by
+    the discarded product alone. Rejected runs replay bit-identically.
+  - negative: 10 scenarios.
+- **Integration mutation:** 10/10 faults caught. They include:
+  - the P+1 reference point;
+  - no sign extension;
+  - no range check, or wrapping instead;
+  - MUL winning;
+  - the discarded product unchecked or not setting flags;
+  - decoder ra = rs allowed, jump/jump_pc swapped, or overlap still
+    rejected.
+- **Gate:** `scripts/g3v5.sh` on clean trees gives 190/190 in Debug and
+  Release (3 module tests skipped by design). Wall time 255 s, RSS 430 MB.
+- **Open:**
+  - HV-pcrel (machine lane O5-1: only UM p. 3-6 ties "PC" to the executing
+    instruction);
+  - HV-prec, now including the discarded-product example;
+  - O5-3: at pc 0xFFFFFF a delayed out-of-range jump_pc gives bad_address
+    because the pc + 1 check comes first (NOTES_V5.md).
+
