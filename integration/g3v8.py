@@ -305,12 +305,29 @@ def patch() -> None:
     v6._compute = _compute
 
 
+def canon(t: str) -> str:
+    """asm21k spelling freedom seen on accepted v0.8 probe rows (g21k dd41df8): case, optional spaces."""
+    t = t.upper()
+    t = re.sub(r"\s*=\s*", " = ", t)
+    t = re.sub(r",\s*", ", ", t)
+    t = re.sub(r"\b(MIN|MAX|COMP)\s+\(", r"\1(", t)
+    t = re.sub(r"= -\s*([RF]\d)", r"= -\1", t)
+    t = re.sub(r"([RF]\d+|CI)\s*([-+])\s*(?=[RF\d]|CI)", r"\1 \2 ", t)
+    return t
+
+
 def text_expect(text: str, wrap: bool = False):
-    """Expected v0.8 logical instruction (imm None = label resolved by the assembler), or None if outside v0.8."""
+    """Expected v0.8 logical instruction (imm None = label resolved by the assembler), or None if outside v0.8.
+
+    wrap=True (accepted probe rows only) also applies canon() and accepts a negative decimal load_imm."""
     t = text.strip()
-    e = new_compute_text(t)
+    e = new_compute_text(canon(t) if wrap else t)
     if e is not None:
         return e
+    if wrap:
+        m = re.fullmatch(r"R(\d{1,2}) = -(\d+);", canon(t))
+        if m and int(m.group(1)) <= 15 and int(m.group(2)) <= 1 << 31:
+            return dict(blank("load_imm"), rn=int(m.group(1)), imm=(-int(m.group(2))) & M32)
     return v7.text_expect(t, wrap=wrap)
 
 
@@ -764,6 +781,13 @@ def cmd_selftest(_a) -> None:
     eq(text_expect("R1 = R1 + 1;"), None, "increment excluded")
     eq(text_expect("F1 = CLIP F2 BY F3;"), None, "float CLIP excluded")
     eq(text_expect("R2 = 0xFFFFFFE1;")["op"], "load_imm", "load_imm")
+    for odd, op in (("r3 = min(r1, r2);", "min_i32"), ("R3=MIN(R1,R2);", "min_i32"), ("F3 = - F2;", "neg_f32"),
+                    ("R3 = R1 - R2 + CI -1;", "sub_ci_i32"), ("R3 = R1 -R2;", "sub_i32"), ("f3 = abs f1;", "abs_f32"),
+                    ("F3=FLOAT R1 BY R2;", "float_by_i32"), ("COMP (R1, R2);", "comp_i32")):
+        eq(text_expect(odd, wrap=True)["op"], op, f"canon {odd}")
+        eq(text_expect(odd) is None or odd in ("COMP (R1, R2);",), True, f"strict {odd}")
+    eq(text_expect("R2 = -31;", wrap=True)["imm"], 0xFFFFFFE1, "negative load_imm")
+    eq(text_expect("R3 = -R2;", wrap=True), None, "canon keeps fixed negation excluded")
     patch()
     e = text_expect("JUMP (PC, 3), R1 = R1 AND R2;")
     eq((e["op"], e["cop"], e["rn"], e["rx"], e["ry"]), ("jump_pc6", "and_i32", 1, 1, 2), "Type 9 with and_i32")
