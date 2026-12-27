@@ -191,3 +191,31 @@ add_test(NAME machine.v7.random COMMAND machine_v7_random_test 21065 200000)
 add_test(NAME machine.v7.program COMMAND machine_v7_program_test 21065 20000)
 add_test(NAME machine.v7.atomic COMMAND machine_v7_atomic_test 21065 40000)
 add_test(NAME machine.v7.v6same COMMAND machine_v7_v6same_test 21065 200000)
+
+# ---- G3g: contract v0.8 (lab::v8::execute/step/run, D-027) -------------------
+# execute_v8.cpp references lab::v8::decode as an external symbol (decoder lane).
+target_sources(lab_machine PRIVATE execute_v8.cpp)
+
+# TEST-ONLY v8 stub decoder (table of logical instructions behind made-up words,
+# tag 0xDB). Never linked into lab_machine; integration links lab_decoder.
+add_library(machine_stub_decoder_v8 STATIC tests/stub_decoder_v8.cpp)
+target_link_libraries(machine_stub_decoder_v8 PUBLIC lab_contract)
+set_target_properties(machine_stub_decoder_v8 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder_v8 PRIVATE ${LAB_MACHINE_WARNINGS})
+
+foreach(t IN ITEMS alu cop fields random v7same)
+  add_executable(machine_v8_${t}_test tests/${t}_v8.cpp)
+  target_link_libraries(machine_v8_${t}_test PRIVATE lab_machine machine_stub_decoder_v8)
+  set_target_properties(machine_v8_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v8_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v8_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+# random (via ref_v7/ref_v6 delegation) and v7same also run lab::v7 code paths
+# whose objects reference lab::v7::decode; ref7 itself is header-only.
+target_link_libraries(machine_v8_v7same_test PRIVATE machine_stub_decoder_v7)
+
+add_test(NAME machine.v8.alu COMMAND machine_v8_alu_test)
+add_test(NAME machine.v8.cop COMMAND machine_v8_cop_test)
+add_test(NAME machine.v8.fields COMMAND machine_v8_fields_test)
+add_test(NAME machine.v8.random COMMAND machine_v8_random_test 21065 200000)
+add_test(NAME machine.v8.v7same COMMAND machine_v8_v7same_test 21065 200000)
