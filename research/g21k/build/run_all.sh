@@ -42,4 +42,5 @@ rm -rf "$O/out-v5"; "$HERE/assemble_v5.sh" "$O/build-m32" "$O/out-v5" || { echo 
 rm -rf "$O/out-v6"; "$HERE/assemble_v6.sh" "$O/build-m32" "$O/out-v6" || { echo "DIFFERS: contract v0.6 tables (assemble_v6.sh)"; rc=1; }
 rm -rf "$O/out-v7"; "$HERE/assemble_v7.sh" "$O/build-m32" "$O/out-v7" || { echo "DIFFERS: contract v0.7 tables (assemble_v7.sh)"; rc=1; }
 rm -rf "$O/out-v8"; "$HERE/assemble_v8.sh" "$O/build-m32" "$O/out-v8" || { echo "DIFFERS: contract v0.8 tables (assemble_v8.sh)"; rc=1; }
+rm -rf "$O/out-v9"; "$HERE/assemble_v9.sh" "$O/build-m32" "$O/out-v9" || { echo "DIFFERS: contract v0.9 tables (assemble_v9.sh)"; rc=1; }
 exit $rc

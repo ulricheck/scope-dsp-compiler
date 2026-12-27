@@ -463,6 +463,60 @@ TEST: 4/4 pass inside `scripts/test.sh` (273/273, 3 skipped by design); mutation
 
 **Not checked:** execution, flags, rounding (HV-float40, HV-fixtie, HV-cvtaf, HV-sub), and route 3 for the v0.8 tables.
 
+### R15. Contract v0.9 (D-029) through route 2 (main `e6f28f0`, 2026-12-27)
+
+**Repro:** `research/g21k/build/assemble_v9.sh <route-2 build> <fresh out dir>` (also the last step of `run_all.sh`). Same pipeline as R14 (`v7_tsv.main` checks, run with `build/v9_tsv.py`'s decoder; negatives through `build/v9_reject.py` = `v7_reject.py` with the TR same-DAG rule; `tr_check.py --same-dag` for the corpus). The corpus `fixtures/f16_v9.asm` is the output of `build/gen_v9_corpus.py`; the script and the `corpus` test both regenerate and compare it. TEST, 2026-12-27: a second run reports all 7 tables "same" (exit 0). The v4…v8 scripts still report all their tables "same", and the v1 `tr_check.tsv` regenerates byte-identically with the edited `tr_check.py`.
+
+**1. The 3 V9 kernels, verbatim** (`fixtures/v9/<kernel>.asm`, same 5 wrapper lines, `line` = listing line + 5).
+- **3/3 assembled and linked, 0 errors, 0 warnings, no listing line needed a change. 58 words:** delay4 13, fir4 19, echo4 26. Entry 0x9000, `ret_sync` 0x8192. Relocations: the 3 `JUMP (PC, ret_sync)` rows and the fir4 `DO fir4_end` row (all R_PCRLONG; DO links to `0c0004000004`).
+- **TR meaning check (`v9_check.tsv`): 58/58 agree.**
+- **OBS: `R4 = DM(2, I5);` assembles as Type 15, `aa0400000002`** (dm_load, DATA = 2), not as Type 4.
+- Other kernel words: `R1 = DM(M1, I0);` `407e00800000` (Type 3 U = 0), `DM(I0, M0) = R0;` `503e80000000` (U = 1, D = 1), `R2 = DM(I1, 1);` `627e09000000` (Type 4 U = 1), `B0 = 0xC220;` `0f400000c220`, `M3 = 0xFFFFFFFF;` `0f23ffffffff`, `I0 = DM(0xC210);` `10100000c210`, `DM(0xC210) = I0;` `11100000c210`, `DM(0xC214) = L4;` `11340000c214`.
+
+**2. Corpus `f16_v9.asm` → `asm21k_words_v9.tsv` / `asm21k_linked_v9.tsv` (800 rows, 0 relocations, `asm21k_relocs_v9.tsv` header only), `tr_check_v9.tsv`: 800/800 agree, 0 warnings.**
+
+| Section | Content | Rows |
+|---|---|---|
+| T3 | 4 forms (load/store × post/pre) with R0–R15, plus the full 8 × 8 I × M grid in every form | 320 |
+| T4post | load and store for every d in −32…31 (R0–R15, I0–I7), plus `0x1F`, `-0x20`, `0x0`, an F spelling | 132 |
+| T4pre | `IF TRUE Rn = DM(d, Ia)` / `IF TRUE DM(d, Ia) = Rn` for every d in −32…31 | 128 |
+| T15 | `DM(n, Ia)` load/store, n inside 6 bits (−32, −1, 0, 1, 2, 31, 0x1F) and outside (32, −33, 63, 64, 0xC100, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, −0x80000000), plus R0–R15 at 0xC100 | 48 |
+| T17 | every I/M/L/B 0–7 = value, plus 9 edge values into M3 | 41 |
+| T14 | every I/M/L/B 0–7, load and store, 8 addresses | 64 |
+| neighbours | DAG2/PM (Types 3, 4, 15, 14, 17, Type 1 pair), 6 conditions × 4 forms, MODIFY (Types 7/19), compute plus move, other ureg classes | 67 |
+
+The 733 in-contract rows classify from their bits (DOMAIN_V9 §1 decoder rules) as the 13 v0.9 ops, and all 67 neighbours as unsupported.
+
+**3. Negatives (`reject_v9.tsv` → `asm21k_reject_v9.tsv`): 89 rows, 41 accepted (8 with a warning), 48 rejected, 0 hangs.**
+- 17 accepted as expected; 16 of them equal the TR word: DAG2 uregs through DAG1 (`M8 = DM(I0, M0)`, `DM(M1, I2) = L12`), PX and LCNTR, Type 16 `DM(I5, M2) = 5`, the Type 1 pair, BITREV, and these spellings: no spaces, lower case, inner spaces, `F4` for `R4`, and explicit `IF TRUE`. `IF NOT LCE MODIFY(I3, M1);` (TR A-42 example) is accepted, but `tr_check` does not cover it.
+- 48 rejected as expected:
+  - DM(Ia, n) with n ∈ {64, −33, 0x100, −64};
+  - IF/compute + `DM(n, Ia)` with n ∈ {−33, 0xC100};
+  - DAG mixing (9);
+  - same-DAG stores and postmodify loads (`I1 = DM(I0, M0)`, `DM(M0, I0) = I1`, `M1`, `L1`, `I9 = PM(I8, M8)`, `DM(0xC100, I0) = B3`);
+  - Type 4 with a non-dreg (5);
+  - IF/compute on Types 14/17 (4);
+  - malformed addresses, R16/I16/M16;
+  - immediate writes with data6 or a direct address;
+  - a label as data6 ("must be a constant");
+  - Type 1 with data6 or with two DM accesses;
+  - `MODIFY(I1, M10)`.
+- **18 accepted although the TR excludes them** (match `DIFFERS`, tr_verdict not-in-tr):
+  - 8 out-of-range data6 values wrap with a warning: `DM(I5, 32|0x20)` → −32, 33 → −31, 63 → −1, `DM(I5, 40) = R4` → −24, `IF TRUE R4 = DM(32|40, I5)` → Type 4 U = 0 with −32 / −24, and `R1 = R2 + R3, DM(40, I5) = R4` → −24.
+  - 5 out-of-range 32-bit values **saturate silently**: `DM(0x100000000, I5)` → `ffffffff`, `DM(-0x80000001, I5)` → `7fffffff`, `I0 = DM(0x100000000)`, `L0 = 0x100000000`, `M0 = -0x80000001`.
+  - 5 same-DAG transfers that the TR A-33/A-65 rule forbids are accepted: premodify reads `I1 = DM(M0, I0)`, `B1 = DM(M3, I2)`, `M12 = PM(M9, I10)`, and Type 15 reads `I1 = DM(2, I0)`, `L7 = DM(0, I7)`. a21000 `instr_type3` exempts "premodify read" from its same-DAG error, while Type 15 has no check for loads. Same-DAG stores are rejected.
+- 6 `undefined` expression spellings are evaluated: `+2`, `1+1`, `0x02` and `-0` give the same words as `2` and `0`, and `DM(2+0xC0FE, I5)` gives DATA 0xC100.
+
+**4. Offline CTests** (`tests/check_v9.py`): `research.g21k.v9.{kernels,corpus,reject,fields}`.
+- `kernels`: verbatim listings, instruction counts, line = listing line + 5, re-decode, and the Type 15 OBS for `R4 = DM(2, I5)`.
+- `corpus`: generator equality; the TR builder on all 800 words; coverage of R0–R15, I0–I7, M0–M7 and the 64 I/M pairs in every Type 3 form, every data6 value in both Type 4 directions, all 32 DAG1 registers in Types 17/14, DM(n, Ia) inside and outside 6 bits, and the 5 neighbour kinds; plus the bit classification.
+- `reject`: row order, TR words, and the 18 known acceptances and 6 undefined spellings pinned.
+- `fields`: the TR-only decode (`v9_tsv.decode`) of all 800 words equals their text. Every field of the 733 in-contract words is asserted against the text (Type 3 U 44 / I 43:41 / M 40:38 / COND / G 32 / D 31 / UREG 30:23; Type 4 bit 44 = 0, I, G 40, D 39, U 38, DATA 32:27, DREG 26:23; Type 15 G 44 / I / D 40 / UREG 39:32 / DATA; Type 14 000100, G 41, D 40, UREG, ADDR; Type 17 UREG, DATA). The 8 wraps and 9 extra checks are asserted too: G for PM in every type, the Table A-9 codes, COND in Types 3 and 4, and the Type 4 / Type 15 choice.
+
+TEST: 4/4 pass, also inside `scripts/test.sh`. Mutation checks on a scratch copy: setting bit 23 in the first corpus word makes `corpus` fail (TR word) and makes `fields` fail (the decode gives R1).
+
+**Not checked:** execution, circular-buffer wrap and the I update (HV-circ, HV-premod, HV-imm6wrap, HV-cb7, HV-lwrite), and route 3 for the v0.9 tables.
+
 ## Uncertainties
 
 - U1. TR figures were read from pdftotext layout, not rendered pages. Field positions agree with g21k and with the earlier rendered-page derivations (GAIN.md), but Type 6 DATAEX (bits 30:27) and Type 19 I (34:32) were inferred from text column alignment. Their agreement with g21k is TEST; their TR reading is HYP.

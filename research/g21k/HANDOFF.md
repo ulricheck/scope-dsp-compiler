@@ -199,3 +199,44 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 2. Extend the fixtures whenever G3/G4 add an instruction form, and regenerate via `run_all.sh`.
 3. **G4:** lint rules for 21065L-invalid forms that g21k accepts (REPORT option A).
 4. Compare A5/A6 module captures with ADI-COFF before assuming any relation.
+
+## Contract v0.9 follow-up (D-029, coordinator): TEST, 2026-12-27
+
+- **Base.** `git merge --ff-only main` fast-forwarded lab/g21k to main `e6f28f0`. Inputs: `include/lab/DOMAIN_V9.md`, `include/lab/contract_v9.hpp`, `integration/kernels/V9-KERNELS.md`, and TR A-33…A-36, A-63, A-65, A-69, Table A-5 and Table A-9 (pdftotext of the TR, sha256 `2395faeb…`).
+- **Paths changed** (all under `research/g21k/`):
+  - new: `build/assemble_v9.sh`, `build/v9_tsv.py`, `build/v9_reject.py`, `build/gen_v9_corpus.py`, `fixtures/v9/*.asm` (3), `fixtures/f16_v9.asm` (generated), `fixtures/reject_v9.tsv`, `tests/check_v9.py`;
+  - outputs: `fixtures/v9_words.tsv`, `v9_check.tsv`, `asm21k_words_v9.tsv`, `asm21k_relocs_v9.tsv` (header only), `asm21k_linked_v9.tsv`, `tr_check_v9.tsv`, `asm21k_reject_v9.tsv`;
+  - edited:
+    - `build/tr_check.py`: Type 4 premodify; decimal/hex data6 with range check; negative Type 15 data; 32-bit range checks; decimal Type 16 data; `tr_alternative()`; the TR same-DAG rule behind `SAME_DAG_RULE` / `--same-dag`, off by default so the frozen v1 row `I0 = DM(0x1, I1);` stays agree;
+    - `CMakeLists.txt` (v9 tests), `build/assemble_fixtures.sh` (skips `*_v9.asm`), `build/run_all.sh` (runs `assemble_v9.sh` last);
+    - BUILD, REPORT, TEST-RESULTS (R15) and this file.
+- **Commands:**
+  - `research/g21k/build/assemble_v9.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 7 tables "same";
+  - `assemble_v4.sh` … `assemble_v8.sh` rerun into scratch: exit 0, all tables "same". The v1 `tr_check.tsv` regenerates byte-identically;
+  - `python3 -B -I research/g21k/tests/check_v9.py . {kernels|corpus|reject|fields}`: 4/4 pass;
+  - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **342/342 passed** (6 skipped by design), including `research.g21k.v9.{kernels,corpus,reject,fields}`.
+- **Kernels.** **3/3 verbatim, 0 errors, 0 warnings, 58 words:** delay4 13, fir4 19, echo4 26. **TR meaning: 58/58 agree.** No listing needs an amendment.
+- **OBS (the V9-KERNELS question): `R4 = DM(2, I5);` assembles as Type 15, `aa0400000002`** (dm_load). asm21k never picks Type 4 for a plain `DM(<n>, Ia)`, whatever n is. It uses Type 4 premodify (U = 0) only when the instruction has an `IF` (including `IF TRUE`) or a compute. So the in-contract dm_*_pre6 words (COND = TRUE, COMPUTE = 0) come only from `IF TRUE Rn = DM(d, Ia);`, for example `6a3e12000000`. With an IF or a compute, n outside −32…31 wraps (32…63, with a warning) or is rejected, even 0xC100.
+- **Corpus.** 800 rows, 0 relocations, **800/800 agree** with the TR builder and with the TR-only field decode.
+  - 733 in-contract rows classify from their bits as the 13 v0.9 ops: Type 3 (4 forms × R0–R15 × the full I × M grid), Type 4 (every d in −32…31, both directions), Type 15 (n inside and outside 6 bits), and Types 17/14 with all 32 DAG1 I/M/L/B registers.
+  - 67 neighbours classify as unsupported: DAG2/PM, conditional moves, MODIFY, compute plus move, and other ureg classes.
+- **Negatives.** 89 rows: 41 accepted (8 with a warning), 48 rejected, 0 hangs. **18 accepted although the TR excludes them** (see *asm21k vs TR* below). 6 expression spellings (`+2`, `1+1`, `2+0xC0FE`, …) are evaluated.
+- **Where asm21k and the TR disagree** (no in-contract word is affected):
+  1. `DM(Ia, 32…63)` and IF/compute `DM(32…63, Ia)` wrap to n − 64, with only a warning (TR A-36: 6-bit range). ≤ −33 and ≥ 64 are rejected.
+  2. 32-bit values out of range saturate silently to 0xFFFFFFFF or 0x7FFFFFFF (Types 15, 14 and 17).
+  3. The TR A-33/A-65 same-DAG rule: asm21k accepts Type 3 premodify reads (`I1 = DM(M0, I0)`, `B1 = DM(M3, I2)`, `M12 = PM(M9, I10)`) and Type 15 reads (`I1 = DM(2, I0)`, `L7 = DM(0, I7)`). It rejects the other same-DAG forms.
+  4. D bit polarity: the type figures do not state it. Read = 0 / write = 1 is taken from Table A-5 DMD/PMD (DOC by analogy); g21k agrees.
+- **Evidence:**
+  - tables: TEST;
+  - Type 4 vs Type 15 choice, wraps and saturation: OBS/TEST of g21k;
+  - field positions: DOC (TR figures, Table A-5, Table A-9), and they agree with g21k on every word;
+  - not evidenced by this lane: addressing semantics, circular wrap and I update (HV-premod, HV-imm6wrap, HV-modwrap, HV-cb7, HV-lwrite, HV-circ).
+- **Uncertainty:**
+  - the TR figures were read from pdftotext layout (U1);
+  - the same-DAG exemption is a21000 behaviour, and no manual explains it;
+  - `IF NOT LCE MODIFY(I3, M1);` is accepted but uncovered by `tr_check` (its condition parser stops at MODIFY).
+- **Blockers:** none.
+- **Next checks:**
+  - the decoder lane can diff its v9 cases against `asm21k_linked_v9.tsv`: the in-contract sections are `ok`, and the neighbours and accepted negatives are `unsupported`;
+  - the lab assembler must emit Type 15 for a plain `DM(n, Ia)` and Type 4 U = 0 for `IF TRUE … DM(d, Ia)`;
+  - it must also reject data6 outside −32…31, 32-bit overflow and same-DAG transfers.
