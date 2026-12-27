@@ -236,3 +236,13 @@ else()
     add_test(NAME integration.v8.${_c} COMMAND ${_g3v8} ${_c})
   endforeach()
 endif()
+
+# D-028: lab encoder/assembler round trip against the lab decoder (coordinator).
+if(TARGET lab_assembler AND TARGET lab_decoder)
+  add_executable(integration_asm_roundtrip asm_roundtrip.cpp)
+  target_link_libraries(integration_asm_roundtrip PRIVATE lab_decoder lab_assembler)
+  target_compile_options(integration_asm_roundtrip PRIVATE -Wall -Wextra -Werror)
+  set(_d ${PROJECT_SOURCE_DIR}/decoder)
+  add_test(NAME integration.asm.roundtrip COMMAND integration_asm_roundtrip
+           ${_d}/cases_v3.tsv ${_d}/cases_v4.tsv ${_d}/cases_v5.tsv ${_d}/cases_v6.tsv ${_d}/cases_v7.tsv ${_d}/cases_v8.tsv)
+endif()
