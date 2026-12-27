@@ -175,3 +175,78 @@ MV statement needs a DOMAIN_V2 note or a hardware observation request.
   Python 3.11.15). The mismatch tests that use validate_capture still pass.
 - For the mismatch lane: to record Vol, write vol.f32le, add its manifest
   entry, then reseal SHA256SUMS (`seal` must include declared extras).
+
+# Oracle handoff (contract v0.3, D-019)
+
+- Base: main 684908e (fast-forwarded). Paths (oracle/ only): v3_exact.py,
+  generate_v3.py, make_rejected_v3.py, rejected_v3.json, tests/v3_second.py,
+  tests/common_v3.py, tests/test_v3_{exact,repeat,kernels}.py, CMakeLists.txt,
+  ORACLE.md, HANDOFF.md. v1/v2 files unchanged (hashes re-pinned in oracle.v3.repeat).
+- Independence: derived from DOMAIN_V3.md and V3-KERNELS.md only. Did not read
+  machine/, decoder/, experimental/llvm-sharc/ or the asm21k/A8 fixtures.
+
+## Results (TEST, 2026-12-27, GCC 13, Python 3.11.15; same hashes with 3.12.3)
+
+- ops (lab.v3ops.v1): 01892e8fc7d22323c96419432d8cb2e0f774443d8d35c31c333392e29d158746, 1148 rows
+- kernels (lab.v3kernels.v1): c0d7da26d7078f7a55298ae123a35737a786f303b3ba179fcc8e977e3d1a34b3, 1059 rows
+- rejected_v3.json: 60 rows (operand 19, tie 12, zero 9, overflow 8, tiny 7, ssfr_a 1, ssfr_b 2, ssfr_c 2)
+- Tests: oracle.v3.exact, oracle.v3.repeat and oracle.v3.kernels are new.
+  `LAB_JOBS=4 bash scripts/test.sh`: 116/116 passed (3 module.* skipped by design).
+- Commands: see ORACLE.md "Contract v0.3".
+
+## Manual vs DOMAIN_V3 (reported; behaviour = DOMAIN_V3)
+
+1. **The ties-to-even statement exists (UM p.2-8).** Quote: "If the result
+   before rounding is exactly halfway between two numbers in the destination
+   format (differing by an LSB), the processor rounds the result to the number
+   that has an LSB equal to 0." Example: 3f800000 + 33800000 (1 + 2^-24) would
+   give 3f800000, and 3f800001 + 33800000 would give 3f800002; both are
+   rejected now. The statement is in the general "Data Formats" chapter.
+   Whether it also covers the SSFR bit-32 tie (v0.2 class b) is not stated.
+   The coordinator can lift rule 5 once the other lanes confirm.
+2. **Tiny is checked before rounding (conservative, not a contradiction).**
+   TR p.B-26/B-27 define AZ/AU on the post-rounded result, and TR p.B-62 MU on
+   "the result". Minimal example: 3f7ffffe * 00800001 has
+   e = 2^-126(1 - 2^-46) and RN(e) = 2^-126, a normal value. DOMAIN_V3 rule 3
+   rejects it; on hardware it is probably 00800000 with mu = 0.
+3. **The UM p.2-18 AV wording is inconsistent with TR p.B-6.** The UM says the
+   ALU "sets AV and AOS whenever the XOR of the two most significant bits is
+   1"; the TR says the XOR of the carries of the two most significant adder
+   stages. Minimal example: add_i32 40000000 + 00000000 = 40000000. A literal
+   UM reading gives av = 1 (bits 31:30 = 01); TR and DOMAIN_V3 give av = 0. I
+   implemented the TR rule, which is signed overflow.
+4. Minor points with no in-domain effect:
+   - TR flag tables list "AU", which is not an ASTAT bit (UM Table 2-3); only
+     the sticky AUS exists, and it is never set in-domain.
+   - TR p.B-31 says COMP's ASTAT MSB "is the AND of AZ and AN", which is
+     self-contradictory for X > Y.
+   - COMP shifts CACC (ASTAT 31:24). That is not modelled, as DOMAIN_V3 says.
+
+## Domain observations for the coordinator (behaviour as specified)
+
+- The e = 0 rule rejects common VCV situations:
+  - attenuverter or gain with att/b = +0;
+  - mixer2 with a = -b;
+  - muladd with a·b = -c;
+  - graph_fb_comb with the comb state at rest, z = +0 (z ⊗ g = 0);
+  - onepole with x = y1, i.e. a settled filter.
+  Seed 21065 gives 105 rejected kernel rows of 1059 (ops: 205 of 1148).
+  - **Decision for the coordinator:** whether exact zero results (e = 0 → +0)
+    should become in-domain in a later contract, at least for mul and add.
+- phase_acc: s = 1.0 exactly (for example 0.75 + 0.25) is rejected because
+  t = 0.
+
+## Uncertainty
+
+- The class names (operand, zero, tiny, overflow, tie, ssfr_*) are an oracle
+  convention. Rows carry only the error; classes are only in rejected_v3.json.
+- The distributions are weighted toward boundaries; they are not uniform.
+
+## Blockers
+
+None.
+
+## Next check
+
+Integration: pin both hashes. Run the asm21k words for every kernel row with
+I7 ∈ {0, 1} and both start statuses. Compare out, state and the full status.
