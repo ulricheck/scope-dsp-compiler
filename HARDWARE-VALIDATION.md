@@ -121,3 +121,15 @@ interpreter alone.
 
 See ARTIFACT-REQUESTS.md: board identity evidence, the operator's restore
 procedure, and authorized captures of existing atoms.
+
+## Contract v0.9 (D-029, DOMAIN_V9 §5)
+
+| ID | Check |
+|---|---|
+| HV-circ | UM 4-10 wrap rule at its edges: I = B + L − 1 with M = +1; I = B with M = −1; \|M\| = L − 1 |
+| HV-imm6wrap | does `DM(Ia, <data6>)` wrap when L ≠ 0? (UM 4-9 vs 4-10) |
+| HV-modwrap | does MODIFY(Ia, Mb) wrap? |
+| HV-cb7 | is STKY CB7S set by a postmodify through I7 when L7 = 0? |
+| HV-lwrite | does writing L change I or B? |
+| HV-premod | premodify restrictions on silicon rev 0.3 (UM 4-6) |
+| HV-condmove | with a false COND on a Type 3/4 postmodify, is the I update also suppressed? (A9-6) |

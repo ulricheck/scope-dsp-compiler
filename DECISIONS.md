@@ -373,7 +373,13 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
     compares the encoder against the asm21k corpora.
 - **Not covered:** general C still needs strategy C (D-026).
 
-**D-029 · 2026-12-27 · PROPOSED: contract v0.9 = DAG1 addressing and circular buffers.**
+**D-029 · 2026-12-27 · APPROVED (owner: "go ahead with v0.9"): contract v0.9 = DAG1 addressing and circular buffers.**
 - See PROPOSAL-V9.md: forms F1–F7, the exclusions, and the ambiguities
   A9-1…A9-5, which are kept out of scope.
 - Awaiting owner approval. No lane has started.
+- **Binding documents:** contract_v9.hpp, DOMAIN_V9.md and
+  integration/kernels/V9-KERNELS.md.
+- **One narrowing against the proposal (A9-6):** v0.9 moves require
+  COND = TRUE. The manual does not settle whether a false condition also
+  suppresses the postmodify update.
+- **Gate:** G3h, run by scripts/g3v9.sh.
