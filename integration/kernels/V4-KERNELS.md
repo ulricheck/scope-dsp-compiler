@@ -53,7 +53,7 @@ mf_mac3:
 Dataflow: p1 = a ⊗ b; (p2 = c ⊗ d ∥ t = p1 ⊕ e); o = t ⊕ p2. Steps 11.
 
 ### mf_mac3_sub (mf_mul_sub)
-Slots as mf_mac3.
+Slots: a C100, b C102, c C104, d C106, e C108 (sync in); out C10A (sync out).
 ```
 mf_mac3_sub:
         R1 = DM(0xC100, I7);
