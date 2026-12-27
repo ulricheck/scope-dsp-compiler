@@ -57,6 +57,19 @@ The comparison target comes from the independent models in
 `reference-models/` (research lane A7) and the oracle, never from the lab
 interpreter alone.
 
+## Contract readings to confirm on hardware (no trial authorised)
+
+- **HV-zero (D-021, DOC reading, not OBS):** `F2 = F0 * F1` with F0 = +0 and
+  F1 = 1.0, from ASTAT with MU = 1. The contract predicts F2 = 00000000,
+  MN = MU = MV = MI = 0. TR p. B-62 could also be read as MU = 1 for a zero
+  result. If the hardware sets MU, amend DOMAIN_V3 so that +0 products set
+  mu = 1. Only the mul status rule and the harness model change; the kernels
+  do not.
+- **HV-tie (D-021, DOC):** `F2 = F0 + F1` with 1.0 + 2⁻²⁴ should give
+  3f800000 (to even), and 1.0 + 2⁻²³ + 2⁻²⁴ should give 3f800002.
+- **Still excluded, a candidate for a later trace:** the sign and AZ/AN of
+  x + (−x), and of x × (+0) with x < 0.
+
 ## Open dependencies
 
 See ARTIFACT-REQUESTS.md: board identity evidence, the operator's restore

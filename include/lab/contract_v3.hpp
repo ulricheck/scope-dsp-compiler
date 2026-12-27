@@ -31,6 +31,8 @@
 namespace lab::v3 {
 
 inline constexpr int contract_minor = 3;
+// v0.3.1 (D-021): DOMAIN_V3 float ties-to-even and +0 products. Interface unchanged.
+inline constexpr int contract_patch = 1;
 
 enum class Op {
   mul_f32, mul_ssfr, add_f32, sub_f32, pass_f32, comp_f32, add_i32,

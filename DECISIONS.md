@@ -206,3 +206,22 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
     found independently by both the machine and oracle lanes. It does not cover
     the SSFR tie.
   - The owner's decision on +0 results.
+
+**D-021 · 2026-12-27 · Contract v0.3.1: float ties and +0 products.**
+- Owner instruction: "go ahead with v0.3.1 as recommended".
+- **Ties:** exclusion 5 is lifted for mul_f32, add_f32 and sub_f32, which now
+  round ties to even (UM p. 2-8, quoted by the machine and oracle lanes). The
+  SSFR tie exclusion (v0.2 (b)) stays.
+- **+0 products:** mul_f32 with e = 0 gives +0 when the other operand is +0 or
+  positive. The flags are mn = mv = mu = mi = 0. When the other operand is
+  negative, the product (−0) is still rejected, because MN on −0 is not stated.
+- **Zero sums:** still rejected until a manual statement or a trace gives the
+  sign of x + (−x).
+- **MU on an exact zero:** this is a documented reading (UM p. 2-36 definition
+  plus the IEEE clause on p. 2-4) against the terse TR p. B-62. It is recorded
+  as HV-zero and must be confirmed independently by both lanes.
+- **Unchanged:** tiny-before-rounding stays stricter than the hardware's
+  after-rounding test, and the fixed-point AV wording follows the TR. Both are
+  conservative.
+- **Interface:** unchanged. `lab::v3::contract_patch = 1`.
+

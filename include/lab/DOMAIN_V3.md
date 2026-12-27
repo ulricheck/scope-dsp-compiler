@@ -1,5 +1,8 @@
 # Contract v0.3 numeric and state domain (coordinator-owned, binding for machine and oracle)
 
+Revision **v0.3.1** (D-021) amends the float rules below: ties round to even,
+and a multiply by +0 with a non-negative other operand is in domain.
+
 This is a lab contract, not processor exception behaviour. Anything the
 manuals leave ambiguous is excluded and returns `unsupported_number` or
 `unsupported_state`; it is never guessed. Each lane must confirm every rule
@@ -17,22 +20,39 @@ registers are modelled as zero.
   the nearest binary32 value with an unbounded exponent range.
 - **Reject `unsupported_number`** if any of these holds:
   1. an operand ∉ N0;
-  2. e = 0;
-  3. |e| < 2⁻¹²⁶ (tiny before rounding);
-  4. |r| > the largest finite binary32 value (overflow);
-  5. e lies exactly halfway between two adjacent binary32 values (**tie**).
-     Ties-to-even is excluded until every lane finds an explicit manual
-     statement, mirroring v0.2 exclusion (b).
-- Otherwise the result is r, which is in N. It is written as 32 bits with the
-  extension zero.
-- Note: for mul_f32 this **replaces** the exact-only v0.1/v0.2 domain. Inexact
-  products are now allowed, but zero results are rejected. v0.1 and v0.2 stay
-  frozen and unchanged.
+  2. e = 0, except for mul_f32 as below;
+  3. |e| < 2⁻¹²⁶ with e ≠ 0 (tiny before rounding);
+  4. |r| > the largest finite binary32 value (overflow).
+- **Ties (v0.3.1):** if e lies exactly halfway between two adjacent binary32
+  values, r is the one whose LSB is 0 (UM p. 2-8, "Round-Toward-Nearest").
+  The halfway case between the largest finite value and 2¹²⁸ therefore rounds
+  to 2¹²⁸ and is rejected by rule 4, as the UM states. The v0.2 SSFR tie
+  exclusion (b) is **not** lifted.
+- **Zero products (v0.3.1):** for mul_f32 with e = 0, i.e. at least one
+  operand is +0:
+  - if the other operand is +0 or positive, the result is **+0** (bits
+    00000000) and is in domain;
+  - if the other operand is negative, the IEEE result would be −0, and the MN
+    flag of a −0 result is not stated in the manuals. This stays **rejected**.
+  - Zero sums (add_f32 and sub_f32 with e = 0) stay rejected, because the sign
+    of x + (−x) is not stated in the manuals.
+- Otherwise the result is r, which is in N, or +0 from a zero product. It is
+  written as 32 bits with the extension zero.
+- Note: for mul_f32 this **replaces** the exact-only v0.1/v0.2 domain. v0.1 and
+  v0.2 stay frozen and unchanged.
 
 ## Status rules (in domain)
 
 "Unchanged" means the bit keeps its value from before the instruction. No STKY
 bit is ever set by an in-domain float op.
+
+For a +0 product (v0.3.1): mn = 0 (+0 is not negative, UM p. 2-35), mi = 0
+(no NaN and no ∞ × 0), mv = 0, and **mu = 0**. MU follows UM p. 2-36 (MU means
+"smaller than the smallest number the processor can represent", and +0 is
+representable) together with the IEEE 754 compatibility clause of UM p. 2-4,
+under which an exact zero is not an underflow. TR p. B-62 ("unbiased exponent
+of the result is less than −126") does not single out zero. This is a
+documented reading, not an observation; see HARDWARE-VALIDATION.md HV-zero.
 
 | op | ALU ASTAT (az av an ac as ai af) | MUL ASTAT (mn mv mu mi) | STKY |
 |---|---|---|---|

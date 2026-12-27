@@ -1,6 +1,7 @@
 #include "lab/contract_v3.hpp"
 #include <type_traits>
 static_assert(lab::v3::contract_minor == 3);
+static_assert(lab::v3::contract_patch == 1);
 static_assert(std::is_aggregate_v<lab::v3::Instruction>);
 static_assert(std::is_aggregate_v<lab::v3::Status>);
 int main() {
