@@ -326,3 +326,27 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 
   Every emitted form must be checked through asm21k, the oracle and the lab
   emulator, as in G3b.
+
+**D-027 · 2026-12-27 · Contract v0.8 (G3g): conversions, fixed-point ALU and logic, float ABS/NEG/MIN/MAX.**
+- Owner instruction: "go ahead with v0.8".
+- Interface: `include/lab/contract_v8.hpp` (lab::v8, 22 new ops, no new
+  state). Domain: `DOMAIN_V8.md`. Kernels: `V8-KERNELS.md` (cvt_gain,
+  clamp_i, carry64, rect_lim).
+- **Readings (DOC with inference; each has a hardware check):**
+  - The visible FLOAT result is round-toward-zero to binary32. It is rounded
+    at 40 bits, and RND32 = 1 consumers drop the 8 LSBs (HV-float40).
+  - FIX rounds ties to even (HV-fixtie).
+  - FIX, TRUNC and FLOAT set AF (HV-cvtaf).
+  - The subtract carry means "no borrow" (HV-sub).
+- **Excluded, because the sources disagree or are silent:**
+  - fixed `ABS` (TR p. B-17 and UM p. 2-18 disagree on AC);
+  - fixed negation (its carry is not stated);
+  - FIX of −2³¹, which TR p. B-40 flags as an overflow;
+  - CLIP with an operand of −2³¹;
+  - conversion scales outside −128…127;
+  - pre-rounded denormals.
+- **Deferred:** the shifter (it adds the SV/SZ/SS flags to Status); DAG
+  addressing and circular buffers are v0.9.
+- **A8 consequence:** `sitofp` (round to nearest) is not FLOAT for values
+  with more than 24 significant bits. The translator must use an explicit
+  builtin or prove the operand range.

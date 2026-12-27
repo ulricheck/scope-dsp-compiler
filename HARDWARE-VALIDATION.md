@@ -105,6 +105,14 @@ interpreter alone.
   Excluded until a trace decides it.
 - **HV-lbr (D-025, open):** a delayed jump inside a counter loop with e − 2
   in its slot. Is the counter decremented? Excluded until traced.
+- **HV-float40 (D-027, DOC + inference):** `R0 = 0x01000003; F1 = FLOAT R0;`
+  then store R1 and store F1 × 1.0. Both should read 0x4B800001
+  (round toward zero). Round to nearest would give 0x4B800002.
+- **HV-fixtie (D-027, DOC):** FIX of 2.5 and of 3.5 gives 2 and 4 with TRUNC = 0.
+- **HV-cvtaf (D-027, reading):** after FIX, TRUNC and FLOAT, ASTAT AF = 1.
+- **HV-sub (D-027, DOC + inference):** after `R2 = R0 - R1` with R0 = 1 and R1 = 2,
+  AC = 0. With R0 = 2 and R1 = 1, AC = 1. The +CI−1 form follows the same
+  convention.
 - **Still excluded, a candidate for a later trace:** the sign and AZ/AN of
   x + (−x), and of x × (+0) with x < 0.
 
