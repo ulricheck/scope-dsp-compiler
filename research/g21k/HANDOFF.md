@@ -50,6 +50,31 @@ LAB_JOBS=4 bash scripts/test.sh
   - `fcmp ult` → `COMP` + `LT` is false for NaN, whereas `ult` is true. This is outside A8's stated no-NaN domain.
 - **Observation:** TR A-65's own example `DM(24,I5)=TCOUNT;` uses a bare TCOUNT ureg. Everywhere else the 21065L TR has only the TCOUNT0/1 IOP registers (TR App. E). The example text looks inherited from the 21020/21060 manuals. This does not change the classification of TPERIOD/TCOUNT as g21k-only for the 21065L (Table A-10), but the TR is internally inconsistent here.
 
+## Contract v0.4 follow-up (D-022, coordinator): TEST, 2026-12-27
+
+- **Base.** `git merge --no-edit main` fast-forwarded lab/g21k to main `9335a85`. Inputs: `integration/kernels/V4-KERNELS.md`, `include/lab/DOMAIN_V4.md` and D-022.
+- **Paths changed** (all under `research/g21k/`):
+  - new: `build/assemble_v4.sh`, `build/v4_tsv.py`, `build/v4_reject.py`, `build/pcrel_tsv.py`, `fixtures/v4/*.asm` (8), `fixtures/f12_v4.asm`, `fixtures/reject_v4.tsv`, `fixtures/pcrel/pcrel_probe.asm`;
+  - outputs: `fixtures/v4_words.tsv`, `v4_check.tsv`, `asm21k_words_v4.tsv`, `tr_check_v4.tsv`, `asm21k_reject_v4.tsv`, `pcrel_probe.tsv`;
+  - edited: `build/assemble_fixtures.sh` skips `*_v4.asm` and reads sources from its own copy; `build/run_all.sh` runs `assemble_v4.sh` last. REPORT, TEST-RESULTS (R10) and this file were also updated.
+- **Commands:**
+  - `research/g21k/build/assemble_v4.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>` (TEST: exit 0, all 6 tables "same" on rerun);
+  - `assemble_fixtures.sh m32 …` was rerun after the edit, and the v1 tables are byte-identical: words, relocs, linked, reject and tr_check;
+  - `LAB_JOBS=4 bash scripts/test.sh`: 136/136 passed (3 skipped by design).
+- **Kernels.** **8/8 assembled and linked verbatim, 0 errors, 0 warnings, 78 words**: mf_mac3 11, mf_mac3_sub 11, midside 6, ms_gain 9, clip_hi 9, clip_lo_gain 11, repeat_gain 11, phase_wrap 10.
+  - Each kernel starts at 0x9000 and `ret_sync` is at 0x8192.
+  - The relocations are the JUMP rows only (`R_ADDR24`).
+  - **TR meaning: 78/78 agree.** No listing line failed, and no encoding disagrees with TR A-45..A-47 or B-94..B-104.
+  - `v4_words.tsv` `line` = line in `fixtures/v4/K.asm` = listing line (label = 1) + 5.
+- **mf_mac3_sub interpretation.** "line 7" was taken as the one `F2 = F0 * F4, F9 = F8 + F12;` line, with label `mf_mac3_sub:`. Counting the label as line 1, line 7 would be `F8 = F1 * F5;`. Please confirm, or add a full listing.
+- **Corpus.**
+  - `asm21k_words_v4.tsv`: 57 positive rows, 57/57 agree with the TR encoder.
+  - `asm21k_reject_v4.tsv`: 66 negative or out-of-contract rows, **48 accepted, 18 rejected**. 3 differ from our TR reading: CALL (CI) accepted, JUMP (LA, CI) accepted, and the TR-text spelling `Fa = FIX …` rejected (Ra accepted). The float average multifunction (011100) is accepted although TR Table B-10 has no such row.
+  - Coincident destinations are all accepted; only ra = rs warns.
+- **PC-relative (v0.5 research, OBS).** g21k encodes `(PC, lbl)` as **lbl − address of the jump instruction itself**. This holds for all 15 label rows (Types 8, 9, 10, 12, 13), via the linker `R_PCRLONG` (`link/relocate.c:184-191`) and the assembler's short resolution (`asm/action.c` `reloc_pc_rel_short`). No `+1` or pipeline offset is applied. A numeric `(PC, n)` encodes n.
+  - New silent defect: a forward label inside an absolute expression evaluates to 0.
+  - This is assembler convention, not hardware. See REPORT.md.
+
 ## Evidence
 
 - TEST: the tables in `fixtures/` and the commands above.
@@ -68,6 +93,11 @@ LAB_JOBS=4 bash scripts/test.sh
 None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 
 ## Next checks
+
+0. **v0.4:**
+   - Integration can read `fixtures/v4_words.tsv` (the linked words) for lab_machine v4 runs.
+   - The coordinator may confirm the mf_mac3_sub reading.
+   - For v0.5, decide whether to adopt the "own address" convention, as a DOC/OBS-backed assumption or after a measurement.
 
 1. **Coordinator:** add a CTest that reads `fixtures/asm21k_words.tsv` and checks the supported rows through `lab::decode` (no g21k needed at test time).
 2. Extend the fixtures whenever G3/G4 add an instruction form, and regenerate via `run_all.sh`.

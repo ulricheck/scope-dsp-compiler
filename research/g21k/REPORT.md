@@ -19,6 +19,7 @@ Lane lab/g21k, worker report, 2026-12-26.
   - It accepts several 21020/2106x-only or undocumented constructs: TPERIOD/TCOUNT as registers, EMUIDLE, (xxIR) rounding and function-unit opcodes.
   - It knows neither the 21065L memory map nor its IOP names.
   - It silently wraps out-of-range PC-relative offsets.
+- **Contract v0.4 (D-022, 2026-12-27).** All 8 V4 kernels assemble and link verbatim (78 words). The TR meaning matches the listing for 78/78 words. The f12 corpus has 57/57 TR agree. For v0.5, g21k encodes `(PC, lbl)` as lbl − address of the jump itself (OBS; section below and TEST-RESULTS R10).
 - **Licence.** The binutils are GPL-2.0-or-later per the README and Makefiles. Two unused headers are "All Rights Reserved". The compiler backend is GPL-1.0-or-later. The lab ran the tools and committed only original material.
 - **Historical archives** (Task 5). The original ADI archives (`sharcdebug.zip`, `g21k-3.3-src.tar.Z`), and with them the ADI debugger and emulator sources, are not publicly retrievable today.
 
@@ -130,6 +131,38 @@ Recommendation:
 5. **A8 (LLVM).**
    - Use `cc1` output (`fixtures/cc/kernels.s`) and `21k.{c,h,md}` as idiom and ABI references only (GPL; Q3).
    - The g21k assembler can be A8's back-end assembler for experiments.
+
+## Contract v0.5 research: what g21k encodes for PC-relative label references (OBS, 2026-12-27)
+
+D-022 excludes PC-relative jumps because the TR's "added to the current PC
+value" (TR A-47; UM p. 3-17) does not say which address is the current PC.
+The evidence below is **assembler convention (OBS/TEST of g21k), not hardware**.
+It says what ADI's 1990s tool chain writes into RELADDR. It does not say what
+the sequencer adds RELADDR to.
+
+**Probe:** `fixtures/pcrel/pcrel_probe.asm` (original), assembled by
+`build/assemble_v4.sh` and linked like the v0.4 kernels (seg_sync at 0x9000,
+ret_sync at 0x8192). The table is `fixtures/pcrel_probe.tsv`, with 19
+PC-relative rows. For each row it lists the object field, the linked field,
+the target address taken from the source, and two hypotheses:
+- `own`: RELADDR = target − address of the jump itself;
+- `next`: RELADDR = target − (address of the jump + 1).
+
+**Findings:**
+1. **Syntax.** `JUMP (PC, lbl)`, `CALL (PC, lbl)`, `IF c JUMP (PC, lbl) (DB)` and `(PC, lbl + n)` are accepted. A label operand names the **target**, not a displacement. A numeric operand (`(PC, 3)`) is the displacement itself, so `JUMP (PC, 3)` and `JUMP (PC, lbl)` with lbl three words ahead give the same word. The VisualDSP++ 5.0 assembler manual (rev 3.4, p. 2-12, `ccall` macro: `JUMP (pc, x) (db);`) uses the same label form (DOC-3P, later ADI tools).
+2. **All 15 label rows match `own` and none match `next`.** This covers Type 8 jump/call (forward, backward, delayed, conditional), a jump to the label just before it (`JUMP (PC, back)` at 0x900b, back = 0x900a, gives −1), the external `ret_sync` (0x9005 → 0x8192 gives −3699 = 0x8192 − 0x9005), `lbl + 1`, Type 9 and Type 10 6-bit forms, and DO (Types 12 and 13).
+3. **Mechanism, 24-bit forms.** The assembler writes the section-relative target into the field with an `R_PCRLONG` (6) relocation (`binutils/asm/action.c` `reloc_pc_rel_long`: field += symbol value, nothing subtracted). `ld21k` then computes field + relocation offset − *output address of the relocated instruction* (`binutils/link/relocate.c:184-191`: `value.l -= (r_vaddr - s_vaddr) + vaddr`). The subtrahend is the instruction's own address. There is no +1 or +2 pipeline offset anywhere.
+4. **Mechanism, 6-bit forms (Types 9 and 10).** These are resolved by the assembler with no relocation (`action.c` `reloc_pc_rel_short`: `rel_val = value - newpc`, where newpc is the address of the instruction being emitted). This is the same convention.
+5. **Consistency with the TR.** For DO loops, TR A-59/A-61 states the convention explicitly: "RELADDR specifies the end-of-loop address relative to the DO LOOP instruction address". g21k applies the same rule to Type 8, 9 and 10 jumps. The TR states no such sentence for jumps.
+6. **g21k defect (new, silent).** In an absolute expression, a **forward** label counts as 0 and no relocation is emitted. `JUMP (PC, back - fwd2)` with fwd2 defined later encodes 10 (the section offset of `back`) instead of −13. With both labels already defined, `(PC, fwd - start)` encodes the correct constant 7. Lab assembler tests must not use g21k for label-difference operands with forward references.
+7. Already known (TEST-RESULTS R4): there is no range check on numeric 24-bit PC-relative operands. The 6-bit forms do check ("PC relative short branch is out of range.").
+
+**What this means for v0.5 (proposal only, for the coordinator):** g21k's
+convention is that `(PC, lbl)` encodes lbl − address of the jump. If v0.5
+adopts "branch target = address of the jump + RELADDR", every g21k-assembled
+word in `pcrel_probe.tsv` lands on its label. That is a statement about the
+tool's convention. Hardware confirmation (UM p. 3-17 "current PC") would still
+need an authorized measurement, or another ADI DOC that names the address.
 
 ## Remaining uncertainty
 

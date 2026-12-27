@@ -1,0 +1,67 @@
+expect	got	match	word	tr_word	tr_verdict	text	message	reason
+accept	accept	as expected	06be00009000	06be00009000	agree	CALL 0x9000;	-	TR A-45: Type 8 B=1; outside v0.4 (CALL excluded, D-022)
+accept	accept	as expected	06be04009000	06be04009000	agree	CALL 0x9000 (DB);	-	TR A-45 CALL syntax lists (DB) only; outside v0.4
+accept	accept	as expected	068000009000	068000009000	agree	IF EQ CALL 0x9000;	-	TR A-45; outside v0.4
+reject	reject	as expected	-	-	-	CALL 0x9000 (LA);	%asm21000 - neg.asm, line 2: User Error CALL 0x9000 (LA); The loop abort modifier is illegal on call instructions. No object code or listing file has been produced.	TR A-45 CALL syntax has no (LA); 'For calls, A and CI are ignored'
+reject	accept	DIFFERS	06be01009000	06be01009000	agree	CALL 0x9000 (CI);	-	TR A-45 CALL syntax has no (CI); 'For calls, A and CI are ignored'
+accept	accept	as expected	067e00009000	067e00009000	agree	JUMP 0x9000 (LA);	-	TR A-45 A bit; outside v0.4 (LA excluded)
+accept	accept	as expected	063e01009000	063e01009000	agree	JUMP 0x9000 (CI);	-	TR A-45 CI bit; outside v0.4 (CI excluded)
+accept	accept	as expected	067e04009000	-	uncovered: compute form not in checker: JUMP0X9000(DB,LA)	JUMP 0x9000 (DB, LA);	-	TR A-45 syntax (DB, LA)
+accept	accept	as expected	063e05009000	-	uncovered: compute form not in checker: JUMP0X9000(DB,CI)	JUMP 0x9000 (DB, CI);	-	TR A-45 syntax (DB, CI)
+reject	accept	DIFFERS	067e01009000	-	uncovered: compute form not in checker: JUMP0X9000(LA,CI)	JUMP 0x9000 (LA, CI);	-	TR A-45 syntax lists no (LA, CI) combination
+accept	accept	as expected	073e00000005	073e00000005	agree	JUMP (PC, 5);	-	TR A-47 Type 8 PC-relative 00111; outside v0.4
+accept	accept	as expected	072004fffffb	072004fffffb	agree	IF NE JUMP (PC, -5) (DB);	-	TR A-47 PC-relative; outside v0.4
+accept	accept	as expected	07be00000002	07be00000002	agree	CALL (PC, 2);	-	TR A-47 PC-relative call; outside v0.4
+accept	accept	as expected	083e00000000	083e00000000	agree	JUMP (M8, I8);	-	TR A-48 Type 9 indirect; outside v0.4
+accept	accept	as expected	060800009000	060800009000	agree	IF AV JUMP 0x9000;	-	UM Table 3-4 code 4; condition outside v0.4
+accept	accept	as expected	060600009000	060600009000	agree	IF AC JUMP 0x9000;	-	UM Table 3-4 code 3; outside v0.4
+accept	accept	as expected	060a00009000	060a00009000	agree	IF MV JUMP 0x9000;	-	UM Table 3-4 code 5; outside v0.4
+accept	accept	as expected	060c00009000	060c00009000	agree	IF MS JUMP 0x9000;	-	UM Table 3-4 code 6; outside v0.4
+accept	accept	as expected	060e00009000	060e00009000	agree	IF SV JUMP 0x9000;	-	UM Table 3-4 code 7; outside v0.4
+accept	accept	as expected	061000009000	061000009000	agree	IF SZ JUMP 0x9000;	-	UM Table 3-4 code 8; outside v0.4
+accept	accept	as expected	061200009000	061200009000	agree	IF FLAG0_IN JUMP 0x9000;	-	UM Table 3-4 code 9; outside v0.4
+accept	accept	as expected	061a00009000	061a00009000	agree	IF TF JUMP 0x9000;	-	UM Table 3-4 code 13; outside v0.4
+accept	accept	as expected	061c00009000	061c00009000	agree	IF BM JUMP 0x9000;	-	UM Table 3-4 code 14; outside v0.4
+accept	accept	as expected	062800009000	062800009000	agree	IF NOT AV JUMP 0x9000;	-	UM Table 3-4 code 20; outside v0.4
+accept	accept	as expected	062600009000	062600009000	agree	IF NOT AC JUMP 0x9000;	-	UM Table 3-4 code 19; outside v0.4
+accept	accept	as expected	061e00009000	061e00009000	agree	IF NOT LCE JUMP 0x9000;	-	UM Table 3-4 code 15 (NOT LCE in IF); outside v0.4
+reject	reject	as expected	-	-	-	IF LCE JUMP 0x9000;	%asm21000 - neg.asm, line 2: User Error IF LCE JUMP 0x9000; The loop counter expired (LCE) condition is illegal in an if statement. No object code or listing file has been produced.	UM Table 3-4: LCE only as DO UNTIL termination; code 15 in IF is NOT LCE
+accept	accept	as expected	063e00009000	063e00009000	agree	IF FOREVER JUMP 0x9000;	-	UM Table 3-4 code 31 alias of TRUE (probe; in v0.4 as TRUE)
+accept	accept	as expected	013e004408ff	013e004408ff	agree	R0 = R3 * R7 (SSFR), R8 = R11 + R15;	-	TR B-102 Table B-10 opcode 000100; fixed multifunction outside v0.4
+accept	accept	as expected	013e004508ff	013e004508ff	agree	R0 = R3 * R7 (SSFR), R8 = R11 - R15;	-	TR Table B-10 000101; outside v0.4
+accept	accept	as expected	013e004608ff	-	uncovered: fixed multifunction ALU op	R0 = R3 * R7 (SSFR), R8 = (R11 + R15)/2;	-	TR Table B-10 000110 (average); outside v0.4
+accept	accept	as expected	013e004808ff	013e004808ff	agree	MRF = MRF + R3 * R7 (SSF), R8 = R11 + R15;	-	TR Table B-10 001000; outside v0.4
+accept	accept	as expected	013e005528ff	-	uncovered: multifunction form not in checker	R2 = MRF - R3 * R7 (SSFR), R8 = R11 - R15;	-	TR Table B-10 010101; outside v0.4
+accept	accept	as expected	013e006908ff	013e006908ff	agree	R0 = R3 * R7 (SSFR), R8 = R11 + R15, R9 = R11 - R15;	-	TR B-104 fixed mul + dual add/sub; outside v0.4
+accept	accept	as expected	013e00074123	013e00074123	agree	R1 = R2 + R3, R4 = R2 - R3;	-	TR B-96 fixed dual add/sub; outside v0.4
+reject	reject	as expected	-	-	-	R0 = R3 * R7, R8 = R11 + R15;	%asm21000 - neg.asm, line 2: User Error R0 = R3 * R7, R8 = R11 + R15; Illegal multifunction instruction. No object code or listing file has been produced.	TR Table B-10: Rm= fixed multifunction needs an explicit (SSFR)
+accept	accept	as expected	013e005a08ff	-	uncovered: float multifunction ALU op	F0 = F3 * F7, F8 = FLOAT R11 BY R15;	-	TR Table B-10 011010; outside v0.4
+accept	reject	DIFFERS	-	-	-	F0 = F3 * F7, F8 = FIX F11 BY R15;	%asm21000 - neg.asm, line 2: User Error F0 = F3 * F7, F8 = FIX F11 BY R15; Illegal register operands in FIX instruction. No object code or listing file has been produced.	TR Table B-10 011011, spelled with Fa as in the TR row
+accept	accept	as expected	013e005b08ff	-	uncovered: float multifunction ALU op	F0 = F3 * F7, R8 = FIX F11 BY R15;	-	TR Table B-10 011011, Ra spelling (FIX result is fixed-point, TR B-41)
+undefined	accept	n/a	013e005c08ff	-	uncovered: float multifunction ALU op	F0 = F3 * F7, F8 = (F11 + F15)/2;	-	float average: no 011100 row in TR Table B-10 as extracted
+accept	accept	as expected	013e005d08fc	-	uncovered: float multifunction ALU op	F0 = F3 * F7, F8 = ABS F11;	-	TR Table B-10 011101; outside v0.4
+accept	accept	as expected	013e005e08ff	013e005e08ff	agree	F0 = F3 * F7, F8 = MAX (F11, F15);	-	TR Table B-10 011110; outside v0.4
+accept	accept	as expected	013e005f08ff	013e005f08ff	agree	F0 = F3 * F7, F8 = MIN (F11, F15);	-	TR Table B-10 011111; outside v0.4
+reject	reject	as expected	-	-	-	F0 = F3 * F7, F8 = FLOAT R11;	%asm21000 - neg.asm, line 2: User Error F0 = F3 * F7, F8 = FLOAT R11; Illegal multifunction instruction. No object code or listing file has been produced.	TR Table B-10 lists only FLOAT ... BY
+reject	reject	as expected	-	-	-	F0 = F3 * F7, R8 = R11 + R15;	%asm21000 - neg.asm, line 2: User Error F0 = F3 * F7, R8 = R11 + R15; Illegal multifunction instruction. No object code or listing file has been produced.	TR Table B-10: no float-multiply/fixed-ALU mix
+reject	reject	as expected	-	-	-	R0 = R3 * R7, F8 = F11 + F15;	%asm21000 - neg.asm, line 2: User Error R0 = R3 * R7, F8 = F11 + F15; Illegal multifunction instruction. No object code or listing file has been produced.	TR Table B-10: no fixed-multiply/float-ALU mix
+accept	accept	as expected	503e00d808ff	503e00d808ff	agree	F0 = F3 * F7, F8 = F11 + F15, F1 = DM(I0, M0);	-	TR A-34 Type 3 compute with move; multifunction + move outside v0.4
+undefined	accept	n/a	013e00582200	013e00582200	agree	F2 = F0 * F4, F2 = F8 + F12;	-	coincident rn = ra: TR B-101 'any registers'; UM p. 2-10 ALU wins; excluded in v0.4
+undefined	accept	n/a	013e00592200	013e00592200	agree	F2 = F0 * F4, F2 = F8 - F12;	-	coincident rn = ra; excluded in v0.4
+undefined	accept+warning	n/a	013e000f2201	013e000f2201	agree	F2 = F0 + F1, F2 = F0 - F1;	%asm21000 - neg.asm, line 2: Warning F2 = F0 + F1, F2 = F0 - F1; Destination register in dual add/subtract is the same.	coincident ra = rs: TR B-96 'returns the two results to different registers'
+undefined	accept+warning	n/a	013e00721200	013e00721200	agree	F1 = F0 * F4, F2 = F8 + F12, F2 = F8 - F12;	%asm21000 - neg.asm, line 2: Warning F1 = F0 * F4, F2 = F8 + F12, F2 = F8 - F12; Destination register in dual add/subtract is the same.	coincident ra = rs; excluded in v0.4
+undefined	accept	n/a	013e00731100	013e00731100	agree	F1 = F0 * F4, F1 = F8 + F12, F3 = F8 - F12;	-	coincident rn = ra; excluded in v0.4
+undefined	accept	n/a	013e00711200	013e00711200	agree	F1 = F0 * F4, F2 = F8 + F12, F1 = F8 - F12;	-	coincident rn = rs; excluded in v0.4
+undefined	accept+warning	n/a	013e00733300	013e00733300	agree	F3 = F0 * F4, F3 = F8 + F12, F3 = F8 - F12;	%asm21000 - neg.asm, line 2: Warning F3 = F0 * F4, F3 = F8 + F12, F3 = F8 - F12; Destination register in dual add/subtract is the same.	all three coincide; excluded in v0.4
+undefined	accept+warning	n/a	013e006808ff	013e006808ff	agree	R0 = R3 * R7 (SSFR), R8 = R11 + R15, R8 = R11 - R15;	%asm21000 - neg.asm, line 2: Warning R0 = R3 * R7 (SSFR), R8 = R11 + R15, R8 = R11 - R15; Destination register in dual add/subtract is the same.	coincident ra = rs, fixed
+reject	reject	as expected	-	-	-	F0 = F4 * F0, F8 = F8 + F12;	%asm21000 - neg.asm, line 2: User Error F0 = F4 * F0, F8 = F8 + F12; Illegal multiplier x operand, only registers (r0 - r3) allowed. %asm21000 - neg.asm, line 2: User Error F0 = F4 * F0, F8 = F8 + F12; Illegal multiplier y operand, only registers (r4 - r7) allowed. No object code or listing file has been produced.	TR Table B-9: multiplier X in F3-F0
+reject	reject	as expected	-	-	-	F0 = F0 * F0, F8 = F8 + F12;	%asm21000 - neg.asm, line 2: User Error F0 = F0 * F0, F8 = F8 + F12; Illegal multiplier y operand, only registers (r4 - r7) allowed. No object code or listing file has been produced.	TR Table B-9: multiplier Y in F7-F4
+reject	reject	as expected	-	-	-	F0 = F0 * F4, F8 = F0 + F12;	%asm21000 - neg.asm, line 2: User Error F0 = F0 * F4, F8 = F0 + F12; Illegal alu x operand, only registers (r8 - r11) allowed. No object code or listing file has been produced.	TR Table B-9: ALU X in F11-F8
+reject	reject	as expected	-	-	-	F0 = F0 * F4, F8 = F8 + F4;	%asm21000 - neg.asm, line 2: User Error F0 = F0 * F4, F8 = F8 + F4; Illegal alu y operand, only registers (r12 - r15) allowed. No object code or listing file has been produced.	TR Table B-9: ALU Y in F15-F12
+reject	reject	as expected	-	-	-	F0 = F0 * F4, F8 = F8 + F12, F9 = F9 - F12;	%asm21000 - neg.asm, line 2: User Error F0 = F0 * F4, F8 = F8 + F12, F9 = F9 - F12; Illegal registers for dual add/subtract in multifunction instruction. No object code or listing file has been produced.	TR B-104: add and subtract share Fxa
+reject	reject	as expected	-	-	-	F0 = F0 * F4, F8 = F8 + F12, F9 = F8 - F13;	%asm21000 - neg.asm, line 2: User Error F0 = F0 * F4, F8 = F8 + F12, F9 = F8 - F13; Illegal registers for dual add/subtract in multifunction instruction. No object code or listing file has been produced.	TR B-104: add and subtract share Fya
+reject	reject	as expected	-	-	-	F2 = F0 + F1, F3 = F1 - F0;	%asm21000 - neg.asm, line 2: User Error F2 = F0 + F1, F3 = F1 - F0; Illegal dual add-subtract. No object code or listing file has been produced.	TR B-98: Fs = Fx - Fy with the same Fx, Fy
+reject	reject	as expected	-	-	-	F2 = F0 + F1, F3 = F0 - F2;	%asm21000 - neg.asm, line 2: User Error F2 = F0 + F1, F3 = F0 - F2; Illegal dual add-subtract. No object code or listing file has been produced.	TR B-98: same operands
+reject	reject	as expected	-	-	-	F3 = F0 - F1, F2 = F0 + F1;	%asm21000 - neg.asm, line 2: User Error F3 = F0 - F1, F2 = F0 + F1; Illegal alu instruction. No object code or listing file has been produced.	TR B-98 syntax order: sum first
+reject	reject	as expected	-	-	-	F0 = F8 + F12, F1 = F0 * F4;	%asm21000 - neg.asm, line 2: User Error F0 = F8 + F12, F1 = F0 * F4; Illegal instruction. No object code or listing file has been produced.	TR Table B-10 syntax order: multiply first
+reject	reject	as expected	-	-	-	IF TRUE F0 = F0 * F4, F8 = F8 + F12, F9 = DM(I0, M0), F1 = PM(I8, M8);	%asm21000 - neg.asm, line 2: Syntax Error IF TRUE F0 = F0 * F4, F8 = F8 + F12, F9 = DM(I0, M0), F1 = PM(I8, M8); ----------------------------------------------------^----------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	probe: TR A-30 Type 1 has no COND field

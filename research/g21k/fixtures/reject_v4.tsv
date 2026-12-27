@@ -1,0 +1,67 @@
+expect	text	reason
+accept	CALL 0x9000;	TR A-45: Type 8 B=1; outside v0.4 (CALL excluded, D-022)
+accept	CALL 0x9000 (DB);	TR A-45 CALL syntax lists (DB) only; outside v0.4
+accept	IF EQ CALL 0x9000;	TR A-45; outside v0.4
+reject	CALL 0x9000 (LA);	TR A-45 CALL syntax has no (LA); 'For calls, A and CI are ignored'
+reject	CALL 0x9000 (CI);	TR A-45 CALL syntax has no (CI); 'For calls, A and CI are ignored'
+accept	JUMP 0x9000 (LA);	TR A-45 A bit; outside v0.4 (LA excluded)
+accept	JUMP 0x9000 (CI);	TR A-45 CI bit; outside v0.4 (CI excluded)
+accept	JUMP 0x9000 (DB, LA);	TR A-45 syntax (DB, LA)
+accept	JUMP 0x9000 (DB, CI);	TR A-45 syntax (DB, CI)
+reject	JUMP 0x9000 (LA, CI);	TR A-45 syntax lists no (LA, CI) combination
+accept	JUMP (PC, 5);	TR A-47 Type 8 PC-relative 00111; outside v0.4
+accept	IF NE JUMP (PC, -5) (DB);	TR A-47 PC-relative; outside v0.4
+accept	CALL (PC, 2);	TR A-47 PC-relative call; outside v0.4
+accept	JUMP (M8, I8);	TR A-48 Type 9 indirect; outside v0.4
+accept	IF AV JUMP 0x9000;	UM Table 3-4 code 4; condition outside v0.4
+accept	IF AC JUMP 0x9000;	UM Table 3-4 code 3; outside v0.4
+accept	IF MV JUMP 0x9000;	UM Table 3-4 code 5; outside v0.4
+accept	IF MS JUMP 0x9000;	UM Table 3-4 code 6; outside v0.4
+accept	IF SV JUMP 0x9000;	UM Table 3-4 code 7; outside v0.4
+accept	IF SZ JUMP 0x9000;	UM Table 3-4 code 8; outside v0.4
+accept	IF FLAG0_IN JUMP 0x9000;	UM Table 3-4 code 9; outside v0.4
+accept	IF TF JUMP 0x9000;	UM Table 3-4 code 13; outside v0.4
+accept	IF BM JUMP 0x9000;	UM Table 3-4 code 14; outside v0.4
+accept	IF NOT AV JUMP 0x9000;	UM Table 3-4 code 20; outside v0.4
+accept	IF NOT AC JUMP 0x9000;	UM Table 3-4 code 19; outside v0.4
+accept	IF NOT LCE JUMP 0x9000;	UM Table 3-4 code 15 (NOT LCE in IF); outside v0.4
+reject	IF LCE JUMP 0x9000;	UM Table 3-4: LCE only as DO UNTIL termination; code 15 in IF is NOT LCE
+accept	IF FOREVER JUMP 0x9000;	UM Table 3-4 code 31 alias of TRUE (probe; in v0.4 as TRUE)
+accept	R0 = R3 * R7 (SSFR), R8 = R11 + R15;	TR B-102 Table B-10 opcode 000100; fixed multifunction outside v0.4
+accept	R0 = R3 * R7 (SSFR), R8 = R11 - R15;	TR Table B-10 000101; outside v0.4
+accept	R0 = R3 * R7 (SSFR), R8 = (R11 + R15)/2;	TR Table B-10 000110 (average); outside v0.4
+accept	MRF = MRF + R3 * R7 (SSF), R8 = R11 + R15;	TR Table B-10 001000; outside v0.4
+accept	R2 = MRF - R3 * R7 (SSFR), R8 = R11 - R15;	TR Table B-10 010101; outside v0.4
+accept	R0 = R3 * R7 (SSFR), R8 = R11 + R15, R9 = R11 - R15;	TR B-104 fixed mul + dual add/sub; outside v0.4
+accept	R1 = R2 + R3, R4 = R2 - R3;	TR B-96 fixed dual add/sub; outside v0.4
+reject	R0 = R3 * R7, R8 = R11 + R15;	TR Table B-10: Rm= fixed multifunction needs an explicit (SSFR)
+accept	F0 = F3 * F7, F8 = FLOAT R11 BY R15;	TR Table B-10 011010; outside v0.4
+accept	F0 = F3 * F7, F8 = FIX F11 BY R15;	TR Table B-10 011011, spelled with Fa as in the TR row
+accept	F0 = F3 * F7, R8 = FIX F11 BY R15;	TR Table B-10 011011, Ra spelling (FIX result is fixed-point, TR B-41)
+undefined	F0 = F3 * F7, F8 = (F11 + F15)/2;	float average: no 011100 row in TR Table B-10 as extracted
+accept	F0 = F3 * F7, F8 = ABS F11;	TR Table B-10 011101; outside v0.4
+accept	F0 = F3 * F7, F8 = MAX (F11, F15);	TR Table B-10 011110; outside v0.4
+accept	F0 = F3 * F7, F8 = MIN (F11, F15);	TR Table B-10 011111; outside v0.4
+reject	F0 = F3 * F7, F8 = FLOAT R11;	TR Table B-10 lists only FLOAT ... BY
+reject	F0 = F3 * F7, R8 = R11 + R15;	TR Table B-10: no float-multiply/fixed-ALU mix
+reject	R0 = R3 * R7, F8 = F11 + F15;	TR Table B-10: no fixed-multiply/float-ALU mix
+accept	F0 = F3 * F7, F8 = F11 + F15, F1 = DM(I0, M0);	TR A-34 Type 3 compute with move; multifunction + move outside v0.4
+undefined	F2 = F0 * F4, F2 = F8 + F12;	coincident rn = ra: TR B-101 'any registers'; UM p. 2-10 ALU wins; excluded in v0.4
+undefined	F2 = F0 * F4, F2 = F8 - F12;	coincident rn = ra; excluded in v0.4
+undefined	F2 = F0 + F1, F2 = F0 - F1;	coincident ra = rs: TR B-96 'returns the two results to different registers'
+undefined	F1 = F0 * F4, F2 = F8 + F12, F2 = F8 - F12;	coincident ra = rs; excluded in v0.4
+undefined	F1 = F0 * F4, F1 = F8 + F12, F3 = F8 - F12;	coincident rn = ra; excluded in v0.4
+undefined	F1 = F0 * F4, F2 = F8 + F12, F1 = F8 - F12;	coincident rn = rs; excluded in v0.4
+undefined	F3 = F0 * F4, F3 = F8 + F12, F3 = F8 - F12;	all three coincide; excluded in v0.4
+undefined	R0 = R3 * R7 (SSFR), R8 = R11 + R15, R8 = R11 - R15;	coincident ra = rs, fixed
+reject	F0 = F4 * F0, F8 = F8 + F12;	TR Table B-9: multiplier X in F3-F0
+reject	F0 = F0 * F0, F8 = F8 + F12;	TR Table B-9: multiplier Y in F7-F4
+reject	F0 = F0 * F4, F8 = F0 + F12;	TR Table B-9: ALU X in F11-F8
+reject	F0 = F0 * F4, F8 = F8 + F4;	TR Table B-9: ALU Y in F15-F12
+reject	F0 = F0 * F4, F8 = F8 + F12, F9 = F9 - F12;	TR B-104: add and subtract share Fxa
+reject	F0 = F0 * F4, F8 = F8 + F12, F9 = F8 - F13;	TR B-104: add and subtract share Fya
+reject	F2 = F0 + F1, F3 = F1 - F0;	TR B-98: Fs = Fx - Fy with the same Fx, Fy
+reject	F2 = F0 + F1, F3 = F0 - F2;	TR B-98: same operands
+reject	F3 = F0 - F1, F2 = F0 + F1;	TR B-98 syntax order: sum first
+reject	F0 = F8 + F12, F1 = F0 * F4;	TR Table B-10 syntax order: multiply first
+reject	IF TRUE F0 = F0 * F4, F8 = F8 + F12, F9 = DM(I0, M0), F1 = PM(I8, M8);	probe: TR A-30 Type 1 has no COND field
