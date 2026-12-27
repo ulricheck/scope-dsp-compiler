@@ -72,7 +72,7 @@ sext6(imm) for Type 4.
     HV-imm6wrap).
   - **Type 3 with L ≠ 0 (circular)** requires all of the following,
     otherwise `unsupported_state`:
-    - L ≤ 2³¹ − 1 (UM 4-2);
+    - L ≤ 2³¹ − 1 (UM 4-11; widths UM 4-2);
     - B + L ≤ 2³², using exact integer arithmetic;
     - B ≤ I < B + L (on entry);
     - |M| < L (UM 4-11).
@@ -101,6 +101,13 @@ sext6(imm) for Type 4.
      the existing loop and branch rules);
   5. `bad_address`.
 - **Atomicity:** any error leaves the Machine bit-identical (v0.2).
+- **Unused-field rules for execute()** (O9-1, machine lane):
+  - A `dag` value other than `none` on a non-dag op is `unsupported`, like
+    `count`.
+  - `mreg`, Type 3 `imm`, and `rn` on dag ops are ignored, like other unused
+    register fields (DOMAIN_V8 amendment).
+  - The decoder always emits defaults, so this is visible only to direct
+    execute() callers.
 - **Loops and delay slots:** every v0.9 op is a non-branch op. It may stand
   in a delay slot and inside a DO loop body, including as the last
   instruction, under the v0.6/v0.7 rules.
