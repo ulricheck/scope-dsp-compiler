@@ -280,15 +280,12 @@ def sources(op):
 
 
 def execute(ins, regs, st):
-    """ins: {op, cond, rn, rx, ry}; regs: index -> bits (every register the
+    """Unused fields of ins are ignored. ins: {op, cond, rn, rx, ry}; regs: index -> bits (every register the
     op reads); st: status mask before. -> {computed, result, status} or
     raise Rejected. result is {"R<rn>": bits}, or {} for comp_i32 and when
     the condition is false."""
     used, fn = OPS[ins["op"]]
-    # 1. field checks: a field the op does not use must be 0
-    for f in FIELDS:
-        if f not in used and ins[f] != 0:
-            raise Rejected("field", UNSUPPORTED)
+    # 1. fields the op does not use are ignored (DOMAIN_V8 section 1: a decoder rule only)
     # 2. every used register field names R0-R15
     if any(ins[f] > 15 for f in used):
         raise Rejected("register", BAD_REGISTER)

@@ -54,7 +54,9 @@ MUTATIONS = {
     "cond_false_checks_domain": ("    if not v6.cond_true(ins[\"cond\"], st):\n",
                                  "    fn(*[regs[ins[f]] for f in used if f != \"rn\"], st)\n"
                                  "    if not v6.cond_true(ins[\"cond\"], st):\n"),
-    "unused_field_ignored": ("if f not in used and ins[f] != 0:", "if f not in used and ins[f] > 15:"),
+    "unused_field_rejected": ("    # 1. fields the op does not use are ignored (DOMAIN_V8 section 1: a decoder rule only)\n",
+                              "    if any(ins[f] != 0 for f in FIELDS if f not in used):\n"
+                              "        raise Rejected(\"field\", UNSUPPORTED)\n"),
     "rect_lim_no_pass": ("    if taken:", "    if False:"),
     "cvt_gain_scale_minus_32": ("NEG31 = 0xFFFFFFE1", "NEG31 = 0xFFFFFFE0"),
 }

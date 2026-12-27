@@ -2,7 +2,7 @@
 (v8_second: integer conversions, adder bit formulas, decision list), the
 fixed rows, and coverage: every op ok and every rejection reason, both carry
 values, FIX/TRUNC ties, +-2^31 edges, scales -128/127/+-128, FLOAT operands
-with more than 24 significant bits, conditions true/false/unsupported."""
+with more than 24 significant bits, conditions true/false/unsupported, unused fields ignored."""
 import unittest
 from collections import Counter
 
@@ -84,6 +84,8 @@ class OpsV8(unittest.TestCase):
         for r in self.rows:
             op = r["op"]
             c[op, r["status"]] += 1
+            if any(r[f] for f in ("rn", "rx", "ry") if f not in g8.v8.OPS[op][0]):
+                c[op, "unused nonzero", r["status"]] += 1
             if r["status"] != "ok":
                 continue
             c[op, "computed", r["computed"]] += 1
@@ -127,10 +129,9 @@ class OpsV8(unittest.TestCase):
             self.assertGreaterEqual(c[op, "bad_register"], 2, op)
             self.assertGreaterEqual(c[op, "cond", True, False], 1, op)
             self.assertGreaterEqual(c[op, "cond", True, True], 1, op)
+            self.assertEqual(c[op, "unsupported"], 0, op)        # unused fields are ignored (DOMAIN_V8 §1)
             if op in UNUSED:
-                self.assertGreaterEqual(c[op, "unsupported"], 1, op)
-            else:
-                self.assertEqual(c[op, "unsupported"], 0, op)
+                self.assertGreaterEqual(c[op, "unused nonzero", "ok"], 1, op)
             if op in NUMBER_OPS:
                 self.assertGreaterEqual(c[op, "unsupported_number"], 3, op)
             elif op != "float_i32":

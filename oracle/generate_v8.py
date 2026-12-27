@@ -272,11 +272,12 @@ FIXED_OPS = [
     ("cond le true", ("max_f32", 0x3F800000, 0, 0x00001, "le"), ("ok", 0x3F800000, "00040")),
     ("unsupported_state before the domain", ("clip_i32", SIGN, SIGN, 0x00002, "lt"), (US, None, None)),
     # fields and registers
-    ("comp with rn != 0", ("comp_i32", 1, 2, 0, "always", {"rn": 3}), ("unsupported", None, None)),
-    ("pass with ry != 0", ("pass_i32", 1, 0, 0, "always", {"ry": 1}), ("unsupported", None, None)),
-    ("float with ry != 0", ("float_i32", 1, 0, 0, "always", {"ry": 4}), ("unsupported", None, None)),
-    ("fields before bad_register", ("not_i32", 1, 0, 0, "always", {"rx": 16, "ry": 17}),
-     ("unsupported", None, None)),
+    ("comp with rn 3 ignored", ("comp_i32", 1, 2, 0, "always", {"rn": 3}), ("ok", None, "00004")),
+    ("pass with ry 1 ignored", ("pass_i32", 1, 0, 0, "always", {"ry": 1}), ("ok", 1, "00000")),
+    ("float with ry 4 ignored", ("float_i32", 1, 0, 0, "always", {"ry": 4}), ("ok", 0x3F800000, "00040")),
+    ("not rx 16 bad_register, ry 17 ignored", ("not_i32", 1, 0, 0, "always", {"rx": 16, "ry": 17}),
+     ("bad_register", None, None)),
+    ("abs with ry 31 ignored", ("abs_f32", 0xBF800000, 0, 0, "always", {"ry": 31}), ("ok", 0x3F800000, "00050")),
     ("rx 16", ("sub_i32", 1, 2, 0, "always", {"rx": 16}), ("bad_register", None, None)),
     ("rn 20", ("fix_f32", 0x3F800000, 0, 0, "always", {"rn": 20}), ("bad_register", None, None)),
     ("scale ry 31", ("float_by_i32", 1, 0, 0, "always", {"ry": 31}), ("bad_register", None, None)),
@@ -307,7 +308,7 @@ COND_TRUE = {
 def _per_op_rows():
     """For every op: a false condition, unsupported_state (GT after a
     fixed-point overflow), bad_register on each used field and, where the op
-    has one, a nonzero unused field. Operands 1.0 / 0x3f800000 (in every
+    has one, a nonzero unused field (ignored). Operands 1.0 / 0x3f800000 (in every
     domain)."""
     rows = []
     one = 0x3F800000
@@ -321,9 +322,9 @@ def _per_op_rows():
         for f in used:
             rows.append((f"{op}: {f} 16", (op, one, one, 0, "always", {f: 16}), ("bad_register", None, None)))
         for f in ("rn", "rx", "ry"):
-            if f not in used:
-                rows.append((f"{op}: unused {f} 1", (op, one, one, 0, "always", {f: 1}),
-                             ("unsupported", None, None)))
+            if f not in used:                      # ignored at execute level: same as the true condition
+                rows.append((f"{op}: unused {f} 1 ignored", (op, one, one, 0, "always", {f: 1}),
+                             ("ok", res, "00000" if st == "00000" else st)))
     return rows
 
 
@@ -530,7 +531,7 @@ def draw_op_row(rng, op):
     r = rng.below(64)
     unused = [f for f in ("rn", "rx", "ry") if f not in used]
     if r == 0 and unused:
-        regs[unused[rng.below(len(unused))]] = rng.between(1, 31)    # field check
+        regs[unused[rng.below(len(unused))]] = rng.between(1, 31)    # ignored unused field
     elif r == 1:
         regs[used[rng.below(len(used))]] = rng.between(16, 31)       # bad_register
     if "ry" in used and regs.get("rx") == regs["ry"]:

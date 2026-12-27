@@ -17,7 +17,7 @@ Structure (different from the primary model):
 - FIX rounds by inspecting the bits shifted out (half and sticky), TRUNC
   drops them toward zero, FLOAT drops the significand bits below the 24
   highest (toward zero).
-- Ops rows: a decision list (unused field, register, condition, domain),
+- Ops rows: a decision list (register, condition, domain; unused fields ignored),
   evaluated on a copy of the flags.
 - Kernels: V8-KERNELS.md is parsed (new compute text forms, decimal and hex
   immediates, `IF c <compute>`), and run step by step with the v7 listing
@@ -209,9 +209,7 @@ def row_outcome(row):
     out = dict.fromkeys(("status", "computed", "result", "status_out"))
     shape = SHAPE[row["op"]]
     fields = [row["rn"], row["rx"], row["ry"]]
-    if any(f != 0 for f, used in zip(fields, shape) if not used):
-        out["status"] = "unsupported"
-        return out
+    # a field the op does not use has no effect at execute level (DOMAIN_V8 section 1)
     if any(f >= 16 for f, used in zip(fields, shape) if used):
         out["status"] = "bad_register"
         return out

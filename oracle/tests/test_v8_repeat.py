@@ -13,7 +13,7 @@ from common_v2 import run_script
 import generate_v8 as g8
 
 SHA = {
-    "ops": "9786f53e7280154e489643f8287563ca72610041a5bdcf385e6bdd00f5229e4e",
+    "ops": "3d0cba3e1ea1cc66532f09b51ada00708a3f97d9df0a0e768b570b7593385b6e",
     "kernels": "f8a40694660b9eb36d6403e28c16c2e3d72c34debc25cb4ade08db700117b1f2",
 }
 PINNED_OLD = {
@@ -35,7 +35,7 @@ HEX8 = re.compile(r"^[0-9a-f]{8}$")
 HEX5 = re.compile(r"^[0-7][0-9a-f]{4}$")
 SCHEMA = {"ops": ("lab.v8ops.v1", "v8-ops"), "kernels": ("lab.v8kernels.v1", "v8-kernels")}
 NFIXED = {"ops": len(g8.FIXED_OPS), "kernels": len(g8.FIXED_KERNELS)}
-ERRORS = ("unsupported", "bad_register", "unsupported_state", "unsupported_number")
+ERRORS = ("bad_register", "unsupported_state", "unsupported_number")
 CONDS = ("always", "eq", "ne", "lt", "ge", "le", "gt")
 
 

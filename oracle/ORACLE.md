@@ -1389,7 +1389,7 @@ of their hashes.
 
 |Path|Purpose|
 |---|---|
-|v8_exact.py|Primary model: the 22 ops (Fraction values for floats and conversions), `execute` (DOMAIN_V8 §5 order: unused fields, bad_register, condition, domain), the 4 kernels from the V8-KERNELS.md dataflow|
+|v8_exact.py|Primary model: the 22 ops (Fraction values for floats and conversions), `execute` (DOMAIN_V8 §5 order: bad_register, condition, domain; unused fields ignored, §1), the 4 kernels from the V8-KERNELS.md dataflow|
 |generate_v8.py|`--seed S --count N --mode ops|kernels` -> lab.v8ops.v1 / lab.v8kernels.v1|
 |tests/v8_second.py|Second method: integer-only (unpacked significand/exponent, explicit shifted-out bits for FIX, significand truncation for FLOAT), adder bit formulas for AV/AC, CLIP as a clamp, flag-name sets, decision list for rows; V8-KERNELS.md parser (all v0.8 text forms, decimal immediates, `IF c <compute>`) on the v7 listing machine|
 |tests/common_v8.py, tests/test_v8_{ops,kernels,repeat,mutation}.py|CTest `oracle.v8.ops`, `oracle.v8.kernels`, `oracle.v8.repeat`, `oracle.v8.mutation`|
@@ -1398,7 +1398,7 @@ of their hashes.
 
 ~~~bash
 python3 -I -B oracle/generate_v8.py --seed 21065 --count 1024 --mode ops     | sha256sum
-# 9786f53e7280154e489643f8287563ca72610041a5bdcf385e6bdd00f5229e4e  (1337 rows: 313 fixed + 1024)
+# 3d0cba3e1ea1cc66532f09b51ada00708a3f97d9df0a0e768b570b7593385b6e  (1338 rows: 314 fixed + 1024)
 python3 -I -B oracle/generate_v8.py --seed 21065 --count 1024 --mode kernels | sha256sum
 # f8a40694660b9eb36d6403e28c16c2e3d72c34debc25cb4ade08db700117b1f2  (1056 rows: 32 fixed + 1024)
 ~~~
@@ -1411,10 +1411,10 @@ Bytes as v7, with `"mode":"v8-ops"|"v8-kernels"`.
 |---|---|---|
 |`op`|string|one of the 22 v0.8 op names (contract_v8.hpp)|
 |`cond`|string|`always` (TRUE), `eq`, `ne`, `lt`, `ge`, `le`, `gt`|
-|`rn`, `rx`, `ry`|int|Instruction fields. Unused fields are 0 except in the "unsupported" rows (1–31); a few rows carry a used field 16–31 (bad_register)|
+|`rn`, `rx`, `ry`|int|Instruction fields. Unused fields are 0 except in 15 rows (1–31), which execute() ignores (DOMAIN_V8 §1, a decoder-only rule); a few rows carry a used field 16–31 (bad_register)|
 |`in`|object|`"R<k>"` -> hex8 for every register the op reads (rx, then ry for the two-operand, COMP and `_by` forms), each index once, only indices ≤ 15|
 |`status_in`|hex5|status before (DOMAIN_V3 bit order); AC is the carry in of add_ci/sub_ci|
-|`status`|string|`ok`, `unsupported`, `bad_register`, `unsupported_state`, `unsupported_number`|
+|`status`|string|`ok`, `bad_register`, `unsupported_state`, `unsupported_number` (never `unsupported`)|
 |`computed`|bool / null|the condition was true and the op executed|
 |`result`|object / null|`{"R<rn>": hex8}`; `{}` for comp_i32 and when not computed|
 |`status_out`|hex5 / null|status after; equals status_in when not computed|
@@ -1438,7 +1438,7 @@ state `{lo, hi}` (the new words); rect_lim `x, lim, s` -> `y, q, f`. steps
   v = 0 or 2^-126 ≤ |v| < 2^31, and for TRUNC also not −1 < v < 0
   (HV-truncneg); RNE (floor plus a tie test) or `math.trunc`. FLOAT: x = 0 → +0; else v = sx·2^s, 2^-126 ≤ |v| < 2^128,
   `rz32` = floor of |v|/2^(E−23). Scale s = sy in [−128, 127] (checked first).
-  `execute` order: unused field ≠ 0 → unsupported; used field > 15 →
+  `execute` order: unused fields ignored; used field > 15 →
   bad_register; `v6.cond_true` (unsupported_state for LT/GE/LE/GT with
   az ∧ an or ¬af ∧ av); false → no change; then the op. Kernels from the
   dataflow; carry64 asserts d = old hi and R4 = old lo.
@@ -1459,7 +1459,7 @@ state `{lo, hi}` (the new words); rect_lim `x, lim, s` -> `y, q, f`. steps
   bound; TRUNC accepts −1 < v < 0; scale bound 128; FLOAT lower bound 2^-127; FLOAT upper bound
   inclusive; CLIP accepts −2^31; COMP unsigned; MIN unsigned; ABS clears AS;
   NEG accepts +0; float MIN picks the larger; false condition checks the
-  domain; unused field ignored; rect_lim without the IF GT PASS; cvt_gain
+  domain; nonzero unused field rejected; rect_lim without the IF GT PASS; cvt_gain
   scale −32.
 
 ### Drawing
@@ -1467,7 +1467,7 @@ state `{lo, hi}` (the new words); rect_lim `x, lim, s` -> `y, q, f`. steps
 PRNG SplitMix64(seed XOR 0x5638000000000000).
 
 **ops.** 309 fixed rows (FIXED_OPS, asserted on status, result and
-status_out): 181 hand rows (every edge listed in DOMAIN_V8 §6: both c for
+status_out): 182 hand rows (every edge listed in DOMAIN_V8 §6: both c for
 add_ci/sub_ci, AV/AC edges, signed COMP/MIN/MAX, CLIP cases and −2^31, ABS/
 NEG/MIN/MAX incl. +0 and invalid operands, FIX/TRUNC ties ±0.5, ±1.5,
 ±2.5, 3.5, −3.5, TRUNC −0.5 / −0.75 BY 0 / −2^-126 BY 125 rejected,
@@ -1476,7 +1476,7 @@ TRUNC −1.0 → −1, FIX −0.5 → 0 and −0.75 → −1, ±2^31 and 2^31 �
 and 2^-126 bounds; condition true/false/no domain check, unsupported_state
 after av = 1, az ∧ an; field and register order) plus 132 mechanical rows
 (per op: condition true, condition false, GT after av = 1, bad_register on
-each used field, each nonzero unused field). Then round robin over the 22 ops
+each used field, each nonzero unused field (ignored: ok as the true condition)). Then round robin over the 22 ops
 plus the 6 conversions and 3 adders again. Integers: specials 3/16, small
 ±300 4/16, random bit length 5/16, uniform 4/16; pairs y = x, −x, ¬x, CLIP
 with −2^31 or |x| = |y|. Floats: +0 1/16 (NEG 1/8), invalid 3/64, normal
@@ -1485,7 +1485,7 @@ or −128..127; v exponent −2..30 mostly, 31..33, −130..−122, −40..−3,
 (n + 1/2), ±2^31 and 2^31 − 2^7 edges, invalid / +0. FLOAT: 0, specials,
 25–32-bit magnitudes (7/16), 1–31 bits; scales near lead 127/128 and
 −126/−127, edges, uniform. Condition `always` 10/16; status 00000 / 7ffff
-1/4 each, av ∧ ¬af 1/8, random. Field rows 1/64, register rows 1/64.
+1/4 each, av ∧ ¬af 1/8, random. Nonzero unused field 1/64 (ignored), register rows 1/64.
 Duplicate inputs are redrawn.
 
 **kernels.** 32 fixed rows (FIXED_KERNELS: hand values for out, state and
@@ -1503,26 +1503,26 @@ s 25..40, tiny s or scale edges, |x| = lim, small values.
 | sub_i32 | 65 | 9 | 0 | 5 | 4 | 0 |
 | add_ci_i32 | 47 | 9 | 0 | 4 | 19 | 0 |
 | sub_ci_i32 | 60 | 5 | 0 | 3 | 12 | 0 |
-| comp_i32 | 35 | 1 | 2 | 4 | 4 | 0 |
-| pass_i32 | 30 | 3 | 2 | 3 | 7 | 0 |
+| comp_i32 | 37 | 1 | 0 | 4 | 4 | 0 |
+| pass_i32 | 32 | 3 | 0 | 3 | 7 | 0 |
 | and_i32 | 24 | 5 | 0 | 4 | 8 | 0 |
 | or_i32 | 24 | 2 | 0 | 6 | 9 | 0 |
 | xor_i32 | 28 | 5 | 0 | 3 | 5 | 0 |
-| not_i32 | 27 | 5 | 3 | 2 | 5 | 0 |
+| not_i32 | 28 | 6 | 0 | 3 | 5 | 0 |
 | min_i32 | 25 | 4 | 0 | 3 | 9 | 0 |
 | max_i32 | 29 | 6 | 0 | 3 | 3 | 0 |
 | clip_i32 | 32 | 5 | 0 | 4 | 7 | 4 |
-| abs_f32 | 29 | 2 | 1 | 4 | 8 | 5 |
-| neg_f32 | 26 | 5 | 2 | 3 | 4 | 5 |
+| abs_f32 | 31 | 2 | 0 | 4 | 8 | 5 |
+| neg_f32 | 27 | 5 | 0 | 3 | 4 | 6 |
 | min_f32 | 18 | 8 | 0 | 3 | 9 | 6 |
 | max_f32 | 24 | 4 | 0 | 4 | 7 | 5 |
-| fix_f32 | 65 | 10 | 1 | 3 | 6 | 8 |
-| trunc_f32 | 48 | 9 | 1 | 4 | 7 | 13 |
+| fix_f32 | 66 | 10 | 0 | 3 | 6 | 8 |
+| trunc_f32 | 49 | 9 | 0 | 4 | 7 | 13 |
 | fix_by_f32 | 47 | 7 | 0 | 4 | 8 | 22 |
 | trunc_by_f32 | 38 | 12 | 0 | 4 | 9 | 23 |
-| float_i32 | 54 | 14 | 2 | 5 | 10 | 0 |
+| float_i32 | 56 | 14 | 0 | 5 | 10 | 0 |
 | float_by_i32 | 38 | 9 | 0 | 5 | 10 | 27 |
-| total | 813 | 139 | 14 | 83 | 170 | 118 |
+| total | 825 | 140 | 0 | 84 | 170 | 119 |
 
 Computed rows: ties fix 15, trunc 9, fix_by 6, trunc_by 7 (FIX results all
 even); |v| in [2^30, 2^31) 4/5/4/5; FLOAT operands > 24 bits 37 (30

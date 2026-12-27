@@ -779,7 +779,9 @@ draft on main was not read).
 # Oracle handoff (contract v0.8, D-027)
 
 - Base commit: cc84bde, then main e69634b merged (DOMAIN_V8 §4 amendment:
-  TRUNC of −1 < v < 0 unsupported_number, HV-truncneg; scale checked first)
+  TRUNC of −1 < v < 0 unsupported_number, HV-truncneg; scale checked first),
+  then main a0a6dfe merged (DOMAIN_V8 §1: execute() ignores unused register
+  fields; only a used field > 15 is bad_register)
 - Paths changed (oracle/ only): v8_exact.py, generate_v8.py,
   tests/v8_second.py, tests/common_v8.py,
   tests/test_v8_{ops,kernels,repeat,mutation}.py, CMakeLists.txt (4 new
@@ -798,15 +800,18 @@ CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
 
 ## Results (TEST, 2026-12-27, GCC 13; same bytes with Python 3.11.15 and 3.12.3)
 
-- ops (lab.v8ops.v1): 9786f53e7280154e489643f8287563ca72610041a5bdcf385e6bdd00f5229e4e,
-  1337 rows (313 fixed + 1024): 952 ok (813 computed, 139 condition false),
-  14 unsupported, 83 bad_register, 170 unsupported_state, 118
-  unsupported_number (8 of them TRUNC of −1 < v < 0). Per-op table in ORACLE.md.
+- ops (lab.v8ops.v1): 3d0cba3e1ea1cc66532f09b51ada00708a3f97d9df0a0e768b570b7593385b6e,
+  1338 rows (314 fixed + 1024): 965 ok (825 computed, 140 condition false),
+  0 unsupported, 84 bad_register, 170 unsupported_state, 119
+  unsupported_number (8 of them TRUNC of −1 < v < 0). The 15 rows with a
+  nonzero unused field (the former 14 "unsupported" rows plus abs with
+  ry = 31) now give 12 ok, 1 condition false, 1 bad_register (not_i32 rx = 16,
+  ry = 17 ignored), 1 unsupported_number (invalid operand). Per-op table in ORACLE.md.
 - kernels (lab.v8kernels.v1): f8a40694660b9eb36d6403e28c16c2e3d72c34debc25cb4ade08db700117b1f2,
   1056 rows (32 fixed + 1024): 855 ok, 201 unsupported_number. cvt_gain
   223/43, clamp_i 215/47, carry64 260/0, rect_lim 157/111 (41 by the
   TRUNC rule).
-- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` on main e69634b plus
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` on main a0a6dfe plus
   this change (root Python 3.11.15): 274 tests, 0 failed; the 3 module.*
   tests are skipped by design. oracle.v8.ops, .kernels, .repeat and
   .mutation are new.
@@ -817,9 +822,9 @@ Inputs `op cond rn rx ry in status_in`; outcome `status computed result
 status_out`. rn/rx/ry ints; `in` = `"R<k>"` -> hex8 for every register read
 (rx, then ry where used; each index once; only ≤ 15); status hex5. `result`
 `{"R<rn>": hex8}`, `{}` for comp_i32 or a false condition. On error all
-outcome keys but `status` are null. Errors: `unsupported` (an unused field
-≠ 0: COMP's rn, ry of the one-operand forms), `bad_register` (a used field
-> 15), `unsupported_state`, `unsupported_number`. No bad_sequence (rows
+outcome keys but `status` are null. Unused fields are ignored (DOMAIN_V8 §1,
+a0a6dfe: COMP's rn, ry of the one-operand forms); no row is `unsupported`.
+Errors: `bad_register` (a used field > 15), `unsupported_state`, `unsupported_number`. No bad_sequence (rows
 have no delay-slot state).
 
 ## Evidence
@@ -831,7 +836,7 @@ have no delay-slot state).
   toward −∞, sub AC as borrow, sub_ci/add_ci carry, AV formula, aos, af of
   FIX and FLOAT, ±2^31 / 2^-126 / 2^128 bounds, scale 128, CLIP −2^31, COMP and
   MIN unsigned, ABS AS, NEG +0, MIN/MAX swap, false-condition domain check,
-  unused field, rect_lim PASS, cvt_gain scale).
+  nonzero unused field rejected, rect_lim PASS, cvt_gain scale).
 - TEST, oracle.v8.repeat re-pins the 13 v1–v7 hashes unchanged.
 - DOC: TR pp. B-3…B-5, B-7…B-11, B-18…B-25, B-32, B-33, B-39…B-41, B-47,
   B-48; UM pp. 1-13, 2-5, 2-7, 2-8, 2-15, 2-18, 2-19, 2-33, 5-11 (quotes in
