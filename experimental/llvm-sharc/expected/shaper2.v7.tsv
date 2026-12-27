@@ -1,0 +1,14 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	source
+009000	dm_load_abs	always	0	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	R0 = DM(0xC300);
+009001	dm_load	always	15	0	0	7	0000c100	0	0	0	0	0	nop	0	00000000	R15 = DM(0xC100, I7);
+009002	call_pc6	always	14	0	0	0	00000007	0	0	0	0	0	pass_f32	0	00000000	CALL (PC, shaper2_shape), F14 = PASS F0;
+009003	dm_store	always	15	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	DM(0xC104, I7) = R15;
+009004	dm_load	always	15	0	0	7	0000c102	0	0	0	0	0	nop	0	00000000	R15 = DM(0xC102, I7);
+009005	call_pc6	always	14	0	0	0	00000004	0	0	0	0	0	pass_f32	0	00000000	CALL (PC, shaper2_shape), F14 = PASS F0;
+009006	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	JUMP ret_sync (DB);
+009007	dm_store	always	15	0	0	7	0000c106	0	0	0	0	0	nop	0	00000000	DM(0xC106, I7) = R15;
+009008	nop	always	0	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	NOP;
+009009	mul_f32	always	13	15	14	0	00000000	0	0	0	0	0	nop	0	00000000	F13 = F15 * F14;
+00900a	mul_f32	always	12	14	14	0	00000000	0	0	0	0	0	nop	0	00000000	F12 = F14 * F14;
+00900b	mul_f32	always	14	12	15	0	00000000	0	0	0	0	0	nop	0	00000000	F14 = F12 * F15;
+00900c	rts	always	15	13	14	0	00000000	0	0	0	0	0	add_f32	0	00000000	RTS, F15 = F13 + F14;

@@ -1,8 +1,10 @@
 // sharc-kc: experimental restricted LLVM IR -> SHARC assembly translator.
 // Usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv]
-//                 [--stats] [--interpret --set name=value ... --samples N]
+//                 [--listing7 out.tsv] [--stats] [--abs-branches] [--no-multifunction]
+//                 [--no-short-branches] [--interpret --set name=value ... --samples N]
 // Exit status: 0 ok, 1 usage or I/O error, 2 rejected by the subset checker or
-// register allocator, 3 logical listing requested but not expressible in v0.2.
+// register allocator, 3 logical listing requested but not expressible in v0.2
+// (the v0.7 listing, if requested, is still written).
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -18,7 +20,8 @@
 using namespace sharc;
 
 static int usage() {
-  std::cerr << "usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv] [--stats]\n"
+  std::cerr << "usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv] [--listing7 out.tsv]\n"
+               "                [--stats] [--abs-branches] [--no-multifunction] [--no-short-branches]\n"
                "                [--interpret [--set name=value]... [--samples N]]\n";
   return 1;
 }
@@ -31,8 +34,9 @@ static bool write_file(const std::string& path, const std::string& text) {
 }
 
 int main(int argc, char** argv) {
-  std::string in, abi_path, out_path, listing_path;
+  std::string in, abi_path, out_path, listing_path, listing7_path;
   bool stats = false, interp = false;
+  CompileOptions opt;
   unsigned samples = 1;
   std::vector<std::pair<std::string, std::string>> sets;
   for (int i = 1; i < argc; ++i) {
@@ -41,6 +45,10 @@ int main(int argc, char** argv) {
     if (a == "--abi") abi_path = next();
     else if (a == "-o") out_path = next();
     else if (a == "--listing") listing_path = next();
+    else if (a == "--listing7") listing7_path = next();
+    else if (a == "--abs-branches") opt.pcrel = false;
+    else if (a == "--no-multifunction") opt.multifunction = false;
+    else if (a == "--no-short-branches") opt.short_branches = false;
     else if (a == "--stats") stats = true;
     else if (a == "--interpret") interp = true;
     else if (a == "--samples") samples = static_cast<unsigned>(std::strtoul(next().c_str(), nullptr, 10));
@@ -113,17 +121,21 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
-  auto mk = compile(*ck, diags);
+  auto mk = compile(*ck, diags, opt);
   if (!mk) {
     for (auto& d : diags) std::cerr << in << ": " << d.message << "\n";
     return 2;
   }
   const std::string text = emit_asm(*ck, *mk);
   if (!out_path.empty() && !write_file(out_path, text)) { std::cerr << "sharc-kc: cannot write " << out_path << "\n"; return 1; }
-  if (out_path.empty() && listing_path.empty() && !stats) std::cout << text;
+  if (out_path.empty() && listing_path.empty() && listing7_path.empty() && !stats) std::cout << text;
   if (stats)
-    std::cout << "kernel " << abi.kernel << " instructions " << mk->code.size() << " body " << mk->body_len
+    std::cout << "kernel " << abi.kernel << " instructions " << mk->size << " body " << mk->body_len
               << " nops " << mk->nops << " regs " << mk->regs_used << " s2 " << (ck->uses_s2 ? 1 : 0) << "\n";
+  if (!listing7_path.empty() && !write_file(listing7_path, listing7_tsv(logical_listing7(*ck, *mk)))) {
+    std::cerr << "sharc-kc: cannot write " << listing7_path << "\n";
+    return 1;
+  }
   if (!listing_path.empty()) {
     std::string why;
     auto l = logical_listing(*ck, *mk, why);

@@ -16,7 +16,7 @@ set(LLVM_SHARC_WARNINGS
 # Host float must be strict binary32: no contraction, no fast-math.
 set(LLVM_SHARC_FP $<$<CXX_COMPILER_ID:GNU,Clang>:-ffp-contract=off -fno-fast-math>)
 
-llvm_map_components_to_libnames(LLVM_SHARC_LIBS core irreader asmparser support)
+llvm_map_components_to_libnames(LLVM_SHARC_LIBS core analysis irreader asmparser support)
 
 add_library(llvm_sharc_core STATIC src/abi.cpp src/subset.cpp src/interp.cpp src/codegen.cpp src/mexec.cpp)
 target_include_directories(llvm_sharc_core PUBLIC src)
@@ -40,6 +40,13 @@ set(LS_KERNELS gain_f32 attenuverter mixer2 muladd onepole phase_acc phase_u32 g
 foreach(k IN LISTS LS_KERNELS)
   add_test(NAME llvm_sharc.asm.${k}
     COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_asm.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k})
+endforeach()
+# Contract v0.4-v0.7 kernels (conditional/PC-relative jumps, multifunction,
+# CALL/RTS, DO UNTIL LCE) and option variants: assembly and v0.7 listing.
+set(LS_KERNELS_V7 clip_knee biquad ms_width pow_n smooth8 decay_nest shaper2 comp_knee clip_knee_abs)
+foreach(k IN LISTS LS_KERNELS_V7)
+  add_test(NAME llvm_sharc.v7.asm.${k}
+    COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_asm.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k} --v7)
 endforeach()
 # Rejections: every negative case must fail with exit 2 and its diagnostic.
 add_test(NAME llvm_sharc.reject
@@ -75,6 +82,17 @@ if(TARGET lab_machine)
   add_test(NAME llvm_sharc.emulator COMMAND llvm_sharc_emulator_test 21065 2048)
 else()
   message(STATUS "llvm-sharc: lab_machine not present; llvm_sharc.emulator not built")
+endif()
+# (d) contract v0.4-v0.7: asm21k words (self-generated fixture) decoded by the
+# real lab::v7 decoder and run on the real lab::v7 machine (lanes' libraries).
+if(TARGET lab_machine AND TARGET lab_decoder)
+  add_executable(llvm_sharc_v7_emulator_test tests/emulator7.cpp)
+  target_link_libraries(llvm_sharc_v7_emulator_test PRIVATE llvm_sharc_core llvm_sharc_hostkernels lab_machine lab_decoder lab_contract)
+  target_compile_options(llvm_sharc_v7_emulator_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+  target_compile_definitions(llvm_sharc_v7_emulator_test PRIVATE LS_DIR="${LS_DIR}")
+  add_test(NAME llvm_sharc.v7.emulator COMMAND llvm_sharc_v7_emulator_test 21065 1024)
+else()
+  message(STATUS "llvm-sharc: lab_machine/lab_decoder not present; llvm_sharc.v7.emulator not built")
 endif()
 # Cross-lane: compiled gain_q31 listing == decoded words of integration/kernels/gain.tsv.
 if(TARGET lab_decoder AND EXISTS ${PROJECT_SOURCE_DIR}/integration/kernels/gain.tsv)

@@ -7,7 +7,12 @@
 //   IF cond:       UM Table 3-4 footnotes (p. 3-15), AF = 1 after a float op
 //   Rn = Rx + Ry:  wraps modulo 2^32 with ALUSAT = 0 (UM p. 2-14, K-1)
 //   SSFR:          include/lab/DOMAIN_V2.md
+//   multifunction: DOMAIN_V4 (all operands read first, ALU flags ORed for addsub)
+//   jumps, calls:  DOMAIN_V4..V6 (nondelayed: next instruction is the target;
+//                  Type 9/11 compute in parallel, or ELSE when not taken)
+//   DO UNTIL LCE:  DOMAIN_V7 architectural model (body runs n times)
 #include <bit>
+#include <functional>
 #include <map>
 
 #include "sharc_kc.hpp"
@@ -26,113 +31,221 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
     const bool pair = s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out;
     if (s.kind != SlotKind::sync_out) dm[s.addr + (pair ? i7 : 0u)] = slot_words[i];
   }
+  std::map<std::uint32_t, const MInst*> at;
+  std::map<int, std::uint32_t> label_pm, end_pm;
+  for (std::size_t i = 0; i < mk.code.size(); ++i) {
+    const MInst& m = mk.code[i];
+    if (m.op == MOp::label) label_pm[m.label] = mk.pm[i];
+    else if (m.op == MOp::loop_end) end_pm[m.label] = mk.pm[i] - 1;
+    else if (m.op != MOp::fentry && m.op != MOp::exit && m.op != MOp::copy) at[mk.pm[i]] = &m;
+  }
   std::uint32_t r[16] = {};
   bool valid[16] = {};
-  bool AZ = false, AN = false, AF = false;
+  bool AZ = false, AN = false, AF = false, AV = false;
   auto rd = [&](int x) -> std::uint32_t {
     if (x < 0 || x > 15 || !valid[x]) { bad("read of undefined register"); return 0; }
     return r[x];
   };
-  auto wr = [&](int x, std::uint32_t v) { r[x] = v; valid[x] = true; };
   auto f = [](std::uint32_t b) { return std::bit_cast<float>(b); };
   auto u = [](float x) { return std::bit_cast<std::uint32_t>(x); };
   auto cond = [&](Cond c) -> bool {
-    // UM Table 3-4 footnotes with AF = 1:
-    //   LT: AN and not AZ;  LE: AN or AZ;  GE = not LT;  GT = not LE.
-    if (!AF) { bad("condition evaluated after a non-float ALU op"); return false; }
-    const bool lt = AN && !AZ, le = AN || AZ;
+    // UM Table 3-4 footnotes; the lab domain excludes AZ and AN together and a
+    // fixed-point overflow before LT/GE/LE/GT (DOMAIN_V3, D-020).
+    if (c == Cond::always) return true;
+    if (c == Cond::eq) return AZ;
+    if (c == Cond::ne) return !AZ;
+    if (AZ && AN) { bad("condition with AZ and AN set"); return false; }
+    if (!AF && AV) { bad("signed condition after a fixed-point overflow"); return false; }
+    const bool lt = AN, le = AN || AZ;
     switch (c) {
-      case Cond::eq: return AZ;
-      case Cond::ne: return !AZ;
       case Cond::lt: return lt;
       case Cond::le: return le;
       case Cond::ge: return !lt;
       case Cond::gt: return !le;
-      case Cond::always: return true;
+      default: return false;
     }
-    return false;
   };
-  auto falu = [&](int d, float v, bool is_sum, float a, float b) {
-    const std::uint32_t vb = u(v);
-    if (!f32_value_in_domain(vb)) bad("float result outside domain");
-    if (is_sum && v == 0.0f) bad("exact-zero sum");
-    if (!is_sum && v == 0.0f && a != 0.0f && b != 0.0f) bad("product underflow");
-    wr(d, vb);
+  // Pending register writes of one instruction (all reads happen first).
+  struct Write { int reg; std::uint32_t v; };
+  auto fop = [&](MOp op, std::uint32_t ab, std::uint32_t bb, std::uint32_t& out) {
+    if (!f32_value_in_domain(ab) || !f32_value_in_domain(bb)) bad("float operand outside domain");
+    const float a = f(ab), b = f(bb);
+    const float v = op == MOp::fadd ? a + b : op == MOp::fsub ? a - b : a * b;
+    out = u(v);
+    if (!f32_value_in_domain(out)) bad("float result outside domain");
+    if (op != MOp::fmul && v == 0.0f) bad("exact-zero sum");
+    if (op == MOp::fmul && v == 0.0f && a != 0.0f && b != 0.0f) bad("product underflow");
+    if (op == MOp::fmul && v == 0.0f && (a < 0.0f || b < 0.0f)) bad("negative zero product");
+    return v;
   };
-  int slots_left = -1;  // -1: no jump seen yet
-  for (const MInst& m : mk.code) {
-    if (slots_left == 0) { bad("instruction after the delay slots would not execute"); break; }
-    if (slots_left > 0) {
-      --slots_left;
-      if (m.op == MOp::jump_db) { bad("jump in delay slot"); break; }
-    }
+  // Executes a compute op; returns false if it is not a compute.
+  std::function<bool(const MInst&)> compute = [&](const MInst& m) -> bool {
+    std::vector<Write> w;
     switch (m.op) {
-      case MOp::load_sync:
-      case MOp::load_abs: {
-        const std::uint32_t a = m.imm + (m.op == MOp::load_sync ? i7 : 0u);
-        auto it = dm.find(a);
-        if (it == dm.end()) { bad("read of unwritten DM word"); break; }
-        wr(m.d, it->second);
+      case MOp::fadd: case MOp::fsub: case MOp::fmul: {
+        std::uint32_t o;
+        const float v = fop(m.op, rd(m.a), rd(m.b), o);
+        w.push_back({m.d, o});
+        if (m.op != MOp::fmul) { AZ = v == 0.0f; AN = v < 0.0f; AF = true; AV = false; }
         break;
       }
-      case MOp::store_sync:
-      case MOp::store_abs:
-        dm[m.imm + (m.op == MOp::store_sync ? i7 : 0u)] = rd(m.a);
-        break;
-      case MOp::load_imm: wr(m.d, m.imm); break;
-      case MOp::fadd:
-      case MOp::fsub:
-      case MOp::fmul: {
-        const std::uint32_t ab = rd(m.a), bb = rd(m.b);
-        if (!f32_value_in_domain(ab) || !f32_value_in_domain(bb)) bad("float operand outside domain");
-        const float a = f(ab), b = f(bb);
-        const float v = m.op == MOp::fadd ? a + b : m.op == MOp::fsub ? a - b : a * b;
-        falu(m.d, v, m.op != MOp::fmul, a, b);
-        if (m.op != MOp::fmul) { AZ = v == 0.0f; AN = v < 0.0f; AF = true; }
+      case MOp::mf_mul_add: case MOp::mf_mul_sub: case MOp::addsub: case MOp::mf_mul_addsub: {
+        const bool mul = m.op != MOp::addsub;
+        const std::uint32_t xa = rd(m.a2), ya = rd(m.b2);
+        std::uint32_t xm = 0, ym = 0;
+        if (mul) { xm = rd(m.a); ym = rd(m.b); }
+        if (mul && (m.a > 3 || m.b < 4 || m.b > 7 || m.a2 < 8 || m.a2 > 11 || m.b2 < 12)) bad("multifunction register bank");
+        std::uint32_t pm_ = 0, sa = 0, sd = 0;
+        if (mul) fop(MOp::fmul, xm, ym, pm_);
+        bool an = false;
+        if (m.op != MOp::mf_mul_sub) { const float v = fop(MOp::fadd, xa, ya, sa); an = v < 0.0f; }
+        if (m.op != MOp::mf_mul_add) { const float v = fop(MOp::fsub, xa, ya, sd); an = an || v < 0.0f; }
+        if (mul) w.push_back({m.d, pm_});
+        if (m.op == MOp::mf_mul_add) w.push_back({m.d2, sa});
+        if (m.op == MOp::mf_mul_sub) w.push_back({m.d2, sd});
+        if (m.op == MOp::addsub || m.op == MOp::mf_mul_addsub) { w.push_back({m.d2, sa}); w.push_back({m.d3, sd}); }
+        AZ = false; AN = an; AF = true; AV = false;
         break;
       }
       case MOp::iadd: {
-        const std::uint32_t v = rd(m.a) + rd(m.b);
-        wr(m.d, v);
+        const std::uint32_t x = rd(m.a), y = rd(m.b), v = x + y;
+        w.push_back({m.d, v});
         AZ = v == 0; AN = (v >> 31) != 0; AF = false;
+        AV = ((~(x ^ y) & (x ^ v)) >> 31) != 0;
         break;
       }
       case MOp::mul_ssfr: {
         auto p = ssfr_mul(static_cast<std::int32_t>(rd(m.a)), static_cast<std::int32_t>(rd(m.b)));
-        if (!p) { bad("SSFR excluded case"); wr(m.d, 0); break; }
-        wr(m.d, static_cast<std::uint32_t>(*p));
+        if (!p) { bad("SSFR excluded case"); w.push_back({m.d, 0}); break; }
+        w.push_back({m.d, static_cast<std::uint32_t>(*p)});
         break;
       }
       case MOp::fpass: {
         const std::uint32_t v = rd(m.a);
-        wr(m.d, v);
-        AZ = f(v) == 0.0f; AN = f(v) < 0.0f; AF = true;
+        if (!f32_value_in_domain(v)) bad("PASS operand outside domain");
+        w.push_back({m.d, v});
+        AZ = f(v) == 0.0f; AN = f(v) < 0.0f; AF = true; AV = false;
         break;
       }
       case MOp::fcomp: {
-        const float a = f(rd(m.a)), b = f(rd(m.b));
-        AZ = a == b; AN = a < b; AF = true;
+        const std::uint32_t ab = rd(m.a), bb = rd(m.b);
+        if (!f32_value_in_domain(ab) || !f32_value_in_domain(bb)) bad("COMP operand outside domain");
+        AZ = f(ab) == f(bb); AN = f(ab) < f(bb); AF = true; AV = false;
         break;
       }
       case MOp::cond_fpass: {
         if (m.d != m.tie_src) { bad("tied register mismatch"); break; }
         if (cond(m.cond)) {
           const std::uint32_t v = rd(m.a);
-          wr(m.d, v);
-          AZ = f(v) == 0.0f; AN = f(v) < 0.0f; AF = true;
+          if (!f32_value_in_domain(v)) bad("PASS operand outside domain");
+          w.push_back({m.d, v});
+          AZ = f(v) == 0.0f; AN = f(v) < 0.0f; AF = true; AV = false;
         } else {
           (void)rd(m.d);
         }
         break;
       }
-      case MOp::jump_db:
-        if (slots_left >= 0) { bad("second jump"); break; }
-        slots_left = 2;
-        break;
-      case MOp::nop: break;
+      default:
+        return false;
     }
+    for (auto& x : w) {
+      if (x.reg < 0 || x.reg > 15) { bad("bad destination register"); continue; }
+      r[x.reg] = x.v;
+      valid[x.reg] = true;
+    }
+    return true;
+  };
+
+  struct Loop { std::uint32_t end, remaining; };
+  std::vector<std::uint32_t> pcs;
+  std::vector<Loop> loops;
+  std::uint32_t pc = k.abi.code_base;
+  int slots_left = -1;
+  std::uint32_t pending = 0;
+  const std::uint64_t limit = 1ull << 26;
+  while (res.in_domain) {
+    if (slots_left < 0 && pc == k.abi.ret_sync) break;
+    if (++res.steps > limit) { bad("step limit"); break; }
+    auto it = at.find(pc);
+    if (it == at.end()) { bad("execution left the kernel code"); break; }
+    const MInst& m = *it->second;
+    std::uint32_t next = pc + 1;
+    const bool in_slot = slots_left > 0;
+    switch (m.op) {
+      case MOp::load_sync:
+      case MOp::load_abs: {
+        const std::uint32_t a = m.imm + (m.op == MOp::load_sync ? i7 : 0u);
+        auto d = dm.find(a);
+        if (d == dm.end()) { bad("read of unwritten DM word"); break; }
+        r[m.d] = d->second;
+        valid[m.d] = true;
+        break;
+      }
+      case MOp::store_sync:
+      case MOp::store_abs:
+        dm[m.imm + (m.op == MOp::store_sync ? i7 : 0u)] = rd(m.a);
+        break;
+      case MOp::load_imm: r[m.d] = m.imm; valid[m.d] = true; break;
+      case MOp::nop: break;
+      case MOp::jump_db:
+        if (in_slot || slots_left == 0) { bad("jump in delay slot"); break; }
+        if (!loops.empty()) { bad("branch while a loop is active"); break; }
+        slots_left = 3;  // decremented below for this instruction
+        pending = k.abi.ret_sync;
+        break;
+      case MOp::jump:
+      case MOp::call:
+      case MOp::rts: {
+        if (in_slot) { bad("branch in delay slot"); break; }
+        if (!loops.empty()) { bad("branch while a loop is active"); break; }
+        const bool taken = cond(m.cond);
+        if (!m.cop.empty() && (m.else_compute ? !taken : true)) compute(m.cop[0]);
+        if (!taken) break;
+        if (m.op == MOp::rts) {
+          if (pcs.empty()) { bad("RTS with an empty PC stack"); break; }
+          next = pcs.back();
+          pcs.pop_back();
+        } else {
+          if (m.op == MOp::call) {
+            if (pcs.size() >= 28) { bad("PC stack full"); break; }
+            pcs.push_back(pc + 1);
+          }
+          next = label_pm.at(m.label);
+        }
+        break;
+      }
+      case MOp::do_loop: {
+        if (in_slot) { bad("DO in a delay slot"); break; }
+        const std::uint32_t n = m.count_reg ? rd(m.a) : m.imm;
+        if (n < 1 || n > 0xFFFFu) { bad("loop count outside 1..0xFFFF"); break; }
+        const std::uint32_t e = end_pm.at(m.label);
+        if (e <= pc) { bad("empty loop"); break; }
+        if (loops.size() >= 6 || pcs.size() >= 28) { bad("loop or PC stack full"); break; }
+        if (!loops.empty() && (e + 3 > loops.back().end || pc < pcs.back())) { bad("loop nesting rule"); break; }
+        loops.push_back({e, n});
+        pcs.push_back(pc + 1);
+        break;
+      }
+      default:
+        if (!compute(m)) bad("unexpected instruction");
+    }
+    if (!res.in_domain) break;
+    if (slots_left > 0) {
+      --slots_left;
+      if (slots_left == 0) { next = pending; slots_left = -1; }
+    }
+    if (!loops.empty() && pc == loops.back().end && slots_left < 0) {
+      if (loops.back().remaining > 1) {
+        --loops.back().remaining;
+        next = pcs.back();
+      } else {
+        loops.pop_back();
+        pcs.pop_back();
+      }
+    }
+    pc = next;
   }
-  if (slots_left != 0) bad("kernel does not end with JUMP (DB) and exactly two delay slots");
+  if (res.in_domain && (!pcs.empty() || !loops.empty())) bad("PC or loop stack not empty at exit");
   for (std::size_t i = 0; i < k.abi.slots.size(); ++i) {
     const Slot& s = k.abi.slots[i];
     if (s.kind == SlotKind::sync_out || s.kind == SlotKind::state) {

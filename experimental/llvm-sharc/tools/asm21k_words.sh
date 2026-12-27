@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# SHARC Lab A8 (lab/llvm), original developer step: assemble every committed
+# expected/<k>.s with the route-2 asm21k build (read-only, one --network none
+# container) and write the linked PM words to expected/asm21k_words.tsv.
+# The table is a self-generated test fixture: llvm_sharc.v7.emulator decodes
+# these words with the real lab::v7 decoder and checks them against sharc-kc's
+# own v0.7 listing. Tests never run this script or the assembler.
+# usage: asm21k_words.sh BUILD_DIR OUT_DIR
+#   BUILD_DIR  route-2 build (binutils/app/asm21k, asm/a21000, link/ld21k)
+#   OUT_DIR    fresh directory outside the lab checkout
+# Pipeline as research/g21k/build/assemble_v7.sh: asm21k -pp (rc 134 "double
+# free" tolerated if K.cpp exists), a21000 -adsp21060, ld21k -a a8_lab.ach with
+# the a8_ret_sync stub (ret_sync at PM 0x8192, kernels at 0x9000).
+set -euo pipefail
+[ $# -eq 2 ] || { echo "usage: $0 BUILD_DIR OUT_DIR" >&2; exit 2; }
+BUILD=$(realpath "$1"); OUT=$2
+HERE=$(dirname "$(realpath "$0")"); LS=$(realpath "$HERE/.."); TOP=$(git -C "$HERE" rev-parse --show-toplevel)
+FIX=$TOP/research/g21k/fixtures/a8
+[ -e "$OUT" ] && { echo "OUT_DIR exists: $OUT" >&2; exit 2; }
+mkdir -p "$OUT"; OUT=$(realpath "$OUT")
+case "$OUT" in "$TOP"*) echo "OUT_DIR inside the lab checkout" >&2; exit 2;; esac
+mkdir -p "$OUT/src" "$OUT/w" "$OUT/adi/21k/etc"
+cp "$LS"/expected/*.s "$OUT/src/"
+rm -f "$OUT"/src/graph_*.s   # graph outputs are covered by llvm_sharc.graph
+chmod a-w "$OUT"/src/*
+cp "$FIX/a8_lab.ach" "$FIX/a8_ret_sync.asm" "$OUT/w/"
+cat > "$OUT/run.sh" <<'RUN'
+set -u; ulimit -c 0
+B=/b/binutils; A=$B/asm/a21000; L=$B/link/ld21k
+cp $A /o/adi/21k/etc/a21000
+fail=0
+cd /o/w
+$A -adsp21060 -o a8_ret_sync.obj a8_ret_sync.asm > a8_ret_sync.log 2>&1 || { echo "stub failed"; exit 1; }
+for s in /o/src/*.s; do
+  k=$(basename "$s" .s); cp "$s" "$k.asm"
+  ADI_DSP=/o/adi $B/app/asm21k -pp "$k.asm" > "$k.pp.log" 2>&1; rc=$?
+  if [ $rc -ne 0 ] && ! { [ $rc -eq 134 ] && grep -aq 'double free' "$k.pp.log" && [ -s "$k.cpp" ]; }; then
+    echo "$k asm21k-pp rc=$rc"; cat "$k.pp.log"; fail=1; continue; fi
+  cp "$k.cpp" "$k.is"
+  $A -adsp21060 -l -o "$k.obj" "$k.is" > "$k.asm.log" 2>&1 || { echo "$k a21000 FAILED"; cat "$k.asm.log"; fail=1; continue; }
+  grep -aq Warning "$k.asm.log" && { echo "$k a21000 warning(s):"; grep -a Warning "$k.asm.log"; fail=1; }
+  $L -a a8_lab.ach -o "$k.exe" "$k.obj" a8_ret_sync.obj > "$k.ld.log" 2>&1 || { echo "$k ld21k FAILED"; cat "$k.ld.log"; fail=1; continue; }
+  echo "$k ok"
+done
+exit $fail
+RUN
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$BUILD:/b:ro" -v "$OUT:/o" sharc-lab-g21k-multilib:1 bash /o/run.sh | tee "$OUT/run.log"
+python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words.tsv"
+if cmp -s "$OUT/asm21k_words.tsv" "$LS/expected/asm21k_words.tsv"; then echo "same: asm21k_words.tsv"
+else echo "DIFFERS or new: $OUT/asm21k_words.tsv (copy to expected/ after review)"; fi

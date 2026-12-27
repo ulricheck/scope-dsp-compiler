@@ -1,14 +1,64 @@
 #!/usr/bin/env python3
-"""llvm_sharc.asm.<kernel>: compile kernels/<k>.ll with abi/<k>.abi and compare
-the assembly and the contract v0.2 logical listing (or the refusal note) with
-expected/<k>.s and expected/<k>.tsv / expected/<k>.nolisting. Also checks
-structural properties independent of the expected text.
-Usage: check_asm.py <sharc-kc> <llvm-sharc dir> <kernel> [--update]"""
+"""llvm_sharc.asm.<kernel> / llvm_sharc.v7.asm.<kernel>: compile kernels/<k>.ll
+with abi/<k>.abi and compare the assembly with expected/<k>.s, the contract
+v0.7 logical listing with expected/<k>.v7.tsv and, for the original kernels
+(without --v7), the contract v0.2 listing (or the refusal note) with
+expected/<k>.tsv / expected/<k>.nolisting. Also checks structural
+properties independent of the expected text.
+Variants compile an existing kernel with extra sharc-kc options (VARIANTS).
+Usage: check_asm.py <sharc-kc> <llvm-sharc dir> <kernel> [--v7] [--update]"""
 import os
 import re
 import subprocess
 import sys
 import tempfile
+
+VARIANTS = {
+    # name: (source kernel, extra sharc-kc options)
+    "clip_knee_abs": ("clip_knee", ["--abs-branches"]),
+}
+
+
+def structural(asm, k):
+    """Returns (errors, instruction count)."""
+    raw = asm.splitlines()
+    try:
+        start = raw.index(f"{k}_sync:") + 1
+        end = raw.index(".ENDSEG;")
+    except ValueError:
+        return ["missing entry label or .ENDSEG"], 0
+    lines = [l.split("/*")[0].strip() for l in raw[start:end]]
+    labels = {l[:-1] for l in lines if l.endswith(":")}
+    body = [l for l in lines if not l.endswith(":")]
+    errors = []
+    exits = [i for i, l in enumerate(lines) if l == "JUMP ret_sync (DB);"]
+    if len(exits) != 1:
+        errors.append("exactly one `JUMP ret_sync (DB);` must exist")
+    else:
+        tail = lines[exits[0] + 1:]
+        slots = tail[:2]
+        if len(slots) != 2 or any(l.endswith(":") for l in slots):
+            errors.append("`JUMP ret_sync (DB);` must be followed by exactly two delay-slot instructions")
+        rest = tail[2:]
+        if rest and not rest[0].endswith(":"):
+            errors.append("only internal functions (a label) may follow the exit delay slots")
+        if any(re.match(r"(IF \w+ )?(JUMP|CALL|RTS|LCNTR)", l) for l in slots):
+            errors.append("a branch or DO in an exit delay slot")
+    for l in body:
+        if not l.endswith(";"):
+            errors.append(f"instruction without ';': {l}")
+        for r in re.findall(r"\b[RF](\d+)\b", l):
+            if int(r) > 15:
+                errors.append(f"register out of range: {l}")
+        for t in re.findall(r"\(PC, ([^)]*)\)", l):
+            if t not in labels:
+                errors.append(f"PC-relative target is not a label of this file: {l}")
+        m = re.match(r"LCNTR = (R\d+|\d+), DO (\S+) UNTIL LCE;$", l)
+        if l.startswith("LCNTR") and (not m or m.group(2) not in labels):
+            errors.append(f"DO must name a label of this file as its end (asm21k stores numeric ends raw): {l}")
+    if any(re.search(r"DM\([^)]*,\s*I(?!7\))", l) for l in body):
+        errors.append("sync access through an I register other than I7")
+    return errors, len(body)
 
 
 def main():
@@ -17,46 +67,33 @@ def main():
         return 1
     kc, root, k = sys.argv[1:4]
     update = "--update" in sys.argv[4:]
+    v7 = "--v7" in sys.argv[4:]
+    src, extra = VARIANTS.get(k, (k, []))
     exp = os.path.join(root, "expected")
     with tempfile.TemporaryDirectory() as td:
-        s_path, l_path = os.path.join(td, k + ".s"), os.path.join(td, k + ".tsv")
-        p = subprocess.run([kc, os.path.join(root, "kernels", k + ".ll"), "--abi", os.path.join(root, "abi", k + ".abi"),
-                            "-o", s_path, "--listing", l_path], capture_output=True, text=True)
+        s_path, l_path, l7_path = (os.path.join(td, k + x) for x in (".s", ".tsv", ".v7.tsv"))
+        cmd = [kc, os.path.join(root, "kernels", src + ".ll"), "--abi", os.path.join(root, "abi", src + ".abi"),
+               "-o", s_path, "--listing7", l7_path] + extra
+        if not v7:
+            cmd += ["--listing", l_path]
+        p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode not in (0, 3):
             print(f"FAIL: sharc-kc exit {p.returncode}\n{p.stderr}")
             return 1
         asm = open(s_path).read()
-        listing = open(l_path).read() if p.returncode == 0 else None
+        listing7 = open(l7_path).read()
+        listing = open(l_path).read() if (p.returncode == 0 and not v7) else None
         note = p.stderr.strip().split("note: ", 1)[-1] + "\n" if p.returncode == 3 else None
-    # Structural checks (independent of expected text).
-    raw = asm.splitlines()
-    try:
-        start = raw.index(f"{k}_sync:") + 1
-        end = raw.index(".ENDSEG;")
-    except ValueError:
-        print("FAIL structural: missing entry label or .ENDSEG")
-        return 1
-    body = [l.split("/*")[0].strip() for l in raw[start:end]]
-    errors = []
-    jumps = [i for i, l in enumerate(body) if l.startswith("JUMP")]
-    if len(jumps) != 1 or jumps[0] != len(body) - 3 or body[jumps[0]] != "JUMP ret_sync (DB);":
-        errors.append("exactly one `JUMP ret_sync (DB);` followed by two delay slots must end the body")
-    for l in body:
-        if not l.endswith(";"):
-            errors.append(f"instruction without ';': {l}")
-        for r in re.findall(r"\b[RF](\d+)\b", l):
-            if int(r) > 15:
-                errors.append(f"register out of range: {l}")
-    if any(re.search(r"DM\([^)]*,\s*I(?!7\))", l) for l in body):
-        errors.append("sync access through an I register other than I7")
+    errors, n = structural(asm, src)  # a variant keeps the source kernel's entry label
     if errors:
         print("FAIL structural:\n  " + "\n  ".join(errors))
         return 1
-    targets = [(os.path.join(exp, k + ".s"), asm)]
-    if listing is not None:
-        targets.append((os.path.join(exp, k + ".tsv"), listing))
-    else:
-        targets.append((os.path.join(exp, k + ".nolisting"), note))
+    targets = [(os.path.join(exp, k + ".s"), asm), (os.path.join(exp, k + ".v7.tsv"), listing7)]
+    if not v7:
+        if listing is not None:
+            targets.append((os.path.join(exp, k + ".tsv"), listing))
+        else:
+            targets.append((os.path.join(exp, k + ".nolisting"), note))
     for path, text in targets:
         if update:
             open(path, "w").write(text)
@@ -69,7 +106,10 @@ def main():
         if want != text:
             print(f"FAIL: {os.path.basename(path)} differs\n--- expected\n{want}--- got\n{text}")
             return 1
-    print(f"OK {k}: {len(body)} instructions, listing {'yes' if listing else 'no (' + note.strip() + ')'}")
+    if v7:
+        print(f"OK {k}: {n} instructions, contract v0.7 listing")
+    else:
+        print(f"OK {k}: {n} instructions, listing {'yes' if listing else 'no (' + note.strip() + ')'}, v0.7 listing")
     return 0
 
 

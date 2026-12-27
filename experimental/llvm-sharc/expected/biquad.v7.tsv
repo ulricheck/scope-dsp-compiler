@@ -1,0 +1,24 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	source
+009000	dm_load	always	2	0	0	7	0000c100	0	0	0	0	0	nop	0	00000000	R2 = DM(0xC100, I7);
+009001	dm_load_abs	always	3	0	0	0	0000c200	0	0	0	0	0	nop	0	00000000	R3 = DM(0xC200);
+009002	dm_load_abs	always	0	0	0	0	0000c201	0	0	0	0	0	nop	0	00000000	R0 = DM(0xC201);
+009003	dm_load_abs	always	5	0	0	0	0000c202	0	0	0	0	0	nop	0	00000000	R5 = DM(0xC202);
+009004	dm_load_abs	always	1	0	0	0	0000c203	0	0	0	0	0	nop	0	00000000	R1 = DM(0xC203);
+009005	dm_load_abs	always	4	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	R4 = DM(0xC300);
+009006	mul_f32	always	8	2	4	0	00000000	0	0	0	0	0	nop	0	00000000	F8 = F2 * F4;
+009007	dm_load_abs	always	4	0	0	0	0000c301	0	0	0	0	0	nop	0	00000000	R4 = DM(0xC301);
+009008	mul_f32	always	12	3	4	0	00000000	0	0	0	0	0	nop	0	00000000	F12 = F3 * F4;
+009009	dm_load_abs	always	4	0	0	0	0000c302	0	0	0	0	0	nop	0	00000000	R4 = DM(0xC302);
+00900a	mf_mul_add	always	6	0	4	0	00000000	0	9	0	8	12	nop	0	00000000	F6 = F0 * F4, F9 = F8 + F12;
+00900b	dm_load_abs	always	0	0	0	0	0000c303	0	0	0	0	0	nop	0	00000000	R0 = DM(0xC303);
+00900c	mul_f32	always	4	5	0	0	00000000	0	0	0	0	0	nop	0	00000000	F4 = F5 * F0;
+00900d	sub_f32	always	12	6	4	0	00000000	0	0	0	0	0	nop	0	00000000	F12 = F6 - F4;
+00900e	dm_load_abs	always	4	0	0	0	0000c304	0	0	0	0	0	nop	0	00000000	R4 = DM(0xC304);
+00900f	mf_mul_add	always	6	1	4	0	00000000	0	0	0	9	12	nop	0	00000000	F6 = F1 * F4, F0 = F9 + F12;
+009010	sub_f32	always	1	0	6	0	00000000	0	0	0	0	0	nop	0	00000000	F1 = F0 - F6;
+009011	dm_store_abs	always	3	0	0	0	0000c201	0	0	0	0	0	nop	0	00000000	DM(0xC201) = R3;
+009012	dm_store_abs	always	2	0	0	0	0000c200	0	0	0	0	0	nop	0	00000000	DM(0xC200) = R2;
+009013	dm_store_abs	always	5	0	0	0	0000c203	0	0	0	0	0	nop	0	00000000	DM(0xC203) = R5;
+009014	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	JUMP ret_sync (DB);
+009015	dm_store_abs	always	1	0	0	0	0000c202	0	0	0	0	0	nop	0	00000000	DM(0xC202) = R1;
+009016	dm_store	always	1	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	DM(0xC104, I7) = R1;

@@ -1,0 +1,7 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	source
+009000	dm_load_abs	always	0	0	0	0	0000c200	0	0	0	0	0	nop	0	00000000	R0 = DM(0xC200);
+009001	dm_load_abs	always	1	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	R1 = DM(0xC300);
+009002	add_i32	always	2	1	0	0	00000000	0	0	0	0	0	nop	0	00000000	R2 = R1 + R0;
+009003	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	JUMP ret_sync (DB);
+009004	dm_store_abs	always	2	0	0	0	0000c200	0	0	0	0	0	nop	0	00000000	DM(0xC200) = R2;
+009005	dm_store	always	2	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	DM(0xC104, I7) = R2;

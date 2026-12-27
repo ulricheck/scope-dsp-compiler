@@ -1,0 +1,15 @@
+# sharc-kc kernel ABI manifest v1 (contract v0.4 multifunction).
+kernel biquad
+code_base 0x9000
+ret_sync 0x8192
+slot 0  in  sync_in  f32 0xC100
+slot 1  b0  param    f32 0xC300
+slot 2  b1  param    f32 0xC301
+slot 3  b2  param    f32 0xC302
+slot 4  a1  param    f32 0xC303
+slot 5  a2  param    f32 0xC304
+slot 6  x1  state    f32 0xC200
+slot 7  x2  state    f32 0xC201
+slot 8  y1  state    f32 0xC202
+slot 9  y2  state    f32 0xC203
+slot 10 out sync_out f32 0xC104
