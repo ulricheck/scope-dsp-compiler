@@ -920,3 +920,34 @@ Merged through `integration/g2` into main at this commit.
   miscompile.
 - **Recommendation to the A8 lane:** add a test that pins the adjacency
   invariant.
+
+## 2026-12-27 · A8 independent three-way check: PASSED (oracle c4e397b; integration.a8.threeway)
+
+- **Gate:** `LAB_JOBS=4 bash scripts/g3v8.sh`: Debug 337/337 and Release
+  337/337. That includes `integration.a8.threeway` and
+  `oracle.a8.{rows,second,mutation}` (TEST). The oracle lane diff touches
+  only `oracle/`.
+- **Method:** for each of the 14 A8 kernels of v0.4–v0.8 (clip_knee,
+  clip_knee_abs, comp_knee, biquad, ms_width, pow_n, smooth8, decay_nest,
+  shaper2, q31_pan, iclamp, phase64, rect_limit, quant):
+  1. lab-asm assembles the sharc-kc `.s` to exactly the asm21k words
+     (10–33 words per kernel);
+  2. those words run on lab::v8::run with I7 = 0 and 1;
+  3. every output slot is compared with the oracle rows, which are derived
+     from the C source and DOMAIN_V3–V8 without sharc-kc, the decoder or the
+     machine;
+  4. there must be no DM write outside the declared slots.
+- **Results:**
+  - 4676 runs, 0 failures: 3826 exact `ok` matches, 798 expected
+    `unsupported_number` rejections, and 52 `ok_or_rejected` rows that ran
+    and matched.
+  - Of those, rect_limit with +0 accepts when the condition is false, as
+    DOMAIN_V8 §5 allows.
+  - Negative controls: one zeroed word gave 248 failures, and a 1-bit
+    expected-value error gave 2 of 2 failures.
+- **Oracle choices** (oracle/HANDOFF.md):
+  - C is evaluated as written, with no reassociation or FMA;
+  - `(int32_t)` follows IR-SUBSET-V8 TRUNC;
+  - C-UB inputs are not drawn.
+- **Consequence:** every A8 kernel now has an independent compiler →
+  assembler → machine → oracle chain.
