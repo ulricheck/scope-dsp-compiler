@@ -486,3 +486,41 @@ Merged through `integration/g2` into main at this commit.
   - the UM/TR wording on fixed AV (oracle note; TR followed).
 - Still no hardware or simulator trace. MODE1 RND32, TRUNC and ALUSAT are
   assumed.
+
+## 2026-12-27 · Contract v0.3.1 (D-021): ACCEPTED
+
+- **Owner instruction:** "go ahead with v0.3.1 as recommended".
+- **Contract:** 1df7a9b. Float ties round to even (UM p. 2-8). mul_f32 by +0
+  with a non-negative other operand gives +0 with mn = mv = mu = mi = 0.
+  Still rejected: −0 products, zero sums and the SSFR tie. MU = 0 on an exact
+  zero is a DOC reading, recorded as HV-zero.
+- **Lanes:**
+  - machine f580c00: `machine.v3.v031` added, 19/19 machine tests, 12/12
+    mutants caught.
+  - oracle 684b0d8: new `neg_zero` class, 5/5 mutants caught.
+  - Both lanes confirmed D-021 against the manuals independently. Neither
+    disagreed. The oracle lane corrected the coordinator's kernel note: a +0
+    coefficient needs a non-negative other factor, e.g. onepole k = +0 needs
+    x > y1.
+- **Harness:**
+  - fc39206 and 16c3d5b: my third model now rounds ties to even and allows +0
+    products. It agrees with host binary32 arithmetic on 200,000 random ops,
+    7,273 of them ties.
+  - The gate now checks coverage of ties, zero products and −0 rejections.
+  - Oracle re-pinned: ops 5cecf5a3…, kernels 2be4cd8f….
+- **Evidence (TEST):**
+  - ops: 1,014 ok / 174 rejected. In-domain ties: mul 34, add 49, sub 25.
+    There are 24 +0 products and 13 rejected −0 products. These counts match
+    the oracle lane's own tallies.
+  - kernels: 4,056 ok runs / 260 rejected runs. Zero products occur in 8
+    kernels, 12–30 rows each.
+  - 32 negative scenarios, including gain 0, onepole k = 0, a mixer tie and a
+    −0 attenuverter.
+- **Gate:** `scripts/g3v3.sh` on clean trees gives 135/135 in Debug and
+  Release (3 module tests skipped by design). Wall time 105 s, RSS 434 MB.
+  main = 90ebfdd.
+- **Open:**
+  - HV-zero and HV-tie need a hardware check (owner-gated).
+  - The zero-sum sign has no manual statement, so onepole at rest and mixer2
+    with a = −b stay rejected.
+
