@@ -891,3 +891,32 @@ Merged through `integration/g2` into main at this commit.
   reference only.
 - **Open:** the module writer still encodes only v0.2 forms. Packaging
   lab-asm output (relocations, ret_sync) is G4 step 8.
+
+## 2026-12-27 · Coordinator check: A8 surviving mutant C16 ("v0.8 ops not pairing barriers")
+
+- **Verdict:** EQUIVALENT under the current lowering, with a caveat (TEST +
+  reasoning). Scratch: scratchpad/c16.
+- **Why it is equivalent:**
+  - The pairing pass checks only vreg dependencies, not status flags.
+  - Flag safety rests on two lowering invariants:
+    1. an integer compare must have exactly one use, so COMP is emitted
+       directly before its only reader (sharc-kc rejects any other form);
+    2. i64 add/sub halves are emitted adjacent.
+  - `merge()` only replaces s[i] or s[j] and erases the other. It can never
+    place an instruction between two adjacent instructions, so no fmul/fadd
+    pair can land between a flag producer and its consumer.
+- **Evidence:**
+  - Four targeted IR cases, built with the mutant compiler:
+    - COMP + `IF LT` with fmul/fadd around them;
+    - loads hoisted;
+    - plain pairing;
+    - i64 sub with float work after it.
+  - With the mutant, one case pairs across the COMP: the fadd moves above the
+    COMP, which is flag-safe. The other outputs are identical to the
+    original.
+- **Caveat:** the barrier is load-bearing defensively. If a later change
+  separates a flag producer from its consumer (for example multi-use
+  compares, or scheduling between the i64 halves), removing it would
+  miscompile.
+- **Recommendation to the A8 lane:** add a test that pins the adjacency
+  invariant.
