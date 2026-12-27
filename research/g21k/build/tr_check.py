@@ -17,6 +17,11 @@ For each fixture row the builder parses the assembly text and returns either
   ("uncovered", None, why)  outside this checker's scope.
 Rows whose object word carries a relocation are checked against the word linked
 at 0x9000 (asm21k_linked9000.tsv).
+2026-12-27 (contract v0.5): `(PC, lbl)` is built as lbl - the instruction's own
+address (TR A-47 "current PC", DOMAIN_V5 s.1); Types 9/10 PC-relative (6-bit
+RELADDR 32:27, TR A-50/A-53) were added, and modifier lists such as (DB, LA)
+are parsed for Type 8. Type 10 D uses the same read 0 /
+write 1 reading as the other types; the TR field text gives no values.
 
 usage: tr_check.py WORDS.tsv LINKED.tsv RELOCS.tsv FIXDIR  -> TSV on stdout + summary on stderr
 """
@@ -279,7 +284,33 @@ def build(text, pm_addr, labels):
         g, i, mm = dag(int(m.group(1)), int(m.group(2)))
         return (0x04 << 40) | (g << 38) | (cond << 33) | (i << 30) | (mm << 27)
     # ---- Group II: flow control -------------------------------------------------
-    m = fm(r"(C?JUMP|CALL)(?:\(PC,(-?0X[0-9A-F]+|-?\d+)\)|(0X[0-9A-F]+|[A-Z_]\w*))((?:\((?:DB|LA|CI)\))*)", t)
+    m = fm(r"(JUMP|CALL)\(PC,(-?0X[0-9A-F]+|-?\d+|[A-Z_]\w*)\)((?:\((?:DB|LA|CI)(?:,(?:DB|LA|CI))*\))*),(ELSE)?(.+)", t)
+    if m:  # 6-bit PC-relative with compute: Type 9 (TR A-48..A-51) or Type 10 (TR A-52..A-54)
+        mods = set(re.findall(r"DB|LA|CI", m.group(3)))
+        v = m.group(2)
+        rel = num(v) if v[0] in "-0123456789" else label(labels, v) - pm_addr  # D-023: own address
+        if not -32 <= rel < 32:
+            raise NotInTR("RELADDR outside 6-bit two's complement range (TR A-51/A-54)")
+        els = m.group(4) is not None
+        if els and cond == 31:
+            raise NotInTR("ELSE without a condition (TR A-48)")
+        x = fm(r"(?:(?P<c>.*),)?(?:(?P<r1>[RF]\d+)=DM\(I(?P<i1>\d+),M(?P<m1>\d+)\)|DM\(I(?P<i2>\d+),M(?P<m2>\d+)\)=(?P<r2>[RF]\d+))", m.group(5))
+        if x:  # Type 10: 111 D(44) DMI(43:41) DMM(40:38) COND(37:33) RELADDR(32:27) DREG(26:23) COMPUTE
+            if m.group(1) != "JUMP" or mods or not els:
+                raise NotInTR("Type 10 is IF COND JUMP ..., ELSE only, without DB/LA/CI (TR A-52)")
+            if x.group("r1"):
+                r, i, mm, d = x.group("r1"), int(x.group("i1")), int(x.group("m1")), 0
+            else:
+                r, i, mm, d = x.group("r2"), int(x.group("i2")), int(x.group("m2")), 1
+            if i >= 8 or mm >= 8:
+                raise NotInTR("Type 10 data access uses DAG1")
+            comp = compute(x.group("c")) if x.group("c") else 0
+            return (0b111 << 45) | (d << 44) | (i << 41) | (mm << 38) | (cond << 33) | ((rel & 0x3F) << 27) | \
+                (int(r[1:]) << 23) | comp
+        # Type 9 PC-relative: 000 01001 B A COND RELADDR(32:27) J(26) E(25) CI(24) COMPUTE
+        return (0x09 << 40) | ((m.group(1) == "CALL") << 39) | (("LA" in mods) << 38) | (cond << 33) | \
+            ((rel & 0x3F) << 27) | (("DB" in mods) << 26) | (els << 25) | (("CI" in mods) << 24) | compute(m.group(5))
+    m = fm(r"(C?JUMP|CALL)(?:\(PC,(-?0X[0-9A-F]+|-?\d+|[A-Z_]\w*)\)|(0X[0-9A-F]+|[A-Z_]\w*))((?:\((?:DB|LA|CI)(?:,(?:DB|LA|CI))*\))*)", t)
     if m and not t.startswith("JUMP(M"):
         mods = set(re.findall(r"DB|LA|CI", m.group(4)))
         rel = m.group(2) is not None
@@ -289,7 +320,14 @@ def build(text, pm_addr, labels):
             addr = None
         else:
             addr = None
-        if rel:
+        if rel and m.group(2)[0] not in "-0123456789":
+            # (PC, lbl): RELADDR = lbl - address of the jump itself. TR A-47 "added to the
+            # current PC value", read as the jump's own address per DOMAIN_V5 s.1 (D-023).
+            field = label(labels, m.group(2)) - pm_addr
+            if not -(1 << 23) <= field < (1 << 23):
+                raise NotInTR("RELADDR outside signed 24-bit range")
+            field &= 0xFFFFFF
+        elif rel:
             field = num(m.group(2))
             if not -(1 << 23) <= field < (1 << 23):
                 raise NotInTR("RELADDR outside signed 24-bit range")

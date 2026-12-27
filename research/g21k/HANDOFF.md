@@ -75,6 +75,24 @@ LAB_JOBS=4 bash scripts/test.sh
   - New silent defect: a forward label inside an absolute expression evaluates to 0.
   - This is assembler convention, not hardware. See REPORT.md.
 
+## Contract v0.5 follow-up (D-023, coordinator): TEST, 2026-12-27
+
+- **Base.** `git merge --no-edit main` fast-forwarded lab/g21k from 82ffc2f to main `d2e7644`. Inputs: `integration/kernels/V5-KERNELS.md`, `include/lab/DOMAIN_V5.md` and D-023.
+- **Paths changed** (all under `research/g21k/`):
+  - new: `build/assemble_v5.sh`, `build/v5_tsv.py`, `fixtures/v5/*.asm` (3), `fixtures/f13_v5.asm`, `fixtures/reject_v5.tsv`;
+  - outputs: `fixtures/v5_words.tsv`, `v5_check.tsv`, `asm21k_words_v5.tsv`, `asm21k_relocs_v5.tsv`, `asm21k_linked_v5.tsv`, `tr_check_v5.tsv`, `asm21k_reject_v5.tsv`;
+  - edited: `build/tr_check.py` (`(PC, lbl)` = lbl − own address, Types 9/10 PC-relative, modifier lists such as `(DB, LA)`), `build/v4_reject.py` (summary label only), `build/assemble_fixtures.sh` (skips `*_v5.asm`), `build/run_all.sh` (runs `assemble_v5.sh` last), `fixtures/asm21k_reject_v4.tsv` (3 rows uncovered → agree, same words), BUILD, REPORT (finding 7 corrected), TEST-RESULTS (R11) and this file.
+- **Commands:**
+  - `research/g21k/build/assemble_v5.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, all 7 tables "same" on rerun;
+  - `assemble_v4.sh` rerun: 5 of 6 tables same, `asm21k_reject_v4.tsv` differs only in the 3 rows above (regenerated and committed); v1 `tr_check.tsv`, words, relocs, linked and reject tables regenerate byte-identically;
+  - `LAB_JOBS=4 bash scripts/test.sh`: 162/162 passed (3 skipped by design).
+- **Kernels.** **3/3 assembled and linked verbatim, 0 rejected lines, 0 errors, 0 warnings, 29 words:** clip_hi_pc 9, repeat_gain_pc 11, mf_overlap 9. Entry 0x9000, `ret_sync` 0x8192. The relocations are the 4 PC-relative JUMP rows, all `R_PCRLONG`.
+  - **TR meaning: 29/29 agree**; every PC-relative word lands on its label with target = own address + RELADDR (e.g. `IF LE JUMP (PC, clip_hi_pc_keep);` → `070400000002`; `IF NE JUMP (PC, repeat_gain_pc_loop) (DB);` → `072004ffffff`; `JUMP (PC, ret_sync) (DB);` → `073e04fff18c` / `073e04fff18a`).
+  - mf_overlap: **no assembler warning** for rn = ra (`013e00588800`) or rn = rs (`013e00799a00`). g21k warns only for ra = rs.
+  - `v5_words.tsv` `line` = listing line (label = 1) + 5, as v4.
+- **Corpus.** `asm21k_words_v5.tsv` 76 rows (object words; 17 label rows relocated, final words in `asm21k_linked_v5.tsv`), **76/76 agree** with the TR builder, 0 warnings. 28 numeric `(PC, n)` (7 conditions × delayed/nondelayed, 0, ±1, ±2, large, 0x7FFFFF and −0x800000 accepted), 17 label rows forward/backward, 26 overlap rows (14 rn = ra two-part, 6 rn = ra three-part, 6 rn = rs three-part), 5 NOPs.
+- **Negatives.** `asm21k_reject_v5.tsv` 45 rows: **42 accepted (8 with warning), 3 rejected.** ra = rs: 8/8 accepted with "Destination register in dual add/subtract is the same." Rejected: Type 10 with (DB), CALL (PC) (LA), CALL (PC) (DB, LA). 11 differ from our TR reading, all silently accepted: numeric 6-bit RELADDR out of range wraps (32 → −32, −33 → +31, 40 → −24); 24-bit out of range wraps or truncates (0x1000000 → 0); ELSE without a condition; CALL (PC) (CI); JUMP (PC) (LA, CI) and (DB, LA, CI). The TR A-53 example `JUMP(PC, 0x20)` is itself out of the 6-bit range (encodes −32).
+
 ## Evidence
 
 - TEST: the tables in `fixtures/` and the commands above.
@@ -94,6 +112,10 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 
 ## Next checks
 
+0. **v0.5:**
+   - Integration can read `fixtures/v5_words.tsv` for the V5 kernels and `asm21k_linked_v5.tsv` (linked at 0x9000) for jump_pc and overlap decoder cases.
+   - A decoder/assembler for the lab should range-check RELADDR itself; g21k does not for numeric operands (6- and 24-bit).
+   - HV-pcrel remains open: this lane shows only the assembler convention.
 0. **v0.4:**
    - Integration can read `fixtures/v4_words.tsv` (the linked words) for lab_machine v4 runs.
    - The coordinator may confirm the mf_mac3_sub reading.

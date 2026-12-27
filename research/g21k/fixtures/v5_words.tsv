@@ -1,0 +1,30 @@
+kernel	line	pm_addr	text	linked_word
+clip_hi_pc	7	009000	R0 = DM(0xC100, I7);	ae000000c100
+clip_hi_pc	8	009001	R1 = DM(0xC300);	10010000c300
+clip_hi_pc	9	009002	COMP(F0, F1);	013e0008a001
+clip_hi_pc	10	009003	IF LE JUMP (PC, clip_hi_pc_keep);	070400000002
+clip_hi_pc	11	009004	F0 = PASS F1;	013e000a1010
+clip_hi_pc	13	009005	DM(0xC104, I7) = R0;	af000000c104
+clip_hi_pc	14	009006	JUMP (PC, ret_sync) (DB);	073e04fff18c
+clip_hi_pc	15	009007	NOP;	000000000000
+clip_hi_pc	16	009008	NOP;	000000000000
+repeat_gain_pc	7	009000	R0 = DM(0xC100, I7);	ae000000c100
+repeat_gain_pc	8	009001	R1 = DM(0xC300);	10010000c300
+repeat_gain_pc	9	009002	R2 = DM(0xC302);	10020000c302
+repeat_gain_pc	10	009003	R3 = 0xFFFFFFFF;	0f03ffffffff
+repeat_gain_pc	12	009004	R2 = R2 + R3;	013e00001223
+repeat_gain_pc	13	009005	IF NE JUMP (PC, repeat_gain_pc_loop) (DB);	072004ffffff
+repeat_gain_pc	14	009006	F0 = F0 * F1;	013e00130001
+repeat_gain_pc	15	009007	NOP;	000000000000
+repeat_gain_pc	16	009008	JUMP (PC, ret_sync) (DB);	073e04fff18a
+repeat_gain_pc	17	009009	DM(0xC104, I7) = R0;	af000000c104
+repeat_gain_pc	18	00900a	NOP;	000000000000
+mf_overlap	7	009000	R0 = DM(0xC100, I7);	ae000000c100
+mf_overlap	8	009001	R4 = DM(0xC102, I7);	ae040000c102
+mf_overlap	9	009002	R8 = DM(0xC104, I7);	ae080000c104
+mf_overlap	10	009003	R12 = DM(0xC106, I7);	ae0c0000c106
+mf_overlap	11	009004	F8 = F0 * F4, F8 = F8 + F12;	013e00588800
+mf_overlap	12	009005	F9 = F0 * F4, F10 = F8 + F12, F9 = F8 - F12;	013e00799a00
+mf_overlap	13	009006	JUMP (PC, ret_sync) (DB);	073e04fff18c
+mf_overlap	14	009007	DM(0xC108, I7) = R8;	af080000c108
+mf_overlap	15	009008	DM(0xC10A, I7) = R9;	af090000c10a

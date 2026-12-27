@@ -1,0 +1,46 @@
+expect	got	match	word	tr_word	tr_verdict	text	message	reason
+undefined	accept+warning	n/a	013e00721200	013e00721200	agree	F1 = F0 * F4, F2 = F8 + F12, F2 = F8 - F12;	%asm21000 - neg.asm, line 2: Warning F1 = F0 * F4, F2 = F8 + F12, F2 = F8 - F12; Destination register in dual add/subtract is the same.	ra = rs: UM p. 2-10 gives no precedence between two ALU writes; DOMAIN_V5 s.2 keeps it unsupported/bad_register
+undefined	accept+warning	n/a	013e00733300	013e00733300	agree	F3 = F0 * F4, F3 = F8 + F12, F3 = F8 - F12;	%asm21000 - neg.asm, line 2: Warning F3 = F0 * F4, F3 = F8 + F12, F3 = F8 - F12; Destination register in dual add/subtract is the same.	rn = ra = rs: two ALU writes to one register; DOMAIN_V5 s.2 unsupported
+undefined	accept+warning	n/a	012000775765	012000775765	agree	IF NE F5 = F1 * F6, F7 = F9 + F13, F7 = F9 - F13;	%asm21000 - neg.asm, line 2: Warning IF NE F5 = F1 * F6, F7 = F9 + F13, F7 = F9 - F13; Destination register in dual add/subtract is the same.	conditional ra = rs; DOMAIN_V5 s.2 unsupported
+undefined	accept+warning	n/a	013e0070c0c3	013e0070c0c3	agree	F12 = F3 * F4, F0 = F8 + F15, F0 = F8 - F15;	%asm21000 - neg.asm, line 2: Warning F12 = F3 * F4, F0 = F8 + F15, F0 = F8 - F15; Destination register in dual add/subtract is the same.	ra = rs with distinct rn; DOMAIN_V5 s.2 unsupported
+undefined	accept+warning	n/a	013e000f2201	013e000f2201	agree	F2 = F0 + F1, F2 = F0 - F1;	%asm21000 - neg.asm, line 2: Warning F2 = F0 + F1, F2 = F0 - F1; Destination register in dual add/subtract is the same.	addsub_f32 ra = rs: excluded (DOMAIN_V5 s.2)
+undefined	accept+warning	n/a	013e000fffdc	013e000fffdc	agree	F15 = F13 + F12, F15 = F13 - F12;	%asm21000 - neg.asm, line 2: Warning F15 = F13 + F12, F15 = F13 - F12; Destination register in dual add/subtract is the same.	addsub_f32 ra = rs: excluded (DOMAIN_V5 s.2)
+undefined	accept+warning	n/a	013e006808ff	013e006808ff	agree	R0 = R3 * R7 (SSFR), R8 = R11 + R15, R8 = R11 - R15;	%asm21000 - neg.asm, line 2: Warning R0 = R3 * R7 (SSFR), R8 = R11 + R15, R8 = R11 - R15; Destination register in dual add/subtract is the same.	fixed 3-part ra = rs; fixed multifunction outside v0.5
+undefined	accept+warning	n/a	013e00071123	013e00071123	agree	R1 = R2 + R3, R1 = R2 - R3;	%asm21000 - neg.asm, line 2: Warning R1 = R2 + R3, R1 = R2 - R3; Destination register in dual add/subtract is the same.	fixed dual add/sub ra = rs; outside v0.5
+accept	accept	as expected	09002a081012	09002a081012	agree	IF EQ JUMP (PC, 5), ELSE F0 = F1 + F2;	-	TR A-48/A-50 Type 9 PC-relative (01001) with ELSE compute; outside v0.5 (D-023)
+accept	accept	as expected	0921de001012	0921de001012	agree	IF NE JUMP (PC, -5) (DB), ELSE R0 = R1 + R2;	-	TR A-48 Type 9 delayed, ELSE; outside v0.5
+accept	accept	as expected	093e18081012	093e18081012	agree	JUMP (PC, 3), F0 = F1 + F2;	-	TR A-48 Type 9 compute in parallel (no ELSE); outside v0.5
+accept	accept	as expected	0902f802a660	0902f802a660	agree	IF LT JUMP (PC, 31), R6 = R6 - 1;	-	TR A-48 Type 9, RELADDR +31 = 6-bit maximum; outside v0.5
+accept	accept	as expected	092302130204	092302130204	agree	IF GE JUMP (PC, -32), ELSE F2 = F0 * F4;	-	TR A-48 Type 9, RELADDR -32 = 6-bit minimum; outside v0.5
+reject	accept	DIFFERS	090102001012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	IF EQ JUMP (PC, 32), ELSE R0 = R1 + R2;	-	TR A-51 RELADDR is 6-bit two's complement: +32 out of range
+reject	accept	DIFFERS	0900fa001012	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	IF EQ JUMP (PC, -33), ELSE R0 = R1 + R2;	-	TR A-51 6-bit RELADDR: -33 out of range
+reject	accept	DIFFERS	093e1a081012	-	not-in-tr: ELSE without a condition (TR A-48)	JUMP (PC, 3), ELSE F0 = F1 + F2;	-	TR A-48: a condition must be specified if an ELSE compute clause is specified
+accept	accept	as expected	09808e02a660	09808e02a660	agree	IF EQ CALL (PC, 17) (DB), ELSE R6 = R6 - 1;	-	TR A-49 example (CALL, Type 9); outside v0.5
+accept	accept	as expected	097e20081012	097e20081012	agree	JUMP (PC, 4) (LA), F0 = F1 + F2;	-	TR A-48 Type 9 (LA) with compute; outside v0.5
+accept	accept	as expected	092011582900	092011582900	agree	IF NE JUMP (PC, 2) (CI), F2 = F0 * F4, F9 = F8 + F12;	-	TR A-48 Type 9 (CI) with multifunction compute; outside v0.5
+accept	accept	as expected	e00028000000	e00028000000	agree	IF EQ JUMP (PC, 5), ELSE R0 = DM(I0, M0);	-	TR A-52/A-53 Type 10 PC-relative (111) with DM read; outside v0.5
+accept	accept	as expected	f2a1ea000000	f2a1ea000000	agree	IF NE JUMP (PC, -3), ELSE DM(I1, M2) = R4;	-	TR A-53 Type 10 PC-relative with DM write; outside v0.5
+accept	accept	as expected	ea203b0daca3	ea203b0daca3	agree	IF NE JUMP (PC, 7), ELSE F12 = FLOAT R10 BY R3, R6 = DM(I5, M0);	-	TR A-53 Type 10 with compute and DM read (example form, RELADDR in range); outside v0.5
+undefined	accept	n/a	ea21030daca3	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	IF NE JUMP (PC, 0x20), ELSE F12 = FLOAT R10 BY R3, R6 = DM(I5, M0);	-	TR A-53 example verbatim: 0x20 = +32 exceeds the 6-bit two's complement RELADDR of A-54
+reject	reject	as expected	-	-	-	IF EQ JUMP (PC, 5) (DB), ELSE R0 = DM(I0, M0);	%asm21000 - neg.asm, line 2: Syntax Error IF EQ JUMP (PC, 5) (DB), ELSE R0 = DM(I0, M0); -----------------------------------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	TR A-52: DB, LA and CI are not available for Type 10
+reject	accept	DIFFERS	e00140000000	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	IF EQ JUMP (PC, 40), ELSE R0 = DM(I0, M0);	-	TR A-54 6-bit RELADDR: +40 out of range
+accept	accept	as expected	07be00000005	07be00000005	agree	CALL (PC, 5);	-	TR A-45/A-47 Type 8 PC-relative call; outside v0.5 (CALL excluded, D-023)
+accept	accept	as expected	07be04fffffb	07be04fffffb	agree	CALL (PC, -5) (DB);	-	TR A-45 PC-relative call, delayed; outside v0.5
+accept	accept	as expected	07a000000002	07a000000002	agree	IF NE CALL (PC, 2);	-	TR A-45 conditional PC-relative call; outside v0.5
+accept	accept	as expected	0782047fffff	0782047fffff	agree	IF LT CALL (PC, 0x7FFFFF) (DB);	-	TR A-47 24-bit maximum; outside v0.5
+accept	accept	as expected	07be00800000	07be00800000	agree	CALL (PC, -0x800000);	-	TR A-47 24-bit minimum; outside v0.5
+reject	reject	as expected	-	-	-	CALL (PC, 5) (LA);	%asm21000 - neg.asm, line 2: User Error CALL (PC, 5) (LA); The loop abort modifier is illegal on call instructions. No object code or listing file has been produced.	TR A-45 CALL syntax has (DB) only; 'For calls, A and CI are ignored'
+reject	accept	DIFFERS	07be01000005	07be01000005	agree	CALL (PC, 5) (CI);	-	TR A-45 CALL syntax has (DB) only
+reject	reject	as expected	-	-	-	CALL (PC, 5) (DB, LA);	%asm21000 - neg.asm, line 2: User Error CALL (PC, 5) (DB, LA); The loop abort modifier is illegal on call instructions. No object code or listing file has been produced.	TR A-45 CALL syntax has (DB) only
+accept	accept	as expected	077e00000005	077e00000005	agree	JUMP (PC, 5) (LA);	-	TR A-45 JUMP (LA); outside v0.5 (LA excluded, D-023)
+accept	accept	as expected	073e01000005	073e01000005	agree	JUMP (PC, 5) (CI);	-	TR A-45 JUMP (CI); outside v0.5 (CI excluded)
+accept	accept	as expected	077e04fffffb	077e04fffffb	agree	JUMP (PC, -5) (DB, LA);	-	TR A-45 JUMP (DB, LA); outside v0.5
+accept	accept	as expected	073e05fffffb	073e05fffffb	agree	JUMP (PC, -5) (DB, CI);	-	TR A-45 JUMP (DB, CI); outside v0.5
+accept	accept	as expected	074000000002	074000000002	agree	IF EQ JUMP (PC, 2) (LA);	-	TR A-45 conditional (LA); outside v0.5
+accept	accept	as expected	072005fffffe	072005fffffe	agree	IF NE JUMP (PC, -2) (DB, CI);	-	TR A-45 conditional (DB, CI); outside v0.5
+reject	accept	DIFFERS	077e01000005	077e01000005	agree	JUMP (PC, 5) (LA, CI);	-	TR A-45 syntax lists (DB, LA) and (DB, CI), not (LA, CI)
+reject	accept	DIFFERS	077e05000005	077e05000005	agree	JUMP (PC, 5) (DB, LA, CI);	-	TR A-45 syntax has no three-modifier form
+reject	accept	DIFFERS	073e00800000	-	not-in-tr: RELADDR outside signed 24-bit range	JUMP (PC, 0x800000);	-	TR A-47 RELADDR is 24-bit two's complement: +2^23 out of range (known g21k defect, R4)
+reject	accept	DIFFERS	073e007fffff	-	not-in-tr: RELADDR outside signed 24-bit range	JUMP (PC, -0x800001);	-	TR A-47: -2^23-1 out of range
+reject	accept	DIFFERS	073e00ffffff	-	not-in-tr: RELADDR outside signed 24-bit range	JUMP (PC, 0xFFFFFF);	-	TR A-47: +2^24-1 out of range as a signed displacement
+reject	accept	DIFFERS	073e00000000	-	not-in-tr: RELADDR outside signed 24-bit range	JUMP (PC, 0x1000000);	-	TR A-47: does not fit 24 bits

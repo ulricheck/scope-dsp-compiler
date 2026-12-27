@@ -6,9 +6,9 @@ reject	reject	as expected	-	-	-	CALL 0x9000 (LA);	%asm21000 - neg.asm, line 2: U
 reject	accept	DIFFERS	06be01009000	06be01009000	agree	CALL 0x9000 (CI);	-	TR A-45 CALL syntax has no (CI); 'For calls, A and CI are ignored'
 accept	accept	as expected	067e00009000	067e00009000	agree	JUMP 0x9000 (LA);	-	TR A-45 A bit; outside v0.4 (LA excluded)
 accept	accept	as expected	063e01009000	063e01009000	agree	JUMP 0x9000 (CI);	-	TR A-45 CI bit; outside v0.4 (CI excluded)
-accept	accept	as expected	067e04009000	-	uncovered: compute form not in checker: JUMP0X9000(DB,LA)	JUMP 0x9000 (DB, LA);	-	TR A-45 syntax (DB, LA)
-accept	accept	as expected	063e05009000	-	uncovered: compute form not in checker: JUMP0X9000(DB,CI)	JUMP 0x9000 (DB, CI);	-	TR A-45 syntax (DB, CI)
-reject	accept	DIFFERS	067e01009000	-	uncovered: compute form not in checker: JUMP0X9000(LA,CI)	JUMP 0x9000 (LA, CI);	-	TR A-45 syntax lists no (LA, CI) combination
+accept	accept	as expected	067e04009000	067e04009000	agree	JUMP 0x9000 (DB, LA);	-	TR A-45 syntax (DB, LA)
+accept	accept	as expected	063e05009000	063e05009000	agree	JUMP 0x9000 (DB, CI);	-	TR A-45 syntax (DB, CI)
+reject	accept	DIFFERS	067e01009000	067e01009000	agree	JUMP 0x9000 (LA, CI);	-	TR A-45 syntax lists no (LA, CI) combination
 accept	accept	as expected	073e00000005	073e00000005	agree	JUMP (PC, 5);	-	TR A-47 Type 8 PC-relative 00111; outside v0.4
 accept	accept	as expected	072004fffffb	072004fffffb	agree	IF NE JUMP (PC, -5) (DB);	-	TR A-47 PC-relative; outside v0.4
 accept	accept	as expected	07be00000002	07be00000002	agree	CALL (PC, 2);	-	TR A-47 PC-relative call; outside v0.4

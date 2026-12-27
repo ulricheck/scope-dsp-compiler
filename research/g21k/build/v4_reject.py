@@ -48,7 +48,7 @@ def main(spec, raw, out):
         f.write("expect\tgot\tmatch\tword\ttr_word\ttr_verdict\ttext\tmessage\treason\n")
         for x in res:
             f.write("\t".join(x) + "\n")
-    print("reject_v4 rows=%d accepted=%d rejected=%d" % (
+    print("%s rows=%d accepted=%d rejected=%d" % (os.path.basename(spec),
         len(res), sum(x[1].startswith("accept") for x in res), sum(x[1] == "reject" for x in res)))
     for k in sorted(tally):
         print("  expect=%s got=%s %s: %d" % (k[0], k[1], k[2], tally[k]))

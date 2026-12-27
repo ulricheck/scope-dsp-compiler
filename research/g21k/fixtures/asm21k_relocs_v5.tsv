@@ -1,0 +1,18 @@
+source	line	text	word	r_type
+f13_v5.asm	43	IF EQ JUMP (PC, lb_self);	07000000001f	6
+f13_v5.asm	44	IF NE JUMP (PC, lb_back1);	07200000001e	6
+f13_v5.asm	45	IF LT JUMP (PC, lb_back2) (DB);	07020400001d	6
+f13_v5.asm	46	IF GE JUMP (PC, lb_far) (DB);	072204000000	6
+f13_v5.asm	47	IF LE JUMP (PC, lf_next);	070400000024	6
+f13_v5.asm	49	IF GT JUMP (PC, lf_2) (DB);	072404000026	6
+f13_v5.asm	52	IF TRUE JUMP (PC, lf_far);	073e0000004b	6
+f13_v5.asm	53	JUMP (PC, lf_far) (DB);	073e0400004b	6
+f13_v5.asm	54	IF EQ JUMP (PC, lf_far) (DB);	07000400004b	6
+f13_v5.asm	55	IF NE JUMP (PC, lb_far);	072000000000	6
+f13_v5.asm	56	IF LT JUMP (PC, lf_far);	07020000004b	6
+f13_v5.asm	57	IF GE JUMP (PC, lf_next) (DB);	072204000024	6
+f13_v5.asm	58	IF LE JUMP (PC, lb_self) (DB);	07040400001f	6
+f13_v5.asm	59	IF GT JUMP (PC, lb_far);	072400000000	6
+f13_v5.asm	60	IF TRUE JUMP (PC, lb_back1) (DB);	073e0400001e	6
+f13_v5.asm	61	JUMP (PC, lb_back2);	073e0000001d	6
+f13_v5.asm	62	JUMP (PC, lb_self) (DB);	073e0400001f	6

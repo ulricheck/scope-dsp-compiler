@@ -1,0 +1,46 @@
+expect	text	reason
+undefined	F1 = F0 * F4, F2 = F8 + F12, F2 = F8 - F12;	ra = rs: UM p. 2-10 gives no precedence between two ALU writes; DOMAIN_V5 s.2 keeps it unsupported/bad_register
+undefined	F3 = F0 * F4, F3 = F8 + F12, F3 = F8 - F12;	rn = ra = rs: two ALU writes to one register; DOMAIN_V5 s.2 unsupported
+undefined	IF NE F5 = F1 * F6, F7 = F9 + F13, F7 = F9 - F13;	conditional ra = rs; DOMAIN_V5 s.2 unsupported
+undefined	F12 = F3 * F4, F0 = F8 + F15, F0 = F8 - F15;	ra = rs with distinct rn; DOMAIN_V5 s.2 unsupported
+undefined	F2 = F0 + F1, F2 = F0 - F1;	addsub_f32 ra = rs: excluded (DOMAIN_V5 s.2)
+undefined	F15 = F13 + F12, F15 = F13 - F12;	addsub_f32 ra = rs: excluded (DOMAIN_V5 s.2)
+undefined	R0 = R3 * R7 (SSFR), R8 = R11 + R15, R8 = R11 - R15;	fixed 3-part ra = rs; fixed multifunction outside v0.5
+undefined	R1 = R2 + R3, R1 = R2 - R3;	fixed dual add/sub ra = rs; outside v0.5
+accept	IF EQ JUMP (PC, 5), ELSE F0 = F1 + F2;	TR A-48/A-50 Type 9 PC-relative (01001) with ELSE compute; outside v0.5 (D-023)
+accept	IF NE JUMP (PC, -5) (DB), ELSE R0 = R1 + R2;	TR A-48 Type 9 delayed, ELSE; outside v0.5
+accept	JUMP (PC, 3), F0 = F1 + F2;	TR A-48 Type 9 compute in parallel (no ELSE); outside v0.5
+accept	IF LT JUMP (PC, 31), R6 = R6 - 1;	TR A-48 Type 9, RELADDR +31 = 6-bit maximum; outside v0.5
+accept	IF GE JUMP (PC, -32), ELSE F2 = F0 * F4;	TR A-48 Type 9, RELADDR -32 = 6-bit minimum; outside v0.5
+reject	IF EQ JUMP (PC, 32), ELSE R0 = R1 + R2;	TR A-51 RELADDR is 6-bit two's complement: +32 out of range
+reject	IF EQ JUMP (PC, -33), ELSE R0 = R1 + R2;	TR A-51 6-bit RELADDR: -33 out of range
+reject	JUMP (PC, 3), ELSE F0 = F1 + F2;	TR A-48: a condition must be specified if an ELSE compute clause is specified
+accept	IF EQ CALL (PC, 17) (DB), ELSE R6 = R6 - 1;	TR A-49 example (CALL, Type 9); outside v0.5
+accept	JUMP (PC, 4) (LA), F0 = F1 + F2;	TR A-48 Type 9 (LA) with compute; outside v0.5
+accept	IF NE JUMP (PC, 2) (CI), F2 = F0 * F4, F9 = F8 + F12;	TR A-48 Type 9 (CI) with multifunction compute; outside v0.5
+accept	IF EQ JUMP (PC, 5), ELSE R0 = DM(I0, M0);	TR A-52/A-53 Type 10 PC-relative (111) with DM read; outside v0.5
+accept	IF NE JUMP (PC, -3), ELSE DM(I1, M2) = R4;	TR A-53 Type 10 PC-relative with DM write; outside v0.5
+accept	IF NE JUMP (PC, 7), ELSE F12 = FLOAT R10 BY R3, R6 = DM(I5, M0);	TR A-53 Type 10 with compute and DM read (example form, RELADDR in range); outside v0.5
+undefined	IF NE JUMP (PC, 0x20), ELSE F12 = FLOAT R10 BY R3, R6 = DM(I5, M0);	TR A-53 example verbatim: 0x20 = +32 exceeds the 6-bit two's complement RELADDR of A-54
+reject	IF EQ JUMP (PC, 5) (DB), ELSE R0 = DM(I0, M0);	TR A-52: DB, LA and CI are not available for Type 10
+reject	IF EQ JUMP (PC, 40), ELSE R0 = DM(I0, M0);	TR A-54 6-bit RELADDR: +40 out of range
+accept	CALL (PC, 5);	TR A-45/A-47 Type 8 PC-relative call; outside v0.5 (CALL excluded, D-023)
+accept	CALL (PC, -5) (DB);	TR A-45 PC-relative call, delayed; outside v0.5
+accept	IF NE CALL (PC, 2);	TR A-45 conditional PC-relative call; outside v0.5
+accept	IF LT CALL (PC, 0x7FFFFF) (DB);	TR A-47 24-bit maximum; outside v0.5
+accept	CALL (PC, -0x800000);	TR A-47 24-bit minimum; outside v0.5
+reject	CALL (PC, 5) (LA);	TR A-45 CALL syntax has (DB) only; 'For calls, A and CI are ignored'
+reject	CALL (PC, 5) (CI);	TR A-45 CALL syntax has (DB) only
+reject	CALL (PC, 5) (DB, LA);	TR A-45 CALL syntax has (DB) only
+accept	JUMP (PC, 5) (LA);	TR A-45 JUMP (LA); outside v0.5 (LA excluded, D-023)
+accept	JUMP (PC, 5) (CI);	TR A-45 JUMP (CI); outside v0.5 (CI excluded)
+accept	JUMP (PC, -5) (DB, LA);	TR A-45 JUMP (DB, LA); outside v0.5
+accept	JUMP (PC, -5) (DB, CI);	TR A-45 JUMP (DB, CI); outside v0.5
+accept	IF EQ JUMP (PC, 2) (LA);	TR A-45 conditional (LA); outside v0.5
+accept	IF NE JUMP (PC, -2) (DB, CI);	TR A-45 conditional (DB, CI); outside v0.5
+reject	JUMP (PC, 5) (LA, CI);	TR A-45 syntax lists (DB, LA) and (DB, CI), not (LA, CI)
+reject	JUMP (PC, 5) (DB, LA, CI);	TR A-45 syntax has no three-modifier form
+reject	JUMP (PC, 0x800000);	TR A-47 RELADDR is 24-bit two's complement: +2^23 out of range (known g21k defect, R4)
+reject	JUMP (PC, -0x800001);	TR A-47: -2^23-1 out of range
+reject	JUMP (PC, 0xFFFFFF);	TR A-47: +2^24-1 out of range as a signed displacement
+reject	JUMP (PC, 0x1000000);	TR A-47: does not fit 24 bits
