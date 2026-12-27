@@ -4,7 +4,41 @@
 - **Worktree:** /home/ecku/projects/sharc-lab-workers/assembler
 - **Base commit:** e6f28f0 (main, contract v0.9), fast-forwarded from 1691348
 
-## v0.9 update (D-029, this commit)
+## v0.9 follow-up: g21k v9 tables (lab/g21k f70c830)
+
+- **Base:** 4ef6fcc. The v9 tables were copied read-only into a scratch tree
+  (`/tmp/claude-1000/s/467824994861/scratchpad/assembler-v9/root`) and not into this worktree.
+- **Fixed:** lab-asm now rejects a unary `+` on a DM modifier or address (`R4 = DM(I5, +2)`,
+  `R4 = DM(+2, I5)`) with a diagnostic, as asm21k does.
+- **Changed to match asm21k:** `IF TRUE Rn = DM(<n>, Ia)` and its store now select Type 4 premodify
+  (`dm_*_pre6`) for n in -32..31; other n are rejected. Without IF, the choice stays Type 15. The
+  128 f16_v9.asm rows 460-587 are now bit-exact.
+- **Confirmed** (unit tests and V9_REJECT probes added): lab-asm rejects every one of these with a
+  diagnostic:
+  - data6 values 32..63;
+  - 32-bit out-of-range values (Types 14, 15 and 17);
+  - same-DAG transfers (`I1 = DM(M0, I0)`, `I1 = DM(2, I0)`, `B1 = DM(M3, I2)`, `L7 = DM(0, I7)`);
+  - `IF TRUE` on Type 14.
+- **Against the v9 tables (scratch tree):**
+  - `asm21k_words_v9` and `asm21k_linked_v9`: 800 rows, 733 accepted and bit-exact, 67 rejected.
+    The rejected rows are PM/DAG2, COND != TRUE, MODIFY, compute + move and non-DAG1 uregs, all
+    reviewed.
+  - `asm21k_reject_v9`: 89 rows, 11 accepted (all equal to the TR word), and all 66 expected
+    rejections rejected.
+  - `v9_words`: the 3 kernels, 58 words, are bit-exact from both the fixture .asm and
+    V9-KERNELS.md.
+
+  These counts are pinned in check.py and apply only when the tables are present. On this branch
+  the tests SKIP them.
+- **Tests:**
+  - `assembler.unit`: 316 checks.
+  - `assembler.roundtrip`: seed 21065, 204373 text round trips. `dm_*_pre6` is now round-tripped
+    through `IF TRUE`.
+  - V9_REJECT: 39 probes.
+  - Mutation: 3 new mutants (the unary-plus check, the IF TRUE choice, the IF TRUE range), all
+    killed.
+
+## v0.9 update (D-029, commit 4ef6fcc)
 
 - **Encoder** moved to `lab::v9::Instruction`. New forms: Type 3 `dm_load_post/pre`,
   `dm_store_post/pre` (TR A-33/A-34), Type 4 `dm_*_post6/pre6` (A-35/A-36), Type 17 `dag_load_imm`

@@ -104,6 +104,9 @@ PINNED: dict[str, tuple[int, int]] = {
     "v7 words": (176, 176), "v7 linked": (176, 176),
     # v8: the 44 rejected rows are the conditional branch + parallel compute (no ELSE) probes, HV-par.
     "v8 words": (695, 651), "v8 linked": (695, 651),
+    # v9 (g21k lane f70c830, applied only when the tables are present): the 67 rejected rows are PM/DAG2,
+    # COND != TRUE, MODIFY, compute + move and non-DAG1 uregs (DOMAIN_V9 s.1), reviewed row by row.
+    "v9 words": (800, 733), "v9 linked": (800, 733),
 }
 # Optional v0.9 corpus tables from the g21k lane (no pins until they land and are reviewed).
 CORPUS_V9 = [("v9 words", "asm21k_words_v9.tsv", True, False), ("v9 linked", "asm21k_linked_v9.tsv", False, True)]
@@ -175,7 +178,7 @@ def check_corpus(verbose: bool) -> None:
 # ------------------------------------------------------------------ reject
 REJECT_TABLES = ["asm21k_reject.tsv", "asm21k_reject_v4.tsv", "asm21k_reject_v5.tsv", "asm21k_reject_v6.tsv",
                  "asm21k_reject_v7.tsv", "asm21k_reject_v8.tsv", "asm21k_reject_v9.tsv"]
-OPTIONAL_REJECT = {"asm21k_reject_v9.tsv"}  # checked when present, without a pin
+OPTIONAL_REJECT = {"asm21k_reject_v9.tsv"}  # checked (and pinned) only when present
 # DOMAIN_V9 s.1 exclusions: (probe, expected diagnostic substring, source).
 V9_REJECT = [
     ("IF EQ R0 = DM(I0, M0);", "COND != TRUE", "DOMAIN_V9 s.1 A9-6, TR p. A-33"),
@@ -209,13 +212,22 @@ V9_REJECT = [
     ("DM(I0, M0) = 0x55AA;", "Type 16", "Type 16 out of scope"),
     ("I0 = M1;", "not in the contract", "Type 5 out of scope"),
     ("IF EQ I0 = 1;", "no condition field", "Type 17, TR p. A-69"),
+    ("R4 = DM(I5, +2);", "unary '+'", "asm21k_reject_v9.tsv"),
+    ("R4 = DM(+2, I5);", "unary '+'", "asm21k_reject_v9.tsv"),
+    ("R4 = DM(I5, 33);", "-32..31", "asm21k wraps with a warning; TR p. A-36"),
+    ("IF TRUE R4 = DM(40, I5);", "-32..31", "asm21k wraps with a warning; TR p. A-36"),
+    ("R4 = DM(0x100000000, I5);", "32 bits", "asm21k clamps; TR p. A-65"),
+    ("M0 = -0x80000001;", "32 bits", "asm21k clamps; TR p. A-69"),
+    ("I1 = DM(M0, I0);", "Type 3 move of I1", "same DAG, TR p. A-33"),
+    ("I1 = DM(2, I0);", "Type 15 move of I1", "same DAG, TR p. A-65"),
 ]
 # asm21k_reject.tsv (v1) has no TR word column; accepted rows there are pinned to the TR word
 # worked out by hand (TR p. B-101 / Table B-10: 1 011000 FM=0000 FA=0100 11 11 11 11).
 V1_ACCEPT = {"F0 = F3 * F7, F4 = F11 + F15;": "013e005804ff"}
 # Pinned (rows, accepted) per table after review of every row (see HANDOFF.md).
 REJECT_PINNED = {"asm21k_reject.tsv": (12, 1), "asm21k_reject_v4.tsv": (66, 10), "asm21k_reject_v5.tsv": (45, 9),
-                 "asm21k_reject_v6.tsv": (60, 2), "asm21k_reject_v7.tsv": (56, 7), "asm21k_reject_v8.tsv": (85, 14)}
+                 "asm21k_reject_v6.tsv": (60, 2), "asm21k_reject_v7.tsv": (56, 7), "asm21k_reject_v8.tsv": (85, 14),
+                 "asm21k_reject_v9.tsv": (89, 11)}
 
 
 def check_reject(verbose: bool) -> None:
@@ -257,7 +269,7 @@ def check_reject(verbose: bool) -> None:
         total = n["rejected"] + n["accepted"]
         print(f"{table:22s} rows {total:3d}: accepted {n['accepted']:3d} (word = TR word), rejected {n['rejected']:3d} "
               f"(incl. all {n['expect_reject_ok']} expected rejections)")
-        if table not in OPTIONAL_REJECT and REJECT_PINNED.get(table) != (total, n["accepted"]):
+        if REJECT_PINNED.get(table) != (total, n["accepted"]):
             fail(f"{table}: pinned (rows, accepted) {REJECT_PINNED.get(table)}, got {(total, n['accepted'])}")
 
 

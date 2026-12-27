@@ -319,7 +319,12 @@ bool text_of(const Instruction& i, std::string& t) {
       t = ifc + (is_store(i.op) ? a + " = " + R(i.rn) : R(i.rn) + " = " + a);
       return true;
     }
-    case Op::dm_load_pre6: case Op::dm_store_pre6: return false;  // DM(<n>, Ia) selects Type 15 (ENCODING.md)
+    case Op::dm_load_pre6: case Op::dm_store_pre6: {
+      // Only the IF TRUE spelling selects Type 4 premodify; without IF it is Type 15 (ENCODING.md).
+      const std::string a = "DM(" + std::to_string(s6(i.imm)) + ", I" + std::to_string(i.ireg) + ")";
+      t = "IF TRUE " + (is_store(i.op) ? a + " = " + R(i.rn) : R(i.rn) + " = " + a);
+      return true;
+    }
     case Op::dag_load_imm: case Op::dag_load_abs: case Op::dag_store_abs: {
       const std::string reg = std::string(1, "?IMLB"[static_cast<int>(i.dag)]) + std::to_string(i.ireg);
       if (i.op == Op::dag_load_imm) t = reg + " = " + hex(i.imm);

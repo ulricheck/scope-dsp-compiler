@@ -172,6 +172,12 @@ static void v9_text_cases() {
   expect_text("R4 = DM(2, I5);", 0xaa0400000002);
   expect_text("r5=dm(-2,i6);", 0xac05fffffffe);
   expect_text("DM(0, I3) = R8;", 0xa70800000000);
+  // IF TRUE DM(<n>, Ia) is Type 4 premodify, as asm21k does (asm21k_words_v9.tsv f16_v9.asm:460-587;
+  // TR p. A-35 lists IF COND for Type 4, p. A-65 none for Type 15).
+  expect_text("IF TRUE R4 = DM(2, I5);", 0x6a3e12000000);
+  expect_text("IF TRUE R0 = DM(-32, I3);", 0x663f00000000);
+  expect_text("IF TRUE DM(-32, I0) = R7;", 0x60bf03800000);
+  expect_text("if true dm(31, i7) = r6;", 0x6ebefb000000);
   expect_text("L7 = 0;", 0x0f3700000000);
   expect_text("I0 = 0x9000;", 0x0f1000009000);
   expect_text("M3 = 0xFFFFFFFF;", 0x0f23ffffffff);
@@ -220,6 +226,26 @@ static void v9_text_cases() {
   expect_text_error("I0 = M1;", "not in the contract");
   expect_text_error("USTAT1 = 0x1;", "DAG1 I/M/L/B0-7 only");
   expect_text_error("R0 = DM(I0);", "expected ','");
+  // g21k lane asm21k_reject_v9.tsv behaviours (asm21k accepts, wraps or clamps; lab-asm rejects).
+  expect_text_error("R4 = DM(I5, +2);", "unary '+'");
+  expect_text_error("R4 = DM(+2, I5);", "unary '+'");
+  expect_text_error("DM(+0xC100) = R0;", "unary '+'");
+  expect_text_error("R4 = DM(I5, 32);", "-32..31");
+  expect_text_error("R4 = DM(I5, 63);", "-32..31");
+  expect_text_error("DM(I5, 40) = R4;", "-32..31");
+  expect_text_error("IF TRUE R4 = DM(32, I5);", "-32..31");
+  expect_text_error("IF TRUE R0 = DM(0xC100, I7);", "-32..31");
+  expect_text_error("R4 = DM(0x100000000, I5);", "32 bits");
+  expect_text_error("R4 = DM(-0x80000001, I5);", "32 bits");
+  expect_text_error("I0 = DM(0x100000000);", "outside 0..0xFFFFFFFF");
+  expect_text_error("L0 = 0x100000000;", "32 bits");
+  expect_text_error("M0 = -0x80000001;", "32 bits");
+  // Same-DAG transfers (TR p. A-33: the ureg may not be from the same DAG as Ia/Mb; p. A-65).
+  expect_text_error("I1 = DM(M0, I0);", "Type 3 move of I1");
+  expect_text_error("B1 = DM(M3, I2);", "Type 3 move of B1");
+  expect_text_error("I1 = DM(2, I0);", "Type 15 move of I1");
+  expect_text_error("L7 = DM(0, I7);", "Type 15 move of L7");
+  expect_text_error("IF TRUE I0 = DM(0xC210);", "no condition field");
 }
 
 static void encoder_cases() {
