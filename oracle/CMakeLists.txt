@@ -26,3 +26,10 @@ foreach(t IN ITEMS exact kernels repeat mutation)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v4_${t}.py)
   set_tests_properties(oracle.v4.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
 endforeach()
+
+# Contract v0.5 (D-023): overlap (MUL/ALU same destination) ops and the 3 V5 kernels.
+foreach(t IN ITEMS ops kernels repeat mutation)
+  add_test(NAME oracle.v5.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v5_${t}.py)
+  set_tests_properties(oracle.v5.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
+endforeach()

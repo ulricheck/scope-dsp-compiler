@@ -767,3 +767,157 @@ In-domain rows where only the skipped path would have been out of domain:
   - UM p.3-17/3-18 describe the suppression for a branch that is taken. These
     pages do not spell out the false-condition case. DOMAIN_V4 rule 3 (pc + 1,
     nothing suppressed) is the natural reading.
+
+## Contract v0.5 (D-023): MUL/ALU same destination and the 3 V5 kernels
+
+Binding sources: include/lab/DOMAIN_V5.md (with its text encodings),
+DOMAIN_V4.md, DOMAIN_V3.md (v0.3.1), integration/kernels/V5-KERNELS.md and
+D-023. Nothing in machine/, decoder/, research/g21k/ or integration/*.py was
+read. The v1 to v4 outputs are unchanged; `oracle.v5.repeat` re-pins all
+seven of their hashes. The merged V4-KERNELS.md now lists mf_mac3_sub in
+full; tests/v4_second.py parses it unchanged (its "line N replaced" branch
+is simply no longer used) and `oracle.v4.*` pass with the v4 hashes intact.
+
+### Files
+
+|Path|Purpose|
+|---|---|
+|v5_exact.py|Primary model: `op5` (v4 op + `written` after precedence) and the 3 kernels from the V5-KERNELS.md dataflow/steps (clip_hi_pc and repeat_gain_pc reuse the v4 clip_hi / repeat_gain functions, as the document states they share dataflow and steps)|
+|generate_v5.py|`--seed S --count N --mode ops|kernels` -> lab.v5ops.v1 / lab.v5kernels.v1|
+|tests/v5_second.py|Second method: register-level precedence resolution (UM p. 2-10 list), parser for `JUMP (PC, lbl)` with 24-bit RELADDR encode/decode and the range check, instruction-level interpreter for the V5 listings|
+|tests/test_v5_{ops,kernels,repeat,mutation}.py|CTest `oracle.v5.ops`, `oracle.v5.kernels`, `oracle.v5.repeat`, `oracle.v5.mutation`|
+
+### Canonical outputs (TEST, Python 3.11.15 and 3.12.3, byte-identical)
+
+~~~bash
+python3 -I -B oracle/generate_v5.py --seed 21065 --count 1024 --mode ops     | sha256sum
+# 723ce5949d55254883831bcffee75f4282871bb7fe56919c70b35f1193183474  (1136 rows: 112 fixed + 1024)
+python3 -I -B oracle/generate_v5.py --seed 21065 --count 1024 --mode kernels | sha256sum
+# 8018e41f783d739b3633307b4bb57f983b0f17145319dfd9c05bf90aed5a5b1d  (1053 rows: 29 fixed + 1024)
+~~~
+
+Bytes as v4, with `"mode":"v5-ops"|"v5-kernels"`.
+
+**ops row:** `{"op","xm","ym","xa","ya","status_in","overlap","result","written","status_out"[,"error"]}`.
+- overlap: `none` for every op, `m=a` for the three mf ops, `m=s` for
+  mf_mul_addsub only.
+- result as v4 (keys m, a[, s] / a, s). written: equals result for `none`,
+  result without `m` for `m=a` and `m=s` (key order kept).
+- status_out does not depend on the overlap: the discarded product still
+  sets mn mv mu mi.
+- Rejected: result = written = status_out = null, `"error":"unsupported_number"`.
+  A discarded product out of domain rejects the row.
+
+**kernels row:** as lab.v4kernels.v1. Slots: clip_hi_pc `x, lim` -> `out`;
+repeat_gain_pc `x, g, n` -> `out`; mf_overlap `a, b, x, y` -> `s1, d`.
+state is `{}` for all three. steps: clip_hi_pc 8 (x ≤ lim) / 9,
+repeat_gain_pc 4 + 4n + 3, mf_overlap 9.
+
+### Method
+
+- **Primary.** `op5` runs the v4 op (all components checked, flags as v0.4)
+  and then drops `m` from the written map when it shares a register with an
+  ALU result. mf_overlap: (p1 = a ⊗ b ∥ s1 = x ⊕ y) with F8 ← s1, then
+  (p2 = a ⊗ b ∥ t = s1 ⊕ y ∥ d = s1 ⊖ y) with F10 ← t, F9 ← d; outputs s1, d;
+  final status mn = sign(p2), an = sign(t) ∨ sign(d), af = 1.
+- **Second method (tests/v5_second.py)**, no code shared with v5_exact:
+  - ops: the v4_second components; the overlap is turned into concrete
+    registers (none: F2/F9/F10, m=a: F9/F9/F10, m=s: F10/F9/F10) and the
+    writes are resolved per register by the UM p. 2-10 precedence order
+    (`dm, pm, alu, mul, shifter`). Two writes of one unit to one register are
+    an error (ra = rs stays excluded).
+  - kernels: V5-KERNELS.md is parsed; `IF c JUMP (PC, lbl) (DB)` becomes
+    RELADDR = lbl − own address, encoded as a 24-bit two's-complement field
+    and decoded again; a taken jump checks 0 ≤ P + rel < 2^24
+    (unsupported_state otherwise, with the machine unchanged), a false one
+    does not. The V5 listings are rejected if they contain an absolute jump.
+    Multifunction lines allow the multiplier to share one ALU destination
+    (bank checks as v4 with the shared register renamed); the interpreter
+    records which component reached each register.
+  - Runs: I7 ∈ {0, 1} × start status {00000, 7ffff}; all must agree.
+- **Facts checked through the interpreter (`oracle.v5.kernels`):** the
+  RELADDR fields are clip_hi_pc 000002 and fff18c, repeat_gain_pc ffffff and
+  fff18a, mf_overlap fff18c; clip_hi_pc never executes the suppressed PASS;
+  repeat_gain_pc with n = 0 ends step_limit at 128; in mf_overlap F8 and F9
+  are written by the ALU components. Reading the target as P + 1 + rel makes
+  clip_hi_pc skip its store and leave the kernel, so the rows pin the DOMAIN_V5
+  reference point.
+- **Agreement (TEST).** Every row of ops seeds 21065 and 7 (1024 each) and
+  kernels seeds 21065 (1024) and 3 (512) agrees with the second method in
+  result, written, status, steps and acceptance. Fixed-row hand values are
+  asserted in both methods.
+- **Mutations (`oracle.v5.mutation`, TEST), 9, all caught:** written keeps
+  the product; product wins over ALU; `none` loses the product; both product
+  checks of mf_overlap removed (one alone is invisible, since both lines
+  compute the same a ⊗ b); s1 taken from the product; d taken from the sum;
+  mf_overlap steps 10; second multifunction reads x instead of s1; clip_hi_pc
+  with swapped operands.
+
+### Drawing
+
+PRNG SplitMix64(seed XOR 0x5635000000000000) so that the v5 stream is not
+the v4 stream for the same seed.
+
+**ops.** Round robin over the 4 ops (256 each). Per row: the overlap from an
+8-entry table (mf_mul_add/sub: 3 none, 5 m=a; mf_mul_addsub: 2 none, 3 m=a,
+3 m=s; addsub_f32: none), then status and operands exactly as
+`generate_v4.draw_op` (same buckets: ok, tie, +0 product, bad m, bad ALU, an-OR).
+Duplicate (op, operands, status_in, overlap) tuples are redrawn. Fixed rows
+first: the 40 v4 `FIXED_OPS` with overlap none, then 16 `FIXED_OVERLAP`
+rows (each with 00000 and 7ffff): overlap results with +0, negative and
+positive discarded products, discarded −0 / overflow / tiny products
+(rejected) and ALU-zero rejections, with explicit statuses for 6 of them.
+
+**kernels.** Round robin over clip_hi_pc, repeat_gain_pc (the v4 drawers)
+and mf_overlap. mf_overlap buckets of 16: plain; +0 product; discarded
+product out of domain (−x·+0, +0·−y, overflow 2^64..2^127 squared, tiny,
+sometimes an invalid a or b); x and y of opposite sign and similar size
+(sign(t) ≠ sign(d), both ways); s1 = 0; t = 0 (x = −2y); d = 0 (x = +0 or x
+absorbed by y); invalid x or y; a tie in s1. Fixed rows: the 7 clip_hi and
+9 repeat_gain rows of v4 under the new names, and 13 mf_overlap rows.
+
+### Seed 21065 counts (TEST, fixed rows included)
+
+| op | none ok / rej | m=a ok / rej | m=s ok / rej | overlap ok: +0 / neg / pos product | overlap rejected by the product only |
+|---|---|---|---|---|---|
+| mf_mul_add | 76 / 43 | 104 / 67 | – | 30 / 28 / 46 | 33 |
+| mf_mul_sub | 59 / 46 | 108 / 61 | – | 23 / 39 / 46 | 29 |
+| mf_mul_addsub | 49 / 41 | 63 / 45 | 47 / 43 | 38 / 30 / 42 | 28 |
+| addsub_f32 | 168 / 116 | – | – | – | – |
+
+| kernel | ok | rejected | detail (ok rows) |
+|---|---|---|---|
+| clip_hi_pc | 326 | 23 | taken (8 steps) 183, not taken (9) 143 |
+| repeat_gain_pc | 295 | 55 | n = 1..8: 37 43 32 32 43 30 41 37 |
+| mf_overlap | 200 | 154 | product +0 21, neg 79, pos 100; t < 0 ≤ d 32, d < 0 ≤ t 40; d ≠ x by rounding 82; rejected by the discarded product only: 50 |
+
+### Manual confirmations (DOC; same UM and TR files as v0.4)
+
+- **TR p. A-47 (Type 8, PC-relative):** opcode `000 00111 B A COND J CI`
+  with RELADDR in bits 23–0; "RELADDR Holds a 24-bit, twos-complement value
+  that is added to the current PC value to generate the branch address."
+  (The opcode figure begins after the A-46 page footer, so it sits on
+  A-47.) Agree.
+- **TR pp. A-59/A-61 (Types 12, 13, DO loops):** "Specifies the end-of-loop
+  address relative to the DO LOOP instruction address. The Assembler also
+  accepts an absolute address and converts the absolute address to the
+  equivalent relative address." Supports P = the instruction's own address
+  by analogy. Agree.
+- **UM p. 3-17:** "PC-relative branches also use a value that the
+  instruction specifies, but the Program Sequencer adds this value to the
+  current PC value". Still no explicit pipeline stage for "current PC". The
+  contract's reading is DOC by analogy plus assembler OBS (HV-pcrel). Not a
+  disagreement.
+- **UM p. 2-10:** "If writes to the same location take place in the same
+  cycle, only the write with higher precedence actually occurs. The source of
+  the write data determines the precedence." Order: "Data memory or
+  universal register, Program memory, ALU, Multiplier, Shifter". ALU over
+  multiplier: agree. Nothing for two ALU writes, so ra = rs stays excluded:
+  agree.
+- **No disagreement.** Note only: the manuals do not say whether a discarded
+  (lower-precedence) product still raises its flags or exceptions; the
+  contract keeps it checked and flag-setting (DOMAIN_V5 §2), and the oracle
+  implements that. A row that would show the difference:
+  `mf_mul_add m=a xm=bf800000 ym=00000000 xa=3f800000 ya=3f800000` is rejected
+  here (−0 product), whereas "discarded products are not checked" would give
+  a = 40000000.

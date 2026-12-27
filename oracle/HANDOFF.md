@@ -457,3 +457,98 @@ is no integration.v4 test in this tree.
   for every kernel row with I7 ∈ {0, 1} and both start statuses. Compare out,
   state, steps and the full status.
 - Run the ops rows through the runner `exec` line with the TR B-9 banks.
+
+# Oracle handoff (contract v0.5, D-023)
+
+- Base: lab/oracle d96a7ed, merged with main d2e7644 (`git merge --no-edit
+  main`). Paths (oracle/ only): v5_exact.py, generate_v5.py,
+  tests/v5_second.py, tests/common_v5.py,
+  tests/test_v5_{ops,kernels,repeat,mutation}.py, CMakeLists.txt (4 new
+  CTests `oracle.v5.*`), ORACLE.md (v0.5 section), HANDOFF.md. No earlier
+  file changed.
+- Independence: written from DOMAIN_V5.md, DOMAIN_V4.md, DOMAIN_V3.md
+  v0.3.1, V5-KERNELS.md and D-023 only. I did not read machine/, decoder/,
+  research/g21k/ or integration/*.py.
+- v4 on the merged tree: V4-KERNELS.md now lists mf_mac3_sub in full.
+  tests/v4_second.py parses it without change (the "line N replaced" branch
+  is now unused); oracle.v4.* pass and both v4 hashes are unchanged
+  (re-pinned in oracle.v5.repeat with the v1 to v3.1 hashes).
+- Dependencies: none beyond the Python 3.10+ stdlib.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v5.py --seed 21065 --count 1024 --mode ops     | sha256sum
+python3 -I -B oracle/generate_v5.py --seed 21065 --count 1024 --mode kernels | sha256sum
+CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+~~~
+
+## Results (TEST, 2026-12-27, GCC 13, root Python 3.11.15; same bytes with 3.12.3)
+
+- ops (lab.v5ops.v1): 723ce5949d55254883831bcffee75f4282871bb7fe56919c70b35f1193183474,
+  1136 rows ((40 v4 + 16 overlap) fixed × 2 statuses + 1024): 674 ok, 462 rejected.
+  - In-domain overlap rows: mf_mul_add 104 (m=a), mf_mul_sub 108 (m=a),
+    mf_mul_addsub 110 (m=a 63, m=s 47). Discarded product +0 / negative /
+    positive: 30/28/46, 23/39/46, 38/30/42.
+  - Overlap rows rejected by the discarded product only: 33, 29, 28.
+  - Plain (none) ok/rejected: mf_mul_add 76/43, mf_mul_sub 59/46,
+    mf_mul_addsub 49/41, addsub_f32 168/116.
+- kernels (lab.v5kernels.v1): 8018e41f783d739b3633307b4bb57f983b0f17145319dfd9c05bf90aed5a5b1d,
+  1053 rows (29 fixed + 1024): 821 ok, 232 rejected.
+  - clip_hi_pc 326/23: taken (8 steps) 183, not taken (9) 143.
+  - repeat_gain_pc 295/55: n = 1..8: 37 43 32 32 43 30 41 37.
+  - mf_overlap 200/154: rejected by the discarded product only 50;
+    t < 0 ≤ d 32 and d < 0 ≤ t 40 (an-OR); product +0/neg/pos 21/79/100;
+    d ≠ x by rounding 82; steps 9.
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 166 tests,
+  0 failed; the 3 module.* tests are skipped by design. oracle.v5.ops,
+  .kernels, .repeat and .mutation are new.
+
+## Evidence
+
+- TEST, two methods: the primary model (v5_exact on v4_exact) and the second
+  method (v5_second: register-level write precedence; the V5-KERNELS.md
+  listings parsed with `JUMP (PC, lbl)` encoded and decoded as a 24-bit
+  RELADDR, interpreted with I7 ∈ {0, 1} and both start statuses) agree on
+  every row of two seeds per mode, including `written`.
+- TEST, mutations: `oracle.v5.mutation` applies 9 mutations (listed in
+  ORACLE.md); each is caught by the second method and changes or breaks the
+  generator.
+- TEST, jump facts: RELADDR fields 000002/fff18c (clip_hi_pc), ffffff/fff18a
+  (repeat_gain_pc), fff18c (mf_overlap); range check only on a taken jump;
+  the P + 1 reading breaks clip_hi_pc.
+- DOC: TR pp. A-47, A-59, A-61; UM pp. 2-10, 3-17 (quotes in ORACLE.md).
+  **No disagreement with DOMAIN_V5.**
+
+## Notes for the coordinator
+
+1. Not a disagreement: the manuals do not say whether a lower-precedence
+   (discarded) product still raises flags or is still subject to its
+   exceptions. The contract keeps it checked and flag-setting, and so does
+   the oracle. A row that would separate the readings:
+   `mf_mul_add m=a xm=bf800000 ym=00000000 xa=3f800000 ya=3f800000` is
+   rejected here (−0 product); "discarded products are not checked" would
+   give a = 40000000. Worth adding to HV-pcrel's hardware session.
+2. Schema choices, please confirm: row key order is the v4 order with
+   `overlap` after `status_in` and `written` after `result`; `written` keeps
+   the result key order; addsub_f32 rows always carry `overlap: "none"`; the
+   top level carries `"mode":"v5-ops"|"v5-kernels"` as before.
+3. In mf_overlap both multifunction lines compute the same a ⊗ b, so the
+   first product check already decides the domain; a model that dropped only
+   one of the two checks is indistinguishable on any input.
+
+## Uncertainty
+
+- HV-pcrel: the reference point P is DOC by analogy plus assembler OBS, not
+  a hardware observation.
+- The distributions are weighted toward boundaries and are not uniform.
+
+## Blockers
+
+None. There is no integration.v5 test in this tree yet.
+
+## Next check
+
+- Coordinator: pin both hashes, run the linked V5 words in lab_machine v5
+  for every kernel row with I7 ∈ {0, 1} and both start statuses, and run the
+  ops rows through `exec` with registers chosen per `overlap`.
