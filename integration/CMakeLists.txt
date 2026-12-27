@@ -256,3 +256,16 @@ if(TARGET lab-asm AND TARGET lab_machine AND TARGET lab_decoder AND EXISTS "${PR
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/a8_threeway.py
                    ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_a8_threeway>)
 endif()
+
+# G3h (contract v0.9, D-029): coordinator three-way checks through integration/v9probe.
+if(TARGET lab_assembler AND TARGET lab_machine AND EXISTS "${PROJECT_SOURCE_DIR}/machine/execute_v9.cpp"
+   AND EXISTS "${PROJECT_SOURCE_DIR}/oracle/generate_v9.py" AND EXISTS "${PROJECT_SOURCE_DIR}/research/g21k/fixtures/v9_words.tsv")
+  add_executable(integration_v9probe v9probe.cpp)
+  target_link_libraries(integration_v9probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_options(integration_v9probe PRIVATE -Wall -Wextra -Werror)
+  foreach(_c IN ITEMS asm ops kernels)
+    add_test(NAME integration.v9.${_c}
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v9.py ${_c}
+                     --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v9probe>)
+  endforeach()
+endif()
