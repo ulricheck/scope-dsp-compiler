@@ -94,6 +94,17 @@ interpreter alone.
   trace decides it.
 - **HV-stk (D-024, DOC):** the contract stops at 28 PC stack entries. No
   hardware check is needed unless kernels need deeper nesting.
+- **HV-short (D-025, DOC):** one- and two-instruction counter loops run the
+  body exactly n times, for n = 1, 2 and 3 (UM Tables 3-11/3-12). Marker
+  stores in the body count the passes.
+- **HV-lcnt (D-025, DOC):** CURLCNTR is decremented at e − 2, so the lab's
+  `remaining` differs from CURLCNTR during the last two instructions. Do not
+  compare loop registers mid-loop.
+- **HV-dot (D-025, open):** a condition loop `DO e UNTIL EQ`, where e − 2
+  itself sets AZ. Does the test at e − 2 see the old flags or the new ones?
+  Excluded until a trace decides it.
+- **HV-lbr (D-025, open):** a delayed jump inside a counter loop with e − 2
+  in its slot. Is the counter decremented? Excluded until traced.
 - **Still excluded, a candidate for a later trace:** the sign and AZ/AN of
   x + (−x), and of x × (+0) with x < 0.
 

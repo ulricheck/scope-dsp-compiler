@@ -285,3 +285,27 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - Every branch op in a delay slot stays `bad_sequence` (UM p. 3-21).
 - Unchanged exclusions: RTI, RTS (LR), LA, CI, indirect branches, Type 10,
   DO loops.
+
+**D-025 · 2026-12-27 · Contract v0.7 (G3f): counter-based DO UNTIL LCE loops.**
+- Owner instruction: "go ahead with v0.7".
+- Interface: `include/lab/contract_v7.hpp` (lab::v7; ops `do_lce`,
+  `do_lce_r`; Instruction gains `count`; Machine gains `loop_stack` of
+  {end, remaining}). Domain: `DOMAIN_V7.md`. Kernels: `V7-KERNELS.md`
+  (pow_loop, two_step, nest_acc, mf_loop).
+- **Model:** the body b…e runs exactly n times, then the loop exits to e + 1
+  and both stacks pop. The end address is the DO's own address + RELADDR
+  (DOC: TR p. A-59).
+- **Domain bounds:**
+  - 1 ≤ n ≤ 0xFFFF. n = 0 means 2³² passes (DOC) and is excluded only to
+    keep runs bounded; register values above 16 bits are excluded because
+    the TR and UM disagree.
+  - At most 6 loops (DOC) and 28 PC stack entries.
+  - Nesting keeps the inner loop and its DO out of the outer loop's last
+    three instructions (contract choice, stricter than the UM).
+- **Excluded, because the manual leaves timing open:**
+  - Type 13 condition loops (HV-dot);
+  - any branch while a loop is active, since the e − 2 counter decrement
+    interacts with branches in undocumented ways (HV-lbr).
+  These are stops, not inventions.
+- The internal counter representation (`remaining`, decremented at e) is not
+  observable in v0.7 (HV-lcnt).
