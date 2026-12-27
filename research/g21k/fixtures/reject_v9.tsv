@@ -1,0 +1,90 @@
+expect	text	reason
+reject	R4 = DM(I5, 32);	TR A-36 DATA is a 6-bit twos-complement value (-32..31); DM(Ia, <n>) has no Type 15 form (TR A-65 is DM(<data32>, Ia) only)
+reject	R4 = DM(I5, 33);	TR A-36 DATA is a 6-bit twos-complement value (-32..31); DM(Ia, <n>) has no Type 15 form (TR A-65 is DM(<data32>, Ia) only)
+reject	R4 = DM(I5, 63);	TR A-36 DATA is a 6-bit twos-complement value (-32..31); DM(Ia, <n>) has no Type 15 form (TR A-65 is DM(<data32>, Ia) only)
+reject	R4 = DM(I5, 0x20);	TR A-36 DATA is a 6-bit twos-complement value (-32..31); DM(Ia, <n>) has no Type 15 form (TR A-65 is DM(<data32>, Ia) only)
+reject	DM(I5, 40) = R4;	TR A-36 DATA is a 6-bit twos-complement value (-32..31); DM(Ia, <n>) has no Type 15 form (TR A-65 is DM(<data32>, Ia) only)
+reject	R4 = DM(I5, 64);	TR A-36 DATA is a 6-bit twos-complement value (-32..31); DM(Ia, <n>) has no Type 15 form (TR A-65 is DM(<data32>, Ia) only)
+reject	R4 = DM(I5, -33);	TR A-36 DATA is a 6-bit twos-complement value (-32..31); DM(Ia, <n>) has no Type 15 form (TR A-65 is DM(<data32>, Ia) only)
+reject	R4 = DM(I5, 0x100);	TR A-36 DATA is a 6-bit twos-complement value (-32..31); DM(Ia, <n>) has no Type 15 form (TR A-65 is DM(<data32>, Ia) only)
+reject	DM(I0, -64) = R1;	TR A-36 DATA is a 6-bit twos-complement value (-32..31); DM(Ia, <n>) has no Type 15 form (TR A-65 is DM(<data32>, Ia) only)
+reject	IF TRUE R4 = DM(32, I5);	COND/compute needs Type 4 (Type 15 has no COND or COMPUTE field, TR A-65); TR A-36 DATA is a 6-bit twos-complement value (-32..31)
+reject	IF TRUE R4 = DM(40, I5);	COND/compute needs Type 4 (Type 15 has no COND or COMPUTE field, TR A-65); TR A-36 DATA is a 6-bit twos-complement value (-32..31)
+reject	IF TRUE R4 = DM(-33, I5);	COND/compute needs Type 4 (Type 15 has no COND or COMPUTE field, TR A-65); TR A-36 DATA is a 6-bit twos-complement value (-32..31)
+reject	IF TRUE R4 = DM(0xC100, I5);	COND/compute needs Type 4 (Type 15 has no COND or COMPUTE field, TR A-65); TR A-36 DATA is a 6-bit twos-complement value (-32..31)
+reject	IF EQ R4 = DM(0xC100, I7);	COND/compute needs Type 4 (Type 15 has no COND or COMPUTE field, TR A-65); TR A-36 DATA is a 6-bit twos-complement value (-32..31)
+reject	R1 = R2 + R3, DM(40, I5) = R4;	COND/compute needs Type 4 (Type 15 has no COND or COMPUTE field, TR A-65); TR A-36 DATA is a 6-bit twos-complement value (-32..31)
+reject	R1 = R2 + R3, DM(-33, I5) = R4;	COND/compute needs Type 4 (Type 15 has no COND or COMPUTE field, TR A-65); TR A-36 DATA is a 6-bit twos-complement value (-32..31)
+reject	R1 = R2 + R3, R4 = DM(0xC100, I5);	COND/compute needs Type 4 (Type 15 has no COND or COMPUTE field, TR A-65); TR A-36 DATA is a 6-bit twos-complement value (-32..31)
+reject	R4 = DM(0x100000000, I5);	TR A-65 <data32> modify is 32 bits
+reject	R4 = DM(-0x80000001, I5);	TR A-65 <data32> modify is 32 bits
+reject	I0 = DM(0x100000000);	TR A-63 <addr32>
+reject	L0 = 0x100000000;	TR A-69 <data32>
+reject	M0 = -0x80000001;	TR A-69 <data32>
+reject	R4 = DM(I8, M2);	TR Table A-5: DMI/DMM 0-7 (DAG1), PMI/PMM 8-15 (DAG2); DM uses DAG1, PM uses DAG2
+reject	R4 = DM(I5, M10);	TR Table A-5: DMI/DMM 0-7 (DAG1), PMI/PMM 8-15 (DAG2); DM uses DAG1, PM uses DAG2
+reject	R4 = DM(M9, I1);	TR Table A-5: DMI/DMM 0-7 (DAG1), PMI/PMM 8-15 (DAG2); DM uses DAG1, PM uses DAG2
+reject	R4 = DM(2, I13);	TR Table A-5: DMI/DMM 0-7 (DAG1), PMI/PMM 8-15 (DAG2); DM uses DAG1, PM uses DAG2
+reject	R4 = DM(I13, 2);	TR Table A-5: DMI/DMM 0-7 (DAG1), PMI/PMM 8-15 (DAG2); DM uses DAG1, PM uses DAG2
+reject	R4 = PM(I5, M2);	TR Table A-5: DMI/DMM 0-7 (DAG1), PMI/PMM 8-15 (DAG2); DM uses DAG1, PM uses DAG2
+reject	R4 = PM(I13, M2);	TR Table A-5: DMI/DMM 0-7 (DAG1), PMI/PMM 8-15 (DAG2); DM uses DAG1, PM uses DAG2
+reject	R4 = PM(2, I5);	TR Table A-5: DMI/DMM 0-7 (DAG1), PMI/PMM 8-15 (DAG2); DM uses DAG1, PM uses DAG2
+reject	R4 = PM(I5, 2);	TR Table A-5: DMI/DMM 0-7 (DAG1), PMI/PMM 8-15 (DAG2); DM uses DAG1, PM uses DAG2
+reject	I1 = DM(I0, M0);	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+reject	I1 = DM(M0, I0);	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+reject	DM(I0, M0) = I1;	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+reject	DM(M0, I0) = I1;	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+reject	M1 = DM(I0, M0);	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+reject	L1 = DM(I2, M3);	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+reject	B1 = DM(M3, I2);	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+reject	I1 = DM(2, I0);	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+reject	DM(0xC100, I0) = B3;	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+reject	L7 = DM(0, I7);	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+reject	I9 = PM(I8, M8);	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+reject	M12 = PM(M9, I10);	TR A-33/A-65: the ureg may not be from the same DAG as Ia/Mb
+accept	M8 = DM(I0, M0);	TR A-33: DAG2 ureg through DAG1 is legal; DOMAIN_V9 s.1 unsupported (ureg class)
+accept	DM(M1, I2) = L12;	TR A-33: DAG2 ureg through DAG1 is legal; DOMAIN_V9 s.1 unsupported (ureg class)
+reject	I1 = DM(I0, 2);	TR A-35: Type 4 transfers a dreg (Register File) only
+reject	ASTAT = DM(I0, 2);	TR A-35: Type 4 transfers a dreg (Register File) only
+reject	DM(I3, 1) = M2;	TR A-35: Type 4 transfers a dreg (Register File) only
+reject	IF TRUE I9 = DM(2, I0);	TR A-35: Type 4 transfers a dreg (Register File) only
+reject	IF TRUE ASTAT = DM(2, I0);	TR A-35: Type 4 transfers a dreg (Register File) only
+accept	R4=DM(I5,M2);	odd spelling of an in-contract form; the TR syntax has no spaces rule and no case rule
+accept	r4 = dm(i5, m2);	odd spelling of an in-contract form; the TR syntax has no spaces rule and no case rule
+accept	R4 = DM( I5 , M2 );	odd spelling of an in-contract form; the TR syntax has no spaces rule and no case rule
+accept	R4 = DM(I5,2);	odd spelling of an in-contract form; the TR syntax has no spaces rule and no case rule
+accept	DM(M2,I5)=R4;	odd spelling of an in-contract form; the TR syntax has no spaces rule and no case rule
+undefined	R4 = DM(I5, +2);	odd spelling: an expression or sign for <data6>/<data32> (TR: a constant)
+undefined	R4 = DM(I5, 1+1);	odd spelling: an expression or sign for <data6>/<data32> (TR: a constant)
+undefined	R4 = DM(I5, 0x02);	odd spelling: an expression or sign for <data6>/<data32> (TR: a constant)
+undefined	R4 = DM(I5, -0);	odd spelling: an expression or sign for <data6>/<data32> (TR: a constant)
+undefined	R4 = DM(+2, I5);	odd spelling: an expression or sign for <data6>/<data32> (TR: a constant)
+undefined	R4 = DM(2+0xC0FE, I5);	odd spelling: an expression or sign for <data6>/<data32> (TR: a constant)
+accept	F4 = DM(M2, I5);	F spelling of R4 (same Register File location, TR A-35 dreg / Table A-9)
+accept	DM(I5, M2) = F4;	F spelling of R4
+accept	IF TRUE R4 = DM(I5, M2);	IF TRUE = no condition (COND 11111); same word as without IF
+accept	IF TRUE DM(I5, -7) = R4;	IF TRUE = no condition; Type 4 postmodify
+reject	IF TRUE I0 = DM(0xC210);	TR A-63: Type 14 has no COND field
+reject	IF TRUE B0 = 0xC220;	TR A-69: Type 17 has no COND field
+reject	IF TRUE DM(0xC210) = I0;	TR A-63: Type 14 has no COND field
+reject	R1 = R2 + R3, B0 = 0xC220;	TR A-69: Type 17 has no COMPUTE field
+reject	R4 = DM(M2, M3);	TR A-33: one I and one M register
+reject	R4 = DM(I5, I6);	TR A-33: one I and one M register
+reject	R4 = DM(I5);	TR: no single-register DM(Ia) form
+reject	R4 = DM(I5, M2, M3);	TR: no three-operand address
+reject	R16 = DM(I5, M2);	TR Table A-9: R0-R15
+reject	I16 = 0x1;	TR Table A-9: I0-I15
+reject	M3 = DM(I5, M16);	TR Table A-9: M0-M15
+accept	DM(I5, M2) = 5;	TR A-67 Type 16 immediate write; DOMAIN_V9 s.1 unsupported (Type 16)
+reject	DM(I5, 2) = 5;	TR: no immediate-data write with <data6> modify
+reject	DM(2, I5) = 5;	TR: no immediate-data write with premodify
+reject	DM(0xC100) = 5;	TR: no immediate-data write with direct address
+reject	R4 = DM(I5, NEG_END);	TR A-36: <data6> is a constant (a21000: must be a constant)
+accept	R4 = DM(I5, M2), R5 = PM(I12, M12);	TR A-30 Type 1; DOMAIN_V9 s.1 unsupported (Type 1)
+reject	R4 = DM(I5, 2), R5 = PM(I12, M12);	TR A-30: Type 1 takes Ia/Mb only
+reject	R4 = DM(I5, M2), DM(I6, M3) = R5;	TR A-30: two DM accesses in one instruction
+accept	IF NOT LCE MODIFY(I3, M1);	TR A-42 example; DOMAIN_V9 s.1 unsupported (Type 7)
+accept	BITREV(I1, 3);	TR A-73 Type 19 bit-reverse; DOMAIN_V9 s.1 unsupported
+reject	MODIFY(I1, M10);	TR A-42: I and M from the same DAG
+accept	PX = DM(I0, M0);	TR Table A-10 PX; DOMAIN_V9 s.1 unsupported (ureg class)
+accept	DM(I0, M0) = LCNTR;	TR Table A-9 LCNTR; DOMAIN_V9 s.1 unsupported (ureg class)

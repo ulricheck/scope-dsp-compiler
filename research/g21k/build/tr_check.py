@@ -36,6 +36,19 @@ The TR prints "Fn = COMP(Fx, Fy)" for 1000 1010 and "FN = MAX(Fx, Fy)" for 1110 
 both are read as COMP(Fx, Fy) and Fn = MAX(Fx, Fy). The ALU encoder list above is
 unchanged (it already carried every Table B-1/B-2 row), so the v0.1-v0.7 tr_check
 tables regenerate byte-identically.
+2026-12-27 (contract v0.9): DAG1 data addressing, TR A-33..A-36, A-63, A-65, A-69, Table
+A-5 (U 0 = premodify without update, 1 = postmodify with update; G 0 = DAG1/DM, 1 =
+DAG2/PM; DMD/PMD 0 = read, 1 = write, used for every D bit) and Table A-9 (I 0x10+k, M
+0x20+k, L 0x30+k, B 0x40+k). Type 4 premodify `DM(<data6>, Ia)` was added and both Type 4
+directions now take decimal or hex DATA and range-check it (-32..31, "6-bit twos
+complement", TR A-36); Type 15 takes negative decimal DATA and range-checks <data32>.
+`DM(<n>, Ia)` matches both Type 4 (U = 0) and Type 15 in the TR syntax: the builder
+picks Type 4 only when the text needs a COND or COMPUTE field (an IF, a compute),
+which Type 15 lacks, and Type 15 otherwise (tr_alternative() gives the other word).
+The "ureg may not be from the same DAG as Ia/Mb" rule of Types 3 and 15 (TR A-33,
+A-65) is enforced (not-in-tr) only when SAME_DAG_RULE is set (the v0.9 scripts set it):
+the frozen v1 table has `I0 = DM(0x1, I1);` (f05_memory.asm line 12) as agree, and
+it must regenerate byte-identically. Type 17 / Type 14 values outside 32 bits are not-in-tr. Type 16 also takes decimal <data32>.
 
 usage: tr_check.py WORDS.tsv LINKED.tsv RELOCS.tsv FIXDIR  -> TSV on stdout + summary on stderr
 """
@@ -299,9 +312,30 @@ def dag(i, m=None):
     return g, i & 7, (m & 7 if m is not None else 0)
 
 
+SAME_DAG_RULE = False
+
+
+def same_dag(u, g, page):
+    """TR A-33/A-65: the ureg may not be from the same DAG as the I/M registers."""
+    c = ureg(u)
+    if SAME_DAG_RULE and 0x10 <= c < 0x50 and (c & 0xF) >> 3 == g:
+        raise NotInTR("ureg %s from the same DAG as the index register (TR %s)" % (u, page))
+
+
+def tr_alternative(text):
+    """The Type 4 premodify word for a COND-less, compute-less `DM(<data6>, Ia)` text that
+    build() encodes as Type 15 (the TR syntax admits both), else None."""
+    t = text.upper().replace(" ", "").rstrip(";")
+    m = fm(r"([RF]\d+)=(DM|PM)\((-?0X[0-9A-F]+|-?\d+),I(\d+)\)|(DM|PM)\((-?0X[0-9A-F]+|-?\d+),I(\d+)\)=([RF]\d+)", t)
+    if not m or not -32 <= num(m.group(3) or m.group(6)) < 32:
+        return None
+    return build("IF TRUE " + text, 0, {})
+
+
 def build(text, pm_addr, labels):
     t = text.upper().replace(" ", "").rstrip(";")
     cond = 31
+    has_if = t.startswith("IF")
     m = re.fullmatch(r"IF(NOT)?(\w+?)(JUMP|CALL|RTS|RTI|R\d|F\d|DM|MR|COMP|BTST)(.*)", t)
     if t.startswith("IF"):
         m = re.fullmatch(r"IF(NOT[A-Z0-9_]+|[A-Z0-9_]+?)(?=JUMP|CALL|RTS|RTI|[RF]\d|DM\(|PM\(|MRF|MRB|COMP)(.*)", t)
@@ -456,17 +490,26 @@ def build(text, pm_addr, labels):
             import struct
             data = struct.unpack(">I", struct.pack(">f", float(v)))[0]
         else:
+            if not -(1 << 31) <= num(v) < (1 << 32):
+                raise NotInTR("<data32> outside 32 bits (TR A-69)")
             data = num(v) & 0xFFFFFFFF
         return (0x0F << 40) | (ureg(m.group(1)) << 32) | data
-    m = fm(r"(\w+)=(DM|PM)\((-?0X[0-9A-F]+|\d+),I(\d+)\)|(DM|PM)\((-?0X[0-9A-F]+|\d+),I(\d+)\)=(\w+)", t)
+    m = fm(r"(\w+)=(DM|PM)\((-?0X[0-9A-F]+|-?\d+),I(\d+)\)|(DM|PM)\((-?0X[0-9A-F]+|-?\d+),I(\d+)\)=(\w+)", t)
+    if m and has_if and -32 <= num(m.group(3) or m.group(6)) < 32:
+        m = None  # v0.9: a COND needs Type 4 premodify (Type 15 has no COND field)
     if m:  # Type 15: 101 G(44) I(43:41) D(40) UREG(39:32) DATA32
         if m.group(1):
             u, sp, data, i, d = m.group(1), m.group(2), m.group(3), int(m.group(4)), 0
         else:
             sp, data, i, u, d = m.group(5), m.group(6), int(m.group(7)), m.group(8), 1
+        if has_if:
+            raise NotInTR("Type 15 has no COND field and <data6> is -32..31 (TR A-35/A-65)")
+        if not -(1 << 31) <= num(data) < (1 << 32):
+            raise NotInTR("<data32> outside 32 bits (TR A-65)")
         g, ii, _ = dag(i)
         if g != (sp == "PM"):
             raise NotInTR("DM uses DAG1, PM uses DAG2")
+        same_dag(u, g, "A-65")
         return (0b101 << 45) | (g << 44) | (ii << 41) | (d << 40) | (ureg(u) << 32) | (num(data) & 0xFFFFFFFF)
     m = fm(r"(\w+)=(DM|PM)\((0X[0-9A-F]+)\)|(DM|PM)\((0X[0-9A-F]+)\)=(\w+)", t)
     if m:  # Type 14: 000 100 G(41) D(40) UREG(39:32) ADDR32
@@ -474,11 +517,13 @@ def build(text, pm_addr, labels):
             u, sp, a, d = m.group(1), m.group(2), m.group(3), 0
         else:
             sp, a, u, d = m.group(4), m.group(5), m.group(6), 1
+        if num(a) >= (1 << 32) or (sp == "PM" and num(a) >= (1 << 24)):
+            raise NotInTR("address outside <addr32>/<addr24> (TR A-63)")
         return (0b100 << 42) | ((sp == "PM") << 41) | (d << 40) | (ureg(u) << 32) | num(a)
-    m = fm(r"(DM|PM)\(I(\d+),M(\d+)\)=(0X[0-9A-F]+)", t)
+    m = fm(r"(DM|PM)\(I(\d+),M(\d+)\)=(-?0X[0-9A-F]+|-?\d+)", t)
     if m:  # Type 16: 100 1 I(43:41) M(40:38) G(37) DATA32
         g, i, mm = dag(int(m.group(2)), int(m.group(3)))
-        return (0b1001 << 44) | (i << 41) | (mm << 38) | (g << 37) | num(m.group(4))
+        return (0b1001 << 44) | (i << 41) | (mm << 38) | (g << 37) | (num(m.group(4)) & 0xFFFFFFFF)
     # ---- Group I: compute and move ----------------------------------------------
     m = fm(r"(?P<c>.*?),?(?P<a>(?:[RF]\d+=DM\(I\d+,M\d+\)|DM\(I\d+,M\d+\)=[RF]\d+)),(?P<b>(?:[RF]\d+=PM\(I\d+,M\d+\)|PM\(I\d+,M\d+\)=[RF]\d+))", t)
     if m:  # Type 1: 001 DMD(44) DMI(43:41) DMM(40:38) PMD(37) DMDREG(36:33) PMI(32:30) PMM(29:27) PMDREG(26:23) COMPUTE
@@ -506,17 +551,30 @@ def build(text, pm_addr, labels):
         g, ii, mf = dag(i, mm)
         if g != (sp == "PM"):
             raise NotInTR("DM uses DAG1, PM uses DAG2")
+        same_dag(u, g, "A-33")
         comp = compute(m.group("c")) if m.group("c") else 0
         return (0b010 << 45) | (post << 44) | (ii << 41) | (mf << 38) | (cond << 33) | (g << 32) | (d << 31) | (ureg(u) << 23) | comp
-    m = fm(r"(?:(?P<c>.*),)?(?:(?P<r1>[RF]\d+)=(?P<s1>DM|PM)\(I(?P<i1>\d+),(?P<d1>-?\d+)\)|(?P<s2>DM|PM)\(I(?P<i2>\d+),(?P<d2>-?\d+)\)=(?P<r2>[RF]\d+))", t)
-    if m:  # Type 4: 011 0 I(43:41) G(40) D(39) U(38) COND DATA6(32:27) DREG(26:23) COMPUTE  (Ia,<data6>) = post
+    D6 = r"-?0X[0-9A-F]+|-?\d+"
+    m = fm(r"(?:(?P<c>.*),)?(?:(?P<r1>\w+)=(?P<s1>DM|PM)\((?P<a1>I\d+,(?:%s)|(?:%s),I\d+)\)"
+           r"|(?P<s2>DM|PM)\((?P<a2>I\d+,(?:%s)|(?:%s),I\d+)\)=(?P<r2>\w+))" % (D6, D6, D6, D6), t)
+    if m:  # Type 4: 011 0 I(43:41) G(40) D(39) U(38) COND DATA6(32:27) DREG(26:23) COMPUTE
+        #        (Ia, <data6>) = postmodify U = 1, (<data6>, Ia) = premodify U = 0 (TR A-35, Table A-5)
         if m.group("r1"):
-            r, sp, i, data, d = m.group("r1"), m.group("s1"), int(m.group("i1")), int(m.group("d1")), 0
+            r, sp, a, d = m.group("r1"), m.group("s1"), m.group("a1"), 0
         else:
-            r, sp, i, data, d = m.group("r2"), m.group("s2"), int(m.group("i2")), int(m.group("d2")), 1
+            r, sp, a, d = m.group("r2"), m.group("s2"), m.group("a2"), 1
+        x, y = a.split(",")
+        post = x.startswith("I")
+        i, data = (int(x[1:]), num(y)) if post else (int(y[1:]), num(x))
+        if not fm(r"[RF]\d+", r) or int(r[1:]) > 15:
+            raise NotInTR("Type 4 transfers a dreg R0-R15 only (TR A-35)")
+        if not -32 <= data < 32:
+            raise NotInTR("<data6> outside -32..31 (TR A-36 6-bit twos complement)")
         g, ii, _ = dag(i)
+        if g != (sp == "PM"):
+            raise NotInTR("DM uses DAG1, PM uses DAG2")
         comp = compute(m.group("c")) if m.group("c") else 0
-        return (0b0110 << 44) | (ii << 41) | (g << 40) | (d << 39) | (1 << 38) | (cond << 33) | ((data & 0x3F) << 27) | (int(r[1:]) << 23) | comp
+        return (0b0110 << 44) | (ii << 41) | (g << 40) | (d << 39) | (post << 38) | (cond << 33) | ((data & 0x3F) << 27) | (int(r[1:]) << 23) | comp
     m = fm(r"R(?P<n>\d+)=(?P<op>LSHIFT|ASHIFT|ROT|BCLR|BSET|BTGL)R(?P<x>\d+)BY(?P<d>-?\d+)|BTSTR(?P<x2>\d+)BY(?P<d2>-?\d+)", t)
     if m:  # Type 6 without data access: 000 00010 COND DATAEX(30:27) 0 SHIFTOP(21:16) DATA(15:8) RN(7:4) RX(3:0)
         if m.group("op"):
@@ -555,7 +613,9 @@ def source_labels(fixdir, rows, lk):
     return out
 
 
-def main(words, linked, relocs, fixdir):
+def main(words, linked, relocs, fixdir, strict=False):
+    global SAME_DAG_RULE
+    SAME_DAG_RULE = strict
     rel = {(r["source"], r["line"]) for r in csv.DictReader(open(relocs, encoding="utf-8"), delimiter="\t")}
     lk = {(r["source"], r["line"]): r for r in csv.DictReader(open(linked, encoding="utf-8"), delimiter="\t")}
     counts = {}
@@ -587,4 +647,7 @@ def main(words, linked, relocs, fixdir):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    if len(sys.argv) == 6 and sys.argv[5] == "--same-dag":
+        main(*sys.argv[1:5], strict=True)
+    else:
+        main(*sys.argv[1:5])

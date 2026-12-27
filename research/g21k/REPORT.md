@@ -363,6 +363,61 @@ and `FN = MAX(Fx, Fy)`.
 6. **Branch-with-compute**: in all 154 Type 9 / Type 11 rows the COMPUTE field 22:0 is exactly
    the Type 2 compute of the same text; E (bit 25) = ELSE and J (bit 26) = (DB).
 
+## Contract v0.9 research: DAG1 data addressing (OBS/TEST, 2026-12-27)
+
+Inputs: main `e6f28f0` (D-029), `include/lab/DOMAIN_V9.md`, `include/lab/contract_v9.hpp`,
+`integration/kernels/V9-KERNELS.md`, TR A-33…A-36 (Types 3/4), A-63 (Type 14), A-65 (Type 15),
+A-69 (Type 17), Table A-5 (U, G, DMD/PMD states, p. A-19…A-22) and Table A-9 (p. A-26).
+Repro: `build/assemble_v9.sh` (TEST-RESULTS R15). These are assembler conventions, not hardware behaviour.
+
+**Kernels.** delay4, fir4 and echo4 assemble and link verbatim (0 errors, 0 warnings) into
+58 words (13, 19, 26). 58/58 TR-decoded meanings match the listing.
+
+**Type 4 or Type 15 for `DM(<n>, Ia)` (OBS, the §6 question).** asm21k picks by context, not by
+the value of n:
+- **No condition and no compute:** always Type 15, for any n that fits 32 bits. Examples:
+  `R4 = DM(2, I5);` → `aa0400000002` (the echo4 word); `DM(-32, I5)` → `aa04ffffffe0`;
+  `DM(32, I5)` → `aa0400000020`.
+- **An `IF` (TRUE included) or a compute:** always Type 4 premodify (U = 0). n outside
+  −32…31 is then wrapped with a warning (32…63) or rejected (≤ −33, ≥ 64; the message is
+  "Relative displacement is out of range", even for 0xC100). Examples:
+  `IF TRUE R4 = DM(2, I5);` → `6a3e12000000`, `R1 = R2 + R3, R4 = DM(2, I5);` → `6a3e12001123`.
+- **So the in-contract dm_load_pre6 / dm_store_pre6 words (COND = TRUE, COMPUTE = 0) come
+  only from the spelling `IF TRUE … DM(d, Ia) …`.** A lab assembler that reproduces asm21k
+  must emit Type 15 for the plain spelling and Type 4 for the `IF TRUE` spelling.
+
+**`DM(Ia, <n>)` (Type 4 postmodify only).** n in −32…31 encodes directly. 32…63 is accepted
+with the warning "The displacement n will be treated as n−64" and wraps. ≤ −33 and ≥ 64 are
+rejected. There is no fallback to another type: the TR has no 32-bit postmodify form.
+
+**Where asm21k and the TR disagree** (all on forms outside v0.9, each recorded in
+`asm21k_reject_v9.tsv`):
+1. **data6 32…63 wraps** with only a warning (TR A-36: 6-bit two's complement).
+2. **32-bit overflow saturates silently.** A Type 15/14/17 value above 0xFFFFFFFF becomes
+   0xFFFFFFFF; one below −0x80000000 becomes 0x7FFFFFFF. There is no message.
+3. **Same-DAG rule (TR A-33, A-65: "the ureg may not be from the same DAG as Ia/Mb").**
+   asm21k rejects same-DAG Type 3 postmodify transfers and stores. It accepts:
+   - Type 3 **premodify reads** (`I1 = DM(M0, I0)`, `B1 = DM(M3, I2)`, `M12 = PM(M9, I10)`);
+   - Type 15 **reads** (`I1 = DM(2, I0)`, `L7 = DM(0, I7)`).
+   The TR states the rule without exceptions. a21000's exemption looks deliberate (`assemble.c`
+   `instr_type3`), but neither manual documents it. The lab assembler should reject these forms.
+4. TR A-65's example `DM(24,I5)=TCOUNT;` names a register that the 21065L tables lack
+   (already noted for A8).
+
+**No in-contract word disagrees with the TR.** That covers 733 in-contract corpus words,
+67 neighbours, 58 kernel words and 16 TR-agreeing accepted negatives.
+
+**Bit polarities.** Table A-5 gives U = 0 for premodify (no update) and U = 1 for postmodify
+(update), and G = 0 for DAG1/DM, G = 1 for DAG2/PM. The type figures (A-34, A-36, A-64, A-66)
+call D only "access type". Read = 0 / write = 1 is taken from the DMD/PMD rows of Table A-5;
+g21k agrees on every word.
+
+**Other observations.** Spellings are case-insensitive and spaces are optional, and `F4`
+assembles the same as `R4`. `IF TRUE` gives COND 11111 in Types 3 and 4 but is a syntax
+error on Types 14 and 17, which have no COND field. Expressions are evaluated:
+`DM(I5, 1+1)` is the same as `DM(I5, 2)`. A DAG2 index or modify in DM, or a DAG1 one in
+PM, is rejected ("Illegal data/program memory index/modify register").
+
 ## Remaining uncertainty
 
 - Everything rests on A-1 and A-4 (ISA-COMPATIBILITY, last section).

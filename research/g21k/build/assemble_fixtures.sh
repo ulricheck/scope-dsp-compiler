@@ -12,8 +12,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROUTE=$1; B=$(cd "$2" && pwd); OUT=$3; FIX=$(cd "${4:-$HERE/../fixtures}" && pwd)
 case "$OUT" in */sharc-lab/*|*/sharc-lab-workers/*) echo "OUT must be outside lab checkouts" >&2; exit 1;; esac
 rm -rf "$OUT"; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
-# f12_v4.asm, f13_v5.asm, f14_v6.asm, f15_v7.asm and f15_v8.asm (contract v0.4-v0.8 corpora) have their own tables (assemble_v4.sh .. assemble_v8.sh).
-for f in "$FIX"/*.asm; do case $f in *_v4.asm|*_v5.asm|*_v6.asm|*_v7.asm|*_v8.asm) ;; *) cp "$f" "$OUT"/ ;; esac; done
+# f12_v4.asm, f13_v5.asm, f14_v6.asm, f15_v7.asm, f15_v8.asm and f16_v9.asm (contract v0.4-v0.9 corpora) have their own tables (assemble_v4.sh .. assemble_v9.sh).
+for f in "$FIX"/*.asm; do case $f in *_v4.asm|*_v5.asm|*_v6.asm|*_v7.asm|*_v8.asm|*_v9.asm) ;; *) cp "$f" "$OUT"/ ;; esac; done
 cp "$FIX"/reject.tsv "$FIX"/lab9000.ach "$OUT"/
 cat > "$OUT/run.sh" <<'IN'
 #!/bin/sh
