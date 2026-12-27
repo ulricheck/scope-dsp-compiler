@@ -747,3 +747,43 @@ Merged through `integration/g2` into main at this commit.
 - **Hardware checks still open:** HV-short, HV-lcnt, HV-dot and HV-lbr
   (owner-gated).
 - **Next (D-026):** A8 sharc-kc emits the v0.4–v0.7 forms, emulator-verified.
+
+## 2026-12-27 · A8 LLVM: v0.4–v0.7 emission merged (lab/llvm b9e1618, D-026)
+
+- **Gate:** `LAB_JOBS=4 bash scripts/g3v7.sh` on the merge 0690a56: Debug
+  and Release 280/280, clean trees, GCC 13. All 26 `llvm_sharc.*` tests pass
+  in both (TEST, coordinator rerun). The 3 module.* tests skip by design.
+- **Emitted forms:** conditional and PC-relative jumps (Type 8 direct with
+  `--abs-branches`), multifunction, dual add/subtract, CALL (PC)/RTS with
+  folded computes, Type 9 ELSE, and DO UNTIL LCE (constant or guarded count,
+  ≤ 6 deep, NOP padding for the end rule). Anything else is rejected with a
+  diagnostic (IR-SUBSET-V7.md).
+- **New kernels:** clip_knee, clip_knee_abs, comp_knee, biquad, ms_width,
+  pow_n, smooth8, decay_nest and shaper2.
+- **Evidence:**
+  - TEST: 17 programs (185 words) assembled by asm21k, offline in a container
+    with no network. Each word is decoded by `lab::v7::decode` and matched to
+    sharc-kc's listing field by field. Each program runs on `lab::v7::run`
+    and is bit-exact against the IR interpreter and native C, at I7 = 0 and 1.
+  - The 11 earlier outputs are byte-identical, and gain_q31 is still equal to
+    gain.tsv.
+  - Lane mutation check: 15/15 killed.
+  - The word table is lane-generated (`expected/asm21k_words.tsv`). The g21k
+    lane has not assembled these kernels independently yet, and the oracle
+    has no rows for them.
+- **Limits:**
+  - clang's two-pass loop shape is rejected;
+  - no spilling;
+  - mf_mul_sub is not emitted by any kernel;
+  - helper code with branches or loops is checked only on the lane's own
+    executor.
+- **Incident (process isolation):** the lane stopped its own scratch
+  mutation run with `kill -INT $(pgrep -f "python3 mutate.py")`. The pattern
+  also matched, and interrupted, the machine lane's v8 mutation run. That run
+  left a mutant applied in its scratch copy only; the worktree is intact. The
+  machine lane was told to restore the copy and rerun from scratch. Rule
+  reminder: stop only processes you started, by PID.
+- **Next:** independent g21k assembly of the nine new kernels, plus V-kernel
+  oracle rows for a coordinator three-way check, then v0.8 emission (FIX,
+  FLOAT, logic). Note that FLOAT truncates toward zero, while `sitofp` rounds
+  to nearest.

@@ -10,7 +10,7 @@
 | MM-001 behavioural track | **offline tooling ready** (ba0f640) | operator capture (R8/R9) | reports and HANDOFFs merged, tests green |
 | G3 dependency-driven expansion | **accepted for the original gain kernel** (main da63f6a, D-011) | `scripts/g3.sh` 65/65 Debug and Release |
 | G4 original-kernel feasibility | **offline prep merged** (8b8dc33): labgain.dsp writer, encoder 8/8+29/29+11272 external, syncCycles 6, upstream loader host-only clean. Next: no-op module writer option; owner-gated operator trial A6 Q2 (R4–R7) | — |
-| A8 LLVM | **PoC merged** (e64bdf7); all 11 outputs asm21k-assembled (f869f02) and **emulator-verified under contract v0.3** (G3b). **Strategy B confirmed (D-026)** | next after G3f: emit the v0.4–v0.7 forms, emulator-verified |
+| A8 LLVM | **PoC merged** (e64bdf7); strategy B (D-026). **v0.4–v0.7 emission merged** (b9e1618): 9 new kernels, 17 programs emulator-verified from asm21k words | next: independent g21k assembly + oracle rows for the new kernels; v0.8 emission |
 | G3b contract v0.3.1 | **accepted** (D-019, D-020, D-021): `scripts/g3v3.sh` 135/135 Debug+Release | HV-zero/HV-tie on hardware (owner-gated); zero-sum sign |
 | G3c contract v0.4 | **accepted** (D-022): conditional/nondelayed jumps, float multifunction; `scripts/g3v4.sh` 161/161 Debug+Release | v0.5 candidates: PC-relative (assembler OBS in hand), MUL/ALU same-destination precedence, LLVM emission of the new forms |
 | G3d contract v0.5 | **accepted** (D-023): PC-relative jumps, MUL/ALU same-destination precedence; `scripts/g3v5.sh` 190/190 Debug+Release | HV-pcrel/HV-prec on hardware (owner-gated); next candidates: Types 9/10 short PC-relative, CALL/RTS, LLVM emission of v0.4/v0.5 forms |
