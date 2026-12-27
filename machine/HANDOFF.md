@@ -1141,3 +1141,144 @@ Observations only, each with a minimal example in NOTES_V7.md:
   `stack_in`/`stack_out`, `next`; the `step_end` rows) and the
   lab.v7kernels.v1 rows including `max_loops`. The runner's `loops`
   command must map to Machine::loop_stack, innermost last.
+
+# Machine lane handoff (contract v0.8, D-027)
+
+- Branch: lab/machine. Base commit: 275b542 (main: contract v0.8 cc84bde,
+  the DOMAIN_V8 §4 amendment e69634b, the §1 clarification a0a6dfe and
+  later integration-only commits), fast-forwarded.
+- Paths changed (machine/ only): CMakeLists.txt, execute_v8.cpp,
+  NOTES_V8.md, HANDOFF.md, tests/check_v8.hpp, tests/gen_v8.hpp,
+  tests/ref_v8.hpp, tests/stub8.hpp, tests/stub_decoder_v8.cpp,
+  tests/alu_v8.cpp, tests/cop_v8.cpp, tests/fields_v8.cpp,
+  tests/random_v8.cpp, tests/v7same_v8.cpp.
+- Provides: `lab::v8::execute`, `step` and `run` in lab_machine. The object
+  references `lab::v8::decode` (decoder lane) as an external symbol only.
+  The test stub (`machine_stub_decoder_v8`, made-up tag 0xDB) is never
+  linked into lab_machine. No new dependencies.
+- CTest names: machine.v8.alu, machine.v8.cop, machine.v8.fields,
+  machine.v8.random, machine.v8.v7same.
+- v0.1 to v0.7 sources and tests are unchanged.
+
+## What changed
+
+- execute_v8.cpp = execute_v7.cpp in `lab::v8`, plus the 22 D-027 ALU
+  computes in one function `compute_v8()`. They are shared by the
+  standalone path (IF c) and the cop path of rts / jump_pc6 / call_pc6,
+  so the v0.6/v0.7 field, register, sequence, loop and condition rules
+  apply unchanged.
+- Fixed point: exact 64-bit sums for AC and AV, AOS ∨= AV. CLIP rejects
+  0x80000000 in either operand.
+- Float ABS/NEG/MIN/MAX on N0. NEG rejects +0.
+- Conversions use integer shifts of the significand only. FIX rounds to
+  nearest with ties to even; TRUNC rounds toward zero; FLOAT truncates to
+  binary32.
+- Amendment e69634b: TRUNC with −1 < v < 0 is unsupported_number, and the
+  scale is checked first, also for a zero operand.
+- Clarification a0a6dfe: unused register fields are ignored, and a used
+  field > 15 is bad_register. The code already did this; there are
+  explicit tests now.
+- Order of checks, manual table and observations: NOTES_V8.md.
+
+## Commands
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+    CC=gcc-13 CXX=g++-13 cmake -S . -B <fresh-dir> -DCMAKE_BUILD_TYPE=Release
+    cmake --build <fresh-dir> --parallel 4 && ctest --test-dir <fresh-dir> --parallel 4
+    ./build/machine/machine_v8_random_test <seed> <count>
+    ./build/machine/machine_v8_v7same_test <seed> <count>
+
+## Results (TEST, 2026-12-27, Ubuntu 24.04, GCC 13.3.0, g++-13)
+
+- Debug (scripts/test.sh, at 275b542 plus this work): 275/275 passed, with
+  the module.* tests skipped as before. 0 compiler warnings. All 5
+  machine.v8.* tests passed.
+- Release (fresh tree under the scratchpad, -O3 -DNDEBUG): 275/275 passed,
+  0 warnings.
+- machine.v8.alu: 924 status/value checks, plus aliasing, IF c, the
+  post-overflow condition and unused-field blocks.
+  - Amendment cases: TRUNC −0.5, just above −1, −2⁻¹²⁶ and −0.75 (BY −2)
+    are rejected; −1, just below −1 and +0.75 are accepted. FIX of −0.4999…
+    → 0 and of −0.99… → −1. FIX / TRUNC +0 BY 128 and FLOAT 0 BY 128 are
+    unsupported_number.
+  - Clarification cases: comp_i32 with rn = 3 or rn = 99 → ok, R3
+    unchanged. not_i32 with rx = 1, ry = 17 → ok. Every one-operand op with
+    ry ≥ 17 matches ry = 0. A used rn/rx/ry of 16 or more → bad_register.
+- machine.v8.cop: all 22 ops × 49 operand pairs × both AC values × 3
+  branch forms equal the standalone result plus the branch. Hand cases
+  for ELSE, ordering, fields and step/run.
+- machine.v8.fields: 222 720 sweep cases.
+- machine.v8.random, seed 21065, 200k:
+  - 133 223 v0.8 computes;
+  - for each op ≥ 1438 ok, ≥ 115 bad_register, ≥ 176 unsupported and
+    ≥ 645 unsupported_state;
+  - unsupported_number 137 to 2019 for each op whose domain can fail;
+  - carry flips on both AC inputs for all three adders (≥ 433 each);
+    2679 overflows; 7190 cop runs and 1623 cop domain errors.
+  - Extra seeds 1 and 7 with 1M cases each passed (before the amendment).
+- machine.v8.v7same, seed 21065, 200k: ok 44 564, unsupported 11 585,
+  bad_register 11 874, unsupported_number 7028, bad_address 3214,
+  unsupported_state 86 735, bad_sequence 35 000. v8 = v7 on every case.
+  Seed 3 with 1M cases also passed.
+
+## Mutation check (lane, scratch tree only)
+
+- Script: `machine-v8/machine_v8_mutate.py` in the session scratchpad. It
+  runs on a copy of the worktree (`machine-v8/src`, Release build
+  `machine-v8/mbuild`) and restores execute_v8.cpp in try/finally.
+  `cmp` against the worktree file was identical before the run, after
+  pass 1 and after pass 2.
+- **Interruption:** an earlier run was stopped by another lane's
+  `kill -INT $(pgrep -f "python3 mutate.py")` (coordinator incident
+  report). That left a mutant (xor → or) in the scratch copy; the worktree
+  was never touched. A second early run was on pre-amendment source. Both
+  were discarded. The counts below are from one complete run on a fresh
+  copy of the final source, with a uniquely named script.
+- **Pass 1: 68 mutants, 64 killed, 4 survivors.**
+  - 48 were killed by the tests: alu and random each kill all 48, cop 18,
+    fields 10 (overlapping sets).
+  - 16 were killed at compile time by the static_asserts.
+  - The 4 survivors are equivalent:
+    - `MAX: > → >=`: equal int32 values have equal bits.
+    - `CLIP: |x| < |y| → <=`: at |x| = |y|, x already equals ±|y| with
+      the sign of x.
+    - `CLIP: the sx = 0 branch returns |y|`: that branch is reached only
+      when |y| ≤ |x| = 0.
+    - `FIX: shift limit 25 → 24`: a 25-bit shift gives q = 0 and
+      rem < half either way.
+- **Pass 2: the 16 compile-killed mutants rebuilt with the static_asserts
+  disabled. 15 were killed by tests** (alu and random each kill all 15;
+  cop kills the two rounding ones). This covers the FIX/TRUNC bounds, the
+  ties, the TRUNC −1 < v < 0 rule (5 mutants), the FIX shift and sign, and
+  the FLOAT bounds, rounding and magnitude.
+  - `FIX ignores scale` still fails to compile, from -Werror on the now
+    unused `by`. It is a compile kill only. The same rule as runtime
+    mutants (`float scale ignored`, `scale upper 128`, …) is killed by alu,
+    cop, fields and random.
+- Logs: `machine-v8/mut_final.log`, `machine-v8/mut_final_nosa.log`.
+
+## Evidence
+
+- TEST: the commands above at the final commit.
+- DOC: UM / TR pages cited in NOTES_V8.md, with one row per DOMAIN_V8 rule.
+- Independent reference: tests/ref_v8.hpp. It uses a ripple-carry adder
+  and exact binary64 conversions, and reaches v0.7 behaviour through ref7.
+  It shares no code with execute_v8.cpp.
+
+## Uncertainty
+
+- HV-fixtie, HV-cvtaf, HV-sub, HV-float40 and HV-truncneg are still
+  hardware-unverified readings. The lab follows DOMAIN_V8.
+- The 40-bit FLOAT result keeps the 32 MSBs (truncated). Its 8 hidden LSBs
+  are modelled as zero and cannot be seen in scope.
+
+## Blockers
+
+- None for the machine lane.
+
+## Next check
+
+- Integration G3g: replay the oracle lab.v8ops.v1 rows through
+  lab::v8::execute with the real decoder. Expect bit-identical results,
+  and unsupported_number exactly on the rows the oracle rejects (including
+  TRUNC −1 < v < 0 and scale-first).
