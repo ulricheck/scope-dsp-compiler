@@ -669,3 +669,157 @@ Observations only, with minimal examples in NOTES_V4.md:
   runner `exec`, a taken nondelayed jump must leave pc = imm, and a false
   one must leave pc unchanged. Replay the lab.v4ops.v1 rows and the
   lab.v4kernels.v1 rows, including `steps`, for both statuses and I7 values.
+
+# Machine lane handoff (G3d, contract v0.5, D-023)
+
+- Branch lab/machine, fast-forwarded from 8c66e10 to main d2e7644 (contract v0.5).
+  Base commit: d2e7644.
+- Paths changed (machine/ only):
+  - added: execute_v5.cpp, NOTES_V5.md, tests/{check_v5.hpp, gen_v5.hpp,
+    ref_v5.hpp, stub5.hpp, stub_decoder_v5.cpp, jumppc_v5.cpp,
+    overlap_v5.cpp, random_v5.cpp, program_v5.cpp, atomic_v5.cpp,
+    v4same_v5.cpp};
+  - modified: CMakeLists.txt (execute_v5.cpp in lab_machine; the
+    test-only `machine_stub_decoder_v5`, with tag 0xD8, made-up words,
+    never linked into lab_machine; the six tests), HANDOFF.md.
+- Provides `lab::v5::execute/step/run` in `lab_machine`. The object
+  references `lab::v5::decode` from the decoder lane. No new dependencies.
+- CTest names: machine.v5.jumppc, machine.v5.overlap, machine.v5.random,
+  machine.v5.program, machine.v5.atomic, machine.v5.v4same.
+- Not read: decoder/, oracle/, research/g21k/, V5-KERNELS.md.
+
+## Behaviour (v0.4 unchanged except D-023)
+
+- **jump_pc:**
+  - target = m.pc + sign-extended 24-bit imm;
+  - checks in this order: unsupported (fields, imm ≥ 2²⁴), bad_sequence,
+    then the condition (D-020). Only if the jump is taken, a target outside
+    [0, 2²⁴) gives `unsupported_state` with the Machine unchanged;
+  - then exactly as `jump`: delayed arms pending_target, nondelayed sets
+    pc = target in one step, and the next words are never decoded.
+- **MUL/ALU same destination:**
+  - rn = ra (all three forms) and rn = rs (mf_mul_addsub) are accepted, and
+    the register ends with the ALU value;
+  - the product is still computed and domain-checked, and it still sets mn
+    and clears mv mu mi;
+  - ra = rs is still bad_register;
+  - all reads happen before any write.
+- Precedence and step rules: NOTES_V5.md. One rule is the lane's own, as in
+  v0.4: in step(), the pc + 1 < 2²⁴ bound is skipped only for a taken
+  nondelayed jump or jump_pc outside a delay slot. So at pc = 0xFFFFFF, a
+  delayed `JUMP (PC, 1) (DB)` gives bad_address, and a nondelayed
+  `JUMP (PC, 1)` gives unsupported_state.
+
+## Commands
+
+    LAB_JOBS=8 bash scripts/test.sh
+    CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B <fresh-dir> -DCMAKE_BUILD_TYPE=Release
+    cmake --build <fresh-dir> --parallel 8 && ctest --test-dir <fresh-dir> --parallel 8
+    ./build/machine/machine_v5_random_test <seed> <count>
+    ./build/machine/machine_v5_program_test <seed> <count>
+    ./build/machine/machine_v5_atomic_test <seed> <count>
+    ./build/machine/machine_v5_v4same_test <seed> <count>
+
+## Results (TEST, 2026-12-27, Ubuntu 24.04, GCC 13.3.0, /usr/bin/g++-13)
+
+- Debug (scripts/test.sh): 168/168 passed (3 module.* tests skipped as
+  before), including the 6 new machine.v5.* tests.
+- Release (fresh tree, -O3 -DNDEBUG): 168/168 passed, 0 warnings.
+- machine.v5.random, seed 21065, 200k cases. Outcomes per op (ok /
+  unsupported / bad_register / unsupported_number / unsupported_state /
+  bad_sequence):
+  - jump_pc: 29934 / 2114 / 0 / 0 / 20569 / 16982;
+  - mf_mul_add 6186 / 389 / 7747 / 3859 / 1964 / 0, with the other
+    multifunction ops similar;
+  - 9486 taken nondelayed jump_pc, and 12129 taken with an out-of-range
+    target;
+  - 2040 accepted overlaps that changed the machine, and 2251 overlaps
+    rejected as unsupported_number;
+  - execute() and step() match ref_v5 on the whole machine.
+- machine.v5.program, seed 21065, 20k programs: ok 1118, step_limit 1479,
+  unsupported_state 4861, bad_sequence 3631, and the other classes. 61918
+  steps in total, all equal to the reference run loop.
+- machine.v5.atomic, seed 21065, 40k cases: every execute class and every
+  step class (plus bad_word) was reached, and the machine was identical on
+  every error.
+- machine.v5.v4same, seed 21065, 200k v0.4 instructions: v5 equals v4
+  through execute() and step() whenever there is no overlap. Of 17070
+  overlaps, v4 rejected every one, and v5 gave unsupported exactly where v4
+  did; 3323 were accepted with a change.
+- Seeds 1, 2 and 3 in Release: random 10⁶, program 10⁵, atomic 10⁵ and
+  v4same 5·10⁵ cases all passed.
+- Mutation check (manual; script in scratch, not committed; static_asserts
+  stripped; Release tree; machine.v5.* only): **46 of 47 mutants of
+  execute_v5.cpp killed; the survivor is equivalent.**
+  - target: from pc + 1, pc + 2 or pc − 1; no sign extension; the wrong
+    sign bit; the absolute imm; wrap-around mod 2²⁴; no range check;
+  - range: low bound only; high bound only; off by one at either end;
+    bad_address instead of unsupported_state;
+  - order: range check before the condition, or before bad_sequence;
+  - jump_pc fields and flow:
+    - no bad_sequence; condition rejected; delayed rejected; imm bound
+      dropped; unknown op;
+    - excluded from the step() bound; delayed and nondelayed swapped; false
+      condition taken; condition ignored; step adding 1 after a nondelayed
+      jump_pc;
+  - overlap:
+    - rn = ra or rn = rs rejected again; ra = rs allowed (both ops);
+    - multiplier wins (dropped ALU, late MUL write, over the sum, over the
+      difference);
+    - the product check skipped on overlap;
+    - the MUL flags skipped, or taken from the ALU value;
+    - an ALU read after the MUL write; the difference read after the sum;
+    - a partial write on error;
+  - v0.4 regressions: bad_sequence after the condition; an absolute jump
+    treated as relative; the D-020 row; ties to odd; an AND.
+  - Equivalent survivor: masking the target with 0xFFFFFF after the range
+    check, which cannot change an in-range value.
+  - One mutant first failed to build (a tautological compare under
+    -Werror). I rewrote it as `false && …`, and it was then killed.
+  - The source was restored and checked with `cmp`.
+
+## Evidence
+
+- DOC:
+  - TR p. A-47: RELADDR is 24-bit two's complement, "added to the current
+    PC value";
+  - TR pp. A-59/A-61: DO loop RELADDR is "relative to the DO LOOP
+    instruction address";
+  - UM p. 3-6: the PC holds the address of the instruction being executed;
+  - UM p. 3-17;
+  - UM p. 2-10 and pp. 13-7/13-8: same-cycle write precedence DM/ureg > PM
+    > ALU > Multiplier > Shifter, and the read happens before the write.
+  - The full table is in NOTES_V5.md.
+- TEST: the commands above at the reported commit.
+
+## Manual check: no disagreement with DOMAIN_V5
+
+Observations only, each with a minimal example in NOTES_V5.md:
+- O5-1: "current PC" is tied to the jump's own address only by the UM
+  p. 3-6 definition of PC. With the fetch-address reading, `JUMP (PC, 0x10)`
+  at 0x100 would go to 0x112 instead of 0x110. This is HV-pcrel.
+- O5-2: UM p. 2-10 does not say whether the overridden multiplier still
+  sets its flags. The contract says it does, and the lane implements that:
+  F0 = −2, F4 = 3, F8 = 1, F12 = 0.5, `F1 = F0 * F4, F1 = F8 + F12` gives
+  F1 = 1.5 and mn = 1. HV candidate.
+- O5-3: in step(), a delayed out-of-range jump_pc at 0xFFFFFF gives
+  bad_address (the pc + 1 bound comes first), while execute() of the same
+  instruction gives unsupported_state. This is the lane's v0.4 rule;
+  DOMAIN_V5 does not order the two.
+
+## Uncertainty
+
+- The PC-relative reference point is DOC plus the coordinator's assembler
+  OBS, with no hardware observation (HV-pcrel). The MUL flags under an
+  overlap are not stated in the manual. MODE1 is assumed as before.
+
+## Blockers
+
+- None.
+
+## Next check
+
+- Integration v5: link lab_machine with the real lab_decoder and replay the
+  lab.v5ops.v1 rows (`overlap`, `written`) and the lab.v5kernels.v1 rows
+  (clip_hi_pc, repeat_gain_pc, mf_overlap), including `steps`. A jump_pc
+  through the runner `exec` must use the runner's pc as P.
