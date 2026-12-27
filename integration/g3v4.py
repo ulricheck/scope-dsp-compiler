@@ -184,7 +184,8 @@ def blank(op: str) -> dict:
 
 
 N = r"(\d{1,2})"
-CND = r"(?:IF (EQ|NE|LT|GE|LE|GT|TRUE) )?"
+# FOREVER is condition code 31 (TR condition table, the DO UNTIL name); under IF it is TRUE (same word).
+CND = r"(?:IF (EQ|NE|LT|GE|LE|GT|TRUE|FOREVER) )?"
 JUMP_RX = re.compile(rf"^{CND}JUMP (0x[0-9A-Fa-f]+|\d+|[A-Za-z_]\w*)( \(DB\))?;$")
 MF_RX = [
     ("mf_mul_add", re.compile(rf"^{CND}F{N} = F{N} \* F{N}, F{N} = F{N} \+ F{N};$")),
@@ -196,7 +197,7 @@ MF_RX = [
 
 def cond_of(c) -> str:
     c = (c or "always").lower()
-    return "always" if c == "true" else c
+    return "always" if c in ("true", "forever") else c
 
 
 def text_expect(text: str):
@@ -236,8 +237,8 @@ def text_expect(text: str):
         if len(set(dst)) != len(dst):
             return None
         return e
-    if "," in t:
-        return None                                   # other multifunction / compound forms
+    if "," in re.sub(r"\([^()]*\)", "", t):
+        return None                                   # other multifunction / compound forms (commas outside parens)
     e3 = v3.text_expect(t)
     if e3 is None or e3["op"] == "jump":              # v3 jump regex is the TRUE/(DB) subset of JUMP_RX
         return None
@@ -786,6 +787,8 @@ def cmd_selftest(_a) -> None:
     eq(text_expect("IF AV JUMP target;"), None, "other condition outside")
     eq(text_expect("R0 = R1 * R2 (SSFR), R8 = R8 + R12;"), None, "fixed mf outside")
     eq(text_expect("F1 = PASS F2;")["op"], "pass_f32", "v3 form via v3 parser")
+    eq(text_expect("R1 = DM(0xC100, I7);")["op"], "dm_load", "comma inside parens is not compound")
+    eq(text_expect("F0 = F1 * F2, DM(I0, M0) = F3;"), None, "compute with move outside")
     r = kernel_model("clip_hi", {"x": half, "lim": one}, 0)
     eq(r, ({"out": half}, {}, 8, af | an, True), "clip_hi taken")
     r = kernel_model("clip_hi", {"x": two, "lim": one}, 0)

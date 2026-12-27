@@ -22,7 +22,10 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           integration.v3.cond integration.v3.kernels integration.v3.negative integration.v3.protocol
           machine.v3.v031 contract.v4 integration.v4.selftest integration.v4.tsv integration.v4.asm
           integration.v4.ops integration.v4.jumps integration.v4.kernels integration.v4.negative
-          integration.v4.protocol integration.v4.v3-ops integration.v4.v3-cond integration.v4.v3-kernels)
+          integration.v4.protocol integration.v4.v3-ops integration.v4.v3-cond integration.v4.v3-kernels
+          decoder.v4.valid decoder.v4.invalid decoder.v4.sweep decoder.v4.v3_equiv machine.v4.jump machine.v4.mf
+          machine.v4.random machine.v4.program machine.v4.atomic machine.v4.v3same oracle.v4.exact oracle.v4.kernels
+          oracle.v4.repeat oracle.v4.mutation)
 for cfg in Debug Release; do
   dir=build-g3c-${cfg,,}
   
