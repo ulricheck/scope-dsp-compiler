@@ -324,3 +324,109 @@ None.
 
 - The coordinator compares `lab::v3::decode` with the asm21k a8 words, through integration.
 - Any disagreement on U1 or U2 should come back with the exact word.
+
+---
+
+# Decoder lane handoff (G3c, contract v0.4, D-022)
+
+- **Base commit:** `lab/decoder` was at `0f0ac23`. `git merge --no-edit main` fast-forwarded it to main `9335a85`. No merge commit was needed.
+- Only `decoder/` changed. The v0.1, v0.2 and v0.3 decoders and their tests are unchanged.
+- **Independence:** I did not read `integration/kernels/V4-KERNELS.md`, `research/g21k/`, `experimental/llvm-sharc/` or the other lanes' folders. The encodings come from TR A-45..A-47, B-94..B-105 and Table A-5 (FIELDS_V4.md G1-G14).
+
+## Paths changed
+
+- `decoder/src/decode_v4.cpp`: `lab::v4::decode`, added to `lab_decoder`, which still links only `lab_contract`. It handles Type 8 direct and the Type 2 multifunction fields itself and passes every other word to `lab::v3::decode`. The v0.3 forms therefore decode identically by construction.
+- `decoder/cases_v4.tsv`: 238 rows (93 ok, 140 unsupported, 5 bad_word). Each row has its bit-level working in `comment`.
+- `decoder/FIELDS_V4.md`: citations, field tables, hand examples, negatives and uncertainties U1-U4.
+- `decoder/tests/decoder_v4_test.cpp`: the tests `decoder.v4.valid`, `decoder.v4.invalid`, `decoder.v4.sweep` and `decoder.v4.v3_equiv`.
+- `decoder/tests/mutants_v4.py`: a manual mutation-sensitivity script. It is not a CTest because it rebuilds once per mutant.
+- `decoder/CMakeLists.txt`: adds the source, the test executable and 4 CTest entries.
+
+No new dependencies.
+
+## cases_v4.tsv header (exact, tab-separated, LF)
+
+    word	status	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	comment
+
+These are the cases_v3.tsv columns, then `ra rs rxa rya`, then a final
+`comment` column. Conventions:
+- **ok rows:** an unused field is `-`, register fields are decimal, and `imm` is 8 hex digits.
+- **`delayed` column:** 0/1 for jump and 0 otherwise.
+- **error rows:** columns 3-14 are `---`.
+- **comment:** free text with no tabs. It is never empty.
+
+## Supported (everything else unsupported; bits >= 48 give bad_word)
+
+- **All v0.3 forms**, unchanged.
+- **jump:** Type 8 direct (`000 00110`). B = 0, A = 0, CI = 0, and the blank bits 32-27 and 25 must be 0. COND must be in {TRUE, EQ, NE, LT, GE, LE, GT}. J (bit 26) gives `delayed`, and `imm` = ADDR.
+- **The four new compute forms** use the Type 2 outer word, with the v0.3 COND set and blank bits:
+  - **mf_mul_add / mf_mul_sub:** 22 = 1 and 21-16 = `011000` / `011001`.
+  - **mf_mul_addsub:** 22 = 1, 21-20 = `11`, and FS in 19-16.
+  - **addsub_f32:** 22 = 0, 21-20 = `00` and 19-16 = `1111`.
+  - **Fields:** FM → rn, FA → ra and FS → rs. The bank fields map as FXM → 0-3, FYM → 4-7, FXA → 8-11 and FYA → 12-15. In addsub_f32, FX and FY (4 bits each) go to rxa and rya.
+  - **Destinations** must be pairwise distinct. Any coincidence is unsupported.
+
+## Commands and results (GCC 13.3, 2026-12-27)
+
+    LAB_JOBS=4 bash scripts/test.sh     # Debug: 140/140 passed (3 module.* tests skip as before)
+    rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release \
+      && cmake --build build-release -j4 && ctest --test-dir build-release --output-on-failure   # 140/140 passed
+    LAB_JOBS=4 python3 decoder/tests/mutants_v4.py <scratch dir>   # 37 of 37 mutants killed
+
+- **decoder.v4.valid:** 186 checks, 0 failures. Each row is checked against the decoder, the independent mask/value oracle and the v0.3 rule. The coverage gates are:
+  - every bank index in every field of each multifunction op;
+  - every condition on the new compute forms;
+  - every condition × delayed/nondelayed for jumps.
+- **decoder.v4.invalid:** 1,810 checks, 0 failures.
+- **decoder.v4.sweep:** 18,872,532 checks, 0 failures. It covers:
+  - all 2^23 compute fields under TRUE and GT, with exactly 2,088,960 new-form words accepted, as predicted;
+  - all 2^16 Type 8 control-bit combinations;
+  - the COND, bits 47-40 and blank-bit sweeps;
+  - 2,000,000 random words (seed 0x21065; 382,595 accepted).
+- **decoder.v4.v3_equiv:** 21,174,222 checks, 0 failures. Wherever v3 accepts a word, v4 returns the identical instruction. Where v3 rejects a word and v4 accepts it, the result is a new op or a new jump variant. The random part used seed 0x30004, and 436,912 of its words were v3-accepted.
+- **Mutants**, all killed:
+  - mf blank bits and cond;
+  - the dual add/sub selector (0111, ignoring CU);
+  - each of the distinct-destination checks;
+  - sum and difference swapped, Fx and Fy swapped, FM and FA swapped, FXM and FYM swapped;
+  - each bank base;
+  - the 10 (fixed) selector;
+  - the FLOAT and FIX opcodes;
+  - add and sub swapped;
+  - the rs field width;
+  - jump B, LA, CI, blank 25, blank 32-27, cond, J polarity, always-delayed and imm width;
+  - the GT code and LE → LT;
+  - PC-relative accepted;
+  - from_v3 dropping cond, imm or ireg;
+  - multifunction routed to v3.
+
+  One mutant was left out as equivalent: from_v3 dropping `delayed`, because every Type 8 word is routed to `type8_direct`.
+
+## Evidence
+
+- **DOC:** TR Rev 2.0 (sha256 `2395faeb…4c69`):
+  - A-45..A-47 (Type 8);
+  - Table A-5 (J: 0 nondelayed, 1 delayed);
+  - B-94..B-105 (Figure B-4, B-96, B-98, B-100, B-101, Table B-10, B-104, Table B-11);
+  - B-3..B-5 (Tables B-1 and B-2, checked for opcode collisions).
+
+  UM Table 3-4. I checked the B-98, B-101 and B-104 figures on page renders.
+- **TEST:** the commands above.
+
+## Uncertainty
+
+- **U1 (bank code → register).** I map code k to base + k. The TR gives the banks only as sets ("R3-R0", `F3-0 * F7-4`), and no code table. The contract states the same mapping. This is DOC-implied, not DOC-explicit, and it needs the asm21k cross-check in integration.
+- **U2 (Table B-10 typos).** "R15-122" and the missing `011100` are irrelevant, because both opcodes are rejected.
+- **U3 (no float average).** Table B-10 lists no float average form.
+- **U4 (D-004).** This is the existing D-004 policy. The new compute fields have no blank bits.
+- No ambiguity blocked a supported form, so I rejected no word for TR doubt beyond what the contract already excludes.
+- The v0.3 U1, the Type 14/15 D polarity, still stands.
+
+## Blockers
+
+None.
+
+## Next check
+
+- The coordinator should compare `lab::v4::decode` with the asm21k words for the V4 kernels through integration, starting with U1: a multifunction word with a non-zero code in each bank field.
+- Any disagreement should come back with the exact word.
