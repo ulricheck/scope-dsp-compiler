@@ -535,3 +535,137 @@ All in NOTES_V3.md, with pages. Summary:
   with MUL bits clear, and gain_f32 with a +0 input to run ok.
 - On hardware access: HV-zero (MU, MUS) and HV-tie (1 + 2⁻²⁴ → 3f800000;
   1 + 2⁻²³ + 2⁻²⁴ → 3f800002).
+
+# Machine lane handoff (contract v0.4, D-022)
+
+- Branch lab/machine. `git merge --no-edit main` fast-forwarded f580c00 to
+  main 9335a85, so there is no merge commit. Base commit: 9335a85.
+- I did not read decoder/, oracle/, research/g21k/ or the V4-KERNELS.md
+  listings. The tests use the test-only stub `machine_stub_decoder_v4`
+  (tag 0xD7 plus a table index; these are not encodings). Integration must
+  link the real lab_decoder.
+- Paths changed (machine/ only):
+  - added: execute_v4.cpp, NOTES_V4.md, tests/{jump, mf, random, program,
+    atomic, v3same}_v4.cpp, tests/check_v4.hpp, tests/gen_v4.hpp,
+    tests/ref_v4.hpp, tests/stub4.hpp, tests/stub_decoder_v4.cpp;
+  - modified: CMakeLists.txt, HANDOFF.md.
+  - The v0.1, v0.2 and v0.3 sources and tests are unchanged.
+- `lab::v4::execute`, `step` and `run` are in `lab_machine`. execute_v4.cpp
+  is a separate object that references `lab::v4::decode` only.
+  machine/NOTES_V4.md exists, as the integration CMake requires.
+- **Jumps** follow the coordinator clarification (2026-12-27):
+  - execute() checks bad_sequence first, then the condition.
+    - false: no change, pc unchanged;
+    - taken and delayed: arms the slots, pc unchanged;
+    - taken and nondelayed: pc = imm.
+  - step() adds 1 to pc for the first two cases and leaves pc alone for the
+    third. Tested in machine.v4.jump (execute table and step table) and
+    machine.v4.v3same (`execute(jump 5, nondelayed)` → pc = 5).
+- Error precedence and the step rules are in NOTES_V4.md. One rule is the
+  lane's own: the pc + 1 < 2^24 bound in step() does not apply to a taken
+  nondelayed jump.
+
+## Commands
+
+    LAB_JOBS=8 bash scripts/test.sh
+    rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 \
+      cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+    cmake --build build-release --parallel 8 && ctest --test-dir build-release --parallel 8
+    ./build/machine/machine_v4_random_test <seed> <count>
+    ./build/machine/machine_v4_program_test <seed> <count>
+    ./build/machine/machine_v4_atomic_test <seed> <count>
+    ./build/machine/machine_v4_v3same_test <seed> <count>
+
+## Results (TEST, 2026-12-27, Ubuntu 24.04, GCC 13.3.0, both trees /usr/bin/g++-13)
+
+- Debug (scripts/test.sh): 142/142 passed, with the 3 module.* tests skipped
+  as before. This includes the 6 new tests: machine.v4.jump, machine.v4.mf,
+  machine.v4.random, machine.v4.program, machine.v4.atomic and
+  machine.v4.v3same.
+- Release (clean, -O3 -DNDEBUG): 142/142 passed, 0 warnings.
+- machine.v4.random, seed 21065, 200k cases. Outcomes (ok / unsupported /
+  bad_register / unsupported_number / unsupported_state / bad_sequence):
+  - jump: 3361 / 186 / 0 / 0 / 665 / 1296;
+  - mf_mul_add: 9221 / 510 / 11911 / 5799 / 3063 / 0;
+  - mf_mul_sub: 8895 / 576 / 11787 / 5716 / 2993 / 0;
+  - addsub_f32: 17794 / 548 / 2445 / 4744 / 4511 / 0;
+  - mf_mul_addsub: 8891 / 523 / 12743 / 5598 / 2939 / 0.
+  - 28538 v0.4 ok cases changed the machine, and 1265 were taken nondelayed
+    jumps. Both execute() and step() matched ref_v4 on the whole machine.
+- machine.v4.program, seed 21065, 20k random programs: ok 1450, step_limit
+  1540, bad_sequence 2351, unsupported_number 4611, and the other classes.
+  63122 steps in total, all equal to the reference run loop.
+- machine.v4.atomic, seed 21065, 40k cases: every execute class (ok,
+  unsupported, bad_register, unsupported_number, bad_address,
+  unsupported_state, bad_sequence) and every step class (plus bad_word) was
+  reached. The machine was identical on every error.
+- machine.v4.v3same, seed 21065, 200k v0.3 instructions: v4 equals v3
+  (v0.3.1) on the error and the whole machine.
+- Seeds 1, 2 and 3 in Release: random 10^6, program 10^5, atomic 10^5 and
+  v3same 5·10^5 cases: pass.
+- Mutation check (manual; script in scratch, not committed; static_asserts
+  stripped; clean Release tree; machine.v4.* only): **52 of 52 mutants of
+  execute_v4.cpp killed.**
+  - jump flow: bad_sequence after the condition, or dropped; nondelayed
+    treated as delayed and the reverse; step adding 1 after a nondelayed
+    jump; nondelayed also arming the slots; a false jump taken; the
+    condition ignored; an unknown state taken; a false jump leaving pc;
+    execute not setting pc; the pc + 1 bound always or never applying;
+  - fields: condition accepted on any op, or rejected on jump; delayed on a
+    non-jump; the imm bound;
+  - multifunction domain: each component's check dropped; a partial write
+    on error; the ALU read after the MUL write; the difference read after
+    the sum write;
+  - flags: an = sign(s) only, sign(a) only, or AND; addsub touching MUL
+    bits; mn not set; mu not cleared; az = an; ALU flags not set;
+  - ops: sub/add swapped; the difference as a sum or reversed;
+  - registers: each bank widened or shifted; each coincidence check
+    dropped; the rs bound; addsub banked; mf not a compute op;
+    mf_mul_addsub unknown; addsub reading the rx field;
+  - condition-false mf still running;
+  - v0.3 regressions: the D-020 row and tie to odd.
+
+  One mutant first failed to build (an unused function under -Werror). I
+  rewrote it as `if (false && …)` and it was then killed. The source was
+  restored and verified with `cmp`.
+
+## Evidence
+
+- DOC: TR pp. A-45, A-46, A-47, B-94, B-95, B-98, B-99, B-101, B-103, B-104,
+  B-105; UM pp. 2-10, 2-19, 2-50, 2-51, 2-52, 3-17, 3-18. Each rule is listed
+  in the NOTES_V4.md table. Only short quotes are committed.
+- TEST: the commands above at the reported commit.
+
+## Manual check: no disagreement with DOMAIN_V4
+
+Observations only, with minimal examples in NOTES_V4.md:
+- O4-1: UM p. 3-18 says the two suppressed words are in the fetch and decode
+  stages, so the hardware does fetch them. "Not decoded" is a lab
+  abstraction. Example: a nondelayed `JUMP 0x800` with a bad_word at
+  0x701 and nothing at 0x702 runs ok in 2 steps.
+- O4-2: the UM p. 2-50 OR sentence names only "the dual add and subtract
+  computation". TR p. B-104 gives no flag list for mf_mul_addsub and points
+  to the dual pages, so I agree with ORing them. Example that tells the
+  readings apart: F8 = −1, F12 = −2 gives a sum of −3 and a difference of
+  +1, and the OR gives an = 1.
+- O4-3: "AU" on TR p. B-98, as D3-4. There is no effect.
+
+## Uncertainty
+
+- Everything is DOC and TEST; nothing is OBS. The OR flags of mf_mul_addsub
+  and the handling of suppressed words are not observed.
+- MODE1 is assumed as before (RND32 = 1, TRUNC = 0, ALUSAT = 0).
+- The precedence is the lane's own choice where DOMAIN_V4 is silent (the
+  pc + 1 bound for nondelayed jumps; bad_register before bad_sequence cannot
+  occur because jumps have no registers).
+
+## Blockers
+
+- None.
+
+## Next check
+
+- Integration v4: link lab_machine with the real lab_decoder. Through the
+  runner `exec`, a taken nondelayed jump must leave pc = imm, and a false
+  one must leave pc unchanged. Replay the lab.v4ops.v1 rows and the
+  lab.v4kernels.v1 rows, including `steps`, for both statuses and I7 values.
