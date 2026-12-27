@@ -430,3 +430,92 @@ None.
 
 - The coordinator should compare `lab::v4::decode` with the asm21k words for the V4 kernels through integration, starting with U1: a multifunction word with a non-zero code in each bank field.
 - Any disagreement should come back with the exact word.
+
+---
+
+# Decoder lane handoff (G3d, contract v0.5, D-023)
+
+- **Base commit:** `lab/decoder` was at `49cc35f`. `git merge --no-edit main` fast-forwarded it to main `d2e7644`. No merge commit was needed.
+- Only `decoder/` changed. The v0.1-v0.4 decoders, their TSVs and tests are unchanged.
+- **Independence:** I did not read `integration/kernels/V5-KERNELS.md`, `research/g21k/`, `experimental/` or the other lanes' folders. The jump_pc encoding comes from TR A-45/A-47 (figure checked on a page render), Types 9/10 from A-50/A-53, precedence from UM p. 2-10 (FIELDS_V5.md H1-H8).
+
+## Paths changed
+
+- `decoder/src/decode_v5.cpp`: `lab::v5::decode`, added to `lab_decoder` (still links only `lab_contract`). It decodes Type 8 (direct and PC-relative) and the Type 2 multifunction fields itself and passes every other word to `lab::v4::decode`.
+- `decoder/cases_v5.tsv`: 312 rows (140 ok, 165 unsupported, 7 bad_word).
+- `decoder/FIELDS_V5.md`: citations, the jump_pc field table, hand examples, the destination-rule table, negatives, uncertainties.
+- `decoder/tests/decoder_v5_test.cpp`: `decoder.v5.valid`, `decoder.v5.invalid`, `decoder.v5.sweep`, `decoder.v5.v4_equiv`.
+- `decoder/tests/mutants_v5.py`: manual mutation script (not a CTest).
+- `decoder/CMakeLists.txt`: source, test executable, 4 CTest entries.
+
+No new dependencies. The integration CMake can require `decoder/cases_v5.tsv` and `decoder/src/decode_v5.cpp`; both exist.
+
+## cases_v5.tsv header (identical to cases_v4.tsv)
+
+    word	status	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	comment
+
+Conventions as v0.4. For `jump_pc`, `imm` is the raw 24-bit RELADDR as 8 hex digits (e.g. `00ffffff` = -1) and `delayed` is 0/1.
+
+Row composition (312):
+- 26 jump_pc ok rows: every COND × delayed/nondelayed; RELADDR edges `000000`, `000001`, `7fffff`, `800000`, `ffffff` (each twice), forward and backward values (`000002`, `000003`, `000004`, `0000a4`, `000100`, `123456`, `7ffffe`; `fffffe`, `fffffd`, `fffffc`, `fffff0`, `edcba9`, `800001`).
+- 21 overlap ok rows: mf_mul_add m=a 6, mf_mul_sub m=a 6, mf_mul_addsub m=a 4 and m=s 5 (6 of them are former v0.4 negatives).
+- ra == rs negatives: 5 new mf_mul_addsub + 3 new addsub_f32, plus the 5 carried over from v0.4 (3 mf_mul_addsub incl. FS=FM=FA, 2 addsub_f32).
+- jump_pc / Type 9 / Type 10 negatives: CALL (3), LA (2), CI (2), CALL+A+CI, blank 25, blank 27, blank 32, blank 32-27, 8 conditions outside the set, Type 9 indirect and PC-relative (4), Type 10 (3); 2 bad_word on jump_pc words.
+- All other cases_v4.tsv rows as v0.4 regression rows (comment prefixed `v0.4 regression |`).
+
+**Former v0.4 negatives that are ok in v0.5 (10):**
+
+| word | v0.5 decode |
+|---|---|
+| `013e0058551b` | mf_mul_add always, F5=F0*F5, F5=F10+F15 (m=a) |
+| `010000589955` | mf_mul_add eq, F9=F1*F5, F9=F9+F13 (m=a) |
+| `013e0059551b` | mf_mul_sub always, F5=F0*F5, F5=F10-F15 (m=a) |
+| `010000599955` | mf_mul_sub eq, F9=F1*F5, F9=F9-F13 (m=a) |
+| `013e0072291b` | mf_mul_addsub always, rn=2 ra=9 rs=2 (m=s) |
+| `013e0072991b` | mf_mul_addsub always, rn=9 ra=9 rs=2 (m=a) |
+| `073e04000002` | jump_pc always, imm 000002, delayed |
+| `073e00000002` | jump_pc always, imm 000002, nondelayed |
+| `072400fffffe` | jump_pc gt, imm fffffe (rel -2), nondelayed |
+| `073e04000100` | jump_pc always, imm 000100, delayed (was a v0.3 regression negative) |
+
+Still unsupported from that v0.4 group: `013e0075251b`, `013e0079291b` (FS = FA) and `013e0076661b` (FS = FM = FA).
+
+## Commands and results (GCC 13.3, 2026-12-27)
+
+    LAB_JOBS=4 bash scripts/test.sh     # Debug: 166/166 passed (3 module.* tests skip as before)
+    rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release \
+      && cmake --build build-release -j4 && ctest --test-dir build-release --output-on-failure   # 166/166 passed
+    LAB_JOBS=4 python3 decoder/tests/mutants_v5.py <scratch dir>   # 35 of 35 mutants killed
+
+- **decoder.v5.valid:** 280 checks, 0 failures. Every ok row is checked against the decoder, the independent mask/value oracle and the v0.4 rule. Gates: every COND × delayed for jump and jump_pc; all five RELADDR edges; ≥3 forward and ≥3 backward jump_pc rows; ≥3 m=a rows per multifunction op and ≥3 m=s rows; every bank index in every field.
+- **decoder.v5.invalid:** 490,040 checks, 0 failures: the 172 error rows, bits 48-63 on every ok word, and ra == rs for every register/bank combination under all 7 conditions (mf_mul_addsub and addsub_f32).
+- **decoder.v5.sweep:** 52,609,197 checks, 0 failures:
+  - all 2^23 compute fields under TRUE and GT: 2,351,104 new-form words accepted, 262,144 of them overlap words, both as predicted;
+  - all 2^16 Type 8 control-bit combinations for both selectors;
+  - every RELADDR value (2^24) under TRUE/delayed and LT/nondelayed: imm equals the raw field;
+  - bit 40 flip swaps jump and jump_pc with identical fields;
+  - Types 9 (`08`, `09`), `04`, `05` and 100,000 Type 10 words (seed 0x10010) all unsupported;
+  - COND, bits 47-40 and Type 2 blank-bit sweeps; 2,000,000 random words (seed 0x21065; 375,715 accepted).
+- **decoder.v5.v4_equiv:** 36,079,032 checks, 0 failures. Deterministic part: all 2^23 compute fields under COND 31, 0, 18 and 3, and all Type 8 control bits for both selectors × 4 RELADDR values (3,196,565 v0.4-accepted words identical; 393,319 v0.5-only words, each a jump_pc or an overlap multifunction). Random seed 0x40005: 383,668 v0.4-accepted, 2,258 v0.5-only. Words both reject have the same error class.
+- **Mutants** (all killed): the v0.4 rn==ra / rn==rs rules restored, ra==rs allowed (both ops), mf blank/cond, selectors, FM/FA swap, bank base, mf routed to v4, PC-relative rejected / decoded as jump / direct decoded as jump_pc, Type 9 PC-relative accepted, RELADDR sign-extended or 23 bits, jump_pc B/LA/CI/blank 25/blank 32-27/cond ignored, cond dropped, J polarity, jump_pc always delayed, GT code, LE → LT, from_v4 dropping cond/imm/ireg/rn. Not listed as equivalent: from_v4 dropping ra/rs/rxa/rya/delayed (those words never reach from_v4).
+
+## Evidence
+
+- **DOC:** TR Rev 2.0 (sha256 `2395faeb…4c69`): A-45, A-46, A-47 (Type 8, figures checked on render), A-50 and A-53 (Types 9/10), Table A-5; FIELDS_V4.md G6-G12 for the multifunction fields. UM Table 3-4; UM p. 2-10 and p. 13-7 (write precedence).
+- **TEST:** the commands above.
+
+## Uncertainty
+
+- U1 (v0.4, unchanged): bank code k → base + k is DOC-implied.
+- U2: blank bits 32-27 and 25 of the PC-relative form follow D-004, as for the direct form.
+- U3: the decoder keeps RELADDR raw; the target rule (own address + rel, HV-pcrel) belongs to the machine lane and is not tested here.
+- The cases_v4.tsv comments for `043e04000000` / `053e00000000` call them "Type 9"; TR A-50 shows Type 9 is `08`/`09`. Status unaffected (both unsupported); corrected in cases_v5.tsv only, cases_v4.tsv left frozen.
+- No ambiguous ISA semantics blocked a supported form.
+
+## Blockers
+
+None.
+
+## Next check
+
+- The coordinator compares `lab::v5::decode` with the asm21k words for the V5 kernels through integration, especially a backward jump_pc (RELADDR with bit 23 set) and an mf_mul_addsub word with rn = rs.
