@@ -19,3 +19,10 @@ foreach(t IN ITEMS exact repeat kernels)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v3_${t}.py)
   set_tests_properties(oracle.v3.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
 endforeach()
+
+# Contract v0.4 (D-022): float multifunction ops and the 8 V4 kernels.
+foreach(t IN ITEMS exact kernels repeat mutation)
+  add_test(NAME oracle.v4.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v4_${t}.py)
+  set_tests_properties(oracle.v4.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 300)
+endforeach()

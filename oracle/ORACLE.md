@@ -535,3 +535,235 @@ Manual check for v0.3.1 (DOC, same UM/TR files):
   –126". Read literally on the encoding of +0 (exponent field 0, unbiased
   −127) it would set MU. This is the HV-zero ambiguity. The oracle follows the
   contract (mu = 0).
+
+## Contract v0.4 (D-022): float multifunction and the 8 V4 kernels
+
+Binding sources: include/lab/DOMAIN_V4.md (with "Text encodings"),
+include/lab/DOMAIN_V3.md (v0.3.1), integration/kernels/V4-KERNELS.md and
+D-022. Nothing in machine/, decoder/, research/g21k/ or integration/*.py was
+read. The v1, v2 and v3.1 outputs are unchanged; `oracle.v4.repeat` re-pins
+all five of their hashes.
+
+### Files
+
+|Path|Purpose|
+|---|---|
+|v4_exact.py|Primary model: the 4 multifunction ops on top of v3_exact, and the 8 kernels written from the V4-KERNELS.md *dataflow and step formulas*|
+|generate_v4.py|`--seed S --count N --mode ops|kernels` -> lab.v4ops.v1 / lab.v4kernels.v1|
+|tests/v4_second.py|Second method: v3_second components, flag-set union for the ALU OR, and a parser + instruction-level interpreter for the V4-KERNELS.md listings|
+|tests/test_v4_{exact,kernels,repeat,mutation}.py|CTest `oracle.v4.exact`, `oracle.v4.kernels`, `oracle.v4.repeat`, `oracle.v4.mutation`|
+
+### Canonical outputs (TEST, Python 3.11.15 and 3.12.3, byte-identical)
+
+~~~bash
+python3 -I -B oracle/generate_v4.py --seed 21065 --count 1024 --mode ops     | sha256sum
+# 16f8a2689c64af6b8776721dba2888c71765d5064ee05c21a84b0e2cde6eb9dc  (1104 rows: 80 fixed + 1024)
+python3 -I -B oracle/generate_v4.py --seed 21065 --count 1024 --mode kernels | sha256sum
+# 91ab443609c5682740e445f7e78176454e72931e0414619e8944b85d2639a3a1  (1071 rows: 47 fixed + 1024)
+~~~
+
+Bytes as v3: `{"schema":"<schema>","mode":"v4-ops|v4-kernels","rows":[` LF, one
+compact JSON object per row joined by `,` LF, `]}` LF. (The `"mode"` key is
+kept from v3 for symmetry; DOMAIN_V4 names only `schema` and `rows`.)
+
+**ops row:** `{"op","xm","ym","xa","ya","status_in","result","status_out"[,"error"]}`.
+- xm = ym = `"-"` for addsub_f32 (xa, ya are its Fx, Fy).
+- result keys in this order: mf_mul_add / mf_mul_sub `m, a`; addsub_f32
+  `a, s`; mf_mul_addsub `m, a, s`.
+- Rejected: result = status_out = null, `"error":"unsupported_number"`.
+
+**kernels row:** `{"kernel","inputs","out","state","steps","status_out_00000","status_out_7ffff"[,"error"]}`.
+- inputs: slot names of the V4-KERNELS.md "Slots:" line, in that order
+  (repeat_gain n is int32 hex, 1..8). out: `{"out"}`, or `{"mid","side"}`
+  (midside), `{"mid","side","y"}` (ms_gain). state: `{"phase"}` for
+  phase_wrap, `{}` for the others.
+- steps: integer, RunResult.steps of the `ok` run.
+- Rejected: out, state, steps and both statuses null, plus `"error"`.
+
+### Method
+
+- **Multifunction (primary).** All components are computed from the
+  operands, each checked with the v0.3.1 primary rules; if any fails the
+  op is rejected (class lists every failing component, e.g. `m:neg_zero`,
+  `a:zero+s:zero`) and nothing is written. Status: MUL ASTAT from the product
+  (mn = sign, +0 → mn = 0); ALU ASTAT az = 0, av = ac = as = ai = 0, af = 1,
+  an = sign(a), or sign(a) ∨ sign(s) for the dual forms; addsub_f32 keeps MUL
+  ASTAT; STKY never changes.
+- **Kernels (primary).** Straight from the V4-KERNELS.md dataflow lines and
+  step formulas: mf_mac3/_sub 11, midside 6, ms_gain 9, clip_hi 8/9,
+  clip_lo_gain 10/11, repeat_gain 4 + 4n + 3, phase_wrap 9/10. Conditions use
+  the v0.3 rules (LE, GE, LT after COMP; NE after add_i32), including the
+  unsupported_state cases, which cannot occur in these kernels. Ops on a skipped
+  or suppressed path are not evaluated. The model asserts that the domain,
+  data, steps and branch outcome do not depend on the start status.
+- **Second method (tests/v4_second.py).** It shares no code with the primary.
+  - Components come from tests/v3_second.py (integer significands, flag-name sets).
+  - Multifunction flags: the MUL set from the product, and the *union* of the
+    ALU flag sets of the ALU components.
+  - Kernels: the listings are **parsed from V4-KERNELS.md** (mf_mac3_sub by
+    applying the "line 7 replaced" rule to mf_mac3, see the notes). The parser
+    also checks the TR B-101 operand banks and the distinct destinations. They
+    are then executed instruction by instruction. The machine has pc,
+    pending_slots/target and steps, and follows the DOMAIN_V4 jump order:
+    bad_sequence in a slot, then the condition; false → pc + 1; delayed →
+    2 slots; nondelayed → pc = target. `run` stops at 0x8192 with no pending
+    slots, or at 128 steps. DM is used with I7 = 0 and 1 (sync slot B + I7),
+    from both start statuses, and all runs must agree.
+  - The interpreter also confirms that repeat_gain n = 0 ends `step_limit` at
+    128, and that suppressed instructions are never executed.
+- **Agreement (TEST).** Every row of ops seeds 21065 and 11 (1024 each) and
+  kernels seeds 21065 (1024) and 5 (512) agrees with the second method in
+  result, status, steps and acceptance. All fixed-row hand values (results,
+  and the listed statuses and steps) are asserted against both methods.
+- **Mutation sensitivity (`oracle.v4.mutation`, TEST).** Each of 12 one-line
+  mutations is applied to a scratch copy of v4_exact.py. Each must
+  (1) disagree with the second method on at least one canonical row and
+  (2) make the scratch generator fail its fixed-row checks or change its
+  bytes. All 12 are caught:
+  - no an-OR (addsub, mf_mul_addsub);
+  - MUL flags not updated;
+  - only valid components rejected (partial domain);
+  - mf_mul_sub computed as add;
+  - nondelayed jump counted with slots;
+  - GE read as GT;
+  - LT read as LE;
+  - repeat_gain step formula off by 2;
+  - one extra loop iteration;
+  - the skipped clip_lo_gain product checked;
+  - suppressed PASS executed.
+
+### Drawing (PRNG as G1/G2/G3)
+
+**ops.** Rows run round-robin over mf_mul_add, mf_mul_sub, addsub_f32 and
+mf_mul_addsub (256 each). status_in is 00000, 7ffff or below(2^19) with
+probabilities 1/4, 1/4 and 1/2. Each row takes one of 16 buckets,
+`<mul kind>/<alu kind>`:
+- mul kinds: ok and bad (generate_v3.draw_mul, redrawn until in / out of
+  domain); tie (generate_v3.tie_mul); zero (+0 with a +0 or positive other
+  operand, either order).
+- single ALU kinds: ok, bad, tie (tie_partner, negated for sub).
+- dual kinds:
+  - ok;
+  - tie (in the sum or the difference);
+  - anor (|y| > |x|, so the sum and the difference have opposite signs);
+  - a_bad and s_bad, where exactly that component fails. These are built
+    from a zero (y = −x or y = x), overflow (exponent 127, same or opposite
+    sign), tiny (exponent −126, opposite or same sign), or a filtered
+    random draw.
+
+Bucket tables:
+- mf_mul_add and mf_mul_sub: 4 ok/ok, 2 tie/ok, ok/tie, 2 zero/ok, tie/tie,
+  3 bad/ok, 3 ok/bad.
+- addsub_f32: 5 ok, 2 tie, 2 anor, 3 a_bad, 3 s_bad, 1 any.
+- mf_mul_addsub: 3 ok/ok, tie/ok, zero/ok, ok/tie, ok/anor, zero/anor, 2 bad/ok,
+  2 ok/a_bad, 2 ok/s_bad, any/any, tie/anor.
+
+Duplicate (op, operands, status_in) tuples are redrawn.
+
+**kernels.** Rows run round-robin over the 8 kernels (128 each). They use
+realistic ranges (signals ±10 V, coefficients |c| < 1, dp < 0.1) from the v3
+drawers, plus these buckets:
+- **mf_mac3 / mf_mac3_sub:** +0 products (b or d = +0, partner ≥ 0); a p2 tie;
+  a t tie; an m component out (d = +0 with c < 0, or invalid d); an a
+  component out (e = −p1 or e = p1, or invalid e); final zero o = t + p2
+  (c = −t, d = 1).
+- **midside:** a +0 input, ties, an-OR, mid = 0, side = 0, both, invalid.
+- **ms_gain:** g = +0 with x ≥ 0 (y = +0), a y tie, m out (g = +0 with
+  x < 0, or invalid g), a out, s out, mid/side ties.
+- **clip_hi:** lim in [0.5, 10]; forced x > lim, x < lim, x = lim (LE via
+  az), lim = +0, x = +0, invalid x or lim, signed lim.
+- **clip_lo_gain:**
+  - forced taken / not taken, and x = floor;
+  - h = +0 where only the skipped value would give −0 (in domain);
+  - h ≈ 2^100..2^120 where only the skipped value would overflow (in domain);
+  - the same two cases with the value on the path taken (rejected);
+  - invalid slots.
+- **repeat_gain:**
+  - n uniform in 1..8; g in [0.5, 2), negative with probability 1/8;
+  - x = +0;
+  - a first-product tie;
+  - g = 2^±k with x placed so that y_n is in domain and y_(n+1) (never
+    executed) would overflow or be tiny;
+  - the same with the boundary at some j ≤ n (rejected);
+  - −x · +0 or +0 · −g (rejected);
+  - invalid x or g.
+- **phase_wrap:** phase = floor_f32(1 − dp·u) (wrap); v3 phase draw; s = 1.0
+  exactly (dp = 2^−k, phase = 1 − dp: rejected on the executed subtraction);
+  phase = +0; phase = −dp or invalid; phase = 1 − 2^−24.
+
+Fixed rows:
+- `FIXED_OPS` (40 rows, each with 00000 and 7ffff): hand-derived results or
+  rejection classes, with explicit statuses for 7 of them (an-OR in both
+  directions, mn on a negative product, MUL ASTAT kept by addsub_f32). They
+  cover only-m, only-a and only-s rejections (zero, overflow, tiny, neg_zero,
+  operand) and both-component rejections.
+- `FIXED_KERNELS` (47 rows): hand-derived outputs, steps and some statuses for
+  both start statuses, covering every branch outcome, n = 1, 2, 3 and 8, and
+  the taken versus skipped-path cases.
+
+### Seed 21065 counts (TEST, fixed rows included)
+
+| op | ok | rejected | only m | only a | only s | >1 component | +0 products ok | an-OR (a ≥ 0 > s / a < 0 ≤ s) |
+|---|---|---|---|---|---|---|---|---|
+| mf_mul_add | 172 | 106 | 48 | 56 | – | 2 | 41 | – |
+| mf_mul_sub | 178 | 90 | 45 | 45 | – | 0 | 42 | – |
+| addsub_f32 | 182 | 102 | – | 47 | 51 | 4 | – | 44 / 30 |
+| mf_mul_addsub | 163 | 111 | 43 | 35 | 33 | 0 | 42 | 52 / 40 |
+
+In-domain tie components: mf_mul_add m 65, a 64; mf_mul_sub m 66, a 60;
+addsub_f32 a 76, s 63; mf_mul_addsub m 50, a 52, s 42.
+
+| kernel | ok | rejected | branch / loop (ok rows) | notable rejections |
+|---|---|---|---|---|
+| mf_mac3 | 99 | 34 | – | in mf: m 17, a 9, m+a 1 |
+| mf_mac3_sub | 105 | 26 | – | in mf: m 10, a 5 |
+| midside | 113 | 20 | – | in mf: a 8, s 10, a+s 2 |
+| ms_gain | 100 | 32 | – | in mf: m 12, a 12, s 7, a+s 1 |
+| clip_hi | 123 | 12 | taken (x ≤ lim, 8 steps) 73, not taken (9) 50 | COMP operand |
+| clip_lo_gain | 110 | 26 | taken (10) 63, not taken (11) 47 | path taken: taken 9, not taken 7 |
+| repeat_gain | 103 | 34 | n = 1..8: 14 16 12 15 10 11 14 11 | |
+| phase_wrap | 119 | 15 | taken (s < 1, 9) 62, not taken (10) 57 | s = 1.0: 8 |
+
+In-domain rows where only the skipped path would have been out of domain:
+- clip_lo_gain: 7 taken and 10 not taken;
+- repeat_gain: 8, where one more product would leave the domain.
+
+### Manual confirmations (DOC; UM sha256 f13a9673…, TR Rev 2.0 sha256 2395faeb…)
+
+- **UM p.2-10:** "the read occurs in the first half of the cycle, and the write
+  occurs in the second half". Write precedence is "Data memory or universal
+  register, Program memory, ALU, Multiplier, Shifter". There is nothing for
+  two ALU results, so excluding coincident destinations is right. Agree.
+- **UM p.2-50:** flags are determined "the same way it does for the same
+  single-function computations, except that in the dual add and subtract
+  computation, it ORs together the ALU flags from the two operations". The
+  input-bank constraint applies to "computations that use both the ALU and
+  Multiplier". Table 2-18 gives `Fa=Fx+Fy, Fs=Fx−Fy` with any Fx, Fy.
+  UM p.2-51 Tables 2-20/2-21 give the banks F3-0, F7-4, F11-8, F15-12. Agree.
+- **TR p.B-98/B-99 (float dual add/sub):** AZ is set "if either postrounded
+  result is a denormal … or 0", AN "if either … is negative", and AV, AI
+  likewise "either"; AC and AS are cleared. In domain this gives az = 0,
+  an = sign(a) ∨ sign(s), and av = ac = as = ai = 0. AF is not listed there;
+  AF = 1 for float ALU ops comes from UM p.2-19, as in v0.3. Agree.
+- **TR p.B-101 Table B-9** gives the Multiplier X R3-R0, Y R7-R4 and ALU
+  X R11-R8, Y R15-R12, "The result operands can be returned to any registers".
+  TR p.B-104 (mul + dual add/sub) uses the same banks and refers to the
+  individual Multiplier and dual add/sub descriptions for flags. Agree.
+- **TR p.A-45 to A-47 (Type 8):** `IF COND JUMP <addr24> (DB)`. The opcode
+  is 000 00110 B A COND J CI + ADDR; 00111 is PC-relative. RELADDR "is added
+  to the current PC value", and UM p.3-17 says "adds this value to the current
+  PC value", with no reference point stated. Excluding PC-relative jumps is
+  right. COND: "If no condition is specified, COND is TRUE". Agree.
+- **UM p.3-17/3-18:** "In a nondelayed branch, the Program Sequencer
+  suppresses the execution of the two immediately following instructions, so
+  the processor executes NOPs instead". Table 3-5 shows n+1 and n+2
+  suppressed. Agree with "not executed, not counted".
+- **No disagreement.** Residual wording notes (not disagreements):
+  - TR p.B-94 says "Each of the four input operands for multifunction
+    computations are constrained", which read literally would include the
+    dual add/sub. But its compute field (p.B-98) has full 4-bit FX/FY
+    fields, and UM p.2-50 limits the constraint to ALU+multiplier forms. The
+    contract ("Fx, Fy any of F0–F15") follows the latter.
+  - UM p.3-17/3-18 describe the suppression for a branch that is taken. These
+    pages do not spell out the false-condition case. DOMAIN_V4 rule 3 (pc + 1,
+    nothing suppressed) is the natural reading.

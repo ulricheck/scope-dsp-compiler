@@ -347,3 +347,113 @@ I7 ∈ {0, 1} and both start statuses. Compare out, state and the full status.
 - Coordinator: update ORACLE_V3_SHA256 and the integration model to v0.3.1.
 - Then run the machine's v0.3.1 build against both outputs for I7 ∈ {0, 1}
   and both start statuses.
+
+# Oracle handoff (contract v0.4, D-022)
+
+- Base: lab/oracle 684b0d8, merged with main 9335a85 (`git merge --no-edit
+  main`). Paths (oracle/ only): v4_exact.py, generate_v4.py,
+  tests/v4_second.py, tests/common_v4.py,
+  tests/test_v4_{exact,kernels,repeat,mutation}.py, CMakeLists.txt (4 new
+  CTests `oracle.v4.*`), ORACLE.md (v0.4 section), HANDOFF.md. No earlier file
+  changed; the v1, v2 and v3.1 hashes are re-pinned in oracle.v4.repeat.
+- Independence: written from DOMAIN_V4.md, DOMAIN_V3.md v0.3.1,
+  V4-KERNELS.md and D-022 only. I did not read machine/, decoder/,
+  research/g21k/ or integration/*.py. The only v3 code reused is my own
+  (v3_exact, v3_second, generate_v3 drawers).
+- Dependencies: none beyond the Python 3.10+ stdlib.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v4.py --seed 21065 --count 1024 --mode ops     | sha256sum
+python3 -I -B oracle/generate_v4.py --seed 21065 --count 1024 --mode kernels | sha256sum
+CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+~~~
+
+## Results (TEST, 2026-12-27, GCC 13, root Python 3.11.15; same bytes with 3.12.3)
+
+- ops (lab.v4ops.v1): 16f8a2689c64af6b8776721dba2888c71765d5064ee05c21a84b0e2cde6eb9dc,
+  1104 rows (40 fixed × 2 statuses + 1024): 695 ok, 409 rejected.
+- kernels (lab.v4kernels.v1): 91ab443609c5682740e445f7e78176454e72931e0414619e8944b85d2639a3a1,
+  1071 rows (47 fixed + 1024): 872 ok, 199 rejected.
+- Per-op and per-kernel counts, branch outcomes and the repeat_gain n
+  histogram are in the ORACLE.md "Seed 21065 counts" tables. In short:
+  - ops ok/rejected: mf_mul_add 172/106, mf_mul_sub 178/90, addsub_f32
+    182/102, mf_mul_addsub 163/111.
+  - Every component position has at least 33 rows where it is the only one
+    out of domain.
+  - kernels ok/rejected: mf_mac3 99/34, mf_mac3_sub 105/26, midside 113/20,
+    ms_gain 100/32, clip_hi 123/12, clip_lo_gain 110/26, repeat_gain
+    103/34, phase_wrap 119/15.
+  - Branch outcomes (taken / not taken, in-domain rows): clip_hi 73/50,
+    clip_lo_gain 63/47, phase_wrap 62/57.
+  - repeat_gain n = 1..8: 14, 16, 12, 15, 10, 11, 14, 11.
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 140 tests,
+  0 failed; the 3 module.* tests are skipped by design. oracle.v4.exact,
+  .kernels, .repeat and .mutation are new.
+
+## Evidence
+
+- TEST, two methods:
+  - The primary model (v4_exact: Fraction arithmetic, kernels from the
+    dataflow and step formulas) and the second method (v4_second:
+    integer-shift floats, flag sets, and the V4-KERNELS.md listings parsed
+    and interpreted instruction by instruction with I7 ∈ {0, 1}) agree on
+    every row of two seeds per mode.
+  - The hand-derived fixed values (results, 7 op rows' statuses, kernel steps and
+    15 kernel status pairs) are asserted against both methods.
+- TEST, mutations: `oracle.v4.mutation` applies 12 mutations, listed in
+  ORACLE.md. The second method catches each one, and each changes or breaks
+  the generator.
+- DOC: the manual confirmations are in ORACLE.md, citing UM pp. 2-10, 2-50,
+  2-51, 3-17 and 3-18, and TR pp. A-45 to A-47, B-94 to B-101 and B-104.
+  **No disagreement with DOMAIN_V4.**
+
+## Notes for the coordinator
+
+1. **V4-KERNELS.md, mf_mac3_sub: "line 7" means the 7th instruction line,
+   not counting the label line.** Counting the `mf_mac3:` line, the
+   multifunction is line 8 and line 7 is `F8 = F1 * F5;`. The intended line is
+   clear from the dataflow. The second method parses the document, replaces
+   the 7th instruction line, and asserts that the replaced line differs from
+   the replacement only in the ALU operator. Consider "the 7th instruction"
+   or "line 8" in the document.
+2. **The skipped-path-only case cannot occur in clip_hi or phase_wrap.**
+   clip_hi skips only `PASS lim`, but lim is already checked by the COMP.
+   phase_wrap skips only s ⊖ 1 for s < 1, which is always nonzero and normal
+   (|s − 1| ≥ 2^-24). The case is covered where the listings allow it:
+   - clip_lo_gain, in domain, where only the skipped value would fail: 7
+     taken rows and 10 not-taken rows (−0 product or overflow);
+   - clip_lo_gain, rejected on the path taken: 9 taken rows and 7 not-taken
+     rows;
+   - repeat_gain, in domain, where product n + 1 (never executed) would
+     overflow or be tiny: 8 rows;
+   - phase_wrap s = 1.0, rejected on the executed subtraction: 8 rows.
+3. **Schema details I chose; please confirm.**
+   - The top-level object also carries `"mode":"v4-ops"|"v4-kernels"`, as v3
+     did. DOMAIN_V4 names only "schema" and "rows".
+   - Kernel slot names follow the listing "Slots:" lines. The single output
+     slot is named "out".
+   - `state` is `{}` (not null) for in-domain kernels without state.
+4. The oracle never emits `unsupported_state`, because COMP or add_i32
+   always precedes the condition in these kernels.
+
+## Uncertainty
+
+- The rejection class strings (`m:neg_zero`, `mf[a:zero]`, `y2:overflow`
+  and so on) are internal. Rows carry only the error string.
+- No cycle counts are modelled. `steps` is the executed-instruction count
+  defined by DOMAIN_V4.
+- The distributions are weighted toward boundaries and are not uniform.
+
+## Blockers
+
+None in the oracle lane. Integration does not yet pin the v0.4 hashes; there
+is no integration.v4 test in this tree.
+
+## Next check
+
+- Coordinator: pin both hashes and run the linked V4 words in lab_machine v4
+  for every kernel row with I7 ∈ {0, 1} and both start statuses. Compare out,
+  state, steps and the full status.
+- Run the ops rows through the runner `exec` line with the TR B-9 banks.
