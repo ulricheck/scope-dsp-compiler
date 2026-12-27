@@ -9,8 +9,8 @@ from common_v2 import run_script
 import generate_v3 as g3
 
 SHA = {
-    "ops": "01892e8fc7d22323c96419432d8cb2e0f774443d8d35c31c333392e29d158746",
-    "kernels": "c0d7da26d7078f7a55298ae123a35737a786f303b3ba179fcc8e977e3d1a34b3",
+    "ops": "5cecf5a3549b4781e2fca718c85b97dd31aa56961e1dd3e9ae3b2149fd5c1927",
+    "kernels": "2be4cd8f8c46e5feaf27b75a7586b1f700a6d36a9e7441778e66deb0ba6fcc37",
 }
 PINNED_OLD = {   # v1 and v2 outputs must stay byte-identical
     ("generate.py",): "e2eb62f186d50e16f32363f8dfebf289e6cc9b647225b7b75ec972cdb7978141",

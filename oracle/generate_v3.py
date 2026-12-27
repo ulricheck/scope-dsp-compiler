@@ -35,9 +35,24 @@ FIXED_OPS = [
     ("mul_f32", "3f800001", "3f800001", "3f800002", "(1+u)^2 = 1+2u+u^2, round down (u = 2^-23)"),
     ("mul_f32", "3fc00001", "3f800001", "3fc00003", "1.5+2.5u+u^2: just above tie, round up"),
     ("mul_f32", "3fbfffff", "3f800001", "3fc00000", "1.5+0.5u-u^2: just below tie, round down"),
-    ("mul_f32", "3fc00000", "3f800001", "reject:tie", "1.5+1.5u: exact tie"),
-    ("mul_f32", "00000000", "3f800000", "reject:zero", "+0 * 1: e = 0"),
-    ("mul_f32", "3f800000", "00000000", "reject:zero", "1 * +0"),
+    ("mul_f32", "3fc00000", "3f800001", "3fc00002", "1.5+1.5u: tie, up to even 1.5+2u (v0.3.1)"),
+    ("mul_f32", "3f800001", "3fc00000", "3fc00002", "operand order"),
+    ("mul_f32", "bfc00000", "3f800001", "bfc00002", "negative tie, up to even, mn = 1"),
+    ("mul_f32", "3fc00000", "3f800003", "3fc00004", "1.5+4.5u: tie, down to even 1.5+4u"),
+    ("mul_f32", "40400000", "3f800001", "40400002", "3+3u (ulp 2u): tie, up to even 3+4u"),
+    ("mul_f32", "655a1700", "59964000", "reject:overflow",
+     "55831*2^60 * 601*2^43 = (2^25-1)*2^103 = MAX + 2^103: tie to even is 2^128"),
+    ("mul_f32", "e55a1700", "59964000", "reject:overflow", "-(MAX + 2^103)"),
+    ("mul_f32", "00000000", "3f800000", "00000000", "+0 * 1 = +0, mn = mv = mu = mi = 0 (v0.3.1)"),
+    ("mul_f32", "3f800000", "00000000", "00000000", "1 * +0"),
+    ("mul_f32", "00000000", "00000000", "00000000", "+0 * +0"),
+    ("mul_f32", "00000000", "7f7fffff", "00000000", "+0 * MAX"),
+    ("mul_f32", "00800000", "00000000", "00000000", "2^-126 * +0: not tiny"),
+    ("mul_f32", "00000000", "bf800000", "reject:neg_zero", "+0 * -1 = -0: MN not stated"),
+    ("mul_f32", "bf800000", "00000000", "reject:neg_zero", "-1 * +0"),
+    ("mul_f32", "00000000", "ff7fffff", "reject:neg_zero", "+0 * -MAX"),
+    ("mul_f32", "80800000", "00000000", "reject:neg_zero", "-2^-126 * +0"),
+    ("mul_f32", "00000000", "80000000", "reject:operand", "+0 * -0: -0 is not in N0"),
     ("mul_f32", "80000000", "3f800000", "reject:operand", "-0"),
     ("mul_f32", "00000001", "3f800000", "reject:operand", "subnormal"),
     ("mul_f32", "7f800000", "3f800000", "reject:operand", "+inf"),
@@ -49,21 +64,27 @@ FIXED_OPS = [
     ("mul_f32", "7f7fffff", "40000000", "reject:overflow", "MAX * 2"),
     ("mul_f32", "7f7fffff", "3f800001", "reject:overflow", "MAX(1+u)"),
     ("mul_f32", "c0400000", "3f000000", "bfc00000", "-3 * 0.5, mn = 1"),
-    ("add_f32", "3f800000", "33800000", "reject:tie", "1 + 2^-24"),
+    ("add_f32", "3f800000", "33800000", "3f800000", "1 + 2^-24: tie, down to even (HV-tie)"),
+    ("add_f32", "33800000", "3f800000", "3f800000", "operand order"),
+    ("add_f32", "bf800000", "b3800000", "bf800000", "-1 - 2^-24: tie, down to even, an = 1"),
     ("add_f32", "3f800000", "33800001", "3f800001", "1 + 2^-24(1+u): just above tie"),
-    ("add_f32", "3f800001", "33800000", "reject:tie", "1+u + 2^-24 (even neighbour would be 3f800002)"),
+    ("add_f32", "3f800001", "33800000", "3f800002", "1+u + 2^-24: tie, up to even (HV-tie)"),
     ("add_f32", "3f800000", "337fffff", "3f800000", "1 + 2^-24(1-u/2): just below tie"),
     ("add_f32", "3f800000", "bf800000", "reject:zero", "1 + -1"),
     ("add_f32", "00000000", "3f800000", "3f800000", "+0 + 1"),
     ("add_f32", "00000000", "00000000", "reject:zero", "+0 + +0"),
     ("add_f32", "00800001", "80800000", "reject:tiny", "2^-149 by cancellation"),
     ("add_f32", "7f7fffff", "72800000", "7f7fffff", "MAX + 2^102: rounds down to MAX"),
-    ("add_f32", "7f7fffff", "73000000", "reject:tie", "MAX + 2^103: tie between MAX and 2^128"),
+    ("add_f32", "7f7fffff", "73000000", "reject:overflow", "MAX + 2^103: tie, even neighbour is 2^128"),
+    ("add_f32", "ff7fffff", "f3000000", "reject:overflow", "-MAX - 2^103"),
     ("add_f32", "7f7fffff", "73000001", "reject:overflow", "MAX + 2^103(1+u): rounds to 2^128"),
     ("add_f32", "7f7fffff", "7f7fffff", "reject:overflow", "MAX + MAX"),
     ("add_f32", "c0000000", "3f800000", "bf800000", "-2 + 1 = -1, an = 1"),
     ("sub_f32", "3f800000", "33800000", "3f7fffff", "1 - 2^-24 exact"),
-    ("sub_f32", "3f800000", "33000000", "reject:tie", "1 - 2^-25: tie"),
+    ("sub_f32", "3f800000", "33000000", "3f800000", "1 - 2^-25 (ulp 2^-24): tie, up to even 1.0"),
+    ("sub_f32", "bf800000", "b3000000", "bf800000", "-1 + 2^-25: tie, to even -1.0"),
+    ("sub_f32", "3f800001", "33800000", "3f800000", "1+u - u/2: tie, down to even 1.0"),
+    ("sub_f32", "3f800002", "33800000", "3f800002", "1+2u - u/2: tie, up to even 1+2u"),
     ("sub_f32", "3f800000", "40000000", "bf800000", "1 - 2 = -1"),
     ("sub_f32", "3f800000", "3f800000", "reject:zero", "x - x"),
     ("sub_f32", "00000000", "3f800000", "bf800000", "+0 - 1"),
@@ -98,13 +119,17 @@ FIXED_OPS = [
 # (kernel, {slot: hex}, expect, note): expect = out hex or "reject:<class>".
 FIXED_KERNELS = [
     ("gain_f32", {"a": "3f800000", "b": "40000000"}, "40000000", "1*2"),
-    ("gain_f32", {"a": "00000000", "b": "3f800000"}, "reject:zero", "+0 input"),
+    ("gain_f32", {"a": "00000000", "b": "3f800000"}, "00000000", "+0 input: +0 (v0.3.1)"),
+    ("gain_f32", {"a": "3f800000", "b": "00000000"}, "00000000", "+0 gain"),
+    ("gain_f32", {"a": "bf800000", "b": "00000000"}, "reject:neg_zero", "negative input, +0 gain: -0"),
     ("gain_f32", {"a": "80000000", "b": "3f800000"}, "reject:operand", "-0 input"),
-    ("gain_f32", {"a": "3fc00000", "b": "3f800001"}, "reject:tie", "tie"),
+    ("gain_f32", {"a": "3fc00000", "b": "3f800001"}, "3fc00002", "tie, up to even"),
+    ("gain_f32", {"a": "3fc00000", "b": "3f800003"}, "3fc00004", "tie, down to even"),
     ("gain_f32", {"a": "7f7fffff", "b": "40000000"}, "reject:overflow", "overflow"),
     ("attenuverter", {"in": "41200000", "att": "bf800000"}, "c1200000", "10 V * -1"),
     ("attenuverter", {"in": "c1200000", "att": "3f000000"}, "c0a00000", "-10 V * 0.5"),
-    ("attenuverter", {"in": "41200000", "att": "00000000"}, "reject:zero", "att = 0 is outside the domain"),
+    ("attenuverter", {"in": "41200000", "att": "00000000"}, "00000000", "10 V, att = +0: +0 (v0.3.1)"),
+    ("attenuverter", {"in": "c1200000", "att": "00000000"}, "reject:neg_zero", "-10 V, att = +0: -0"),
     ("gain_q31", {"in": "12345678", "vol": "7fffffff"}, "12345678", "vol max"),
     ("gain_q31", {"in": "7fffffff", "vol": "00000000"}, "00000000", "vol 0 (SSFR zero is valid)"),
     ("gain_q31", {"in": "40000000", "vol": "7fffffff"}, "reject:ssfr_b", "SSFR tie"),
@@ -112,12 +137,23 @@ FIXED_KERNELS = [
     ("mixer2", {"a": "3f800000", "b": "3f800000", "level": "3f000000"}, "3f800000", "(1+1)*0.5"),
     ("mixer2", {"a": "41200000", "b": "41200000", "level": "3f800000"}, "41a00000", "10+10"),
     ("mixer2", {"a": "3f800000", "b": "bf800000", "level": "3f000000"}, "reject:zero", "a = -b"),
+    ("mixer2", {"a": "3f800000", "b": "3f800000", "level": "00000000"}, "00000000", "s = 2, level +0"),
+    ("mixer2", {"a": "bf800000", "b": "bf800000", "level": "00000000"}, "reject:neg_zero", "s = -2, level +0"),
     ("muladd", {"a": "3f800000", "b": "40000000", "c": "bf800000"}, "3f800000", "1*2-1"),
     ("muladd", {"a": "40400000", "b": "40400000", "c": "3f800000"}, "41200000", "3*3+1 = 10"),
     ("muladd", {"a": "3f800000", "b": "40000000", "c": "c0000000"}, "reject:zero", "1*2-2"),
+    ("muladd", {"a": "00000000", "b": "3f000000", "c": "bf800000"}, "bf800000", "p = +0, o = +0 + -1"),
+    ("muladd", {"a": "3f800000", "b": "00000000", "c": "00000000"}, "reject:zero", "p = +0, o = +0 + +0"),
+    ("muladd", {"a": "3f800000", "b": "3f000000", "c": "33000000"}, "3f000000",
+     "0.5 + 2^-25: tie (ulp 2^-24), down to even 0.5"),
     ("onepole", {"x": "3f800000", "k": "3f000000", "y1": "00000000"}, "3f000000", "from rest: y = 0.5"),
     ("onepole", {"x": "bf800000", "k": "3e800000", "y1": "3f800000"}, "3f000000", "d = -2, t = -0.5, y = 0.5"),
     ("onepole", {"x": "3f800000", "k": "3f000000", "y1": "3f800000"}, "reject:zero", "x = y1: d = 0"),
+    ("onepole", {"x": "40000000", "k": "00000000", "y1": "3f800000"}, "3f800000", "k = +0, d = 1 > 0: y = y1"),
+    ("onepole", {"x": "3f800000", "k": "00000000", "y1": "40000000"}, "reject:neg_zero",
+     "k = +0, d = -1 < 0: t = -0"),
+    ("onepole", {"x": "3fc00000", "k": "3f800001", "y1": "00000000"}, "3fc00002",
+     "from rest, d = 1.5: t = 1.5(1+u) tie, up to even"),
     ("phase_acc", {"dp": "3e800000", "phase": "3f600000"}, "3e000000", "0.875+0.25 = 1.125: wrap -> 0.125"),
     ("phase_acc", {"dp": "3e800000", "phase": "3e800000"}, "3f000000", "0.25+0.25 = 0.5: no wrap"),
     ("phase_acc", {"dp": "3e800000", "phase": "3f400000"}, "reject:zero", "s = 1.0: t = 0"),
@@ -131,13 +167,26 @@ FIXED_KERNELS = [
                        "level": "3f800000"}, "3f800000", "0.5+0.5"),
     ("graph_att_mix", {"in1": "3f800000", "att1": "3f000000", "in2": "3f800000", "att2": "bf000000",
                        "level": "3f800000"}, "reject:zero", "p1 = -p2"),
+    ("graph_att_mix", {"in1": "3f800000", "att1": "00000000", "in2": "3f800000", "att2": "3f000000",
+                       "level": "3f800000"}, "3f000000", "p1 = +0: s = p2"),
+    ("graph_att_mix", {"in1": "3f800000", "att1": "00000000", "in2": "3f800000", "att2": "00000000",
+                       "level": "3f800000"}, "reject:zero", "p1 = p2 = +0: zero sum"),
+    ("graph_att_mix", {"in1": "3f800000", "att1": "3f000000", "in2": "3f800000", "att2": "3f000000",
+                       "level": "00000000"}, "00000000", "level = +0"),
     ("graph_att_mix_const", {"in1": "40000000", "att1": "3f800000", "in2": "40000000", "att2": "3f800000"},
      "40000000", "(2+2)*0.5"),
     ("graph_att_mix_const", {"in1": "7f7fffff", "att1": "3f800000", "in2": "7f7fffff", "att2": "3f800000"},
      "reject:overflow", "s overflows before the 0.5 scaling"),
+    ("graph_att_mix_const", {"in1": "40000000", "att1": "00000000", "in2": "40000000", "att2": "3f800000"},
+     "3f800000", "p1 = +0: (0+2)*0.5"),
+    ("graph_att_mix_const", {"in1": "c0000000", "att1": "00000000", "in2": "40000000", "att2": "3f800000"},
+     "reject:neg_zero", "in1 < 0, att1 = +0"),
     ("graph_fb_comb", {"x": "3f800000", "g": "3f000000", "z": "3f800000"}, "3fc00000", "1 + 1*0.5"),
-    ("graph_fb_comb", {"x": "3f800000", "g": "3f000000", "z": "00000000"}, "reject:zero",
-     "z = +0 (state at rest): p = 0 is outside the domain"),
+    ("graph_fb_comb", {"x": "3f800000", "g": "3f000000", "z": "00000000"}, "3f800000",
+     "z = +0 (state at rest): p = +0, y = x (v0.3.1)"),
+    ("graph_fb_comb", {"x": "3f800000", "g": "00000000", "z": "3f000000"}, "3f800000", "g = +0: y = x"),
+    ("graph_fb_comb", {"x": "3f800000", "g": "bf000000", "z": "00000000"}, "reject:neg_zero", "z = +0, g < 0"),
+    ("graph_fb_comb", {"x": "00000000", "g": "3f000000", "z": "00000000"}, "reject:zero", "x = z = +0: zero sum"),
 ]
 
 
@@ -202,11 +251,70 @@ def draw_f32(rng):
     return f32_bits(rng.below(2), E, rng.below(1 << 23))
 
 
+def odd_bits(rng, n):
+    """Random odd integer with exactly n >= 1 bits."""
+    return 1 if n == 1 else (1 << (n - 1)) | (rng.below(1 << (n - 2)) << 1) | 1
+
+
+def tie_sigs(rng):
+    """24-bit significands A, B whose product A*B is an exact binary32 tie.
+
+    A = oa*2^i, B = ob*2^j with oa, ob odd: v2(A*B) = i+j. A tie needs
+    v2 = sh-1, where sh = bitlen(A*B) - 24 is the number of dropped bits.
+    i+j = 22 gives a tie iff oa*ob has 25 bits (sh = 23); i+j = 23 gives one
+    iff oa*ob has 25 bits (sh = 24). Other draws are retried (deterministic).
+    """
+    while True:
+        tot = 22 + rng.below(2)
+        j = rng.between(0, tot)
+        i = tot - j
+        if i > 23 or j > 23:
+            continue
+        oa, ob = odd_bits(rng, 24 - i), odd_bits(rng, 24 - j)
+        if (oa * ob).bit_length() == 25:
+            return oa << i, ob << j
+
+
+def tie_mul(rng, ea, eb, sa, sb):
+    """(a, b) bits with a*b an exact tie; exponents ea, eb, signs sa, sb."""
+    A, Bs = tie_sigs(rng)
+    if rng.below(2):
+        A, Bs = Bs, A
+    return f32_bits(sa, ea, A - (1 << 23)), f32_bits(sb, eb, Bs - (1 << 23))
+
+
+def tie_partner(rng, x, sign=None):
+    """y with x + y an exact tie: y = k * 2^(Ex-24), k odd < 2^20 (retried)."""
+    vx = v3.f32_value(x)
+    Ex = ((x >> 23) & 0xFF) - 127
+    for _ in range(64):
+        k = odd_bits(rng, rng.between(1, 20))
+        n = k.bit_length()
+        E = Ex - 24 + n - 1
+        if E < -126:
+            break
+        sg = rng.below(2) if sign is None else sign
+        y = f32_bits(sg, E, (k << (24 - n)) - (1 << 23))
+        if v3.is_tie(vx + v3.f32_value(y)):
+            return y
+    return f32_bits(0, max(Ex - 24, -126), 0)       # not reached for |x| >= 2^-100
+
+
+def draw_zero_product(rng):
+    """+0 with a random other operand (either order); 1/8 +0 * +0."""
+    o = 0 if rng.below(8) == 0 else draw_f32(rng)
+    return (0, o) if rng.below(2) else (o, 0)
+
+
 def draw_mul(rng):
-    cat = rng.below(8)
-    if cat <= 3:
+    cat = rng.below(16)
+    if cat <= 6:
         return draw_f32(rng), draw_f32(rng)
-    if cat == 4:                         # product near (or at) a rounding tie
+    if cat in (7, 8):                    # exact tie (v0.3.1: rounds to even)
+        return tie_mul(rng, rng.between(-60, 60), rng.between(-60, 60), rng.below(2), rng.below(2))
+    if cat == 9:
+        return draw_zero_product(rng)
+    if cat == 10:                        # product near (or at) a rounding tie
         a = (1 << 23) | rng.below(1 << 23) | 1
         e = 0 if rng.below(8) == 0 else with_bits(rng, rng.between(0, 21) + 1) * (1 - 2 * rng.below(2))
         target = ((1 << 23) + e) % (1 << 24)
@@ -215,8 +323,8 @@ def draw_mul(rng):
             b |= 1 << 23
         ex, ey = rng.between(-20, 20), rng.between(-20, 20)
         return f32_bits(rng.below(2), ex, a - (1 << 23)), f32_bits(rng.below(2), ey, b - (1 << 23))
-    if cat in (5, 6):                    # tiny (5) or overflow (6) boundary of the product exponent
-        tot = rng.between(-129, -124) if cat == 5 else rng.between(125, 129)
+    if cat in (11, 12, 13, 14):          # tiny (11, 12) or overflow (13, 14) boundary of the product exponent
+        tot = rng.between(-129, -124) if cat <= 12 else rng.between(125, 129)
         lo, hi = max(-126, tot - 127), min(127, tot + 126)
         ex = rng.between(lo, hi)
         ey = tot - ex
@@ -228,11 +336,17 @@ def draw_mul(rng):
     return (s, o) if rng.below(2) else (o, s)
 
 
-def draw_addsub(rng):
-    cat = rng.below(8)
-    if cat <= 3:
+def draw_addsub(rng, op):
+    cat = rng.below(16)
+    if cat <= 6:
         return draw_f32(rng), draw_f32(rng)
-    if cat in (4, 5):                    # y about half an ulp of x: near tie or tie
+    if cat in (7, 8):                    # exact tie (v0.3.1: rounds to even)
+        x = f32_bits(rng.below(2), rng.between(-100, 100), rng.below(1 << 23))
+        y = tie_partner(rng, x)
+        if op == "sub_f32":
+            y ^= 0x80000000              # x - y = x + (tie partner)
+        return (x, y) if rng.below(4) or op == "sub_f32" else (y, x)
+    if cat in (9, 10, 11):               # y about half an ulp of x: near tie or tie
         Ex = rng.between(-100, 100)
         x = f32_bits(rng.below(2), Ex, rng.below(1 << 23))
         d = 0 if rng.below(8) == 0 else with_bits(rng, rng.between(0, 20) + 1) * (1 - 2 * rng.below(2))
@@ -244,7 +358,7 @@ def draw_addsub(rng):
             m, E = m >> 1, E + 1         # d < 2^21, so this never discards a bit
         y = f32_bits(rng.below(2), E, m - (1 << 23))
         return (x, y) if rng.below(4) else (y, x)
-    if cat == 6:                         # cancellation: y within a few ulps of x
+    if cat in (12, 13):                  # cancellation: y within a few ulps of x
         E = rng.between(-126, 127)
         mx = rng.below(1 << 23)
         my = min((1 << 23) - 1, max(0, mx + rng.between(-3, 3)))
@@ -287,7 +401,7 @@ def draw_op(rng):
     if op == "mul_f32":
         x, y = draw_mul(rng)
     elif op in ("add_f32", "sub_f32"):
-        x, y = draw_addsub(rng)
+        x, y = draw_addsub(rng, op)
     elif op == "pass_f32":
         x, y = draw_f32(rng), None
     elif op == "comp_f32":
@@ -372,7 +486,93 @@ def draw_phase(rng):
     return f32_bits(0, rng.between(-24, -1), rng.below(1 << 23))
 
 
+MUL_KERNELS = ("gain_f32", "attenuverter", "mixer2", "muladd", "onepole",
+               "graph_att_mix", "graph_att_mix_const", "graph_fb_comb")
+# Slots that may be set to +0 in the zero-gain bucket, and for each the slots
+# made non-negative with it (so that the +0 product is in domain).
+ZERO_SLOTS = {
+    "gain_f32": (("a", ("b",)), ("b", ("a",))),
+    "attenuverter": (("att", ("in",)), ("in", ("att",))),
+    "mixer2": (("level", ("a", "b")),),
+    "muladd": (("a", ("b",)), ("b", ("a",))),
+    "onepole": (("k", ()),),             # d > 0 is arranged by ordering x > y1
+    "graph_att_mix": (("att1", ("in1",)), ("att2", ("in2",)), ("level", ("in1", "att1", "in2", "att2"))),
+    "graph_att_mix_const": (("att1", ("in1",)), ("att2", ("in2",))),
+    "graph_fb_comb": (("g", ("z",)), ("z", ("g",))),
+}
+
+
+def zero_bucket(rng, name, d):
+    """v0.3.1: one gain/level/k slot = +0; 3/4 of rows make its partner(s) >= 0."""
+    opts = ZERO_SLOTS[name]
+    slot, partners = opts[rng.below(len(opts))]
+    d[slot] = 0
+    if rng.below(4):
+        for p in partners:
+            d[p] &= 0x7FFFFFFF
+        if name == "onepole" and v3.f32_value(d["x"]) < v3.f32_value(d["y1"]):
+            d["x"], d["y1"] = d["y1"], d["x"]
+        if rng.below(8) == 0 and len(partners) == 1:
+            d[partners[0]] = 0           # +0 * +0
+    return d
+
+
+def tie_bucket(rng, name, d):
+    """Make the first mul_f32 (or for muladd / graph_fb_comb, sometimes the add) an exact tie."""
+    sig_e, coef_e = rng.between(-20, 2), rng.between(-24, -1)
+    if name == "onepole":
+        sig_e = min(sig_e, 1)                # x = 2 d stays below 8 (signals are within 10 V)
+
+    def pair(signed=True):
+        return tie_mul(rng, sig_e, coef_e, rng.below(2), rng.below(2) if signed else 0)
+    if name in ("gain_f32", "attenuverter"):
+        k = ("a", "b") if name == "gain_f32" else ("in", "att")
+        d[k[0]], d[k[1]] = pair()
+    elif name == "mixer2":                   # s = a + a exact, s * level tie
+        s_, d["level"] = pair(False)
+        d["a"] = d["b"] = s_ - (1 << 23)     # s/2 (exponent - 1)
+    elif name == "muladd":
+        if rng.below(2):
+            d["a"], d["b"] = pair()
+        else:                                # p exact (b = +-0.5 or +-0.25), p + c tie
+            d["b"] = (0x3F000000, 0x3E800000)[rng.below(2)] | (rng.below(2) << 31)
+            if d["a"] == 0:
+                d["a"] = 0x3F800000
+            p, _ = v3.mul_f32(d["a"], d["b"], 0)
+            d["c"] = tie_partner(rng, p)
+    elif name == "onepole":                  # d = x - y1 exact, k * d tie
+        dd, d["k"] = pair(False)
+        if rng.below(2):
+            d["x"], d["y1"] = dd, 0
+        else:
+            d["x"], d["y1"] = dd + (1 << 23), dd    # x = 2 d, y1 = d
+    elif name in ("graph_att_mix", "graph_att_mix_const"):
+        d["in1"], d["att1"] = pair()
+    elif name == "graph_fb_comb":
+        if rng.below(2):
+            d["z"], d["g"] = pair()
+        else:                                # p = z * 0.5 exact, x + p tie
+            d["g"] = 0x3F000000 | (rng.below(2) << 31)
+            if d["z"] == 0:
+                d["z"] = 0x3F800000
+            p, _ = v3.mul_f32(d["z"], d["g"], 0)
+            d["x"] = tie_partner(rng, p)
+    return d
+
+
 def draw_kernel_inputs(rng, name):
+    if name in MUL_KERNELS:
+        c = rng.below(16)
+        d = draw_kernel_base(rng, name)
+        if c < 3:
+            return zero_bucket(rng, name, d)
+        if c < 5:
+            return tie_bucket(rng, name, d)
+        return d
+    return draw_kernel_base(rng, name)
+
+
+def draw_kernel_base(rng, name):
     if name == "gain_f32":
         return {"a": draw_signal(rng), "b": draw_coef(rng, signed=True)}
     if name == "attenuverter":

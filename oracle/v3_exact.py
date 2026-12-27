@@ -1,4 +1,4 @@
-"""Exact primary model for contract v0.3 (include/lab/DOMAIN_V3.md).
+"""Exact primary model for contract v0.3.1 (include/lab/DOMAIN_V3.md, D-021).
 
 All float arithmetic is fractions.Fraction; rounding to binary32 is done on the
 exact rational value. The second, differently written method (integer
@@ -74,10 +74,12 @@ def value_n0(bits):
 
 
 def rn(e):
-    """Round exact e to binary32 per DOMAIN_V3; return bits or raise Rejected.
+    """Round exact e to binary32 per DOMAIN_V3 v0.3.1; return bits or raise Rejected.
 
     Class precedence: zero, tiny, overflow (even the lower neighbour exceeds
-    MAX), tie, overflow (the rounded value exceeds MAX).
+    MAX), overflow (the rounded value exceeds MAX). An exact halfway e rounds
+    to the neighbour with LSB 0 (UM p.2-8); MAX + 2^103 therefore rounds to
+    2^128 and is overflow.
     """
     if e == 0:
         raise Rejected("zero")
@@ -94,15 +96,28 @@ def rn(e):
     rem = q - n
     if n * Fraction(2) ** (E - 23) > MAX_F32:
         raise Rejected("overflow")
-    if rem == Fraction(1, 2):
-        raise Rejected("tie")
-    if rem > Fraction(1, 2):
+    if rem > Fraction(1, 2) or (rem == Fraction(1, 2) and n % 2 == 1):
         n += 1
     if n == 1 << 24:
         n, E = 1 << 23, E + 1
     if E > 127:
         raise Rejected("overflow")
     return (0x80000000 if e < 0 else 0) | ((E + 127) << 23) | (n - (1 << 23))
+
+
+def is_tie(e):
+    """True iff nonzero exact e lies exactly halfway between two adjacent binary32
+    values (unbounded exponent). Used by the generators and tests to count ties."""
+    a = abs(e)
+    if a == 0:
+        return False
+    E = a.numerator.bit_length() - a.denominator.bit_length()
+    while Fraction(2) ** E > a:
+        E -= 1
+    while Fraction(2) ** (E + 1) <= a:
+        E += 1
+    q = a / Fraction(2) ** (E - 23)
+    return q - math.floor(q) == Fraction(1, 2)
 
 
 def f32_value(bits):
@@ -143,7 +158,14 @@ def mul_status(st, neg):
 # Each op: (x, y, st) -> (result bits or None, new status); raises Rejected.
 
 def mul_f32(x, y, st):
-    r = rn(value_n0(x) * value_n0(y))
+    vx, vy = value_n0(x), value_n0(y)
+    if vx == 0 or vy == 0:
+        # v0.3.1 zero product: +0 if the other operand is +0 or positive,
+        # rejected (IEEE -0, MN not stated) if it is negative.
+        if vx < 0 or vy < 0:
+            raise Rejected("neg_zero")
+        return 0, mul_status(st, 0)                 # mn = mv = mu = mi = 0
+    r = rn(vx * vy)
     return r, mul_status(st, r >> 31)
 
 

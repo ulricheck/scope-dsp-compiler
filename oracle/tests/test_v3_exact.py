@@ -37,7 +37,7 @@ class ExactV3(unittest.TestCase):
     def test_host_float_crosscheck(self):
         # Third path where host binary64 is exact: mul always (24x24 bits), add/sub
         # when the exponents differ by at most 29. struct packs with ties-to-even,
-        # which equals RN on the in-domain (non-tie) rows.
+        # which is the v0.3.1 rule, so exact-tie rows are cross-checked too.
         n = 0
         for row in rows_v3(21065, 1024, "ops"):
             if row["op"] not in ("mul_f32", "add_f32", "sub_f32") or row["result"] is None:
@@ -81,17 +81,80 @@ class ExactV3(unittest.TestCase):
             res = second(r)
             if res[2]:
                 classes[res[3]] = classes.get(res[3], 0) + 1
-        for c in ("operand", "zero", "tiny", "overflow", "tie", "ssfr_a", "ssfr_b", "ssfr_c"):
+        for c in ("operand", "zero", "neg_zero", "tiny", "overflow", "ssfr_a", "ssfr_b", "ssfr_c"):
             self.assertIn(c, classes, classes)
+        self.assertNotIn("tie", classes)             # v0.3.1: float ties round to even
         near = 0
         for r in rows:          # accepted float rows within 2^-8 ulp of a tie
-            if r["op"] in ("mul_f32", "add_f32", "sub_f32") and r["result"]:
+            if r["op"] in ("mul_f32", "add_f32", "sub_f32") and r["result"] not in (None, "00000000"):
                 near += self.near_tie(r)
         self.assertGreater(near, 20)
         av = sum(1 for r in rows if r["op"] == "add_i32" and int(r["status_out"], 16) & v3.B["av"])
         ac = sum(1 for r in rows if r["op"] == "add_i32" and int(r["status_out"], 16) & v3.B["ac"])
         eq = sum(1 for r in rows if r["op"] == "comp_f32" and r["x"] == r["y"])
         self.assertTrue(av > 10 and ac > 10 and eq > 20, (av, ac, eq))
+
+    def test_v031_ties_and_zero_products(self):
+        """D-021 coverage: ties per op in both directions, +0 products, -0 rejects."""
+        rows = rows_v3(21065, 1024, "ops")
+        up, down, zero_ok, zero_rej, max_tie = {}, {}, [], 0, 0
+        for r in rows:
+            op = r["op"]
+            if op not in ("mul_f32", "add_f32", "sub_f32"):
+                continue
+            try:
+                x, y = v3.value_n0(int(r["x"], 16)), v3.value_n0(int(r["y"], 16))
+            except v3.Rejected:
+                continue
+            e = {"mul_f32": x * y, "add_f32": x + y, "sub_f32": x - y}[op]
+            if op == "mul_f32" and e == 0:
+                if r["result"] is None:
+                    self.assertTrue(x < 0 or y < 0, r)
+                    zero_rej += 1
+                else:
+                    self.assertTrue(x >= 0 and y >= 0, r)
+                    self.assertEqual(r["result"], "00000000", r)
+                    si, so = int(r["status_in"], 16), int(r["status_out"], 16)
+                    self.assertEqual(so, si & ~v3.MUL_ASTAT, r)   # mn = mv = mu = mi = 0, rest unchanged
+                    zero_ok.append((r["x"], r["y"]))
+                continue
+            if not v3.is_tie(e):
+                continue
+            if r["result"] is None:
+                self.assertGreater(abs(e), v3.MAX_F32, r)          # only the MAX/2^128 tie
+                max_tie += 1
+                continue
+            res = int(r["result"], 16)
+            self.assertEqual(res & 1, 0, r)                        # to even
+            rr = v3.f32_value(res)
+            (up if abs(rr) > abs(e) else down)[op] = (up if abs(rr) > abs(e) else down).get(op, 0) + 1
+        for op in ("mul_f32", "add_f32", "sub_f32"):
+            self.assertGreaterEqual(up.get(op, 0) + down.get(op, 0), 16, (op, up, down))
+            self.assertGreater(up.get(op, 0), 0, op)
+            self.assertGreater(down.get(op, 0), 0, op)
+        self.assertGreaterEqual(len(zero_ok), 16)
+        self.assertIn(("00000000", "00000000"), zero_ok)
+        self.assertTrue(any(x == "00000000" and y != x for x, y in zero_ok))
+        self.assertTrue(any(y == "00000000" and y != x for x, y in zero_ok))
+        self.assertGreaterEqual(zero_rej, 8)
+        self.assertGreaterEqual(max_tie, 4)
+
+    def test_hand_checked_v031(self):
+        # HV-tie and HV-zero predictions (HARDWARE-VALIDATION.md), via the second method.
+        cases = [("add_f32", 0x3F800000, 0x33800000, 0x3F800000), ("add_f32", 0x3F800001, 0x33800000, 0x3F800002),
+                 ("mul_f32", 0x00000000, 0x3F800000, 0x00000000), ("mul_f32", 0x3FC00000, 0x3F800001, 0x3FC00002)]
+        for op, x, y, want in cases:
+            r, fl = m2.op(op, x, y, {"mu", "mn", "mv", "mi", "az"})
+            self.assertEqual(r, want, (op, hex(x), hex(y)))
+            if op == "mul_f32" and want == 0:
+                self.assertEqual(fl, {"az"})                       # MU = 1 before -> 0 after
+        for x, y in ((0x00000000, 0xBF800000), (0xBF800000, 0x00000000)):
+            with self.assertRaises(m2.Reject) as cm:
+                m2.op("mul_f32", x, y, set())
+            self.assertEqual(cm.exception.cls, "neg_zero")
+        with self.assertRaises(m2.Reject) as cm:
+            m2.op("add_f32", 0x7F7FFFFF, 0x73000000, set())
+        self.assertEqual(cm.exception.cls, "overflow")
 
     @staticmethod
     def near_tie(r):
@@ -112,7 +175,7 @@ class ExactV3(unittest.TestCase):
             res = second({"op": op, "x": x, "y": y, "status_in": "00000"})
             self.assertEqual(res[2:], ("unsupported_number", cls), (op, x, y))
             seen.add(cls)
-        self.assertEqual(seen, {"operand", "zero", "tiny", "overflow", "tie", "ssfr_a", "ssfr_b", "ssfr_c"})
+        self.assertEqual(seen, {"operand", "zero", "neg_zero", "tiny", "overflow", "ssfr_a", "ssfr_b", "ssfr_c"})
         from common_v2 import run_script
         self.assertEqual(run_script("make_rejected_v3.py", "--check", check=False).returncode, 0)
 
