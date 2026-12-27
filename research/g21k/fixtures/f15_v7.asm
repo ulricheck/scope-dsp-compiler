@@ -1,0 +1,213 @@
+! SHARC Lab original synthetic fixture f15: contract v0.7 forms (D-025).
+! Original lab work (2026-12-27). Linked at PM 0x9000 with fixtures/lab9000.ach.
+! Type 12 DO UNTIL LCE: immediate count (000 01100) and count from R0-R15 (000 01101),
+! label end addresses (R_PCRLONG, lbl - own address) and numeric (PC, n) end offsets.
+! Assembled only, never executed: negative and zero-length offsets are encodings, not loops.
+.SEGMENT/PM seg_pmco;
+lb_far:
+NOP;
+! Immediate count, numeric (PC, n): counts 1, 2, 3, 0x7FFF, 0xFFFF x offsets 1, 2, 3, large, negative.
+LCNTR = 1, DO (PC, 1) UNTIL LCE;
+LCNTR = 1, DO (PC, 2) UNTIL LCE;
+LCNTR = 1, DO (PC, 3) UNTIL LCE;
+LCNTR = 1, DO (PC, 0x1000) UNTIL LCE;
+LCNTR = 1, DO (PC, 0x7FFFFF) UNTIL LCE;
+LCNTR = 1, DO (PC, -1) UNTIL LCE;
+LCNTR = 1, DO (PC, -2) UNTIL LCE;
+LCNTR = 1, DO (PC, -0x800000) UNTIL LCE;
+LCNTR = 2, DO (PC, 1) UNTIL LCE;
+LCNTR = 2, DO (PC, 2) UNTIL LCE;
+LCNTR = 2, DO (PC, 3) UNTIL LCE;
+LCNTR = 2, DO (PC, 0x1000) UNTIL LCE;
+LCNTR = 2, DO (PC, 0x7FFFFF) UNTIL LCE;
+LCNTR = 2, DO (PC, -1) UNTIL LCE;
+LCNTR = 2, DO (PC, -2) UNTIL LCE;
+LCNTR = 2, DO (PC, -0x800000) UNTIL LCE;
+LCNTR = 3, DO (PC, 1) UNTIL LCE;
+LCNTR = 3, DO (PC, 2) UNTIL LCE;
+LCNTR = 3, DO (PC, 3) UNTIL LCE;
+LCNTR = 3, DO (PC, 0x1000) UNTIL LCE;
+LCNTR = 3, DO (PC, 0x7FFFFF) UNTIL LCE;
+LCNTR = 3, DO (PC, -1) UNTIL LCE;
+LCNTR = 3, DO (PC, -2) UNTIL LCE;
+LCNTR = 3, DO (PC, -0x800000) UNTIL LCE;
+LCNTR = 0x7FFF, DO (PC, 1) UNTIL LCE;
+LCNTR = 0x7FFF, DO (PC, 2) UNTIL LCE;
+LCNTR = 0x7FFF, DO (PC, 3) UNTIL LCE;
+LCNTR = 0x7FFF, DO (PC, 0x1000) UNTIL LCE;
+LCNTR = 0x7FFF, DO (PC, 0x7FFFFF) UNTIL LCE;
+LCNTR = 0x7FFF, DO (PC, -1) UNTIL LCE;
+LCNTR = 0x7FFF, DO (PC, -2) UNTIL LCE;
+LCNTR = 0x7FFF, DO (PC, -0x800000) UNTIL LCE;
+LCNTR = 0xFFFF, DO (PC, 1) UNTIL LCE;
+LCNTR = 0xFFFF, DO (PC, 2) UNTIL LCE;
+LCNTR = 0xFFFF, DO (PC, 3) UNTIL LCE;
+LCNTR = 0xFFFF, DO (PC, 0x1000) UNTIL LCE;
+LCNTR = 0xFFFF, DO (PC, 0x7FFFFF) UNTIL LCE;
+LCNTR = 0xFFFF, DO (PC, -1) UNTIL LCE;
+LCNTR = 0xFFFF, DO (PC, -2) UNTIL LCE;
+LCNTR = 0xFFFF, DO (PC, -0x800000) UNTIL LCE;
+LCNTR = 10, DO (PC, 16) UNTIL LCE;
+LCNTR = 0x100, DO (PC, 0x123456) UNTIL LCE;
+! Count from R0-R15, numeric (PC, n).
+LCNTR = R0, DO (PC, 1) UNTIL LCE;
+LCNTR = R1, DO (PC, 2) UNTIL LCE;
+LCNTR = R2, DO (PC, 3) UNTIL LCE;
+LCNTR = R3, DO (PC, 4) UNTIL LCE;
+LCNTR = R4, DO (PC, 5) UNTIL LCE;
+LCNTR = R5, DO (PC, 6) UNTIL LCE;
+LCNTR = R6, DO (PC, 7) UNTIL LCE;
+LCNTR = R7, DO (PC, 8) UNTIL LCE;
+LCNTR = R8, DO (PC, 9) UNTIL LCE;
+LCNTR = R9, DO (PC, 10) UNTIL LCE;
+LCNTR = R10, DO (PC, 11) UNTIL LCE;
+LCNTR = R11, DO (PC, 12) UNTIL LCE;
+LCNTR = R12, DO (PC, 13) UNTIL LCE;
+LCNTR = R13, DO (PC, 14) UNTIL LCE;
+LCNTR = R14, DO (PC, 15) UNTIL LCE;
+LCNTR = R15, DO (PC, 16) UNTIL LCE;
+LCNTR = R0, DO (PC, 0x7FFFFF) UNTIL LCE;
+LCNTR = R7, DO (PC, -1) UNTIL LCE;
+LCNTR = R15, DO (PC, -0x800000) UNTIL LCE;
+LCNTR = R12, DO (PC, 16) UNTIL LCE;
+! Label end addresses: forward +1, +2, +3, backward, far forward and far backward.
+LCNTR = 1, DO e1_i1 UNTIL LCE;
+e1_i1:
+NOP;
+LCNTR = 2, DO e2_i2 UNTIL LCE;
+NOP;
+e2_i2:
+NOP;
+LCNTR = 3, DO e3_i3 UNTIL LCE;
+NOP;
+NOP;
+e3_i3:
+NOP;
+LCNTR = 0x7FFF, DO e1_ix7FFF UNTIL LCE;
+e1_ix7FFF:
+NOP;
+LCNTR = 0xFFFF, DO e2_ixFFFF UNTIL LCE;
+NOP;
+e2_ixFFFF:
+NOP;
+LCNTR = R0, DO er0 UNTIL LCE;
+er0:
+NOP;
+LCNTR = R1, DO er1 UNTIL LCE;
+NOP;
+er1:
+NOP;
+LCNTR = R2, DO er2 UNTIL LCE;
+NOP;
+NOP;
+er2:
+NOP;
+LCNTR = R3, DO er3 UNTIL LCE;
+er3:
+NOP;
+LCNTR = R4, DO er4 UNTIL LCE;
+NOP;
+er4:
+NOP;
+LCNTR = R5, DO er5 UNTIL LCE;
+NOP;
+NOP;
+er5:
+NOP;
+LCNTR = R6, DO er6 UNTIL LCE;
+er6:
+NOP;
+LCNTR = R7, DO er7 UNTIL LCE;
+NOP;
+er7:
+NOP;
+LCNTR = R8, DO er8 UNTIL LCE;
+NOP;
+NOP;
+er8:
+NOP;
+LCNTR = R9, DO er9 UNTIL LCE;
+er9:
+NOP;
+LCNTR = R10, DO er10 UNTIL LCE;
+NOP;
+er10:
+NOP;
+LCNTR = R11, DO er11 UNTIL LCE;
+NOP;
+NOP;
+er11:
+NOP;
+LCNTR = R12, DO er12 UNTIL LCE;
+er12:
+NOP;
+LCNTR = R13, DO er13 UNTIL LCE;
+NOP;
+er13:
+NOP;
+LCNTR = R14, DO er14 UNTIL LCE;
+NOP;
+NOP;
+er14:
+NOP;
+LCNTR = R15, DO er15 UNTIL LCE;
+er15:
+NOP;
+lb_near:
+NOP;
+LCNTR = 4, DO lb_near UNTIL LCE;
+LCNTR = R5, DO lb_near UNTIL LCE;
+LCNTR = 0xFFFF, DO lb_far UNTIL LCE;
+LCNTR = R9, DO lb_far UNTIL LCE;
+LCNTR = 2, DO lf_far UNTIL LCE;
+LCNTR = R14, DO lf_far UNTIL LCE;
+! (PC, lbl) form, TR A-58 syntax (<PC, reladdr24>) with a label.
+LCNTR = 3, DO (PC, lf_pc) UNTIL LCE;
+NOP;
+lf_pc:
+NOP;
+LCNTR = R1, DO (PC, lb_near) UNTIL LCE;
+! Padding so lf_far is a larger forward offset.
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+NOP;
+lf_far:
+NOP;
+.ENDSEG;

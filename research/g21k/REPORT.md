@@ -20,6 +20,7 @@ Lane lab/g21k, worker report, 2026-12-26.
   - It knows neither the 21065L memory map nor its IOP names.
   - It silently wraps out-of-range PC-relative offsets.
 - **Contract v0.4 (D-022, 2026-12-27).** All 8 V4 kernels assemble and link verbatim (78 words). The TR meaning matches the listing for 78/78 words. The f12 corpus has 57/57 TR agree. For v0.5, g21k encodes `(PC, lbl)` as lbl − address of the jump itself (OBS; section below and TEST-RESULTS R10).
+- **Contract v0.7 (D-025, 2026-12-27).** All 4 V7 kernels assemble and link verbatim (47 words, 47/47 TR agree). Type 12 fields as emitted agree with TR A-58/A-59 (DATA 39:24, UREG 39:32, RELADDR 23:0); a label end encodes lbl − DO address. g21k does not convert a numeric absolute end address (TR A-59 says it should), accepts `UNTIL NOT LCE`, negative counts and `R16` silently, and hangs on a DO without UNTIL (section below).
 - **Licence.** The binutils are GPL-2.0-or-later per the README and Makefiles. Two unused headers are "All Rights Reserved". The compiler backend is GPL-1.0-or-later. The lab ran the tools and committed only original material.
 - **Historical archives** (Task 5). The original ADI archives (`sharcdebug.zip`, `g21k-3.3-src.tar.Z`), and with them the ADI debugger and emulator sources, are not publicly retrievable today.
 
@@ -226,9 +227,90 @@ accepted negative rows, every word equals the TR-built word (`tr_check.py`).
    operands outside the Table B-9 sets, and duplicated modifiers. The DAG2 indirect forms
    `JUMP (M8, I12)` and similar are accepted with the TR words; the contract keeps them `unsupported`.
 
+## Contract v0.7 research: Type 12 DO UNTIL LCE (OBS/TEST, 2026-12-27)
+
+Inputs: main `d59c444` (D-025), `include/lab/DOMAIN_V7.md`, `include/lab/contract_v7.hpp`,
+`integration/kernels/V7-KERNELS.md`, TR pp. A-58…A-61 (rendered page images, not only pdftotext).
+Repro: `build/assemble_v7.sh` (TEST-RESULTS R13). This is assembler convention, not hardware.
+
+**Kernels.** All 4 V7 kernels (pow_loop, two_step, nest_acc, mf_loop) assemble and
+link verbatim, with 0 errors and 0 warnings, into 47 words (`fixtures/v7_words.tsv`;
+pow_loop 9, two_step 10, nest_acc 15, mf_loop 13). 47/47 TR-decoded meanings match the
+listing. Same frame as v0.4–v0.6: entry 0x9000, `ret_sync` stub at 0x8192, 5 wrapper
+lines (`line` = listing line + 5). The DO words, linked:
+
+| Kernel | Text | P | Linked word | Loop end |
+|---|---|---|---|---|
+| pow_loop | `LCNTR = R2, DO pow_loop_end UNTIL LCE;` | 0x9003 | `0d0200000001` | 0x9004 (+1) |
+| two_step | `LCNTR = 3, DO two_step_end UNTIL LCE;` | 0x9003 | `0c0003000002` | 0x9005 (+2) |
+| nest_acc | `LCNTR = 2, DO nest_acc_outer UNTIL LCE;` | 0x9005 | `0c0002000005` | 0x900a (+5) |
+| nest_acc | `LCNTR = R3, DO nest_acc_inner UNTIL LCE;` | 0x9006 | `0d0300000001` | 0x9007 (+1) |
+| mf_loop | `LCNTR = 4, DO (PC, 3) UNTIL LCE;` | 0x9004 | `0c0004000003` | 0x9007 (+3) |
+
+The four label-end DO rows carry an R_PCRLONG relocation (the object field holds the label's
+section offset; ld21k writes lbl − P). `DO (PC, 3)` has no relocation.
+
+**Bit positions as emitted (`tests/check_v7.py fields` asserts these on committed words):**
+
+| Form | Bits as emitted | TR (rendered A-58/A-59) | Verdict |
+|---|---|---|---|
+| Type 12 immediate | 47:40 = 000 01100, DATA 39:24 (16-bit count), RELADDR 23:0 (two's complement) | 000 01100 DATA(39:24) RELADDR(23:0) | **agree** |
+| Type 12 ureg | 47:40 = 000 01101, UREG 39:32 (8-bit ureg code), bits 31:24 = 0, RELADDR 23:0 | 000 01101 UREG(39:32) blank(31:24) RELADDR(23:0) | **agree** |
+| Type 13 (probe) | 47:40 = 000 01110, TERM 37:33, RELADDR 23:0 | TR A-60 | agree |
+
+**UREG codes as emitted** (TR Tables A-9/A-10 agree on every one): R0…R15 → 0x00…0x0F
+(16/16, `LCNTR = Rk, DO (PC, k+1)` and label forms); F2 → 0x02 (same as R2); I0 0x10,
+I15 0x1F, M3 0x23, L5 0x35, B2 0x42, PCSTK 0x64, CURLCNTR 0x67, LCNTR 0x68, USTAT1 0x70,
+MODE1 0x7B, ASTAT 0x7C, PX 0xDB. TPERIOD → 0xDE (g21k-only, not a 21065L ureg).
+
+**RELADDR for a label end = lbl − P, P = the DO's own address.** This holds for all 33 label
+rows (29 corpus, 4 kernel): forward +1/+2/+3, backward −1, −2, −10, −127/−128, far forward
++45/+46, and the `DO (PC, lbl)` spelling. No +1 or pipeline offset. It is the same linker
+rule as `(PC, lbl)` jumps (REPORT v0.5) and matches TR A-59 "relative to the DO LOOP
+instruction address" and DOMAIN_V7 §2 (e = P + s24(imm)). A numeric `(PC, n)` encodes n.
+
+**Findings (disagreements with the TR, all in `asm21k_reject_v7.tsv`):**
+1. **A numeric absolute end address is not converted.** TR A-59: "The Assembler also accepts an
+   absolute address and converts the absolute address to the equivalent relative address".
+   g21k stores the number unchanged as RELADDR: `LCNTR = 5, DO 0x9005 UNTIL LCE;` at P = 0x9000
+   → `0c0005009005` (TR: `0c0005000005`); `LCNTR = R4, DO 0x8FFF UNTIL LCE;` → `0d0400008fff`
+   (TR: `0d0400ffffff`). Label ends are converted correctly (via the relocation). A lab
+   assembler must not copy g21k here; DOMAIN_V7 text forms use labels or `(PC, n)` only.
+2. **`UNTIL NOT LCE` is accepted and encodes exactly as `UNTIL LCE`** (`0c0005000002`,
+   `0d0200000002`), silently. Other terminations (EQ, FOREVER) are rejected for Type 12
+   ("Illegal loop termination condition").
+3. **The 16-bit count check is one-sided.** 0x10000 and 65536 are rejected ("LCNTR has max of
+   16 bits in this instruction"), but negative values pass and are truncated: −1 and 0xFFFFFFFF
+   (a negative 32-bit int) → DATA 0xFFFF, −32768 → 0x8000. `LCNTR = 0` is accepted
+   (`0c0000000002`); that is a valid 16-bit value (UM p. 3-35: 2^32 passes) and
+   DOMAIN_V7 §2 makes it `unsupported_state`.
+4. **`LCNTR = R16, …` assembles and links as an immediate count of 0** (`0c0000000002`, no
+   error): R16 is not a register, so it is taken as a symbol and the value is 0. That is the
+   known "misspelled register becomes a symbol" risk (A8 note), here giving a 2^32-pass loop.
+5. **24-bit `(PC, n)` out of range wraps modulo 2^24, silently:** 0x800000 → −0x800000,
+   0xFFFFFF → −1, 0x1000000 → 0, −0x800001 → +0x7FFFFF, −0x1000000 → 0. Same defect as Type 8
+   (REPORT v0.5).
+6. **Any ureg is accepted as the count source**, with the TR code in 39:32 (I, M, L, B, system
+   registers, PX, LCNTR, CURLCNTR, PCSTK). That agrees with the TR syntax ("ureg");
+   DOMAIN_V7 §1 restricts the contract to R0–R15 and makes the others `unsupported`.
+7. **`LCNTR = 5, DO (PC, 2);` (no UNTIL) hangs a21000**: it prints the syntax error and then
+   does not terminate, repeating the error output (about 24 MB in the 20 s before the
+   runner kills it). A new g21k defect, like the `asm21k` double fclose.
+8. Rejected as expected: UNTIL EQ/FOREVER with LCNTR, MR0F as count, condition prefix (`IF EQ
+   LCNTR = …`), `(DB)`, a parallel compute, `CURLCNTR = 5, DO …` ("Illegal register for loop
+   initialization"), and wrong operand order. `DO (PC, 2) UNTIL LCE;` without a count load is
+   accepted as Type 13 with TERM = LCE (`0e1e00000002`); the TR gives no rule for it.
+   `LCNTR = 100, DO fmax UNTIL LCE;` (TR example, undefined label) assembles and then fails to link.
+   `DO (PC, 0)` encodes RELADDR 0 without a warning (DOMAIN_V7 §2: e ≤ P is `unsupported_state`).
+
+Nothing disagrees with the TR field layout. Across 176 corpus rows, 47 kernel words and 30
+accepted negative rows with TR words, every word equals the TR-built word except the two rows
+of finding 1.
+
 ## Remaining uncertainty
 
 - Everything rests on A-1 and A-4 (ISA-COMPATIBILITY, last section).
 - U1–U3 in TEST-RESULTS: TR field positions for Type 6 DATAEX and Type 19 I come from pdftotext layout, and the checker's coverage is limited.
 - The licence status of the ADI–FSF agreement is unconfirmed (LICENSE-REVIEW).
 - v0.6: g21k confirms only the encoding. Whether a parallel compute runs under a false condition (HV-par), the return address and PC-stack behaviour are not shown by any assembler output.
+- v0.7: g21k confirms only the Type 12 encoding. Loop sequencing, the counter decrement at e − 2, nesting limits and the n = 0 / n > 0xFFFF behaviour are hardware (HV-lcnt) and are not shown by any assembler output.

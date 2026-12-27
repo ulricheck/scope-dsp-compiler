@@ -1,0 +1,57 @@
+expect	got	match	word	tr_word	tr_verdict	text	message	reason
+accept	accept	as expected	0e0000000001	0e0000000001	agree	DO neg_end UNTIL EQ;	-	Type 13 (TR A-60) with a label end; DOMAIN_V7 s.1 keeps Type 13 unsupported
+accept	accept	as expected	0e0000000002	0e0000000002	agree	DO (PC, 2) UNTIL EQ;	-	Type 13 PC-relative; contract v0.7 unsupported
+accept	accept	as expected	0e3e00000001	0e3e00000001	agree	DO neg_end UNTIL FOREVER;	-	Type 13 FOREVER (TERM 11111); contract v0.7 unsupported
+accept	accept	as expected	0e3e00000001	0e3e00000001	agree	DO (PC, 1) UNTIL FOREVER;	-	Type 13 FOREVER PC-relative; contract v0.7 unsupported
+accept	accept	as expected	0e0600000007	0e0600000007	agree	DO (PC, 7) UNTIL AC;	-	TR A-60 example; contract v0.7 unsupported
+undefined	accept	n/a	0e1e00000002	0e1e00000002	agree	DO (PC, 2) UNTIL LCE;	-	Type 13 with TERM LCE and no LCNTR load: TR gives the encoding but no rule
+reject	reject	as expected	-	-	-	LCNTR = 5, DO (PC, 2) UNTIL EQ;	%asm21000 - neg.asm, line 2: User Error LCNTR = 5, DO (PC, 2) UNTIL EQ; Illegal loop termination condition. No object code or listing file has been produced.	Type 12 syntax is UNTIL LCE only (TR A-58)
+reject	reject	as expected	-	-	-	LCNTR = 5, DO (PC, 2) UNTIL FOREVER;	%asm21000 - neg.asm, line 2: User Error LCNTR = 5, DO (PC, 2) UNTIL FOREVER; Illegal loop termination condition. No object code or listing file has been produced.	Type 12 syntax is UNTIL LCE only (TR A-58)
+reject	reject	as expected	-	-	-	LCNTR = R2, DO neg_end UNTIL EQ;	%asm21000 - neg.asm, line 2: User Error LCNTR = R2, DO neg_end UNTIL EQ; Illegal loop termination condition. No object code or listing file has been produced.	Type 12 ureg form, UNTIL LCE only (TR A-58)
+reject	accept	DIFFERS	0c0005000002	-	not-in-tr: Type 12 terminates only on LCE (TR A-58 syntax)	LCNTR = 5, DO (PC, 2) UNTIL NOT LCE;	-	NOT LCE is an IF condition (UM Table 3-4), not a Type 12 termination
+reject	accept	DIFFERS	0d0200000002	-	not-in-tr: Type 12 terminates only on LCE (TR A-58 syntax)	LCNTR = R2, DO (PC, 2) UNTIL NOT LCE;	-	as above, ureg form
+accept	accept	as expected	0c0000000002	0c0000000002	agree	LCNTR = 0, DO (PC, 2) UNTIL LCE;	-	DATA 0 is a 16-bit value; UM p. 3-35 0 = 2^32 passes; DOMAIN_V7 s.2 unsupported_state
+accept	accept	as expected	0cffff000001	0cffff000001	agree	LCNTR = 0xFFFF, DO (PC, 1) UNTIL LCE;	-	control: largest 16-bit count
+reject	reject	as expected	-	-	-	LCNTR = 0x10000, DO (PC, 2) UNTIL LCE;	%asm21000 - neg.asm, line 2: User Error LCNTR = 0x10000, DO (PC, 2) UNTIL LCE; LCNTR has max of 16 bits in this instruction. No object code or listing file has been produced.	DATA is 16 bits (TR A-58/A-59)
+reject	reject	as expected	-	-	-	LCNTR = 65536, DO (PC, 2) UNTIL LCE;	%asm21000 - neg.asm, line 2: User Error LCNTR = 65536, DO (PC, 2) UNTIL LCE; LCNTR has max of 16 bits in this instruction. No object code or listing file has been produced.	DATA is 16 bits, decimal spelling
+reject	accept	DIFFERS	0cffff000002	-	not-in-tr: LCNTR immediate is a 16-bit value (TR A-58 DATA)	LCNTR = 0xFFFFFFFF, DO (PC, 2) UNTIL LCE;	-	DATA is 16 bits
+reject	accept	DIFFERS	0cffff000002	-	not-in-tr: LCNTR immediate is a 16-bit value (TR A-58 DATA)	LCNTR = -1, DO (PC, 2) UNTIL LCE;	-	DATA is a 16-bit count; a negative value has no TR meaning
+reject	accept	DIFFERS	0c8000000002	-	not-in-tr: LCNTR immediate is a 16-bit value (TR A-58 DATA)	LCNTR = -32768, DO (PC, 2) UNTIL LCE;	-	DATA is a 16-bit count; negative
+accept	accept	as expected	0d1000000002	0d1000000002	agree	LCNTR = I0, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (DAG1 I register, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0d2300000002	0d2300000002	agree	LCNTR = M3, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (DAG1 M register, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0d3500000002	0d3500000002	agree	LCNTR = L5, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (DAG1 L register, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0d4200000002	0d4200000002	agree	LCNTR = B2, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (DAG1 B register, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0d1f00000002	0d1f00000002	agree	LCNTR = I15, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (DAG2 I register, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0d7000000002	0d7000000002	agree	LCNTR = USTAT1, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (system register, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0d7b00000002	0d7b00000002	agree	LCNTR = MODE1, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (system register, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0d7c00000002	0d7c00000002	agree	LCNTR = ASTAT, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (system register, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0ddb00000002	0ddb00000002	agree	LCNTR = PX, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (PX register, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0d6800000002	0d6800000002	agree	LCNTR = LCNTR, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (LCNTR itself, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0d6700000002	0d6700000002	agree	LCNTR = CURLCNTR, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (CURLCNTR, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0d6400000002	0d6400000002	agree	LCNTR = PCSTK, DO (PC, 2) UNTIL LCE;	-	TR A-58 allows any ureg (PC stack register, Table A-9/A-10); DOMAIN_V7 s.1 only R0-R15
+accept	accept	as expected	0d0200000002	0d0200000002	agree	LCNTR = F2, DO (PC, 2) UNTIL LCE;	-	F2 and R2 share ureg code 0x02 (TR Table A-9); contract text form is Rk
+reject	accept	DIFFERS	0dde00000002	-	not-in-tr: register TPERIOD not in TR Tables A-9/A-10	LCNTR = TPERIOD, DO (PC, 2) UNTIL LCE;	-	TPERIOD is not a 21065L ureg (TR Tables A-9/A-10)
+reject	reject	as expected	-	-	-	LCNTR = MR0F, DO (PC, 2) UNTIL LCE;	%asm21000 - neg.asm, line 2: User Error LCNTR = MR0F, DO (PC, 2) UNTIL LCE; Illegal register for transfer. %asm21000 - neg.asm, line 2: Syntax Error LCNTR = MR0F, DO (PC, 2) UNTIL LCE; --------------^-------------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	MR0F is not a universal register
+reject	accept	DIFFERS	0c0000000002	-	not-in-tr: no register R16 (TR Table A-9: numbers 0-15)	LCNTR = R16, DO (PC, 2) UNTIL LCE;	-	no register R16
+accept	accept	as expected	0c0005000000	0c0005000000	agree	LCNTR = 5, DO (PC, 0) UNTIL LCE;	-	RELADDR 0 encodes; DOMAIN_V7 s.2 e <= P is unsupported_state
+accept	accept	as expected	0d0300000000	0d0300000000	agree	LCNTR = R3, DO (PC, 0) UNTIL LCE;	-	as above, ureg form
+accept	accept	as expected	0c00057fffff	0c00057fffff	agree	LCNTR = 5, DO (PC, 0x7FFFFF) UNTIL LCE;	-	control: largest positive 24-bit RELADDR
+accept	accept	as expected	0c0005800000	0c0005800000	agree	LCNTR = 5, DO (PC, -0x800000) UNTIL LCE;	-	control: most negative 24-bit RELADDR
+reject	accept	DIFFERS	0c0005800000	-	not-in-tr: RELADDR outside signed 24-bit range (TR A-58)	LCNTR = 5, DO (PC, 0x800000) UNTIL LCE;	-	outside signed 24-bit RELADDR (TR A-58)
+reject	accept	DIFFERS	0c0005ffffff	-	not-in-tr: RELADDR outside signed 24-bit range (TR A-58)	LCNTR = 5, DO (PC, 0xFFFFFF) UNTIL LCE;	-	outside signed 24-bit RELADDR as a positive number
+reject	accept	DIFFERS	0c0005000000	-	not-in-tr: RELADDR outside signed 24-bit range (TR A-58)	LCNTR = 5, DO (PC, 0x1000000) UNTIL LCE;	-	outside 24 bits
+reject	accept	DIFFERS	0c00057fffff	-	not-in-tr: RELADDR outside signed 24-bit range (TR A-58)	LCNTR = 5, DO (PC, -0x800001) UNTIL LCE;	-	outside signed 24-bit RELADDR
+reject	accept	DIFFERS	0d0100000000	-	not-in-tr: RELADDR outside signed 24-bit range (TR A-58)	LCNTR = R1, DO (PC, -0x1000000) UNTIL LCE;	-	outside 24 bits, ureg form
+accept	accept	as expected	0c0005009005	0c0005000005	DISAGREE	LCNTR = 5, DO 0x9005 UNTIL LCE;	-	TR A-59: absolute end address converted to relative (0x9005 - 0x9000 = 5)
+accept	accept	as expected	0d0400008fff	0d0400ffffff	DISAGREE	LCNTR = R4, DO 0x8FFF UNTIL LCE;	-	TR A-59 absolute end, converted: 0x8FFF - 0x9000 = -1
+accept	accept	as expected	0c0005000001	0c0005000001	agree	LCNTR = 5, DO neg_end UNTIL LCE;	-	control: label end (next line, +1)
+accept	accept	as expected	0c0005000001	0c0005000001	agree	LCNTR = 5, DO (PC, neg_end) UNTIL LCE;	-	TR A-58 syntax (<PC, reladdr24>) with a label
+reject	accept	as expected	0c0064000000	-	uncovered: unknown label FMAX	LCNTR = 100, DO fmax UNTIL LCE;	link failed	TR A-58 example; fmax is undefined here, so the end address is unknown
+accept	accept	as expected	0f6800000005	0f6800000005	agree	LCNTR = 5;	-	Type 17 ureg load of LCNTR (TR A-62); not a DO; outside the v0.7 forms
+accept	accept	as expected	702fb4000000	702fb4000000	agree	LCNTR = R2;	-	Type 5 ureg move to LCNTR; not a DO; outside the v0.7 forms
+reject	hang	assembler hang	-	-	-	LCNTR = 5, DO (PC, 2);	 %asm21000 - neg.asm, line 2: Syntax Error LCNTR = 5, DO (PC, 2); ---------------------^--------- [a21000 killed after 20 s, error output repeating]	no UNTIL clause (TR A-58 syntax)
+reject	reject	as expected	-	-	-	DO (PC, 2) UNTIL LCE, LCNTR = 5;	%asm21000 - neg.asm, line 2: Syntax Error DO (PC, 2) UNTIL LCE, LCNTR = 5; --------------------^----------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	operands in the wrong order
+reject	reject	as expected	-	-	-	IF EQ LCNTR = 5, DO (PC, 2) UNTIL LCE;	%asm21000 - neg.asm, line 2: Syntax Error IF EQ LCNTR = 5, DO (PC, 2) UNTIL LCE; --------------^----------------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	Type 12 has no condition field
+reject	reject	as expected	-	-	-	LCNTR = 5, DO (PC, 2) UNTIL LCE (DB);	%asm21000 - neg.asm, line 2: Syntax Error LCNTR = 5, DO (PC, 2) UNTIL LCE (DB); --------------------------------^---- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	Type 12 has no J bit
+reject	reject	as expected	-	-	-	LCNTR = 5, DO (PC, 2) UNTIL LCE, F0 = F1 + F2;	%asm21000 - neg.asm, line 2: Syntax Error LCNTR = 5, DO (PC, 2) UNTIL LCE, F0 = F1 + F2; -------------------------------^-------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	Type 12 has no compute field
+reject	reject	as expected	-	-	-	CURLCNTR = 5, DO (PC, 2) UNTIL LCE;	%asm21000 - neg.asm, line 2: User Error CURLCNTR = 5, DO (PC, 2) UNTIL LCE; Illegal register for loop initialization. No object code or listing file has been produced.	Type 12 loads LCNTR only

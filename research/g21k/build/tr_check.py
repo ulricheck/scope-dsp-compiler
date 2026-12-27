@@ -22,7 +22,10 @@ address (TR A-47 "current PC", DOMAIN_V5 s.1); Types 9/10 PC-relative (6-bit
 RELADDR 32:27, TR A-50/A-53) were added, and modifier lists such as (DB, LA)
 are parsed for Type 8. 2026-12-27 (contract v0.6): Type 11 RTS/RTI with a
 compute or ELSE compute clause (E bit 25, COMPUTE 22:0, TR A-55) and modifier
-lists such as (DB, LR). Type 10 D uses the same read 0 /
+lists such as (DB, LR). 2026-12-27 (contract v0.7): Type 12 with a UREG count
+(000 01101, UREG 39:32, TR A-59), `(PC, n)`, `(PC, lbl)` and absolute numeric end
+addresses (converted to end - own address, TR A-59), DATA and RELADDR range
+checks, and UNTIL other than LCE marked not-in-tr. Type 10 D uses the same read 0 /
 write 1 reading as the other types; the TR field text gives no values.
 
 usage: tr_check.py WORDS.tsv LINKED.tsv RELOCS.tsv FIXDIR  -> TSV on stdout + summary on stderr
@@ -234,6 +237,8 @@ def label(labels, name):
 def ureg(name):
     if name in NOT_IN_TR_REGS:
         raise NotInTR("register %s not in TR Tables A-9/A-10" % name)
+    if name not in UREG and re.fullmatch(r"[RFIMLB]\d+", name):
+        raise NotInTR("no register %s (TR Table A-9: numbers 0-15)" % name)
     if name not in UREG:
         raise Uncovered("register " + name)
     return UREG[name]
@@ -372,9 +377,29 @@ def build(text, pm_addr, labels):
             comp = compute(m.group(4))
         return ((0x0A if m.group(1) == "RTS" else 0x0B) << 40) | (cond << 33) | (("DB" in mods) << 26) | \
             (els << 25) | (("LR" in mods) << 24) | comp
-    m = fm(r"LCNTR=(0X[0-9A-F]+|\d+),DO([A-Z_]\w*)UNTILLCE", t)
-    if m:  # Type 12: 000 01100 DATA16(39:24) RELADDR(23:0)
-        return (0x0C << 40) | (num(m.group(1)) << 24) | ((label(labels, m.group(2)) - pm_addr) & 0xFFFFFF)
+    m = fm(r"LCNTR=(?P<c>-?0X[0-9A-F]+|-?\d+|[A-Z]\w*),DO(?:\(PC,(?P<r>-?0X[0-9A-F]+|-?\d+|[A-Z_]\w*)\)"
+           r"|(?P<a>0X[0-9A-F]+|\d+)|(?P<l>[A-Z_]\w*))UNTIL(?P<t>\w+)", t)
+    if m:  # Type 12 (TR A-58/A-59): 000 01100 DATA16(39:24) RELADDR(23:0)
+        #                         000 01101 UREG(39:32) blank(31:24) RELADDR(23:0)
+        if m.group("t") != "LCE":
+            raise NotInTR("Type 12 terminates only on LCE (TR A-58 syntax)")
+        r = m.group("r")
+        if r is not None and r[0] in "-0123456789":
+            rel = num(r)                                  # (PC, n): n itself
+        elif r is not None:
+            rel = label(labels, r) - pm_addr              # (PC, lbl)
+        elif m.group("a") is not None:
+            rel = num(m.group("a")) - pm_addr             # TR A-59: absolute converted to relative
+        else:
+            rel = label(labels, m.group("l")) - pm_addr   # label = absolute end address, same rule
+        if not -(1 << 23) <= rel < (1 << 23):
+            raise NotInTR("RELADDR outside signed 24-bit range (TR A-58)")
+        c = m.group("c")
+        if c[0] in "-0123456789":
+            if not 0 <= num(c) <= 0xFFFF:
+                raise NotInTR("LCNTR immediate is a 16-bit value (TR A-58 DATA)")
+            return (0x0C << 40) | (num(c) << 24) | (rel & 0xFFFFFF)
+        return (0x0D << 40) | (ureg(c) << 32) | (rel & 0xFFFFFF)
     m = fm(r"DO(?:\(PC,(-?\d+)\)|([A-Z_]\w*))UNTIL(\w+)", t)
     if m:  # Type 13: 000 01110 TERM(37:33) RELADDR
         if m.group(3) not in COND:

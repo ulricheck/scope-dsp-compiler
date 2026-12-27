@@ -120,6 +120,30 @@ LAB_JOBS=4 bash scripts/test.sh
 - **Evidence:** the tables are TEST, the field positions OBS of g21k plus TR DOC (A-45..A-51, A-55). The return address (P + 1 / P + 3), PC-stack behaviour and HV-par are **not** evidenced by this lane.
 - **Next check:** the decoder lane can diff `decoder/cases_v6.tsv` against `asm21k_linked_v6.tsv`. The lab assembler/lint must reject the 21 silently accepted forms, in particular 6-bit wrap and ELSE with TRUE, which g21k emits as E = 1 with COND = TRUE.
 
+## Contract v0.7 follow-up (D-025, coordinator): TEST, 2026-12-27
+
+- **Base.** `git merge --no-edit main` fast-forwarded lab/g21k from 2adf951 to main `d59c444`. Inputs: `include/lab/DOMAIN_V7.md`, `include/lab/contract_v7.hpp`, `integration/kernels/V7-KERNELS.md`, TR pp. A-58…A-61 (rendered pages 78/79 of the TR PDF).
+- **Paths changed** (all under `research/g21k/`):
+  - new: `build/assemble_v7.sh`, `build/v7_tsv.py`, `build/v7_reject.py`, `fixtures/v7/*.asm` (4), `fixtures/f15_v7.asm`, `fixtures/reject_v7.tsv`, `tests/check_v7.py`;
+  - outputs: `fixtures/v7_words.tsv`, `v7_check.tsv`, `asm21k_words_v7.tsv`, `asm21k_relocs_v7.tsv`, `asm21k_linked_v7.tsv`, `tr_check_v7.tsv`, `asm21k_reject_v7.tsv`;
+  - edited: `build/tr_check.py` (Type 12 ureg form, `(PC, n)`/`(PC, lbl)`/absolute ends, range checks; `R16`-style names not-in-tr), `CMakeLists.txt` (v7 tests), `build/assemble_fixtures.sh` (skips `*_v7.asm`), `build/run_all.sh` (runs `assemble_v7.sh` last), BUILD, REPORT, TEST-RESULTS (R13) and this file.
+- **Commands:**
+  - `research/g21k/build/assemble_v7.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 7 tables "same";
+  - v1, v5 and v6 `tr_check` tables regenerate byte-identically with the edited `tr_check.py` (Python only);
+  - `python3 -B -I research/g21k/tests/check_v7.py . {kernels|corpus|reject|fields}`: 4/4 pass;
+  - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **232/232 passed** (3 skipped by design), including `research.g21k.v6.*` and the new `research.g21k.v7.{kernels,corpus,reject,fields}`.
+- **Kernels.** **4/4 assembled and linked verbatim, 0 errors, 0 warnings, 47 words:** pow_loop 9, two_step 10, nest_acc 15, mf_loop 13. **TR meaning 47/47 agree.** DO words: `0d0200000001`, `0c0003000002`, `0c0002000005`, `0d0300000001`, `0c0004000003`. `line` = listing line + 5.
+- **Corpus.** `asm21k_words_v7.tsv` 176 rows (91 DO, 85 NOP), 29 relocated (all R_PCRLONG, the label-end DO rows). **176/176 agree** with the TR builder. Header as v0.6: words `source line text word`, linked `source line pm_addr text word`.
+- **Negatives.** 56 rows: 44 accepted, 11 rejected, 1 assembler hang. 12 accepted although the TR excludes them (UNTIL NOT LCE ×2, negative counts ×3, TPERIOD, R16, 5 wrapped 24-bit offsets). 2 accepted with a word that **disagrees with TR A-59** (absolute numeric end not converted).
+- **OBS answers (REPORT v0.7 section):**
+  - Type 12 immediate: 000 01100, **DATA 39:24**, **RELADDR 23:0**. Type 12 ureg: 000 01101, **UREG 39:32**, bits 31:24 = 0, RELADDR 23:0. Both agree with the rendered TR figures.
+  - **UREG codes:** R0–R15 = 0x00–0x0F; F2 = 0x02; I0 0x10, I15 0x1F, M3 0x23, L5 0x35, B2 0x42, PCSTK 0x64, CURLCNTR 0x67, LCNTR 0x68, USTAT1 0x70, MODE1 0x7B, ASTAT 0x7C, PX 0xDB (all TR Table A-9/A-10 codes); TPERIOD 0xDE (g21k-only).
+  - **RELADDR for a label end = lbl − (DO address)**, 33/33 label rows, forward and backward, no +1.
+  - **Disagreements with the TR:** numeric absolute end stored raw (`DO 0x9005` at 0x9000 → RELADDR 0x009005, TR says 5); `UNTIL NOT LCE` accepted as LCE; negative counts truncated; R16 becomes count 0; 24-bit wrap; a21000 hangs on `LCNTR = 5, DO (PC, 2);`.
+- **Evidence:** the tables are TEST; field positions OBS of g21k plus TR DOC (A-58…A-61, rendered). Loop execution, CURLCNTR timing (HV-lcnt), n = 0 and n > 0xFFFF are **not** evidenced by this lane.
+- **Uncertainty:** the `head -c 100` message of the hang row depends on a21000 printing the same first 100 bytes (deterministic in two runs). `DO (PC, 2) UNTIL LCE` without LCNTR (Type 13, TERM 15) has no TR rule.
+- **Next check:** the decoder lane can diff its v7 cases against `asm21k_linked_v7.tsv` (Type 12 rows) and `asm21k_reject_v7.tsv` (UREG ≠ R0–R15 → `unsupported`). The lab assembler/lint must reject `UNTIL NOT LCE`, negative or symbolic counts, out-of-range offsets, and must convert absolute numeric ends (or reject them) rather than copy g21k.
+
 ## Evidence
 
 - TEST: the tables in `fixtures/` and the commands above.
@@ -139,7 +163,8 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 
 ## Next checks
 
-0. **v0.6:** wire `research/g21k` into the root build (above). Integration can read `fixtures/v6_words.tsv` and `asm21k_linked_v6.tsv`/`asm21k_reject_v6.tsv`.
+0. **v0.7:** integration can read `fixtures/v7_words.tsv`; decoder can diff `asm21k_linked_v7.tsv`/`asm21k_reject_v7.tsv`. `research/g21k` is now in the root build, so `research.g21k.v6.*` and `research.g21k.v7.*` run in `scripts/test.sh`.
+0. **v0.6:** (done in main) wire `research/g21k` into the root build. Integration can read `fixtures/v6_words.tsv` and `asm21k_linked_v6.tsv`/`asm21k_reject_v6.tsv`.
 0. **v0.5:**
    - Integration can read `fixtures/v5_words.tsv` for the V5 kernels and `asm21k_linked_v5.tsv` (linked at 0x9000) for jump_pc and overlap decoder cases.
    - A decoder/assembler for the lab should range-check RELADDR itself; g21k does not for numeric operands (6- and 24-bit).

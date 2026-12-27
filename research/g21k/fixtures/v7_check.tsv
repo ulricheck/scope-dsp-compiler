@@ -1,0 +1,48 @@
+kernel	line	pm_addr	text	object_word	linked_word	reloc	tr_ref	tr_meaning	listing_meaning	verdict	asm_warnings
+pow_loop	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+pow_loop	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+pow_loop	9	009002	R2 = DM(0xC302);	10020000c302	10020000c302	-	T14	R2 <- DM[abs 0x0000c302]	R2 <- DM[abs 0x0000c302]	agree	-
+pow_loop	10	009003	LCNTR = R2, DO pow_loop_end UNTIL LCE;	0d0200000004	0d0200000001	R_PCRLONG	T12r	do lce count R2 end pc +1 -> 0x009004	do lce count R2 end pc +1 -> 0x009004	agree	-
+pow_loop	12	009004	F0 = F0 * F1;	013e00130001	013e00130001	-	T2/B-62	F0 <- F0 *f F1	F0 <- F0 *f F1	agree	-
+pow_loop	13	009005	DM(0xC104, I7) = R0;	af000000c104	af000000c104	-	T15	DM[I7 + 0x0000c104] <- R0	DM[I7 + 0x0000c104] <- R0	agree	-
+pow_loop	14	009006	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff18c	R_PCRLONG	T8pc	jump pc -3700 -> 0x008192 delayed	jump pc -3700 -> 0x008192 delayed	agree	-
+pow_loop	15	009007	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+pow_loop	16	009008	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+two_step	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+two_step	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+two_step	9	009002	R2 = DM(0xC302);	10020000c302	10020000c302	-	T14	R2 <- DM[abs 0x0000c302]	R2 <- DM[abs 0x0000c302]	agree	-
+two_step	10	009003	LCNTR = 3, DO two_step_end UNTIL LCE;	0c0003000005	0c0003000002	R_PCRLONG	T12	do lce count 3 end pc +2 -> 0x009005	do lce count 3 end pc +2 -> 0x009005	agree	-
+two_step	11	009004	F0 = F0 * F1;	013e00130001	013e00130001	-	T2/B-62	F0 <- F0 *f F1	F0 <- F0 *f F1	agree	-
+two_step	13	009005	F0 = F0 + F2;	013e00081002	013e00081002	-	T2/B-1	F0 <- F0 +f F2	F0 <- F0 +f F2	agree	-
+two_step	14	009006	DM(0xC104, I7) = R0;	af000000c104	af000000c104	-	T15	DM[I7 + 0x0000c104] <- R0	DM[I7 + 0x0000c104] <- R0	agree	-
+two_step	15	009007	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff18b	R_PCRLONG	T8pc	jump pc -3701 -> 0x008192 delayed	jump pc -3701 -> 0x008192 delayed	agree	-
+two_step	16	009008	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+two_step	17	009009	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+nest_acc	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+nest_acc	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+nest_acc	9	009002	R2 = DM(0xC302);	10020000c302	10020000c302	-	T14	R2 <- DM[abs 0x0000c302]	R2 <- DM[abs 0x0000c302]	agree	-
+nest_acc	10	009003	R3 = DM(0xC304);	10030000c304	10030000c304	-	T14	R3 <- DM[abs 0x0000c304]	R3 <- DM[abs 0x0000c304]	agree	-
+nest_acc	11	009004	F4 = PASS F0;	013e000a1400	013e000a1400	-	T2/B-1	F4 <- pass F0	F4 <- pass F0	agree	-
+nest_acc	12	009005	LCNTR = 2, DO nest_acc_outer UNTIL LCE;	0c000200000a	0c0002000005	R_PCRLONG	T12	do lce count 2 end pc +5 -> 0x00900a	do lce count 2 end pc +5 -> 0x00900a	agree	-
+nest_acc	13	009006	LCNTR = R3, DO nest_acc_inner UNTIL LCE;	0d0300000007	0d0300000001	R_PCRLONG	T12r	do lce count R3 end pc +1 -> 0x009007	do lce count R3 end pc +1 -> 0x009007	agree	-
+nest_acc	15	009007	F0 = F0 * F1;	013e00130001	013e00130001	-	T2/B-62	F0 <- F0 *f F1	F0 <- F0 *f F1	agree	-
+nest_acc	16	009008	F0 = F0 + F2;	013e00081002	013e00081002	-	T2/B-1	F0 <- F0 +f F2	F0 <- F0 +f F2	agree	-
+nest_acc	17	009009	F5 = PASS F0;	013e000a1500	013e000a1500	-	T2/B-1	F5 <- pass F0	F5 <- pass F0	agree	-
+nest_acc	19	00900a	F4 = F4 + F5;	013e00081445	013e00081445	-	T2/B-1	F4 <- F4 +f F5	F4 <- F4 +f F5	agree	-
+nest_acc	20	00900b	DM(0xC104, I7) = R4;	af040000c104	af040000c104	-	T15	DM[I7 + 0x0000c104] <- R4	DM[I7 + 0x0000c104] <- R4	agree	-
+nest_acc	21	00900c	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff186	R_PCRLONG	T8pc	jump pc -3706 -> 0x008192 delayed	jump pc -3706 -> 0x008192 delayed	agree	-
+nest_acc	22	00900d	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+nest_acc	23	00900e	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+mf_loop	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+mf_loop	8	009001	R8 = DM(0xC102, I7);	ae080000c102	ae080000c102	-	T15	R8 <- DM[I7 + 0x0000c102]	R8 <- DM[I7 + 0x0000c102]	agree	-
+mf_loop	9	009002	R4 = DM(0xC300);	10040000c300	10040000c300	-	T14	R4 <- DM[abs 0x0000c300]	R4 <- DM[abs 0x0000c300]	agree	-
+mf_loop	10	009003	R12 = DM(0xC302);	100c0000c302	100c0000c302	-	T14	R12 <- DM[abs 0x0000c302]	R12 <- DM[abs 0x0000c302]	agree	-
+mf_loop	11	009004	LCNTR = 4, DO (PC, 3) UNTIL LCE;	0c0004000003	0c0004000003	-	T12	do lce count 4 end pc +3 -> 0x009007	do lce count 4 end pc +3 -> 0x009007	agree	-
+mf_loop	12	009005	F1 = F0 * F4, F8 = F8 + F12;	013e00581800	013e00581800	-	T2/B-101	F1 <- F0 *f F4 || F8 <- F8 +f F12	F1 <- F0 *f F4 || F8 <- F8 +f F12	agree	-
+mf_loop	13	009006	F0 = PASS F1;	013e000a1010	013e000a1010	-	T2/B-1	F0 <- pass F1	F0 <- pass F1	agree	-
+mf_loop	14	009007	F12 = F12 - F4;	013e00082cc4	013e00082cc4	-	T2/B-1	F12 <- F12 -f F4	F12 <- F12 -f F4	agree	-
+mf_loop	15	009008	DM(0xC104, I7) = R0;	af000000c104	af000000c104	-	T15	DM[I7 + 0x0000c104] <- R0	DM[I7 + 0x0000c104] <- R0	agree	-
+mf_loop	16	009009	DM(0xC106, I7) = R8;	af080000c106	af080000c106	-	T15	DM[I7 + 0x0000c106] <- R8	DM[I7 + 0x0000c106] <- R8	agree	-
+mf_loop	17	00900a	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff188	R_PCRLONG	T8pc	jump pc -3704 -> 0x008192 delayed	jump pc -3704 -> 0x008192 delayed	agree	-
+mf_loop	18	00900b	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+mf_loop	19	00900c	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
