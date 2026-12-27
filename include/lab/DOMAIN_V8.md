@@ -37,6 +37,9 @@ from the TR and the g21k corpus. If they disagree, stop and report.
 - Register fields that the compute figure defines but the op does not use
   (COMP's RN; RY of the one-operand forms) must be zero, as in v0.3
   (FIELDS_V3 U2). Otherwise the word is `unsupported`.
+  This is a decoder rule only. **execute() ignores unused register
+  fields**, as v0.6/v0.7 do (DOMAIN_V7, machine O7-5). A used field > 15 is
+  `bad_register`.
 - Every v0.8 op takes `IF c` like the v0.3 computes. It may also be the `cop`
   of a branch-with-compute form (DOMAIN_V6), under the same ELSE rules.
 - **Still `unsupported`:**
