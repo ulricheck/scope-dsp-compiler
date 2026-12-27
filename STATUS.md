@@ -787,3 +787,45 @@ Merged through `integration/g2` into main at this commit.
   oracle rows for a coordinator three-way check, then v0.8 emission (FIX,
   FLOAT, logic). Note that FLOAT truncates toward zero, while `sitofp` rounds
   to nearest.
+
+## 2026-12-27 · G3g (contract v0.8: conversions, fixed ALU and logic, float ABS/NEG/MIN/MAX): ACCEPTED
+
+| Lane | Commit | Evidence |
+|---|---|---|
+| decoder | 65aa17d | cases_v8 1650 rows (726 ok); valid/invalid/sweep/v7_equiv, ≈146 M checks; 98/98 lane mutants |
+| machine | a44920a | alu/cop/fields/random/v7same, seed 21065 (+ seeds 1, 3, 7 in Release); 64/68 + 15/16 lane mutants killed, 4 equivalent; one complete run after the incident |
+| oracle | 1837890 | lab.v8ops.v1 1338 rows, lab.v8kernels.v1 1056 rows; second method agrees on 2 seeds; 27/27 mutants; v1–v7 hashes unchanged |
+| g21k | dd41df8 | 4 kernels (58 words) verbatim; 695-row corpus, every word equal to the TR word; 85 probes |
+
+- **Gate:** `LAB_JOBS=4 bash scripts/g3v8.sh`: Debug 321/321 and Release
+  321/321, clean trees, GCC 13 (TEST). The 3 module.* tests skip by design.
+- **Three-way checks (TEST):**
+  - asm: 1967 asm21k words. 1612 decode to the text meaning and 355 are
+    correctly rejected. That includes the 44 condition + parallel-compute
+    rows that v0.6 excludes, and the asm21k probes with odd spellings.
+  - ops: 1338 oracle rows agree with the coordinator's exact model and the
+    machine, with unused fields passed through. A further 3000 random
+    executes are checked against the model.
+  - kernels: 3420 ok and 804 rejected runs of the 4 kernels from asm21k
+    words.
+  - negative: 16 scenarios. All v3–v7 regressions reproduce their earlier
+    counts.
+- **Coordinator mutation check:** 20/20 caught at run time, with the
+  machine's static_asserts removed (scratchpad/mutc8):
+  - FLOAT rounding instead of truncation; FIX ties away from even;
+  - TRUNC −1 < v < 0 accepted; AC read as a borrow; carry-in errors;
+  - af cleared; scale and exponent bounds off by one;
+  - CLIP, NEG and ABS edge cases; MIN made unsigned; AOS not set; XOR as OR;
+  - decoder: MIN/MAX swapped, unused fields unchecked, a wrong opcode, FIX
+    decoded as TRUNC.
+- **Contract amendments during G3g:**
+  - e69634b: TRUNC of −1 < v < 0 excluded (HV-truncneg), and the scale is
+    checked first;
+  - a0a6dfe: execute() ignores unused register fields (only the decoder
+    requires them to be zero);
+  - DM citation fix.
+- **Readings still to confirm on hardware (owner-gated):** HV-float40,
+  HV-fixtie, HV-cvtaf, HV-sub, HV-truncneg.
+- **Next:**
+  - A8 phase 2: run the v0.8 emission kernels on `lab::v8::run`;
+  - then the lab encoder/assembler (D-028).
