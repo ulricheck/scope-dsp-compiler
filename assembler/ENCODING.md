@@ -113,7 +113,8 @@ Accepted syntax, case-insensitive, with optional spaces:
 - v0.9: `Rn = DM(Ia, Mb)`, `Rn = DM(Mb, Ia)` and their stores (Type 3); `Rn = DM(Ia, <-32..31>)` and its
   store (Type 4 postmodify); `Ia|Ma|La|Ba = <int>` (Type 17, 32-bit, negative allowed); `Ia|Ma|La|Ba =
   DM(<addr>)` and `DM(<addr>) = Ia|Ma|La|Ba` (Type 14). a, b = 0-7. `IF TRUE` is accepted on Types 3/4
-  (COND = TRUE); any other condition is rejected.
+  (COND = TRUE); any other condition is rejected. `IF TRUE Rn = DM(<-32..31>, Ia)` and its store are
+  Type 4 premodify (see below).
 - `Rn = <int>` (32-bit, negative values allowed, e.g. `R2 = -31`) and `Fn = <float literal>`.
   The float literal must be exactly representable in binary32.
 - `[IF c] JUMP|CALL <addr|label> [(DB)]` (Type 8 absolute), `[IF c] JUMP|CALL (PC, <n|label>) [(DB)]` (Type 8 relative).
@@ -129,22 +130,18 @@ fields hold the raw label value, as in the asm21k `.21k` relocation tables.
 
 ### Type 4 / Type 15 overlap: `DM(<n>, Ia)` (DOMAIN_V9 s.1, s.6)
 
-`Rn = DM(<n>, Ia)` and `DM(<n>, Ia) = Rn` always assemble as **Type 15** (`dm_load` / `dm_store`, DATA =
-the 32-bit value of n), also when n fits in 6 bits. The text assembler never selects Type 4 premodify.
-Evidence (OBS, asm21k words already on main; the g21k lane's `v9_*.tsv` tables were not on main when
-this was written):
-- `asm21k_words.tsv` f05_memory.asm:15 `F0 = DM(0x4, I5);` -> `aa0000000004` (Type 15), and
-  f05_memory.asm:8 `DM(0x0, I3) = R8;` -> `a70800000000` (Type 15);
-- `cc/kernels_words.tsv` `r5=dm(-2,i6);` -> `ac05fffffffe` (Type 15, decimal negative modifier);
-- the only Type 4 premodify asm21k emits in these tables is with a parallel compute
-  (`r2=pass r4,r4=dm(1,i6);` -> `6c3e0a021240`), which is outside v0.9.
-So for every in-contract (standalone) move the choice equals asm21k's. `assembler.corpus`,
-`assembler.reject` and `assembler.kernels` read `asm21k_words_v9.tsv`, `asm21k_linked_v9.tsv`,
-`asm21k_reject_v9.tsv` and `v9_words.tsv` as soon as they exist; if asm21k picks otherwise there, those
-checks fail and this rule must change. The kernel pin `echo4` word 15 `R4 = DM(2, I5)` = `aa0400000002`
-records the current choice.
+The rule is the one asm21k follows, as recorded by the g21k lane (lab/g21k f70c830,
+`asm21k_words_v9.tsv`, `asm21k_reject_v9.tsv`):
+- `Rn = DM(<n>, Ia)` / `DM(<n>, Ia) = Rn` without IF is **Type 15** (`dm_load` / `dm_store`,
+  DATA = the 32-bit value of n), also for small n. Examples: echo4 `R4 = DM(2, I5)` -> `aa0400000002`
+  (v9_words.tsv), `F0 = DM(0x4, I5)` -> `aa0000000004`, and cc `r5=dm(-2,i6)` -> `ac05fffffffe`.
+- `IF TRUE Rn = DM(<n>, Ia)` and its store is **Type 4 premodify** (`dm_*_pre6`, U = 0, COND = TRUE),
+  because Type 15 has no COND field (TR p. A-65) and Type 4 has one (TR p. A-35). Example: f16_v9.asm
+  460-587 (all 128 rows), `IF TRUE R4 = DM(2, I5);` -> `6a3e12000000`. Here n must be in -32..31.
+  asm21k wraps 32..63 with a warning, and lab-asm rejects them.
+- asm21k also picks Type 4 for compute + move spellings, which are outside v0.9 and rejected.
 
-### Decisions where the TR, asm21k and the contract differ
+### Decisions where the TR, asm21k and the contract differ### Decisions where the TR, asm21k and the contract differ
 
 The asm21k column gives the behaviour recorded in the `research/g21k/fixtures/asm21k_reject*.tsv`
 corpus. "n/a" means the corpus has no row for that input. Every input in the table is rejected
@@ -181,6 +178,10 @@ with a diagnostic.
 | other uregs in Types 3/14/15/17 (`I0 = DM(0x1, I1)`, `I0 = DM(I1, M1)`, `ASTAT = DM(I0, M0)`, `MODE1 = DM(0x2)`, `USTAT1 = 0x1`) | accepts | rejected: DOMAIN_V9 s.1 allows R0-R15 in Types 3/4/15, and DAG1 I/M/L/B0-7 in Types 14/17 only |
 | `DM(Ia, <n>)` with n outside -32..31, e.g. `DM(I0, 0x3F)` | n/a | rejected (TR p. A-36: 6-bit two's complement; the value is read as written, not as a raw field) |
 | `DM(Ia, Mb) = <data>` | accepts (Type 16) | rejected (Type 16 out of scope) |
+| unary `+` on a DM modifier or address (`R4 = DM(I5, +2)`, `R4 = DM(+2, I5)`) | rejects (asm21k_reject_v9.tsv) | rejected with a diagnostic |
+| Type 4 `<data6>` 32..63 (`DM(I5, 33)`, `IF TRUE R4 = DM(40, I5)`) | accepts with a warning and wraps (33 -> -31) | rejected (outside -32..31, TR p. A-36) |
+| 32-bit values out of range (`DM(0x100000000, I5)`, `L0 = 0x100000000`, `M0 = -0x80000001`) | accepts and clamps | rejected |
+| same-DAG transfers (`I1 = DM(M0, I0)`, `I1 = DM(2, I0)`, `L7 = DM(0, I7)`) | accepts | rejected (TR p. A-33 forbids the same DAG; v0.9 moves DAG registers only via Type 14) |
 
 The 2337 accepted corpus rows match the TR-derived words bit for bit (2319 before v0.9; the 9 new v1
 rows per table are the Type 3/4/17 rows of f05_memory.asm and f01_moves.asm). Every disagreement with

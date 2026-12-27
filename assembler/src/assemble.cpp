@@ -859,8 +859,23 @@ unsigned dag1_index(const Tok& t, char cls, const char* page) {
 //   post6  DM(Ia, <data6>)       Type 4, U = 1
 // DM(<n>, Ia) is always Type 15 (as asm21k does for a standalone move, see ENCODING.md), so the
 // text assembler never selects Type 4 premodify (dm_*_pre6).
-enum class DmKind { abs, t15, post_m, pre_m, post6 };
-struct DmAddr { DmKind kind = DmKind::abs; unsigned ireg = 0; unsigned mreg = 0; std::uint32_t value = 0; };
+//   pre6   IF TRUE DM(<data6>, Ia)  Type 4, U = 0 (chosen by move_cond: asm21k picks Type 4 for the
+//          IF TRUE spelling, asm21k_words_v9.tsv f16_v9.asm:460-587)
+enum class DmKind { abs, t15, post_m, pre_m, post6, pre6 };
+struct DmAddr {
+  DmKind kind = DmKind::abs;
+  unsigned ireg = 0;
+  unsigned mreg = 0;
+  std::uint32_t value = 0;
+  std::int64_t literal = 0;  // the modifier or address as written
+};
+
+// A DM modifier or address literal. A unary '+' is rejected, as asm21k does (asm21k_reject_v9.tsv
+// `R4 = DM(I5, +2)`, `R4 = DM(+2, I5)`).
+std::optional<std::int64_t> dm_literal(Cursor& c) {
+  if (c.is("+")) fail("unary '+' on a DM modifier or address is not accepted (asm21k rejects it); write the value without '+'");
+  return int_literal(c);
+}
 
 DmAddr parse_dm(Cursor& c) {
   DmAddr a;
@@ -873,7 +888,7 @@ DmAddr parse_dm(Cursor& c) {
       if (auto m = dag_reg_of(c.peek()); m && m->cls == 'M') {
         a.mreg = dag1_index(c.next(), 'M', "A-33");
         a.kind = DmKind::post_m;
-      } else if (auto v = int_literal(c)) {
+      } else if (auto v = dm_literal(c)) {
         // Type 4 DATA: 6-bit two's-complement modify value (TR p. A-36).
         if (*v < -32 || *v > 31)
           fail("DM(I" + std::to_string(a.ireg) + ", " + std::to_string(*v) +
@@ -894,7 +909,7 @@ DmAddr parse_dm(Cursor& c) {
     c.expect(")", "')' after the DM address");
     return a;
   }
-  auto v = int_literal(c);
+  auto v = dm_literal(c);
   if (!v) {
     if (is_symbol(c.peek())) fail("symbolic DM addresses are not supported (no DM segments in this assembler)");
     fail("expected a DM address or modifier");
@@ -909,6 +924,7 @@ DmAddr parse_dm(Cursor& c) {
     a.kind = DmKind::t15;
     a.ireg = d->n;
     a.value = static_cast<std::uint32_t>(*v);
+    a.literal = *v;
   } else {
     if (*v < 0 || *v > 0xFFFFFFFFLL) fail("DM address " + hexs(*v) + " outside 0..0xFFFFFFFF (TR p. A-63)");
     a.value = static_cast<std::uint32_t>(*v);
@@ -921,7 +937,8 @@ const char* dm_type_name(DmKind k) {
   switch (k) {
     case DmKind::abs: return "Type 14";
     case DmKind::t15: return "Type 15";
-    case DmKind::post6: return "Type 4";
+    case DmKind::post6:
+    case DmKind::pre6: return "Type 4";
     default: return "Type 3";
   }
 }
@@ -934,6 +951,7 @@ void set_dm(Instruction& i, const DmAddr& a, bool store, unsigned rn) {
     case DmKind::post_m: i.op = store ? Op::dm_store_post : Op::dm_load_post; break;
     case DmKind::pre_m: i.op = store ? Op::dm_store_pre : Op::dm_load_pre; break;
     case DmKind::post6: i.op = store ? Op::dm_store_post6 : Op::dm_load_post6; break;
+    case DmKind::pre6: i.op = store ? Op::dm_store_pre6 : Op::dm_load_pre6; break;
   }
   i.rn = rn;
   i.ireg = (a.kind == DmKind::abs) ? 0 : a.ireg;
@@ -985,7 +1003,18 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
     if (explicit_if) fail(std::string(what) + " has no condition field; IF is not allowed");
   };
   // Types 3 and 4 have a COND field, but v0.9 requires COND = TRUE (DOMAIN_V9 s.1, A9-6).
-  auto move_cond = [&](DmKind k) {
+  // `IF TRUE DM(<n>, Ia)` selects Type 4 premodify, as asm21k does (asm21k_words_v9.tsv
+  // f16_v9.asm:460-587); without IF, or with n outside -32..31, there is no such choice.
+  auto move_cond = [&](DmAddr& a) {
+    const DmKind k = a.kind;
+    if (k == DmKind::t15 && explicit_if && cond == Cond::always) {
+      if (a.literal < -32 || a.literal > 31)
+        fail("IF TRUE DM(" + std::to_string(a.literal) + ", I" + std::to_string(a.ireg) +
+             ") selects Type 4 (TR p. A-35), whose modifier must be in -32..31 (TR p. A-36)");
+      a.kind = DmKind::pre6;
+      a.value = static_cast<std::uint32_t>(a.literal) & 0x3Fu;
+      return;
+    }
     if (k == DmKind::abs || k == DmKind::t15) {
       no_cond(dm_type_name(k));
     } else if (cond != Cond::always) {
@@ -1006,7 +1035,7 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
       if (s.kind == Tok::num || s.up == "-") fail("immediate store DM(...) = <data> (Type 16) is outside the contract");
       const Tok& src = c.next();
       c.expect_end("after the store source register");
-      move_cond(a.kind);
+      move_cond(a);
       if (set_dag_dm(i, a, true, src)) return r;
       Reg reg = data_register(src, "store source");
       set_dm(i, a, true, reg.n);
@@ -1021,7 +1050,7 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
         c.p = 3;
         DmAddr a = parse_dm(c);
         c.expect_end("after DM(...)");
-        move_cond(a.kind);
+        move_cond(a);
         if (set_dag_dm(i, a, false, c0[0])) return r;
         Reg reg = data_register(c0[0], "load destination");
         set_dm(i, a, false, reg.n);
