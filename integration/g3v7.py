@@ -248,7 +248,7 @@ def parse_cases_v7(path: Path) -> list[dict]:
         e = blank(f[2])
         check(f[3] == "always", f"{path}:{n}: DO has no condition")
         e["imm"] = int(f[8], 16)
-        e["count"] = int(f[16], 16)
+        e["count"] = 0 if f[16] == "-" else int(f[16], 16)
         check(e["imm"] < 1 << 24 and e["count"] < 1 << 16, f"{path}:{n}: DO fields")
         if f[2] == "do_lce_r":
             e["rx"] = int(f[5])
