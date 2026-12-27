@@ -79,3 +79,31 @@ add_test(NAME machine.v3.kernels COMMAND machine_v3_kernels_test 21065 300)
 add_test(NAME machine.v3.atomic COMMAND machine_v3_atomic_test 21065 40000)
 add_test(NAME machine.v3.random COMMAND machine_v3_random_test 21065 200000)
 add_test(NAME machine.v3.v031 COMMAND machine_v3_v031_test)
+
+# ---- G3c: contract v0.4 (lab::v4::execute/step/run, D-022) -------------------
+# execute_v4.cpp references lab::v4::decode as an external symbol (decoder lane).
+target_sources(lab_machine PRIVATE execute_v4.cpp)
+
+# TEST-ONLY v4 stub decoder (table of logical instructions behind made-up words,
+# tag 0xD7). Never linked into lab_machine; integration links lab_decoder.
+add_library(machine_stub_decoder_v4 STATIC tests/stub_decoder_v4.cpp)
+target_link_libraries(machine_stub_decoder_v4 PUBLIC lab_contract)
+set_target_properties(machine_stub_decoder_v4 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder_v4 PRIVATE ${LAB_MACHINE_WARNINGS})
+
+foreach(t IN ITEMS jump mf random program atomic v3same)
+  add_executable(machine_v4_${t}_test tests/${t}_v4.cpp)
+  target_link_libraries(machine_v4_${t}_test PRIVATE lab_machine machine_stub_decoder_v4)
+  set_target_properties(machine_v4_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v4_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v4_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+# v3same also runs lab::v3::execute, whose object references lab::v3::decode.
+target_link_libraries(machine_v4_v3same_test PRIVATE machine_stub_decoder_v3)
+
+add_test(NAME machine.v4.jump COMMAND machine_v4_jump_test)
+add_test(NAME machine.v4.mf COMMAND machine_v4_mf_test)
+add_test(NAME machine.v4.random COMMAND machine_v4_random_test 21065 200000)
+add_test(NAME machine.v4.program COMMAND machine_v4_program_test 21065 20000)
+add_test(NAME machine.v4.atomic COMMAND machine_v4_atomic_test 21065 40000)
+add_test(NAME machine.v4.v3same COMMAND machine_v4_v3same_test 21065 200000)
