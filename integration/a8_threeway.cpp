@@ -12,7 +12,8 @@ using namespace lab::v8;
 struct Slot { std::string name, kind, type; std::uint32_t addr; };
 static std::vector<std::string> split(const std::string& s, char c) {
   std::vector<std::string> v; std::string x; std::istringstream is(s);
-  while (std::getline(is, x, c)) v.push_back(x); return v;
+  while (std::getline(is, x, c)) v.push_back(x);
+  return v;
 }
 int main(int argc, char** argv) {
   if (argc != 4) { std::fprintf(stderr, "usage: a8run words.txt rows.tsv ret_sync\n"); return 2; }
