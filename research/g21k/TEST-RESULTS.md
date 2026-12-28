@@ -517,6 +517,50 @@ TEST: 4/4 pass, also inside `scripts/test.sh`. Mutation checks on a scratch copy
 
 **Not checked:** execution, circular-buffer wrap and the I update (HV-circ, HV-premod, HV-imm6wrap, HV-cb7, HV-lwrite), and route 3 for the v0.9 tables.
 
+### R16. Contract v0.10 (D-030, shifter) through route 2 (main `5fe3799`, 2026-12-28)
+
+**Repro:** `research/g21k/build/assemble_v10.sh <route-2 build> <fresh out dir>` (also the last step of `run_all.sh`). Same pipeline as R15 (`v7_tsv.main` checks, run with `build/v10_tsv.py`'s decoder; negatives through `build/v10_reject.py` = `v7_reject.py` with `tr_check.V10`; `tr_check.py --v10` for the corpus; `build/v10_shiftop.py` for the SHIFTOP table). `fixtures/f16_v10.asm` is the output of `build/gen_v10_corpus.py`. TEST, 2026-12-28: a second run reports all 8 tables "same" (exit 0); `assemble_v4.sh` … `assemble_v9.sh` still report every table "same", and the v1 `tr_check.tsv` regenerates byte-identically (the v0.10 reading is behind `tr_check.V10`).
+
+**1. The 3 V10 kernels, verbatim** (`fixtures/v10/<kernel>.asm`, same 5 wrapper lines, `line` = listing line + 5).
+- **3/3 assembled and linked, 0 errors, 0 warnings; no spelling was rejected** (`R5 = R5 OR FDEP R4 BY 16:8`, `(SE)`, `BY 4:12`, `BTST R4 BY 31` and the Type 9 ELSE with `R6 = ASHIFT R0 BY R7` all assemble). **54 words:** shifts 19, fields 17, bits 18. Relocations: the 3 `JUMP (PC, ret_sync)` rows and, in bits, `IF LT JUMP (PC, bits_neg), ELSE …` and `JUMP (PC, bits_done)` (all R_PCRLONG).
+- **TR meaning check (`v10_check.tsv`): 54/54 agree.**
+- Words: `R2 = LSHIFT R0 BY R1;` `013e00200201`, `R5 = LSHIFT R0 BY -16;` `023e7800f050` (DATAEX 1111), `R5 = R5 OR LSHIFT R0 BY 16;` `023e00081050`, `R6 = R6 OR ASHIFT R7 BY 1;` `023e00090167`, `R4 = FEXT R0 BY 24:8 (SE);` `023e10121840` (imm 0x218), `R8 = R8 OR FDEP R2 BY 4:12 (SE);` `023e181b0482` (imm 0x304), `R6 = FDEP R4 BY R1 (SE);` `013e0024c641`, `BTST R4 BY 31;` `023e00331f04` (RN = 0), `IF LT JUMP (PC, bits_neg), ELSE R6 = ASHIFT R0 BY R7;` `090212204607` (Type 9, COND LT, RELADDR +2, E = 1).
+
+**2. Corpus `f16_v10.asm` → `asm21k_words_v10.tsv` / `asm21k_linked_v10.tsv` (1625 rows, 0 relocations), `tr_check_v10.tsv`: 1625/1625 agree, 0 warnings.**
+
+| Section | Content | Rows |
+|---|---|---|
+| R | the 15 in-scope Table B-6 ops in register form (Type 2, CU = 10), 16 rows each: R0–R15 in every field | 240 |
+| D8 | the 9 data8 ops in Type 6 with R0–R15 and 16 edge values each; every data8 −128…127 for LSHIFT and for BCLR; 5 hex spellings | 661 |
+| FLD | the 6 field ops with R0–R15 and 14 bit6:len6 pairs each (len6 = 1, len6 = 32, bit6 + len6 = 32, 31:1, 0:31 …) | 182 |
+| RANGE | encodable, outside the DOMAIN_V10 §3 operand domain: counts ±32, ±33, ±40, ±64, 127, −128; positions 32…127, −1, −32, −128; fields 0:0, 63:63, 32:32, 31:2, 0:33, 32:1, 1:0, 0:63, 63:0, 17:16 | 142 |
+| COND | IF c, c ∈ {EQ, NE, LT, GE, LE, GT, TRUE}, for every op in both forms | 210 |
+| COP | every op (register form) as the compute of `RTS`, `IF c RTS`, `IF c RTS (DB), ELSE`, `JUMP (PC, n)`, `IF c JUMP (PC, n) (DB)`, `IF c JUMP (PC, n), ELSE`, `CALL (PC, n)`, `IF c CALL (PC, n) (DB), ELSE` | 120 |
+| X-EXP / X-T6DM / X-SVSZ / X-T3 | neighbours: EXP, EXP (EX), LEFTZ, LEFTO, FPACK, FUNPACK; Type 6 with DM/PM access; IF SV / NOT SV / SZ / NOT SZ; shifter compute + DM move (Type 3) | 29 / 12 / 25 / 4 |
+
+The 1555 in-contract rows classify from their bits (DOMAIN_V10 §1) as the op their text names; all 70 neighbours classify as unsupported. **`shiftop_v10.tsv`: for all 15 ops the Type 6 SHIFTOP is OPCODE[7:2] of the Type 2 opcode, and OPCODE[1:0] = 00** (lshift 00, or_lshift 08, ashift 01, or_ashift 09, rot 02, bclr 31, bset 30, btgl 32, btst 33, fdep 11, or_fdep 19, fdep_se 13, or_fdep_se 1b, fext 10, fext_se 12).
+
+**3. Negatives (`reject_v10.tsv` → `asm21k_reject_v10.tsv`): 99 rows, 55 accepted (0 with a warning), 41 rejected, 3 hangs.**
+- 13 accepted as expected, all equal to the TR word: data8 edges 127 / −128 / −0x80, BCLR BY −128, FDEP 63:63 and 0:0, the TR A-39 examples in Table B-6 order (`IF GT R2 = LSHIFT R6 BY 30, DM(I4,M4)=R0;` → `892480001e26`, `IF NOT SZ R3=FEXT R1 BY 8:4;` → `023008100831`), Type 6 with `F4` and with PM(I8, M8), IF TRUE, IF SZ RTS.
+- 41 rejected as expected: bit6/len6 ≥ 64 ("Bit field specifier is out of range."), `BY 8:8:8`, `bit6:len6` on LSHIFT/BCLR, `(SE)` on LSHIFT/ROT, Rn ≠ Rn in OR forms ("Illegal register specification in shifter instruction."), OR ROT / OR FEXT / OR BSET, `R1 = BTST`, one-operand ops with BY, FPACK/FUNPACK with the wrong register class, F registers, R16, `BY M1`, the TR A-39 example as printed (`R2=R6 LSHIFT BY 30`), **every immediate shifter compute outside Type 6** (Type 9 ELSE, JUMP/CALL (PC, n), RTS; matches TR p. B-63), shifter multifunction, and Type 6 accesses with data6, premodify, an absolute address, mixed DAGs, a non-dreg or two accesses.
+- **3 hangs** (a21000 loops printing the syntax error, killed after 20 s): `R1 = FEXT R2 BY 8;`, `R1 = FDEP R2 BY 8;`, `R1 = LSHIFT R2 BY;`.
+- **32 accepted although the TR excludes them** (match `DIFFERS`, tr_verdict not-in-tr), all silently:
+  - 22 out-of-range data8: asm21k writes **value mod 4096 into the 12-bit DATAEX:DATA** (`assemble.c:217`, `:591`, `:599`; no range check). 128 → `0x080` (DATAEX 0000), 255 → `0x0ff`, 256 → `0x100`, 1000 → `0x3e8`, 2047 → `0x7ff`, 2048 → `0x800`, 4095 → `0xfff`, 4096 → `0x000`, −129 → `0xf7f`, −2049 → `0x7ff`, `0x100000000` → `0xfff` (32-bit saturation first). The v0.10 decoder rule "DATAEX = sext(DATA[7])" makes 18 of these words `unsupported`; 4 wrap back to a valid word and are **silently misread**: `BY 4095`, `BY 0xFFFFFFFF` and `BY 0x100000000` give the word of `BY -1`, and `BY 4096` gives the word of `BY 0`.
+  - 6 negative bit6/len6 values wrap modulo 64 (`y_tab.c:5258-5274` checks only `> 63`): `-1:8` → 63:8, `8:-1` → 8:63, `-64:8` → 0:8, `0:-64` → 0:0, `-65:8` → 63:8, `63:-1` → 63:63.
+  - 2 `(EX)` on FEXT is ignored: `R1 = FEXT R2 BY 8:8 (EX);` = plain FEXT `023e10100812`, `R1 = FEXT R2 BY R3 (EX);` = `013e00240123`.
+  - 2 ELSE without a condition (Type 9 and Type 11), as v0.6.
+- 10 `undefined` spellings are evaluated: `+3`, `1+2`, `-0`, `2*3`, `8 : 8`, `4+4:8`, `0x08:010` (010 is decimal 10, not octal), extra spaces, no spaces, lower case.
+
+**4. Offline CTests** (`tests/check_v10.py`): `research.g21k.v10.{kernels,corpus,reject,fields}`.
+- `kernels`: verbatim listings, counts, line = listing line + 5, re-decode, 6 pinned words.
+- `corpus`: generator equality; the TR builder on all 1625 words; bit classification; coverage of R0–R15 in every field of every op and form, data8 −128…127 (LSHIFT, BCLR), data8 edges for every op, the bit6:len6 edges and out-of-domain fields for every field op, all 7 conditions for every op in both forms, every op as the cop of RTS/JUMP/CALL with and without ELSE, and the neighbour kinds.
+- `reject`: row order, TR words, the 32 known acceptances, 10 undefined spellings and 3 hangs pinned; the mod-4096 rule and the DATAEX decoder rule per accepted data8 row.
+- `fields`: the TR-only decode (`v10_tsv.decode`) of all 1625 words equals their text; every field of the 1555 in-contract words is asserted (Type 2 CU 21:20 = 10, OPCODE 19:12, RN/RX/RY; Type 6 blanks, COND, DATAEX 30:27, bit 22, SHIFTOP 21:16, DATA 15:8, RN 7:4, RX 3:0; Type 9/11 B, COND, RELADDR, J, E); `shiftop_v10.tsv` regenerates; 4 extra checks (Type 6 with access, DATAEX polarity, SV/NOT SZ codes, EXP opcode).
+
+TEST: 4/4 pass, also inside `scripts/test.sh`. Mutation checks on a scratch copy: changing the FEXT (SE) kernel word's SHIFTOP makes `kernels` fail; changing a corpus LSHIFT opcode to FEXT makes `corpus` (TR word) and `fields` (decode) fail.
+
+**Not checked:** execution, flags (sz/sv/ss) and every HV-* item of DOMAIN_V10 §6, and route 3 for the v0.10 tables.
+
 ## Uncertainties
 
 - U1. TR figures were read from pdftotext layout, not rendered pages. Field positions agree with g21k and with the earlier rendered-page derivations (GAIN.md), but Type 6 DATAEX (bits 30:27) and Type 19 I (34:32) were inferred from text column alignment. Their agreement with g21k is TEST; their TR reading is HYP.

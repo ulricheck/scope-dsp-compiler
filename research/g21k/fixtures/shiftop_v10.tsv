@@ -1,0 +1,16 @@
+op	tr_syntax	tr_opcode	tr_opcode_bits	type2_opcode_seen	type6_shiftop_seen	opcode_7_2	opcode_1_0	rows_r	rows_i	shiftop_is_opcode_7_2
+lshift	Rn = LSHIFT Rx BY Ry|imm	00	0000 0000	00	00	00	0	31	290	yes
+or_lshift	Rn = Rn OR LSHIFT Rx BY Ry|imm	20	0010 0000	20	08	08	0	31	33	yes
+ashift	Rn = ASHIFT Rx BY Ry|imm	04	0000 0100	04	01	01	0	31	34	yes
+or_ashift	Rn = Rn OR ASHIFT Rx BY Ry|imm	24	0010 0100	24	09	09	0	31	33	yes
+rot	Rn = ROT Rx BY Ry|imm	08	0000 1000	08	02	02	0	31	34	yes
+bclr	Rn = BCLR Rx BY Ry|imm	c4	1100 0100	c4	31	31	0	31	287	yes
+bset	Rn = BSET Rx BY Ry|imm	c0	1100 0000	c0	30	30	0	31	32	yes
+btgl	Rn = BTGL Rx BY Ry|imm	c8	1100 1000	c8	32	32	0	31	31	yes
+btst	BTST Rx BY Ry|imm	cc	1100 1100	cc	33	33	0	31	32	yes
+fdep	Rn = FDEP Rx BY Ry|imm	44	0100 0100	44	11	11	0	31	48	yes
+or_fdep	Rn = Rn OR FDEP Rx BY Ry|imm	64	0110 0100	64	19	19	0	31	47	yes
+fdep_se	Rn = FDEP Rx BY Ry|imm (SE)	4c	0100 1100	4c	13	13	0	31	47	yes
+or_fdep_se	Rn = Rn OR FDEP Rx BY Ry|imm (SE)	6c	0110 1100	6c	1b	1b	0	31	47	yes
+fext	Rn = FEXT Rx BY Ry|imm	40	0100 0000	40	10	10	0	31	48	yes
+fext_se	Rn = FEXT Rx BY Ry|imm (SE)	48	0100 1000	48	12	12	0	31	47	yes

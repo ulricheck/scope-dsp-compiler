@@ -44,6 +44,7 @@ LAB_JOBS=4 ./build.sh "$SRC" /path/out/build-m32 m32       # route 2 (also: lega
 ./assemble_v7.sh /path/out/build-m32 /path/out/out-v7   # contract v0.7 kernels, f15 corpus, v7 negatives (TEST-RESULTS R13)
 ./assemble_v8.sh /path/out/build-m32 /path/out/out-v8   # contract v0.8 kernels, f15_v8 corpus, v8 negatives (TEST-RESULTS R14)
 ./assemble_v9.sh /path/out/build-m32 /path/out/out-v9   # contract v0.9 kernels, f16_v9 corpus (gen_v9_corpus.py), v9 negatives (TEST-RESULTS R15)
+./assemble_v10.sh /path/out/build-m32 /path/out/out-v10 # contract v0.10 shifter kernels, f16_v10 corpus (gen_v10_corpus.py), v10 negatives, shiftop_v10 (TEST-RESULTS R16)
 ```
 
 - The images need the network once, when they are built: `docker build -f Dockerfile.{multilib,i386,gcc}`. After that every step runs with `--network none`.

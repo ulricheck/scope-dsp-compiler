@@ -1,0 +1,100 @@
+expect	text	reason
+reject	R1 = LSHIFT R2 BY 128;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY 255;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY 0x80;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY 0xFF;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY 256;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY 1000;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY 2047;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY 2048;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY 4095;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY 4096;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY -129;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY -200;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY -256;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY -2048;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY -2049;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY 0xFFFFFFFF;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = LSHIFT R2 BY 0x100000000;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = ROT R2 BY 300;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	R1 = BSET R2 BY 200;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA; a bit position > 127 is also outside DOMAIN_V10 s.3
+reject	R1 = BSET R2 BY 0x80;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	BTST R2 BY 255;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+reject	BTST R2 BY 128;	TR A-40: DATA is an 8-bit immediate (read as two's complement -128..127, DOMAIN_V10 s.1 s8(DATA)); probes how asm21k fills DATAEX:DATA
+accept	R1 = LSHIFT R2 BY 127;	edge of <data8>: DATAEX 0000
+accept	R1 = LSHIFT R2 BY -128;	edge of <data8>: DATAEX = sext(DATA[7]) = 1111
+accept	R1 = LSHIFT R2 BY -0x80;	hex spelling of -128
+accept	R1 = BCLR R2 BY -128;	negative bit position: TR encodes it, DOMAIN_V10 s.3 excludes it (HV-bitneg)
+reject	R1 = FDEP R2 BY 64:1;	TR A-40: <bit6> and <len6> are two 6-bit values (0..63)
+reject	R1 = FDEP R2 BY 0:64;	TR A-40: <bit6> and <len6> are two 6-bit values (0..63)
+reject	R1 = FDEP R2 BY -1:8;	TR A-40: <bit6> and <len6> are two 6-bit values (0..63)
+reject	R1 = FDEP R2 BY 8:-1;	TR A-40: <bit6> and <len6> are two 6-bit values (0..63)
+reject	R1 = FDEP R2 BY -64:8;	TR A-40: <bit6> and <len6> are two 6-bit values (0..63)
+reject	R1 = FDEP R2 BY 0:-64;	TR A-40: <bit6> and <len6> are two 6-bit values (0..63)
+reject	R1 = FDEP R2 BY -65:8;	TR A-40: <bit6> and <len6> are two 6-bit values (0..63)
+reject	R1 = FDEP R2 BY 63:-1;	TR A-40: <bit6> and <len6> are two 6-bit values (0..63)
+reject	R1 = FEXT R2 BY 100:100;	TR A-40: <bit6> and <len6> are two 6-bit values (0..63)
+accept	R1 = FDEP R2 BY 63:63;	encodable edge (imm = 0xFFF); outside the DOMAIN_V10 s.3 field domain
+accept	R1 = FDEP R2 BY 0:0;	encodable edge len6 = 0; outside the DOMAIN_V10 s.3 field domain (HV-fd)
+reject	R1 = FEXT R2 BY 8;	TR Table B-6 syntax: FEXT/FDEP take Ry or <bit6>:<len6>, not one value
+reject	R1 = FDEP R2 BY 8;	TR Table B-6 syntax: FEXT/FDEP take Ry or <bit6>:<len6>, not one value
+reject	R1 = LSHIFT R2 BY;	TR Table B-6 syntax: operand missing
+reject	R1 = FEXT R2 BY 8:8:8;	TR Table B-6 syntax
+reject	R1 = LSHIFT R2 BY 8:8;	TR Table B-6 syntax: <bit6>:<len6> only for FDEP/FEXT
+reject	R1 = BCLR R2 BY 3:4;	TR Table B-6 syntax: <bit6>:<len6> only for FDEP/FEXT
+reject	R1 = FDEP R2 BY R3:R4;	TR Table B-6 syntax
+reject	R1 = LSHIFT R2 BY 3 (SE);	TR Table B-6 syntax: (SE) only for FDEP/FEXT
+reject	R1 = LSHIFT R2 BY R3 (SE);	TR Table B-6 syntax: (SE) only for FDEP/FEXT
+reject	R1 = ROT R2 BY R3 (SE);	TR Table B-6 syntax: (SE) only for FDEP/FEXT
+reject	R1 = FEXT R2 BY 8:8 (EX);	TR Table B-6 syntax: (EX) belongs to EXP only (TR B-64)
+reject	R1 = FEXT R2 BY R3 (EX);	TR Table B-6 syntax: (EX) belongs to EXP only (TR B-64)
+reject	R1 = R2 OR LSHIFT R3 BY 4;	TR Table B-6 syntax: OR forms are Rn = Rn OR ... (same Rn)
+reject	R1 = R2 OR LSHIFT R3 BY R4;	TR Table B-6 syntax: OR forms are Rn = Rn OR ... (same Rn)
+reject	R1 = R2 OR FDEP R3 BY 4:4;	TR Table B-6 syntax: OR forms are Rn = Rn OR ... (same Rn)
+reject	R1 = R1 OR ROT R2 BY 3;	TR Table B-6 syntax: no OR ROT
+reject	R1 = R1 OR FEXT R2 BY 3:4;	TR Table B-6 syntax: no OR FEXT
+reject	R1 = R1 OR BSET R2 BY 3;	TR Table B-6 syntax: no OR BSET
+reject	R1 = BTST R2 BY 3;	TR Table B-6 syntax: BTST has no result register
+reject	R1 = EXP R2 BY 3;	TR Table B-6 syntax: EXP takes one operand
+reject	R1 = LEFTZ R2 BY 3;	TR Table B-6 syntax: LEFTZ takes one operand
+reject	R1 = FPACK R2;	TR Table B-6 syntax: Rn = FPACK Fx
+reject	R1 = FUNPACK R2;	TR Table B-6 syntax: Fn = FUNPACK Rx
+reject	R1 = LSHIFT F2 BY 3;	TR Table B-6 syntax: Rx is a fixed-point register
+reject	F1 = LSHIFT R2 BY 3;	TR Table B-6 syntax: Rn is a fixed-point register
+reject	R16 = LSHIFT R2 BY 3;	TR Table A-9: R0-R15
+reject	R1 = LSHIFT R2 BY M1;	TR Table B-6 syntax: Ry is a register file register
+reject	IF GT R2=R6 LSHIFT BY 30, DM(I4,M4)=R0;	TR A-39 example text as printed (operand order differs from Table B-6)
+accept	IF GT R2 = LSHIFT R6 BY 30, DM(I4,M4)=R0;	TR A-39 example in Table B-6 order: Type 6 with data access
+accept	IF NOT SZ R3=FEXT R1 BY 8:4;	TR A-39 example (Type 6, COND NOT SZ)
+reject	IF LT JUMP (PC, 3), ELSE R6 = ASHIFT R0 BY 3;	TR p. B-63: a COMPUTE field takes the shifter y-input from the Register File; only Type 6 has an immediate
+reject	JUMP (PC, 3), R6 = LSHIFT R0 BY 3;	TR p. B-63: a COMPUTE field takes the shifter y-input from the Register File; only Type 6 has an immediate
+reject	RTS, R1 = LSHIFT R2 BY 3;	TR p. B-63: a COMPUTE field takes the shifter y-input from the Register File; only Type 6 has an immediate
+reject	IF EQ RTS, ELSE R1 = FEXT R2 BY 8:8;	TR p. B-63: a COMPUTE field takes the shifter y-input from the Register File; only Type 6 has an immediate
+reject	CALL (PC, 3), R1 = BSET R2 BY 3;	TR p. B-63: a COMPUTE field takes the shifter y-input from the Register File; only Type 6 has an immediate
+reject	R1 = LSHIFT R2 BY 3, R4 = R5 + R6;	TR Table B-10: no multifunction with the shifter
+reject	R1 = ASHIFT R2 BY R3, R4 = R5 + R6;	TR Table B-10: no multifunction with the shifter
+reject	R1 = LSHIFT R2 BY R3, R4 = R5 * R6 (SSF);	TR Table B-10: no multifunction with the shifter
+reject	R1 = LSHIFT R2 BY 3, DM(I0, 2) = R4;	TR A-39 Type 6 access is DM(Ia, Mb) / PM(Ic, Md) with a dreg (no immediate modifier)
+reject	R1 = LSHIFT R2 BY 3, DM(M0, I0) = R4;	TR A-39 Type 6 access is DM(Ia, Mb) / PM(Ic, Md) with a dreg (postmodify only)
+reject	R1 = LSHIFT R2 BY 3, DM(0xC100) = R4;	TR A-39 Type 6 access is DM(Ia, Mb) / PM(Ic, Md) with a dreg
+reject	R1 = LSHIFT R2 BY 3, DM(I0, M8) = R4;	TR A-39 Type 6 access is DM(Ia, Mb) / PM(Ic, Md) with a dreg (DAG1 I and M)
+reject	R1 = LSHIFT R2 BY 3, PM(I0, M0) = R4;	TR A-39 Type 6 access is DM(Ia, Mb) / PM(Ic, Md) with a dreg (PM uses DAG2)
+reject	R1 = LSHIFT R2 BY 3, DM(I0, M0) = M4;	TR A-39 Type 6 access is DM(Ia, Mb) / PM(Ic, Md) with a dreg (dreg only)
+reject	R1 = LSHIFT R2 BY 3, DM(I0, M0) = R4, R5 = PM(I8, M8);	TR A-39 Type 6 access is DM(Ia, Mb) / PM(Ic, Md) with a dreg (one access)
+accept	R1 = LSHIFT R2 BY 3, DM(I0, M0) = F4;	Type 6 dreg spelled F4 (same register file location)
+accept	R1 = LSHIFT R2 BY 3, PM(I8, M8) = R4;	Type 6 with a PM access, G = 1
+reject	JUMP (PC, 3), ELSE R1 = LSHIFT R2 BY R3;	TR A-48: ELSE needs a condition
+reject	RTS, ELSE R1 = LSHIFT R2 BY R3;	TR A-55: ELSE needs a condition
+accept	IF TRUE R1 = LSHIFT R2 BY 3;	IF TRUE: COND 11111 as without IF
+accept	IF TRUE BTST R2 BY R3;	IF TRUE BTST, Type 2
+accept	IF SZ RTS, R1 = LSHIFT R2 BY R3;	SZ condition on a Type 11 cop (neighbour)
+undefined	R1 = LSHIFT R2 BY +3;	expression or spacing spelling; asm21k evaluates it
+undefined	R1 = LSHIFT R2 BY 1+2;	expression or spacing spelling; asm21k evaluates it
+undefined	R1 = LSHIFT R2 BY -0;	expression or spacing spelling; asm21k evaluates it
+undefined	R1 = LSHIFT R2 BY 2*3;	expression or spacing spelling; asm21k evaluates it
+undefined	R1 = FDEP R2 BY 8 : 8;	expression or spacing spelling; asm21k evaluates it
+undefined	R1 = FDEP R2 BY 4+4:8;	expression or spacing spelling; asm21k evaluates it
+undefined	R1 = FDEP R2 BY 0x08:010;	expression or spacing spelling; asm21k evaluates it
+undefined	R1 = LSHIFT R2 BY -3 ;	expression or spacing spelling; asm21k evaluates it
+undefined	R1=LSHIFT R2 BY-3;	expression or spacing spelling; asm21k evaluates it
+undefined	r1 = lshift r2 by -3;	expression or spacing spelling; asm21k evaluates it

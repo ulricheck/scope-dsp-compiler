@@ -22,6 +22,7 @@ Lane lab/g21k, worker report, 2026-12-26.
 - **Contract v0.4 (D-022, 2026-12-27).** All 8 V4 kernels assemble and link verbatim (78 words). The TR meaning matches the listing for 78/78 words. The f12 corpus has 57/57 TR agree. For v0.5, g21k encodes `(PC, lbl)` as lbl − address of the jump itself (OBS; section below and TEST-RESULTS R10).
 - **Contract v0.7 (D-025, 2026-12-27).** All 4 V7 kernels assemble and link verbatim (47 words, 47/47 TR agree). Type 12 fields as emitted agree with TR A-58/A-59 (DATA 39:24, UREG 39:32, RELADDR 23:0); a label end encodes lbl − DO address. g21k does not convert a numeric absolute end address (TR A-59 says it should), accepts `UNTIL NOT LCE`, negative counts and `R16` silently, and hangs on a DO without UNTIL (section below).
 - **Contract v0.8 (D-027, 2026-12-27).** All 4 V8 kernels assemble and link verbatim (58 words, 58/58 TR agree; no listing amendment needed). 695 corpus words (22 ops × R0–R15 × 7 conditions × Type 2/9/11) and 48 accepted negatives equal the TR Table B-1/B-2 words; min_f32 = 0xE1, max_f32 = 0xE2. g21k rejects F/R mixtures, still accepts ELSE without a condition and `(PC, 32)`, and hangs on `Rn = Rx - Ry + CI` (section below).
+- **Contract v0.10 (D-030, 2026-12-28).** All 3 V10 shifter kernels assemble and link verbatim (54 words, 54/54 TR agree; no spelling rejected). 1625 corpus words (15 Table B-6 ops × R0–R15 × register/immediate forms, data8 −128…127, bit6:len6 edges, 7 conditions, Type 9/11 cops) equal the TR words; SHIFTOP = OPCODE[7:2] for all 15 ops (OBS). asm21k writes data8 modulo 4096 into DATAEX:DATA without a range check, wraps negative bit6/len6 modulo 64, drops `(EX)` on FEXT, and hangs on `FEXT/FDEP Rx BY <n>` (section below).
 - **Licence.** The binutils are GPL-2.0-or-later per the README and Makefiles. Two unused headers are "All Rights Reserved". The compiler backend is GPL-1.0-or-later. The lab ran the tools and committed only original material.
 - **Historical archives** (Task 5). The original ADI archives (`sharcdebug.zip`, `g21k-3.3-src.tar.Z`), and with them the ADI debugger and emulator sources, are not publicly retrievable today.
 
@@ -417,6 +418,59 @@ assembles the same as `R4`. `IF TRUE` gives COND 11111 in Types 3 and 4 but is a
 error on Types 14 and 17, which have no COND field. Expressions are evaluated:
 `DM(I5, 1+1)` is the same as `DM(I5, 2)`. A DAG2 index or modify in DM, or a DAG1 one in
 PM, is rejected ("Illegal data/program memory index/modify register").
+
+## Contract v0.10 research: the shifter (OBS/TEST, 2026-12-28)
+
+Inputs: main `5fe3799` (D-030), `include/lab/DOMAIN_V10.md`, `include/lab/contract_v10.hpp`,
+`integration/kernels/V10-KERNELS.md`, TR Table B-6 (pp. B-63/B-64), the compute field layout
+(p. B-1/B-2) and Type 6 (pp. A-39…A-41). Repro: `build/assemble_v10.sh` (TEST-RESULTS R16).
+These are assembler conventions, not hardware behaviour.
+
+**Kernels.** shifts, fields and bits assemble and link verbatim (0 errors, 0 warnings) into
+54 words (19, 17, 18). None of the spellings the task flagged is rejected: `R5 = R5 OR FDEP
+R4 BY 16:8`, `(SE)`, `BY 4:12` and `IF LT JUMP (PC, bits_neg), ELSE R6 = ASHIFT R0 BY R7`
+(Type 9 `090212204607`, E = 1). 54/54 TR-decoded meanings match the listing.
+
+**Field positions (TEST, 1625 corpus words).** Type 2 compute CU 21:20 = 10, OPCODE 19:12,
+RN 11:8, RX 7:4, RY 3:0, with the Table B-6 opcodes exactly as printed; BTST has RN = 0.
+Type 6 without access is 000 00010, COND 37:33, DATAEX 30:27, bits 39:38, 32:31, 26:22 = 0,
+SHIFTOP 21:16, DATA 15:8, RN 7:4, RX 3:0. With access it is 100 0 I M COND G(32) D(31)
+DATAEX DREG(26:23), G = 1 for PM and D = 1 for a write, as in v0.9. <bit6>:<len6> is
+imm = len6 << 6 | bit6 in DATAEX:DATA (TR A-40 text); e.g. `BY 4:12` → imm 0x304.
+
+**SHIFTOP = OPCODE[7:2] (OBS, HV-shiftop).** For all 15 in-scope ops, every Type 6 word
+carries OPCODE[7:2] of the op's Table B-6 opcode, and every opcode has OPCODE[1:0] = 00
+(`fixtures/shiftop_v10.tsv`). The TR names the field only ("Specifies the Shifter operation"),
+so this stays OBS of asm21k. The six excluded ops (EXP, EXP (EX), LEFTZ, LEFTO, FPACK,
+FUNPACK) have no immediate form, so no Type 6 word exists for them.
+
+**DATAEX for data8 (OBS, HV-dataex).** asm21k takes the operand as an integer and writes its
+low 12 bits into DATAEX:DATA (`asm/assemble.c:217` DATA = y & 0xFF, `:591`/`:599`
+DATAEX = (y & 0xF00) >> 8), with no range check and no message. Inside −128…127 this is
+exactly sext(DATA[7]) (DATAEX 1111 for negative values, 0000 otherwise), the reading
+DOMAIN_V10 §1 adopts. Outside it the value wraps modulo 4096: 128…255 give DATAEX 0000 with
+DATA[7] = 1 (the v0.10 decoder rejects them), 256…4095 set DATAEX bits, and 4096 or
+0xFFFFFFFF wrap back to the words of `BY 0` and `BY -1`.
+
+**Where asm21k and the TR disagree** (all outside v0.10; every case is in `asm21k_reject_v10.tsv`):
+1. **data8 is not range-checked**; it wraps modulo 4096 into DATAEX:DATA (above). The TR says
+   DATA is an 8-bit value and DATAEX is used only for the two 6-bit values.
+2. **Negative bit6/len6 wrap modulo 64.** `y_tab.c:5258-5274` rejects only values > 63 ("Bit
+   field specifier is out of range"), then masks each with 0x3F: `-1:8` is 63:8, `0:-64` is 0:0.
+3. **`(EX)` on FEXT is silently dropped**: `FEXT R2 BY 8:8 (EX)` and `FEXT R2 BY R3 (EX)` give
+   plain FEXT. Table B-6 has (EX) only on EXP.
+4. **ELSE without a condition** on Type 9 and Type 11 with a shifter compute (as v0.6).
+5. **TR A-39 example text** `IF GT R2=R6 LSHIFT BY 30, DM(I4,M4)=R0;` is a syntax error. The
+   Table B-6 order `R2 = LSHIFT R6 BY 30` assembles (`892480001e26`). This is a TR typo.
+6. **Assembler hangs**: `FEXT R2 BY 8`, `FDEP R2 BY 8` and `LSHIFT R2 BY` make a21000 print
+   the syntax error in a loop (killed after 20 s).
+
+**Agreements worth noting.** asm21k rejects every immediate shifter operand outside Type 6
+(Type 9 ELSE, JUMP/CALL (PC, n), RTS), as TR p. B-63 requires ("instruction types must obtain
+the y-input from the Register File"). OR forms need the same Rn on both sides; OR exists only
+for LSHIFT, ASHIFT and FDEP; (SE) only for FDEP/FEXT; BTST takes no Rn. No in-contract word
+disagrees with the TR (1555 corpus words, 70 neighbours, 54 kernel words, 13 accepted
+negatives).
 
 ## Remaining uncertainty
 
