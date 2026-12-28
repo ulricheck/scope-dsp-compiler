@@ -1203,3 +1203,49 @@ Merged through `integration/g2` into main at this commit.
 - **Next candidates:** delayv via data-register param routing; register loop
   bounds in the .abi; EXP/LEFTZ contract step; the C-runtime I7 ABI point.
 
+## 2026-12-28 · G4-A4: delayv param routing; all 29 sharc-kc kernels packaged
+
+- **Owner instruction:** "go ahead with delayv param routing".
+- **Interface:** MODULE-PACKAGING §9, G4-A4 (2a39be4). In `--module`, a
+  param that the absolute emission loads into a DAG register is read as
+  `Rk = DM(input<i>, I7); DM(_priv + s) = Rk; <dag> = DM(_priv + s);`. The
+  scratch word follows the slot layout. Domain rules and rejections are
+  unchanged.
+- **Lanes** (scope checked: each touched only its own folder):
+  - llvm 7b063c5 and 83ac948: delayv.s, with d → M0 via R0 (`_priv + 17`)
+    and step → M2 via R1 (`_priv + 18`). It is 26 words / 26 steps (+2 per
+    routed param), all other outputs byte-identical.
+    - Structural rule: exactly the triple and nothing else changed;
+      straight-line only, otherwise refused. 14 broken texts all flagged.
+    - Emulator: 35,840 runs × 3 images bit-exact; the out-of-domain
+      pointer/d/step cases give the same unsupported_state as the absolute
+      image.
+  - module 928f284 and fcf4cda: scratch words are sized, initialised to 0,
+    used by Type 14 only, written and read, and without gaps; they are
+    reported in the facts and in link_image. There is a new own source,
+    kroute, and 11 negative cases. delayv.dsp is 1730 bytes, syncCycles 29,
+    with 19 private words.
+  - g21k f38a87b: asm21k assembles and links delayv.s with no warnings
+    (26 words, 16 extern relocations). The kmod tables now cover 30 kernels
+    (253 relocations); the other 29 kernels' rows are byte-identical.
+- **Coordinator (TEST):**
+  - `integration.g4.reloc.kmod`, with its kernel list now globbed from the
+    module directory: 30 kernels, 240 extern relocations equal; delayv
+    linked-equal at two bases and against ld21k.
+  - `integration.g4.exec`: delayv reproduces all 199 lab.a8v9.v1 rows at two
+    placements, with both loaders agreeing (176 ok; 18 unsupported_state and
+    5 unsupported_number, as the oracle says). Max steps 26 ≤ syncCycles 29.
+    19,598 runs in total.
+  - The check now exempts only the scratch words after the slot layout, and
+    treats param_array words as read-only.
+  - **Gate fix:** the first g4p run failed 1 test,
+    `integration.g4.exec.negative`. The differential control flipped one
+    input bit, and for phase_acc that bit did not change the result on the
+    drawn input (the kernel order had shifted the seeded draws). The control
+    now corrupts the reference output of the first ok row (aa4d06e) and is
+    detected in 30/30.
+- **Gate:** `scripts/g4p.sh` 456/456 in Debug and Release, upstream loader
+  tests not skipped.
+- **Result:** every sharc-kc kernel (29) is packaged. Only pow_n is over
+  budget.
+
