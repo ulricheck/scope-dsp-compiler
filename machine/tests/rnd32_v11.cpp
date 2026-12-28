@@ -364,6 +364,29 @@ void kernel_step() {
   R40(m, 4, 0x5fffffffu, 0u);
 }
 
+// D-034: Machine{} defaults to mode1_pulsar2 = 0x000014FC (RND32 = 0, carried
+// bits only), so a default-constructed machine computes as MODE1 = 0 does on the
+// pinned lab_gain_f32 product (bcdd9efd:f3), not as mode1_v10 (bcdd9efe:00).
+void default_mode1_d034() {
+  static_assert(lab::v11::mode1_v10 == 0x00010000u && rnd32_1 == lab::v11::mode1_v10);
+  MT_CHECK(Machine{}.mode1 == 0x000014FCu);
+  MT_CHECK(Machine{}.mode1 == lab::v11::mode1_pulsar2);
+  Machine d;               // default MODE1
+  Machine z;
+  z.mode1 = rnd32_0;       // explicit MODE1 = 0
+  Machine v;
+  v.mode1 = lab::v11::mode1_v10;
+  for (Machine* m : {&d, &z, &v}) {
+    set40(*m, 4, 0x3e29667cu, 0); set40(*m, 5, 0xbe277555u, 0);
+    MT_ERR(EXEC(*m, op3(Op::mul_f32, 6, 4, 5)), Error::ok);
+  }
+  R40(d, 6, 0xbcdd9efdu, 0xf3u);
+  R40(v, 6, 0xbcdd9efeu, 0x00u);
+  MT_CHECK(d.mode1 == 0x000014FCu);  // carried, unchanged
+  z.mode1 = d.mode1;
+  MT_CHECK(d == z);                  // identical apart from MODE1
+}
+
 }  // namespace
 
 int main() {
@@ -378,5 +401,6 @@ int main() {
   multifunction();
   fixed_point_x();
   kernel_step();
+  default_mode1_d034();
   return finish("machine.v11.rnd32");
 }
