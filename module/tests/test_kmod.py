@@ -5,8 +5,11 @@ Kernel list: module/kernels/modules.tsv (data-driven). Every case assembles each
 source with `lab-asm --format obj` and builds the module in its own --work directory, so
 cases can run in parallel. Offline only. Exit 0 pass, 1 fail, 77 skip.
 
-usage: test_kmod.py CASE --asm LAB_ASM --root REPO --work DIR [--sndpulsar DIR]
-CASE: build reader inspector reimpl upstream link negative cycles
+usage: test_kmod.py CASE --asm LAB_ASM --root REPO --work DIR [--sndpulsar DIR] [--pin NAME] [--require-upstream]
+CASE: build reader inspector reimpl upstream link rack negative cycles
+--pin requires that upstream pin (ff06f21, or the fork 6a1f116; empty: detect). --require-upstream:
+link skips (77) instead of falling back to the reimplementation when the checkout is absent.
+upstream and rack write one report per kernel to WORK/reports/NAME.json.
 """
 from __future__ import annotations
 
@@ -235,7 +238,14 @@ def t_reimpl(a):
 
 def _harness(a, args):
     return run([sys.executable, "-I", os.path.join(MOD, "loader", "upstream_harness.py"),
-                f"--sndpulsar={a.sndpulsar}"] + args)
+                f"--sndpulsar={a.sndpulsar}", f"--pin={a.pin}"] + args)
+
+
+def _report(a, name, text):
+    d = os.path.join(a.work, "reports")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, f"{name}.json"), "w", encoding="utf-8") as fh:
+        fh.write(text)
 
 
 def link_map(facts) -> dict:
@@ -249,17 +259,61 @@ def t_upstream(a):
     if r.returncode == 77:
         print(r.stderr.strip())
         return 77
+    pins = set()
     for k, dsp, facts, _ in build_all(a):
         args = ["kmod", dsp, os.path.join(a.work, f"up_{k['name']}"), "--pm-base", "0x8400", "--dm-base", "0xC700"]
         for i, v in link_map(facts).items():
             args += ["--input", f"input{i}=0x{v:x}"]
         r = _harness(a, args)
         check(r.returncode == 0, f"{k['name']}: upstream kmod exit {r.returncode}: {r.stdout[-600:]} {r.stderr[-600:]}")
+        _report(a, k["name"], r.stdout)
+        if r.returncode == 0:
+            rep = json.loads(r.stdout)
+            pins.add(rep["pin"])
+            check(set(rep["op_shapes"]) <= set(OP_SHAPES), f"{k['name']}: op shapes {rep['op_shapes']}")
+            for which in ("default", "placed"):
+                h = rep["heap"][which]
+                check(h["unloaded"] == BASE_HEAP, f"{k['name']}: {which} heap after unload {h['unloaded']}")
+    print(f"upstream pins: {sorted(pins)}")
+
+
+# pulsar_modules.py:14-19 (both pins); the harness checks every op against the same list.
+OP_SHAPES = ("code(dsp:int,addr:int,data:bytes,label:str)", "data(dsp:int,addr:int,words:list[int],label:str)",
+             "patch(dsp:int,addrs:list[int],value:int,label:str)", "set(dsp:int,addr:int,value:int,label:str)",
+             "sysmsg(dsp:int,type:int,a:int,b:int,label:str)")
+BASE_HEAP = {"pm": [[0x8000, 0x200, 1], [0x8200, 0x1600, 0]], "dm": [[0xC400, 0x120, 1], [0xC520, 0x1AE0, 0]]}
+
+
+def t_rack(a):
+    """Fork pin only: the studio path Rack(board=PULSAR2).load(..., dsp=3) + set_in_pad + share_sync_output
+    + unload, compared with PlutoDsp and the reimplementation (upstream_harness.py rack)."""
+    r = _harness(a, ["disasm", "000000000000"])
+    if r.returncode == 77:
+        print(r.stderr.strip())
+        return 77
+    n = 0
+    for k, dsp, facts, _ in build_all(a):
+        r = _harness(a, ["rack", dsp, os.path.join(a.work, f"rack_{k['name']}")])
+        if r.returncode == 77:
+            print(r.stderr.strip())
+            return 77
+        check(r.returncode == 0, f"{k['name']}: rack exit {r.returncode}: {r.stdout[-600:]} {r.stderr[-600:]}")
+        _report(a, k["name"], r.stdout)
+        if r.returncode == 0:
+            rep = json.loads(r.stdout)
+            check(rep["dsp"] == 3 and all(x.startswith("DSP3 ") for x in rep["ops"] + rep["set_and_share_ops"]
+                                          + rep["unload_ops"]), f"{k['name']}: ops not on DSP 3")
+            check(rep["heap"]["after_unload"] == rep["heap"]["before"], f"{k['name']}: heaps")
+            n += 1
+    print(f"rack (DSP 3) agreed for {n} kernels")
 
 
 def t_link(a):
     tool = os.path.join(MOD, "loader", "link_image.py")
     have_up = _harness(a, ["disasm", "000000000000"]).returncode == 0
+    if a.require_upstream and not have_up:
+        print("SKIP: upstream checkout absent or not the pinned files")
+        return 77
     loader = "both" if have_up else "reimpl"
     for k, dsp, facts, obj in build_all(a):
         for dsp_no, pmb, dmb in ((1, 0x8400, 0xC600), (0, None, None), (5, 0x9000, 0xD000)):
@@ -269,6 +323,8 @@ def t_link(a):
                 json.dump({f"input{i}": f"0x{v:x}" for i, v in inputs.items()}, fh)
             cmd = [sys.executable, "-I", tool, dsp, "--map", mp, "--dsp", str(dsp_no), "--loader", loader,
                    "--sndpulsar", a.sndpulsar, "--work", a.work, "--abi", os.path.join(a.root, k["abi"])]
+            if a.pin:
+                cmd += ["--pin", a.pin]
             if pmb is not None:
                 cmd += ["--pm-base", hex(pmb), "--dm-base", hex(dmb)]
             r = run(cmd)
@@ -539,6 +595,30 @@ def t_negative(a):
         check(r.returncode == rc and r.stdout == "", f"link_image {what}: exit {r.returncode}")
     r = run([sys.executable, "-I", tool, good, "--loader", "upstream", "--sndpulsar", os.path.join(a.work, "none")])
     check(r.returncode == 77, "link_image --loader upstream without a checkout must skip (77)")
+    # pins (no upstream code involved): a checkout whose files match no pin, an unknown pin, and the
+    # tools/ restriction of the harness on a synthetic directory
+    fake = os.path.join(a.work, "fake_checkout")
+    os.makedirs(os.path.join(fake, "tools"), exist_ok=True)
+    for f in ("pulsar_modules.py", "pulsar_boards.py", "sc_decode.py", "sharc_dis.py"):
+        with open(os.path.join(fake, "tools", f), "w", encoding="utf-8") as fh:
+            fh.write("X = 1\n")
+    with open(os.path.join(fake, "tools", "unpinned.py"), "w", encoding="utf-8") as fh:
+        fh.write("Y = 2\n")
+    harness = os.path.join(MOD, "loader", "upstream_harness.py")
+    for extra, what in (([], "matches no pin"), (["--pin=ff06f21"], "is not ff06f21"),
+                        (["--pin=6a1f116"], "is not 6a1f116"), (["--pin=bogus"], "unknown pin")):
+        r = run([sys.executable, "-I", harness, f"--sndpulsar={fake}"] + extra + ["disasm", "0"])
+        check(r.returncode == 77 and "SKIP" in r.stderr, f"harness: checkout that {what} must skip (77)")
+    r = run([sys.executable, "-I", tool, good, "--loader", "both", "--sndpulsar", fake, "--pin", "6a1f116"])
+    check(r.returncode == 77, "link_image --pin 6a1f116 on a non-matching checkout must skip (77)")
+    probe = ("import sys; sys.path.insert(0, sys.argv[1]); import upstream_harness as H\n"
+             "sys.pycache_prefix = sys.argv[3]\n"
+             "H._restrict_tools(sys.argv[2], {'sc_decode.py'}); sys.path.insert(0, sys.argv[2])\n"
+             "import sc_decode\n"
+             "try:\n    import unpinned\nexcept RuntimeError:\n    sys.exit(3)\nsys.exit(0)\n")
+    r = run([sys.executable, "-I", "-B", "-c", probe, os.path.join(MOD, "loader"), os.path.join(fake, "tools"),
+             os.path.join(a.work, "nopyc")])
+    check(r.returncode == 3, f"harness: import of an unpinned tools/ file must be blocked (exit {r.returncode})")
 
 
 # ------------------------------------------------------------------ flow cycle model
@@ -615,7 +695,7 @@ def t_cycles(a):
 
 
 CASES = {"build": t_build, "reader": t_reader, "inspector": t_inspector, "reimpl": t_reimpl,
-         "upstream": t_upstream, "link": t_link, "negative": t_negative, "cycles": t_cycles}
+         "upstream": t_upstream, "link": t_link, "rack": t_rack, "negative": t_negative, "cycles": t_cycles}
 
 
 def main() -> int:
@@ -625,6 +705,8 @@ def main() -> int:
     ap.add_argument("--root", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("--sndpulsar", default="")
+    ap.add_argument("--pin", default="")
+    ap.add_argument("--require-upstream", action="store_true")
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
     rc = CASES[a.case](a)

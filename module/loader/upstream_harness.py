@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Run the upstream snd-pulsar loader's host-only link logic against our module.
 
-The upstream code (faghy snd-pulsar @ ff06f21, GPL-2.0-or-later; sharc_dis.py
-BSD-3-Clause) is NOT copied into SHARC Lab. This harness imports it at run
-time from a separate, read-only checkout outside every lab checkout (D-010),
-pinned by the sha256 of each file used. This file itself contains no upstream
+The upstream code (faghy snd-pulsar @ ff06f21, or the owner's fork, branch
+integration @ 6a1f116 = ff06f21 + 63 commits, the driver on the studio PC (D-032);
+GPL-2.0-or-later; sharc_dis.py BSD-3-Clause) is NOT copied into SHARC Lab. This
+harness imports it at run time from a separate, read-only checkout outside every
+lab checkout (D-010), pinned by the sha256 of each file used. The pin is detected
+from the file hashes (PINS); --pin=NAME or LAB_SNDPULSAR_PIN requires one. Only the
+pinned files may be imported or opened from the checkout's tools/ directory, and no
+bytecode is read from or written into the checkout. This file itself contains no upstream
 code; if it is ever distributed together with the upstream files, the GPL-2.0
 obligations of those files apply to the combination (record this first).
 
@@ -27,7 +31,10 @@ Modes:
                         check_code, unload (used by module.kmod.upstream and link_image.py)
   disasm WORDS...       sharc_dis text for 48-bit words (one per line)
   sweep                 encoder words vs sharc_dis text (external disassembler)
-Exit: 0 ok, 1 mismatch, 77 upstream checkout absent or not the pinned files.
+  rack MODULE.dsp WORK  fork pin only: the studio path Rack(board=PULSAR2).load(MODULE, dsp=3),
+                        set_in_pad, share_sync_output, unload, against PlutoDsp + reimpl
+Exit: 0 ok, 1 mismatch, 77 upstream checkout absent or not the pinned files
+(rack: also 77 on a pin without pulsar_boards).
 """
 from __future__ import annotations
 
@@ -40,28 +47,56 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PINNED = {
-    "tools/pulsar_modules.py": "475481b7b91b1df9f63d4e2b9c58e5a53928e36c26de3d4ce41c5f9c41c45ec1",
-    "tools/sc_decode.py": "de105941b2ee5105d59c0b99fa7ba250ad62691e06d500e8c4d99cee70f76102",
-    "tools/sharc_dis.py": "777bffa4854e70799eb4b1c4dc1d27499ec9341d78bba7df5e2768d60df27d33",
+# One entry per accepted upstream: every file the harness imports (also lazily), by sha256.
+PINS = {
+    "ff06f21": {   # faghy snd-pulsar
+        "tools/pulsar_modules.py": "475481b7b91b1df9f63d4e2b9c58e5a53928e36c26de3d4ce41c5f9c41c45ec1",
+        "tools/sc_decode.py": "de105941b2ee5105d59c0b99fa7ba250ad62691e06d500e8c4d99cee70f76102",
+        "tools/sharc_dis.py": "777bffa4854e70799eb4b1c4dc1d27499ec9341d78bba7df5e2768d60df27d33",
+    },
+    "6a1f116": {   # owner's fork, branch integration (ff06f21 + 63 commits); sc_decode/sharc_dis unchanged
+        "tools/pulsar_modules.py": "b9cbbd0545490adeef5ca965435652516a21f85d101bc9f2ef874b53626bfc3a",
+        "tools/pulsar_boards.py": "ef8dd1e7da9aa2d87d9beb41e5e9c29f97a116e4ba7b648eeccddad0379522c6",
+        "tools/sc_decode.py": "de105941b2ee5105d59c0b99fa7ba250ad62691e06d500e8c4d99cee70f76102",
+        "tools/sharc_dis.py": "777bffa4854e70799eb4b1c4dc1d27499ec9341d78bba7df5e2768d60df27d33",
+    },
 }
+PIN_LABEL = {"ff06f21": "faghy snd-pulsar ff06f21",
+             "6a1f116": "fork ulricheck/SONIC_CORE_SCOPE_PCI_x64-Linux-driver integration 6a1f116"}
+ACTIVE = {"pin": None}          # set by verify_checkout
 SKIP = 77
 FORBIDDEN_PREFIXES = ("/dev", "/sys", "/proc", "/run")
 
 
-def verify_checkout(root: str) -> str | None:
+def _sha(p: str) -> str | None:
+    try:
+        with open(p, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def verify_checkout(root: str, pin: str | None = None) -> str | None:
+    """None if `root` holds exactly the files of pin `pin` (any pin if None; LAB_SNDPULSAR_PIN
+    if set); the matched pin is ACTIVE["pin"]. Otherwise the reason (exit 77)."""
+    pin = pin or os.environ.get("LAB_SNDPULSAR_PIN") or None
     if not root or not os.path.isdir(root):
-        return "LAB_SNDPULSAR_DIR not set or not a directory"
-    for rel, want in PINNED.items():
-        p = os.path.join(root, rel)
-        try:
-            with open(p, "rb") as fh:
-                got = hashlib.sha256(fh.read()).hexdigest()
-        except OSError:
-            return f"missing {rel}"
-        if got != want:
-            return f"{rel} sha256 {got[:12]} is not the pinned ff06f21 file"
-    return None
+        return "snd-pulsar checkout not set or not a directory"
+    if pin is not None and pin not in PINS:
+        return f"unknown pin {pin} (known: {', '.join(PINS)})"
+    why = []
+    for name in ([pin] if pin else list(PINS)):
+        bad = [f"{rel} sha256 {(_sha(os.path.join(root, rel)) or 'missing')[:12]}"
+               for rel, want in PINS[name].items() if _sha(os.path.join(root, rel)) != want]
+        if not bad:
+            ACTIVE["pin"] = name
+            return None
+        why.append(f"not {name}: {', '.join(bad)}")
+    return "; ".join(why)
+
+
+def upstream_label() -> str:
+    return f"{PIN_LABEL[ACTIVE['pin']]} (pinned by file sha256)"
 
 
 def install_guard():
@@ -76,8 +111,30 @@ def install_guard():
     sys.addaudithook(hook)
 
 
+def _restrict_tools(tools: str, allowed: set[str]):
+    """Audit hook: no file of the checkout's tools/ other than the pinned ones may be opened
+    (this covers lazy imports such as pulsar_modules -> pulsar_loader)."""
+    tools = os.path.realpath(tools)
+
+    def hook(event, args):
+        if event == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
+            p = os.path.realpath(os.fsdecode(args[0]))
+            if os.path.dirname(p) == tools and os.path.basename(p) not in allowed:
+                raise RuntimeError(f"offline harness: {os.path.basename(p)} is not a pinned upstream file")
+            if p.startswith(tools + os.sep) and os.path.dirname(p) != tools:
+                raise RuntimeError(f"offline harness: blocked open of {p} (bytecode or subdirectory)")
+    sys.addaudithook(hook)
+
+
 def import_upstream(root: str):
+    if ACTIVE["pin"] is None and verify_checkout(root):
+        raise RuntimeError("import_upstream: checkout is not a pinned upstream")
     tools = os.path.join(root, "tools")
+    # never read or write bytecode in the read-only checkout (the source sha256 is what is pinned)
+    sys.dont_write_bytecode = True
+    sys.pycache_prefix = os.path.join(tempfile.gettempdir(), f"lab_upstream_nopyc_{os.getpid()}")
+    allowed = {os.path.basename(rel) for rel in PINS[ACTIVE["pin"]]}
+    _restrict_tools(tools, allowed)
     sys.path.insert(0, tools)
     import sc_decode  # type: ignore
 
@@ -96,6 +153,11 @@ def import_upstream(root: str):
     sc_decode.load = plain_load
     import pulsar_modules  # type: ignore
     import sharc_dis  # type: ignore
+    rt = os.path.realpath(tools)
+    loaded = {os.path.basename(f) for m in list(sys.modules.values())
+              if (f := getattr(m, "__file__", None)) and os.path.dirname(os.path.realpath(f)) == rt}
+    if loaded - allowed:
+        raise RuntimeError(f"offline harness: unpinned upstream modules imported: {sorted(loaded - allowed)}")
     return sc_decode, pulsar_modules, sharc_dis
 
 
@@ -183,7 +245,7 @@ def mode_link(root: str, module: str, work: str) -> int:
     expect(d.pm.blocks() == pm_before and d.dm.blocks() == dm_before, "heaps not back to baseline after unload")
     rep = {
         "schema": "lab.module.upstream_link.v1",
-        "upstream": "faghy snd-pulsar ff06f21 (pinned by file sha256)",
+        "upstream": upstream_label(), "pin": ACTIVE["pin"],
         "module": os.path.basename(module),
         "ops": pm.format_ops(ops).splitlines(),
         "pm_heap_after_unload": d.pm.blocks(),
@@ -226,6 +288,7 @@ def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=
     mod, ops = d.load(module)
     for h, a in fill:
         h.free(a)
+    heap_loaded = {"pm": d.pm.blocks(), "dm": d.dm.blocks()}
     code = [o for o in ops if o[0] == "code"]
     data = [o for o in ops if o[0] == "data"]
     if len(code) != 1 or len(data) != 1:
@@ -269,7 +332,8 @@ def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=
              "heaps_restored": d.pm.blocks() == pm_before and d.dm.blocks() == dm_before,
              "firstsync_restored": any(o[0] == "set" and o[2] == d.sym("_firstsync") and o[3] == d.sym("ret_sync")
                                        for o in uops),
-             "sysmsg": [o for o in ops if o[0] == "sysmsg"]}
+             "sysmsg": [o for o in ops if o[0] == "sysmsg"], "heap_loaded": heap_loaded,
+             "heap_unloaded": {"pm": d.pm.blocks(), "dm": d.dm.blocks()}}
     return img, extra
 
 
@@ -328,14 +392,132 @@ def mode_kmod(root: str, module: str, work: str, rest: list[str]) -> int:
         diff = sorted(k for k in set(img) | set(want) if img.get(k) != want.get(k))
         fails.append(f"linked image differs from reimplementation in {diff}")
     for e in (ex0, ex):
+        for o in e["ops"] + e["connect_ops"] + e["unload_ops"]:
+            if op_shape(o) not in OP_SHAPES:
+                fails.append(f"op of an unrecorded shape {op_shape(o)}: {o[0]} {o[-1]!r}")
         if e["bad_targets"]:
             fails.append(f"check_code: branch targets outside uploaded code {e['bad_targets']}")
         if not e["heaps_restored"] or not e["firstsync_restored"]:
             fails.append("unload does not restore the heaps and _firstsync")
-    rep = {"schema": "lab.module.upstream_kmod.v1", "upstream": "faghy snd-pulsar ff06f21 (pinned by file sha256)",
+    rep = {"schema": "lab.module.upstream_kmod.v1", "upstream": upstream_label(), "pin": ACTIVE["pin"],
            "module": os.path.basename(module), "branch_targets_checked": ex0["branch_targets"],
            "ops": pm.format_ops(ex0["ops"]).splitlines(), "image": img,
            "connect_ops": pm.format_ops(ex["connect_ops"]).splitlines(),
+           "unload_ops": pm.format_ops(ex0["unload_ops"]).splitlines(),
+           "op_shapes": sorted({op_shape(o) for e in (ex0, ex) for o in e["ops"] + e["connect_ops"] + e["unload_ops"]}),
+           "heap": {"default": {"loaded": ex0["heap_loaded"], "unloaded": ex0["heap_unloaded"]},
+                    "placed": {"loaded": ex["heap_loaded"], "unloaded": ex["heap_unloaded"]}},
+           "agrees_with_reimplementation": not fails, "failures": fails}
+    json.dump(rep, sys.stdout, indent=1)
+    sys.stdout.write("\n")
+    return 1 if fails else 0
+
+
+# Op tuples as documented in pulsar_modules.py:14-19 (unchanged in the fork) and as produced here.
+OP_SHAPES = {
+    "code(dsp:int,addr:int,data:bytes,label:str)",      # 6 bytes per 48-bit word, big endian
+    "data(dsp:int,addr:int,words:list[int],label:str)",  # top 32 bits of each 40-bit DM word
+    "set(dsp:int,addr:int,value:int,label:str)",
+    "patch(dsp:int,addrs:list[int],value:int,label:str)",  # sysmsg 6: low 16 bits of each PM word := value
+    "sysmsg(dsp:int,type:int,a:int,b:int,label:str)",
+}
+
+
+def op_shape(o) -> str:
+    def t(v):
+        if isinstance(v, list):
+            return "list[int]" if all(isinstance(x, int) for x in v) else "list[?]"
+        return type(v).__name__
+    names = {"code": ("dsp", "addr", "data", "label"), "data": ("dsp", "addr", "words", "label"),
+             "set": ("dsp", "addr", "value", "label"), "patch": ("dsp", "addrs", "value", "label"),
+             "sysmsg": ("dsp", "type", "a", "b", "label")}.get(o[0])
+    if names is None or len(names) != len(o) - 1:
+        return f"{o[0]}({','.join(t(v) for v in o[1:])})"
+    return f"{o[0]}({','.join(f'{n}:{t(v)}' for n, v in zip(names, o[1:]))})"
+
+
+def mode_rack(root: str, module: str, work: str) -> int:
+    """Fork only (pulsar_boards): the studio path. Rack(dsp_dir, board=PULSAR2) with the synthetic OS stub as
+    every puls2os<d>.21k, Rack.load(MODULE, 3); its ops must equal a bare PlutoDsp(stub, 3, last=5) load and the
+    reimplementation's relocation at that placement. Then each input is set to a constant with Rack.set_in_pad
+    (as pulsard `set`), each sync output gets a slot with Rack.share_sync_output, and Rack.unload must restore
+    _firstsync and both heaps (unload frees the host value slots itself)."""
+    import shutil
+    sys.path.insert(0, HERE)
+    import reimpl_check
+    _, pm, _ = import_upstream(root)
+    if not hasattr(pm, "boards"):
+        print("SKIP: this pin has no pulsar_boards / Rack(board=)", file=sys.stderr)
+        return SKIP
+    os.makedirs(work, exist_ok=True)
+    stub = os.path.join(work, "os_stub.21k")
+    build_os_stub(stub)
+    rackdir = tempfile.mkdtemp(prefix="rack_", dir=work)          # OS images only, no .ol libraries
+    for d in range(pm.boards.PULSAR2.num_dsp):
+        shutil.copyfile(stub, pm.boards.PULSAR2.os_image(rackdir, d))
+    rack = pm.Rack(rackdir, board=pm.boards.PULSAR2)
+    dsp = 3
+    d = rack.dsp[dsp]
+    fails = []
+    if d.last != 5 or rack.dsp[5].last != 5 or d.tcb_base_limit() != pm.COMM_BASE + pm.TCB_SPAN * 4:
+        fails.append("PULSAR2 rack: last DSP or DSP3 sync block limit unexpected")
+    before = {"pm": d.pm.blocks(), "dm": d.dm.blocks()}
+    mod, ops = rack.load(module, dsp)
+    loaded = {"pm": d.pm.blocks(), "dm": d.dm.blocks()}
+    empty = tempfile.mkdtemp(prefix="nolib_", dir=work)
+    bare = pm.PlutoDsp(stub, dsp, dsp_dir=empty, last=5)
+    _, bops = bare.load(module)
+    if ops != bops:
+        fails.append("Rack.load ops differ from PlutoDsp.load ops")
+    ref = reimpl_check.link_image(module, dsp=dsp)
+    chk = reimpl_check.check(module)
+    code = [o for o in ops if o[0] == "code"]
+    data = [o for o in ops if o[0] == "data"]
+    if len(code) != 1 or len(data) != 1:
+        fails.append(f"expected one code and one data upload, got {[o[0] for o in ops]}")
+    else:
+        if (f"0x{code[0][2]:04x}", f"0x{data[0][2]:04x}") != (ref["seg_sync"]["base"], ref["seg_mod"]["base"]):
+            fails.append("Rack placement differs from reimplementation")
+        if any(o[1] != dsp for o in ops):
+            fails.append("an op is not addressed to DSP 3")
+        cb = code[0][3]
+        if [cb[i:i + 6].hex() for i in range(0, len(cb), 6)] != chk["seg_sync_relocated"] \
+                or [f"{v:08x}" for v in data[0][3]] != chk["seg_mod_relocated"]:
+            fails.append("Rack.load relocated words differ from the reimplementation")
+    cops = []
+    for i in range(mod.cls.numIn):
+        cops += rack.set_in_pad(mod, i, 0x1000 + i)
+    for j in range(mod.cls.numSyncOut):
+        _, o = rack.share_sync_output(mod, j)
+        cops += o
+    if len(code) == 1 and len(data) == 1:
+        # the image after set + share, against the reimplementation linked to the same value slots
+        want = reimpl_check.link_image(module, dsp=dsp, inputs=dict(mod.inputs))
+        sa = code[0][2]
+        cb = code[0][3]
+        words = apply_patches(sa, [int.from_bytes(cb[i:i + 6], "big") for i in range(0, len(cb), 6)], ops + cops)
+        if [f"{w:012x}" for w in words] != want["seg_sync"]["words"]:
+            fails.append("seg_sync after set_in_pad + share_sync_output differs from the reimplementation")
+        slots = [mod.sync_slots[j] for j in range(mod.cls.numSyncOut)]
+        if {f"_out{j}": f"0x{v:04x}" for j, v in enumerate(slots)} != want["outputs"]:
+            fails.append("sync output slots differ from the reimplementation")
+    for o in ops + cops:
+        if op_shape(o) not in OP_SHAPES:
+            fails.append(f"op of an unrecorded shape {op_shape(o)}")
+    uops = rack.unload(mod)                                       # frees the value slots (mod.value_slots)
+    if not any(o[0] == "set" and o[2] == d.sym("_firstsync") and o[3] == d.sym("ret_sync") for o in uops):
+        fails.append("Rack.unload does not restore _firstsync -> ret_sync")
+    after = {"pm": d.pm.blocks(), "dm": d.dm.blocks()}
+    if after != before:
+        fails.append("heaps not back to baseline after Rack.unload")
+    if d.placed_syms:
+        fails.append(f"placed_syms not empty after unload: {d.placed_syms[:4]}")
+    rep = {"schema": "lab.module.upstream_rack.v1", "upstream": upstream_label(), "pin": ACTIVE["pin"],
+           "module": os.path.basename(module), "dsp": dsp, "board": pm.boards.PULSAR2.name,
+           "ops": pm.format_ops(ops).splitlines(), "set_and_share_ops": pm.format_ops(cops).splitlines(),
+           "unload_ops": pm.format_ops(uops).splitlines(),
+           "op_shapes": sorted({op_shape(o) for o in ops + cops + uops}),
+           "heap": {"before": before, "loaded": loaded, "after_unload": after},
            "agrees_with_reimplementation": not fails, "failures": fails}
     json.dump(rep, sys.stdout, indent=1)
     sys.stdout.write("\n")
@@ -401,10 +583,15 @@ def mode_sweep(root: str, encode_cli: str, work: str) -> int:
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     root = os.environ.get("LAB_SNDPULSAR_DIR", "")
-    if argv and argv[0].startswith("--sndpulsar="):
-        root = argv[0].split("=", 1)[1]
+    pin = None
+    while argv and argv[0].startswith(("--sndpulsar=", "--pin=")):
+        k, _, v = argv[0].partition("=")
+        if k == "--pin":
+            pin = v or None
+        else:
+            root = v
         argv = argv[1:]
-    why = verify_checkout(root)
+    why = verify_checkout(root, pin)
     if why:
         print(f"SKIP: {why}", file=sys.stderr)
         return SKIP
@@ -414,6 +601,9 @@ def main(argv=None) -> int:
     if argv[:1] == ["kmod"] and len(argv) >= 3:
         install_guard()
         return mode_kmod(root, argv[1], argv[2], argv[3:])
+    if argv[:1] == ["rack"] and len(argv) == 3:
+        install_guard()
+        return mode_rack(root, argv[1], argv[2])
     if argv[:1] == ["sweep"] and len(argv) == 3:
         return mode_sweep(root, argv[1], argv[2])
     if argv[:1] == ["disasm"]:
@@ -422,7 +612,7 @@ def main(argv=None) -> int:
         for w in argv[1:]:
             print(f"{w}  {dis.decode(0, int(w, 16)).text.strip()}")
         return 0
-    print("usage: upstream_harness.py [--sndpulsar=DIR] link MODULE WORK | kmod MODULE WORK [opts] | "
+    print("usage: upstream_harness.py [--sndpulsar=DIR] [--pin=ff06f21|6a1f116] link MODULE WORK | kmod MODULE WORK [opts] | "
           "sweep ENCODE_CLI WORK | disasm W...",
           file=sys.stderr)
     return 2
