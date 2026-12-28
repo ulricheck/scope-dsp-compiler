@@ -183,6 +183,7 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 
 ## Next checks
 
+0. **G4 (D-031):** run `build/reloc_table.sh` on the sharc-kc `--module` outputs and decide Q-G4-1…8 (section "G4 relocation reference" below).
 0. **v0.10:** integration can read `fixtures/v10_words.tsv`; decoder can diff `asm21k_linked_v10.tsv`/`asm21k_reject_v10.tsv`; `research.g21k.v10.*` run in `scripts/test.sh`.
 0. **v0.8:** integration can read `fixtures/v8_words.tsv`; decoder can diff `asm21k_linked_v8.tsv`/`asm21k_reject_v8.tsv`; `research.g21k.v8.*` run in `scripts/test.sh`.
 0. **v0.7:** integration can read `fixtures/v7_words.tsv`; decoder can diff `asm21k_linked_v7.tsv`/`asm21k_reject_v7.tsv`. `research/g21k` is now in the root build, so `research.g21k.v6.*` and `research.g21k.v7.*` run in `scripts/test.sh`.
@@ -273,3 +274,37 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
   - the decoder lane can diff its v10 cases against `asm21k_linked_v10.tsv` (in-contract sections `ok`, neighbours `unsupported`) and the accepted rows of `asm21k_reject_v10.tsv` (data8 128…255 → `unsupported` by the DATAEX rule);
   - the lab assembler must range-check data8 (−128…127) and bit6/len6 (0…63) itself, reject `(EX)` on FEXT, and not copy asm21k's modulo-4096 fill;
   - HV-shiftop and HV-dataex remain hardware checks.
+
+## G4 relocation reference (D-031, coordinator): TEST, 2026-12-28
+
+- **Base.** lab/g21k at main `289b9e3` (no merge needed). Inputs: `include/lab/MODULE-PACKAGING.md` (§1 loader facts, §3 `lab.obj.v1`), AGENTS.md, SPEC.md, BUILD.md, LICENSE-REVIEW.md. No g21k code was copied; only outputs of original sources are committed. Container `sharc-lab-g21k-multilib:1` (present, no pull), `--network none`.
+- **Paths changed** (all under `research/g21k/`):
+  - new: `fixtures/reloc/*.s` (25 original sources: r01…r06 forms, x01…x19 spelling probes), `fixtures/reloc/link/{reloc_lab.ach,reloc_stub.asm}` (original link stub), `build/reloc_coff.py` (own COFF reader: words, relocations, symbols, string table, linked images; cross-checked against cdump), `build/reloc_table.sh` (generic: any directory of `.s`), `build/assemble_reloc.sh` (fixture driver + byte comparison), `tests/check_reloc.py`;
+  - outputs: `fixtures/reloc_g4_{status,words,relocs,symbols,linked}.tsv` (column layout: `reloc_coff.py` docstring);
+  - edited: `CMakeLists.txt` (`research.g21k.reloc.{fixture,consistency,findings,reader}`), `build/run_all.sh` (runs `assemble_reloc.sh` last), BUILD (2 command lines), REPORT ("G4 relocation reference"), TEST-RESULTS (R17) and this file.
+- **Commands:**
+  - `research/g21k/build/assemble_reloc.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, all 5 tables "same" (two fresh runs);
+  - for the sharc-kc `--module` outputs (not yet on main; not waited for): `research/g21k/build/reloc_table.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 experimental/llvm-sharc/expected/module <fresh dir> research/g21k/fixtures/reloc/link` → `reloc_{status,words,relocs,symbols,linked}.tsv`. The stub defines ret_sync, input0…7, _out0…3 and _priv; omit LINK_DIR to skip linking. Smoke run on the 33 A8 absolute `.s`: 33 ok;
+  - `python3 -B -I research/g21k/tests/check_reloc.py . {fixture|consistency|findings|reader}`: 4/4 pass; `LAB_G21K_BUILD=<build> … fixture` reruns g21k and passes;
+  - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **407/407 passed** (3 skipped by design), including `research.g21k.reloc.{fixture,consistency,findings,reader}` (`fixture` in its no-toolchain mode).
+- **Results.** 25 sources: 21 assembled (0 warnings), 4 rejected, 20 linked. 209 words, 121 relocations (type 2 ×47, 3 ×62, 4 ×2, 6 ×10), ≤ 1 per word, sorted. **ld21k: 118/118 relocated fields = S + addend (− own address for type 6)**, nothing else changes.
+- **What asm21k does (OBS/TEST; details REPORT.md):**
+  - Type 14 `DM(sym ± k)`, Type 15 `DM(sym ± k, I7)`, Type 17 `R/I/B/M/L = sym ± k`, MODIFY data32 → **type 3**; Type 8 absolute JUMP/CALL (incl. IF, (DB)) → **type 2**; DM `.VAR p = sym` → type 4.
+  - Field: **the addend k for an extern** (two's complement in the field), **sym.value + k for a defined symbol**. Externs are C_EXT scnum 0 value 0.
+  - Internal absolute JUMP/CALL and `ureg = lbl`: relocated (type 2 / 3) **against the label's own symbol** (C_STAT, or C_EXT if `.GLOBAL`).
+  - Internal `(PC, lbl)` and DO UNTIL label ends: **type 6 against the label, object field = the label's absolute object word**, ld21k makes it lbl − own address.
+  - Type 9 6-bit `(PC, lbl)`: resolved by a21000, no relocation.
+- **Differences from MODULE-PACKAGING.md — coordinator questions (not resolved here):**
+  - **Q-G4-1 (§3 "PC-relative internal references need no relocation", "Type 6 is not emitted"):** asm21k emits a type 6 relocation for every internal Type 12 DO end and Type 8 `(PC, lbl)`, and its object word holds the absolute label offset, not the relative offset. So on those words neither the seg_sync words nor the relocation table equal `lab.obj.v1` as §3/§5 specify. All 11 DO ends in the A8 kernels are of this kind. Which comparison rule should the G4p gate use? For example: resolve asm21k type-6 internal rows to lbl − site and drop them, or compare linked images only.
+  - **Q-G4-2 (§3 "an absolute internal reference uses the symbol `sync` with the label offset as addend"):** asm21k names the label itself, and its field = label value + k. The field equals the §3 addend only when seg_sync is the object's first section and `sync` is at word 0. Is a normalisation (label → `sync`, addend = field − value(sync)) acceptable for §5's "symbol" equality?
+  - **Q-G4-3 (object-wide numbering):** s_vaddr and symbol values continue across sections of both spaces (r04: a DM section first puts seg_sync at 8, `sync` = 8, every internal field +8). Please confirm that `--module` `.s` files contain seg_sync only, or only as the first section. Otherwise asm21k fields are offset against §3.
+  - **Q-G4-4 (§3 "a symbol in any other field … is rejected"):** asm21k accepts several such forms **silently with no relocation**: extern difference `DM(_priv - input0)` → 0; `LSHIFT … BY _priv` → 1; `LCNTR = _priv` → 0; Type 9 `JUMP (PC, ret_sync), compute` → RELADDR 0 − site; forward label difference → 0. It also relocates `MODIFY(I7, _priv)` (type 3) and `PM(_priv)` (type 2). It rejects only symbol + symbol, symbol × k and symbols in the 6-bit Type 4 field. The gate therefore cannot rely on asm21k to reject such forms. Lab-asm must reject them itself. Should the coordinator add negative `.s` cases for lab-asm?
+  - **Q-G4-5 (externs in PC-relative fields):** `JUMP/CALL (PC, ext)` and `DO ext UNTIL LCE` give type 6 against the extern (addend 0). §1 lists type 6 as a loader type, while §3 forbids it. Should lab-asm reject these forms (they are outside §2's emission) or emit type 6?
+  - **Q-G4-6 (undeclared names, §3 "an undeclared name is rejected"):** a21000 turns any undeclared name into an extern silently (`asm/reloc.c:73-79`). Only ld21k reports it. Any misspelled register or slot in a `--module` `.s` would pass asm21k.
+  - **Q-G4-7 (addend range):** §3 says "two's complement in the field width" but sets no range. asm21k wraps 24-bit addends modulo 2^24 and 32-bit ones modulo 2^32, except that 0x100000000 saturates to 0xFFFFFFFF. ld21k does not check overflow. Should lab-asm reject addends outside the signed field range?
+  - **Q-G4-8 (externs list):** asm21k drops `.EXTERN` names that are never used from the symbol table. §2 says `.EXTERN` lists only used names, and §3 `externs` does not say. Please confirm that `externs` = the used names, so that the lists compare equal.
+  - Agreements: types 2/3 for externs and the field = addend rule for undefined symbols (= §1/§3); sym.value + addend for defined symbols (= §1); ≤ 1 relocation per word, sorted (= §3); `sync` `.GLOBAL` = C_EXT at 0.
+- **Evidence:** tables TEST; relocation rules OBS of g21k (`asm/action.c` :749-760, :789-799, :827-837, :864-880, :900-915, `asm/reloc.c` :41-90, cited, not copied); §1 loader facts are DOC-3P from the coordinator and were **not** exercised by this lane (no loader run).
+- **Uncertainty:** these are conventions of a 1997 21020/2106x toolchain (A-1), not of the Pulsar loader. The DM word layout (5 bytes, value in bits 39:8) and the object-wide numbering are OBS from these objects only. The listing-based `line`/`text` columns are `-` for DM `.VAR` rows.
+- **Blockers:** none. The sharc-kc `--module` outputs are not yet available, so the gate comparison itself has not been run.
+- **Next checks:** when `experimental/llvm-sharc/expected/module/*.s` lands, run `reloc_table.sh` (command above) and diff against lab-asm `lab.obj.v1` under the rule chosen for Q-G4-1/2. Add negative lab-asm cases for Q-G4-4…7.

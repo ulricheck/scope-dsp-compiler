@@ -561,6 +561,26 @@ TEST: 4/4 pass, also inside `scripts/test.sh`. Mutation checks on a scratch copy
 
 **Not checked:** execution, flags (sz/sv/ss) and every HV-* item of DOMAIN_V10 §6, and route 3 for the v0.10 tables.
 
+### R17. G4 relocation reference (D-031) through route 2 (main `289b9e3`, 2026-12-28)
+
+**Repro:** `research/g21k/build/assemble_reloc.sh <route-2 build> <fresh out dir>` (also the last step of `run_all.sh`) = `build/reloc_table.sh <build> fixtures/reloc <out> fixtures/reloc/link`, then a byte comparison with the 5 committed tables. Pipeline per `K.s`: `asm21k -pp` (rc 134 tolerated as R9), `a21000 -adsp21060 -l` (killed after 20 s), `cdump`, `ld21k -a reloc_lab.ach K.obj reloc_stub.obj`; then `build/reloc_coff.py table` (our reader; every object is cross-checked against cdump: words, relocation entries, symbol names/values/sections/classes). TEST, 2026-12-28: two fresh runs, all 5 tables "same".
+
+- **25 sources: 21 assembled (0 warnings), 4 rejected; 20 linked, 1 link failure (x06, undeclared names).**
+- **209 object words, 121 relocations:** type 2 ×47, type 3 ×62, type 4 ×2, type 6 ×10; at most one per word; sorted by word.
+- **ld21k: 118/118 linked relocations agree** with linked field = S + addend (− word address for type 6), modulo the field width, other bits unchanged; every unrelocated word is unchanged by the link.
+- Findings: REPORT.md "G4 relocation reference"; coordinator questions: HANDOFF.md.
+- **Smoke run on another directory:** `reloc_table.sh` on `experimental/llvm-sharc/expected` (33 A8 `.s`, no LINK_DIR): 33 ok, 46 relocations (33 `ret_sync` type 2, 2 internal absolute JUMP type 2, 11 DO type 6). Not committed.
+
+**Offline CTests** (`tests/check_reloc.py`): `research.g21k.reloc.{fixture,consistency,findings,reader}`.
+- `fixture`: with `LAB_G21K_BUILD=<route-2 build>` and the local image, reruns `assemble_reloc.sh` into a temporary directory and requires all 5 tables byte-identical; otherwise runs `consistency` and says the toolchain is not available (the `scripts/test.sh` case).
+- `consistency`: one status row per `fixtures/reloc/*.s`; contiguous indexes; words.reloc = relocs rows; field, field_s and addend recomputed from the word; symbol columns = `reloc_g4_symbols.tsv`; linked_field and link_check recomputed from `reloc_g4_linked.tsv` and the stub addresses.
+- `findings`: r_type from the instruction form (DM/Type 17 → 3, JUMP/CALL/PM → 2, (PC, …)/DO → 6, DM .VAR → 4); the symbol named occurs in the operand; field = value of the operand expression modulo the width (1 pinned saturating row); 4 rejects with their messages; 7 pinned silently unrelocated words; unused externs absent; object-wide numbering in r04; type counts.
+- `reader`: synthetic COFF objects built from the committed tables (both spaces, aux-entry gaps, a string-table name) read back unchanged by `reloc_coff.read_coff`.
+
+TEST: 4/4 pass (fixture both with and without `LAB_G21K_BUILD`); `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 407/407 passed (3 skipped by design). Mutation checks on a scratch copy: a changed field, addend, linked word, object word or link_check each makes `consistency` fail.
+
+**Not checked:** the Pulsar loader itself (§1 is DOC-3P, not run here), route 3 for these tables, and the real sharc-kc `--module` outputs (not yet available).
+
 ## Uncertainties
 
 - U1. TR figures were read from pdftotext layout, not rendered pages. Field positions agree with g21k and with the earlier rendered-page derivations (GAIN.md), but Type 6 DATAEX (bits 30:27) and Type 19 I (34:32) were inferred from text column alignment. Their agreement with g21k is TEST; their TR reading is HYP.

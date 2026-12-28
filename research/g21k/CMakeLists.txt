@@ -31,3 +31,11 @@ foreach(_c IN ITEMS kernels corpus reject fields)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_v10.py
                    ${PROJECT_SOURCE_DIR} ${_c})
 endforeach()
+# G4 packaging (D-031): asm21k relocation reference (fixtures/reloc_g4_*.tsv). `fixture` reruns
+# g21k only if LAB_G21K_BUILD names a route-2 build (and the local image exists); otherwise it
+# checks the tables' internal consistency.
+foreach(_c IN ITEMS fixture consistency findings reader)
+  add_test(NAME research.g21k.reloc.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_reloc.py
+                   ${PROJECT_SOURCE_DIR} ${_c})
+endforeach()
