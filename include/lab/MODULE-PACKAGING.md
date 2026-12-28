@@ -136,3 +136,21 @@ offset). Both are valid loader input (§1). Hence:
   loadable** in STATUS. In G4p this is only pow_n (65550, from its 0..65535 register count).
 - **syncCycles floor:** max(model bound, seg_sync length) is accepted (clip_knee 18, clip_knee_abs 19).
 - **Names:** seg_name `lab_<kernel>`, pads `<slot>` / `<slot> (<kind> <type>)` are accepted.
+
+## 9. Amendment G4-A4 (2026-12-28, owner: "go ahead with delayv param routing"; replaces G4-1 in §7)
+
+- **Param routing (sharc-kc `--module` only):** a scalar param whose absolute emission loads it
+  straight into a DAG register (I/M/L/B by Type 14) is read in three instructions:
+  `Rk = DM(input<i>, I7);` (Type 15), `DM(_priv + s) = Rk;` (Type 14), `<dag> = DM(_priv + s);`
+  (Type 14). Rk is a data register that is dead at that point (chosen by the register allocator;
+  no other instruction changes). The value reaching the DAG register is identical, so every
+  domain rule (DOMAIN_V9 §3) and every rejection is unchanged.
+- **Scratch words:** one private word per routed param, placed **after** the §2 slot layout, in
+  `.abi` slot order. They are listed in the `.s` header as `scratch <param> <off>`.
+- **Module writer:** the private region is sized max(§2 layout, highest `_priv` offset referenced by
+  the object + 1). Words beyond the §2 layout are scratch, initialised 0 and reported in the
+  facts JSON (`layout.scratch`). A referenced offset that is neither a slot word nor follows the
+  layout contiguously is rejected.
+- **Coordinator check:** scratch words may change during a run; they are not state and are not
+  compared, but no other DM word may change.
+- The absolute emission is unchanged. delayv joins G4p; the delayv.refused file goes.

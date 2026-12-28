@@ -405,6 +405,7 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - **Gate:** G3i, run by scripts/g3v10.sh.
 
 **D-031 · 2026-12-28 · G4 packaging of lab-asm output (G4p).**
+- Amendment G4-A4 (MODULE-PACKAGING §9, owner "go ahead with delayv param routing"): DAG-destined params routed via a data register and a private scratch word.
 - Amendment G4-A1 (MODULE-PACKAGING §6): extern relocations compared exactly, internal references at the linked level; lab-asm rejects what asm21k silently accepts.
 - Owner instruction: "go ahead with G4 packaging of lab-asm output".
 - **Binding document:** include/lab/MODULE-PACKAGING.md (interfaces between
