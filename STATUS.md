@@ -1098,3 +1098,46 @@ Merged through `integration/g2` into main at this commit.
     and FEXT/FDEP);
   - G4 packaging of lab-asm output;
   - EXP/LEFTZ in a later contract.
+
+## 2026-12-28 · A8 v0.10 shifter emission merged; independent three-way check passed
+
+- **Lanes** (scope checked: each touched only its own folder):
+  - llvm 68a30c3 (merge 3d87d64): sharc-kc emits the v0.10 shifter
+    (IR-SUBSET-V10.md). Constant shl/lshr/ashr become Type 6 LSHIFT/ASHIFT.
+    Variable shifts become Type 2 by Ry or 0 − Ry, with a `BCLR Ry BY Ry`
+    count check, so the machine gives unsupported_number exactly when
+    y ∉ 0..31. fshl/fshr(x, x, c) become ROT, with `FEXT c BY 0:5` for a
+    variable c (exact for every c). Also FEXT (SE), FDEP, OR FDEP and
+    OR LSHIFT; BSET/BCLR/BTGL for constant bits. Never emitted: BTST, SV/SZ
+    conditions, EXP/LEFTZ/FPACK, Type 6 with an access, conditional shifter
+    ops. No emitted output reads SV/SZ/SS. Kernels: xorshift (15 words),
+    bitcrush (19), field12 (20), flagrot (20); 10 new negative cases.
+    Lane gate 398/398 Debug + Release; older outputs byte-identical.
+  - oracle 8e0a7ac (merge in integration): `lab.a8v10.v1`, 1197 rows (1146 ok,
+    51 bitcrush unsupported_number), sha256 5589cdfc…7fef, from the C, the
+    .abi files and the stated domains only; second bit-string method agrees;
+    mutation check 30/30.
+- **Coordinator review (DOC/TEST):** the four `.s` listings were checked by
+  hand against the C (field positions and lengths, count check coverage,
+  register liveness across the delay slots).
+- **Three-way** (integration/a8v10_threeway.py, `integration.a8v10.threeway`):
+  - lab-asm words equal the asm21k words (expected/asm21k_words_v10.tsv) for
+    all four kernels;
+  - lab::v10::run reproduces all 1197 oracle rows from three entry states
+    each (junk R0–R15 and DAG registers; status 000000, 3fffff and junk):
+    outputs and state equal, no stray DM, I/M/L/B unchanged; the 51 rejected
+    rows give unsupported_number. Outputs therefore do not depend on the
+    entry SV/SZ.
+  - Coordinator emission mutants (scratch copy, words regenerated): dropping
+    `(SE)` from field12's FEXT 12:12 → 267 failures; replacing bitcrush's
+    count check → 21 failures (negative counts). Both caught.
+- **Gate:** `scripts/g3v10.sh` (now also requiring the llvm_sharc.v10.*,
+  oracle.a8v10.* and integration.a8v10.threeway tests) 403/403 in Debug and
+  Release (3 module.* skips, as designed).
+- **Open:** Q10-1 (llvm lane): allow BTST, or another non-writing op that
+  faults outside 0..31, to replace the scratch-register count check. Not
+  blocking. The emission inherits the HYP of HV-shsv/HV-orsz only in that
+  no output reads SV/SZ.
+- **Next candidates:** G4 packaging of lab-asm output; EXP/LEFTZ in a later
+  contract; the ADI C-runtime I7 ABI point.
+

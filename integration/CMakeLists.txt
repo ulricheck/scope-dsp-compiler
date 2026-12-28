@@ -290,3 +290,11 @@ if(TARGET lab-asm AND TARGET integration_v9probe AND EXISTS "${PROJECT_SOURCE_DI
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/a8v9_threeway.py
                    ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v9probe>)
 endif()
+
+# A8 v0.10 three-way check (coordinator): lab-asm words = asm21k words, lab::v10::run = oracle lab.a8v10.v1.
+if(TARGET lab-asm AND TARGET integration_v10probe AND EXISTS "${PROJECT_SOURCE_DIR}/oracle/a8v10/rows.json"
+   AND EXISTS "${PROJECT_SOURCE_DIR}/experimental/llvm-sharc/expected/asm21k_words_v10.tsv")
+  add_test(NAME integration.a8v10.threeway
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/a8v10_threeway.py
+                   ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v10probe>)
+endif()
