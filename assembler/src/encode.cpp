@@ -534,6 +534,77 @@ std::optional<lab::v9::Dag> dag_from_name(const std::string& name) {
   return static_cast<lab::v9::Dag>(static_cast<int>(*d));
 }
 
+namespace {
+// Contract v0.11 (D-033): mode1_store_abs and mode1_store follow fext_se_i in lab::v11::Op.
+static_assert(static_cast<int>(lab::v11::Op::fext_se_i) == kOpCount - 1, "v0.11 Op must extend v0.10 Op");
+static_assert(static_cast<int>(lab::v11::Op::mode1_store_abs) == kOpCount, "v0.11 numbering");
+static_assert(static_cast<int>(lab::v11::Op::mode1_store) == kOpCount + 1, "v0.11 numbering");
+constexpr int kV11OpCount = kOpCount + 2;
+constexpr std::array<const char*, 2> kV11OpNames = {"mode1_store_abs", "mode1_store"};
+// MODE1 universal register code, TR Table A-9 p. A-26: bits 7-4 = 0111, bits 3-0 = 1011.
+constexpr u64 kUregMode1 = 0x7B;
+
+bool in_v11(lab::v11::Op op) { return static_cast<int>(op) >= 0 && static_cast<int>(op) < kV11OpCount; }
+
+// v0.11 -> v0.10 field copy for the v0.10 ops (and for the field checks of the mode1 ops, with op
+// = nop). A cop that is not a v0.10 op (a mode1 op, or out of range) becomes kInvalidOp (bad_cop).
+Instruction from_v11(const lab::v11::Instruction& v, Op op) {
+  Instruction i{};
+  i.op = op;
+  i.cond = static_cast<Cond>(static_cast<int>(v.cond));
+  i.rn = v.rn; i.rx = v.rx; i.ry = v.ry; i.ireg = v.ireg; i.imm = v.imm; i.delayed = v.delayed;
+  i.ra = v.ra; i.rs = v.rs; i.rxa = v.rxa; i.rya = v.rya;
+  const int cop = static_cast<int>(v.cop);
+  i.cop = (cop >= 0 && cop < kOpCount) ? static_cast<Op>(cop) : kInvalidOp;
+  i.else_compute = v.else_compute; i.count = v.count;
+  i.mreg = v.mreg;
+  i.dag = static_cast<Dag>(static_cast<int>(v.dag));
+  return i;
+}
+}  // namespace
+
+Encoded encode(const lab::v11::Instruction& v) {
+  if (!in_v11(v.op)) return fail(EncodeError::bad_op, "op value out of range");
+  const bool abs = (v.op == lab::v11::Op::mode1_store_abs);
+  if (abs || v.op == lab::v11::Op::mode1_store) {
+    const Instruction i = from_v11(v, Op::nop);
+    if (auto r = check_unused(i, U_IMM | (abs ? 0u : U_IREG)); r.error != EncodeError::ok) return r;
+    if (abs) {
+      // Type 14, TR p. A-63: 47-45 = 000, 44-42 = 100, G 41 = 0 (DM), D 40 = 1 (write), UREG 39-32, ADDR 31-0.
+      return ok((u64{0x4} << 42) | (u64{1} << 40) | (kUregMode1 << 32) | u64{v.imm});
+    }
+    // Type 15, TR p. A-66: 47-45 = 101, G 44 = 0 (DM), I 43-41, D 40 = 1 (write), UREG 39-32, DATA 31-0.
+    if (v.ireg > 7) return fail(EncodeError::bad_register, "ireg > 7 (DM uses DAG1 I0-I7)");
+    return ok((u64{0x5} << 45) | (u64{v.ireg} << 41) | (u64{1} << 40) | (kUregMode1 << 32) | u64{v.imm});
+  }
+  return encode(from_v11(v, static_cast<Op>(static_cast<int>(v.op))));
+}
+
+const char* op_name(lab::v11::Op op) {
+  const int v = static_cast<int>(op);
+  if (v >= kOpCount && v < kV11OpCount) return kV11OpNames[static_cast<std::size_t>(v - kOpCount)];
+  return op_name(static_cast<Op>(v));
+}
+std::optional<lab::v11::Op> op_from_name_v11(const std::string& name) {
+  for (std::size_t k = 0; k < kV11OpNames.size(); ++k)
+    if (name == kV11OpNames[k]) return static_cast<lab::v11::Op>(kOpCount + static_cast<int>(k));
+  const auto o = op_from_name_v10(name);
+  if (!o) return std::nullopt;
+  return static_cast<lab::v11::Op>(static_cast<int>(*o));
+}
+const char* cond_name(lab::v11::Cond c) { return cond_name(static_cast<Cond>(static_cast<int>(c))); }
+std::optional<lab::v11::Cond> cond_from_name_v11(const std::string& name) {
+  const auto c = cond_from_name_v10(name);
+  if (!c) return std::nullopt;
+  return static_cast<lab::v11::Cond>(static_cast<int>(*c));
+}
+const char* dag_name(lab::v11::Dag d) { return dag_name(static_cast<Dag>(static_cast<int>(d))); }
+std::optional<lab::v11::Dag> dag_from_name_v11(const std::string& name) {
+  const auto d = dag_from_name_v10(name);
+  if (!d) return std::nullopt;
+  return static_cast<lab::v11::Dag>(static_cast<int>(*d));
+}
+
 Encoded encode(const lab::v8::Instruction& v) {
   // Only op needs the v0.8 range: a cop value in the v0.9-only range is not a compute op, so the
   // v9 path rejects it exactly as an out-of-range cop (bad_cop).
