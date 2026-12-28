@@ -1,4 +1,311 @@
-# A8 LLVM lane: sharc-kc contract v0.10 emission (the shifter)
+# A8 LLVM lane: sharc-kc `--module` (G4p, MODULE-PACKAGING.md §2, D-031)
+
+- **Branch:** lab/llvm. **Base commit:** 289b9e3 (main: D-031,
+  include/lab/MODULE-PACKAGING.md), then `git merge --ff-only main` to
+  e4498d4, amendment G4-A1 (§6, documents only). The final commit is in the
+  coordinator report.
+- **Written paths:** only `experimental/llvm-sharc/`:
+  - `src/codegen.cpp`, `src/sharc_kc.hpp`, `src/main.cpp`: `--module`;
+  - `expected/module/<k>.s` (28 kernels and the variant `clip_knee_abs`),
+    `expected/module/delayv.refused`;
+  - `tools/check_module.py`, `tests/module.cpp`, `CMakeLists.txt`;
+  - `tests/v9_inputs.hpp`, `tests/v10_inputs.hpp`: the v0.9/v0.10 input
+    generators, moved verbatim out of `tests/v9.cpp` and `tests/v10.cpp`
+    so the module test can reuse them. The old tests still use them
+    unchanged.
+- **Toolchain:** unchanged (LLVM/Clang 18.1.3, GCC 13, CMake, Python 3.11).
+  No new dependency, no network and no fast-math.
+
+## Summary
+
+`sharc-kc <k>.ll --abi <k>.abi --module -o <k>.s` writes the relocatable text
+of MODULE-PACKAGING.md §2:
+- **Same instructions.** Instruction selection, registers, scheduling, labels,
+  branches and comments are those of the absolute emission. Only slot
+  operands change:
+  - sync_in and scalar param slots become pads `input<i>`, numbered from 0
+    in `.abi` order. They are read as `DM(input<i>, I7)` (Type 15).
+    - A **param read changes from Type 14 `Rn = DM(addr)` to Type 15
+      `Rn = DM(input<i>, I7)`** (HYP-P1). This is the only instruction-form
+      change.
+  - sync_out slots become `_out<j>`, written as `DM(_out<j>, I7)` (Type 15).
+  - Every private word is `_priv` or `_priv + off`:
+    - Type 14 `Rn/Ia/... = DM(_priv + off)` and `DM(_priv + off) = ...`;
+    - Type 17 `Ia/Ba = _priv + off` (array-stream and circular-buffer
+      bases).
+    - Offsets follow `.abi` order: a state takes 1 word, a
+      state_array/param_array N words, and a circ L buffer words then its
+      pointer word.
+    - An address inside an array or buffer gets base + element index, for
+      example blockgain `B1 = _priv + 14` is w[14].
+  - Offset 0 is written `_priv`, otherwise `_priv + k` (decimal k, with
+    spaces).
+- **Header:** one layout line per slot (`symbol arg name kind type`,
+  `pad i` / `output j` / `private n words`, and for circ the pointer word),
+  then `Module: pads P, outputs S, private words N`.
+- **Declarations:** `.EXTERN ret_sync, input0.., _out0.., _priv;` lists only
+  the symbols used, in that order. `.GLOBAL <k>_sync;` and the entry label
+  are unchanged.
+- **Refusal:** if an access has no §2 form, sharc-kc exits with **status 4**
+  and a diagnostic, and writes no file. `--module` cannot be combined with
+  a listing option or `--interpret` (usage, exit 1), because the listings
+  describe the absolute words.
+- **Unchanged output:** the absolute emission and every existing expected
+  output are byte-identical. The emission code was only refactored into a
+  shared header trailer and body. `git diff 289b9e3 --
+  experimental/llvm-sharc/expected` shows only the new `expected/module/`
+  files, and every old `llvm_sharc.*asm*` check and both emulator word
+  fixtures pass.
+
+## Kernels (29 `.abi` kernels plus 1 variant; 28 + 1 emitted, 1 refused)
+
+`abi/` holds **29** `.abi` kernels, not 26. All of them were processed.
+
+| kernel | words | pads | outputs | private words | private layout (.abi order) |
+|---|---|---|---|---|---|
+| gain_f32 | 5 | 2 | 1 | 0 | – |
+| attenuverter | 5 | 2 | 1 | 0 | – |
+| mixer2 | 7 | 3 | 1 | 0 | – |
+| muladd | 7 | 3 | 1 | 0 | – |
+| onepole | 9 | 2 | 1 | 1 | y1 state 1 |
+| phase_acc | 10 | 1 | 1 | 1 | phase state 1 |
+| phase_u32 | 6 | 1 | 1 | 1 | phase state 1 |
+| gain_q31 | 5 | 2 | 1 | 0 | – |
+| clip_knee | 18 | 5 | 1 | 0 | – |
+| clip_knee_abs (variant, `--abs-branches`) | 19 | 5 | 1 | 0 | – |
+| biquad | 23 | 6 | 1 | 4 | x1, x2, y1, y2 state 1 each |
+| ms_width | 11 | 4 | 2 | 0 | – |
+| pow_n | 13 | 3 | 1 | 0 | – |
+| smooth8 | 10 | 2 | 1 | 1 | state state 1 |
+| decay_nest | 12 | 3 | 1 | 0 | – |
+| shaper2 | 13 | 3 | 2 | 0 | – |
+| comp_knee | 12 | 4 | 1 | 0 | – |
+| q31_pan | 22 | 4 | 3 | 0 | – |
+| iclamp | 28 | 5 | 6 | 0 | – |
+| phase64 | 15 | 4 | 2 | 2 | ph_lo, ph_hi state 1 each |
+| rect_limit | 16 | 3 | 2 | 1 | env state 1 |
+| quant | 33 | 5 | 4 | 0 | – |
+| fir8 | 22 | 1 | 1 | 25 | c param_array 8; hist circ 8 + pointer; snap state_array 8 |
+| comb | 26 | 3 | 2 | 13 | buf circ 12 + pointer |
+| blockgain | 32 | 2 | 2 | 160 | w param_array 16; buf state_array 16; mat state_array 128 |
+| xorshift | 15 | 0 | 3 | 1 | state state 1 |
+| bitcrush | 19 | 2 | 6 | 0 | – |
+| field12 | 20 | 4 | 6 | 0 | – |
+| flagrot | 20 | 2 | 7 | 0 | – |
+| **delayv** | – | (4) | (1) | (17) | **refused**, see below |
+
+**delayv is refused (exit 4):**
+- Its params d and step are loaded directly into M registers (`M0 =
+  DM(0xC300)`, `M2 = DM(0xC301)`, Type 14; IR-SUBSET-V9.md, Acc::mload).
+- Under §2 a param is a pad that must be read with I7, which would be
+  `M0 = DM(input1, I7)`. That is a Type 15 ureg move of a DAG register.
+  - Contract v0.9/v0.10 move DAG registers only with `DM(<addr32>)`
+    (Type 14; DOMAIN_V9 §1).
+  - lab-asm rejects the form ("Type 15 move of M0 is outside contract
+    v0.9").
+  - lab::v10 has no such op.
+- Every other route changes the instruction selection, which §2 forbids.
+  So the kernel is not emitted (question G4-1).
+- Diagnostic: `expected/module/delayv.refused`.
+
+## Tests (unique CTest names)
+
+- **`llvm_sharc.module.asm.<k>`** (30 tests: the 29 `.abi` kernels plus
+  clip_knee_abs), `tools/check_module.py`:
+  - **Expected text.** The `--module` text equals `expected/module/<k>.s`.
+    For delayv, exit 4, no output file, and the diagnostic equals
+    `delayv.refused`.
+  - **Structural rules**, independent of the expected text and of
+    sharc-kc's code:
+    - The layout (pads, outputs, private offsets) is recomputed in Python
+      from the `.abi` and must match the header.
+    - Each symbol is allowed only as `DM(input<i>|_out<j>, I7)` (Type 15,
+      no addend), `DM(_priv[ + k])` (Type 14) or `Ia/Ba = _priv[ + k]`
+      (Type 17). The type comment must agree, and 0 ≤ k < private size.
+    - No absolute DM address remains: no Type 14 literal address, no
+      `DM(literal, I7)`, and no Type 17 I/B literal.
+    - Params are read into a data register and never written, and input
+      pads are never written.
+    - I7/M7/L7/B7 are never written, and I7 is never postmodified (the
+      v0.9/v0.10 rules of `check_asm.py` also run).
+    - `.EXTERN` holds exactly ret_sync and the symbols used, in order.
+    - **G4-A1 (§6)**, so the `.s` does not rely on lab-asm rejecting these:
+      - exactly one section, `.SEGMENT /PM seg_sync;`;
+      - no symbol difference, symbol in a shifter immediate,
+        `LCNTR = sym`, `(PC, ext)`, `DO ext UNTIL`, MODIFY, `PM(...)` or
+        `.VAR`;
+      - the exit is the Type 8 absolute `JUMP ret_sync (DB);` (type-2
+        relocation), and internal branches stay PC-relative.
+      - A self-check fed 9 mutated texts (one per form) to the rule
+        function, and each was flagged.
+  - **Same instruction selection.** The absolute text is mapped with the
+    Python layout: slot addresses become symbols, and a param's
+    `DM(addr)`/T14 becomes `DM(input<i>, I7)`/T15. The result must equal
+    the module body line for line, comments included.
+- **`llvm_sharc.module.emulator`** (`tests/module.cpp`, seed 21065, 512
+  vectors), for every emitted kernel:
+  - The module text equals `expected/module/<k>.s`.
+  - **Two placements**, both away from the `.abi` addresses, with symbols
+    replaced textually and the text assembled by the real lab-asm
+    (`lab::assembler::assemble`, the `--format words` path):
+    - P0: pads at 0xD100 + 4i, outputs at 0xD200 + 2j, `_priv` = 0xD400;
+    - P1: pads in reverse order at 0xD3F0 − 2i, outputs at 0xD180 + 6j,
+      `_priv` = 0xD601 (odd).
+  - **Words.** A word without a relocated operand equals the absolute
+    emission's word. A relocated word has the absolute word's instruction
+    apart from imm, and apart from the param read
+    (dm_load_abs → dm_load, I7).
+  - **Run.** Each sample runs on the **real lab::v10::run** on 3 images:
+    absolute, P0 and P1.
+    - Setup: I7 = 0/1; junk in R, I0–6, M, L0–6, B, SV/SZ/AZ/AN.
+    - Every pad value, params included, is at pad + I7, with a marker in
+      the other half.
+    - The circ pointer word is relocated with its buffer.
+    - DM regions are only the placed pads (read only), the outputs and the
+      private region (read/write), so any leftover absolute address faults.
+  - **Results.**
+    - Bit-exact against the IR interpreter and native C (GCC 13). The
+      inputs come from the per-contract generators and samples carry
+      state (circ: 2L + 3 samples).
+    - Error and steps equal the absolute image's, and steps equal the
+      lane-local executor's.
+    - Empty stacks and no pending delay slots.
+    - No DM change outside the outputs (this half) and the
+      state/array/circ words. Pads, param arrays and the other halves are
+      unchanged.
+    - Unnamed registers and I7/L7/B7/M7 are unchanged, named L registers
+      are 0, and PM is unchanged.
+  - bitcrush: 7 out-of-domain counts, read from the pad, give
+    `unsupported_number` on all three images (42 runs).
+  - delayv: `emit_module_asm` must refuse it, naming the M0 load.
+
+Commands:
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/g3v10.sh
+    ctest --test-dir build -R 'llvm_sharc\.module' --output-on-failure
+    build/experimental/llvm-sharc/sharc-kc experimental/llvm-sharc/kernels/<k>.ll \
+        --abi experimental/llvm-sharc/abi/<k>.abi --module -o <k>.s
+    python3 -I -B experimental/llvm-sharc/tools/check_module.py <sharc-kc> experimental/llvm-sharc <k> [--update]
+
+Final runs [TEST, base 289b9e3 plus this commit, 2026-12-28, GCC 13, LLVM
+18.1.3]:
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` (Debug): **100%
+  tests passed, 0 failed out of 434**. The 3 `module.*` tests of the module
+  lane were skipped by design.
+- `bash scripts/g3v10.sh`: clean Debug and Release trees, **434/434 passed
+  in each** (module.emulator 45.8 s Debug, 4.7 s Release). The G4-A1 rules
+  were added to `check_module.py` while this run was in progress, and the
+  30 `module.asm` tests were then rerun: 30/30 passed.
+- 75 tests are `llvm_sharc.*`: the 44 from before, 30 `module.asm.<k>` and
+  `module.emulator`.
+- Time: module.emulator 45 s (Debug, in the parallel run).
+- Logs are in the scratch directory
+  `/tmp/claude-1000/s/467824994861/scratchpad/` (`test_debug.log`,
+  `g3v10.log`).
+
+## Evidence
+
+- [TEST, `llvm_sharc.module.emulator 21065 512`] For all 28 emitted kernels
+  and clip_knee_abs, the relocated images ran on lab::v10::run in two
+  placements. They were bit-exact against the IR interpreter, native C and
+  the absolute image, with identical step counts.
+  - Runs per image: 1024–19456 (fir8 19 samples, comb 27).
+  - Domain exclusions were the same as in the per-contract tests: smooth8,
+    q31_pan, iclamp, rect_limit and quant vectors outside the interpreter's
+    domain were skipped.
+  - No machine-narrower case occurred.
+- [TEST, `llvm_sharc.module.asm.*`] The structural rules and the
+  absolute-to-module line mapping hold for every kernel.
+- [TEST, mutation by hand]
+  - Circ pointer offset off by one (`off + L − 1`): killed by
+    module.emulator (fir8 bad_address after 7 steps; the expected text is
+    stale) and by module.asm.comb (line mapping).
+  - Param read left without I7 (`R1 = DM(input1)`): killed by
+    module.emulator (mixer2 I7 = 1 reads the marker half) and by
+    module.asm.bitcrush (symbol form).
+  - In both cases the source was restored from a scratch copy and rebuilt.
+- [OBS, 2026-12-28, not merged] lab-asm `--format obj` from lab/assembler
+  2c9951f (built from `git archive` in scratch) **accepts all 29
+  `expected/module/*.s`**. With every relocation applied at placement P0
+  (ret_sync 0x8192, type 3 on bits 31:0, type 2 on bits 23:0), the object
+  words equal the main lab-asm `--format words` words of the substituted
+  text for all 29. The relocations seen were type 3 for every slot operand
+  and type 2 for ret_sync (and `sync` + offset in clip_knee_abs). All
+  addends are 0..175, inside the signed type-3 range.
+- [DOC] MODULE-PACKAGING.md §2 (D-031) and §6 (G4-A1). DOMAIN_V9 §1: DAG-register moves are
+  Type 14 only.
+- [HYP] HYP-P1, a param is a sync pad read with I7, is the coordinator's
+  hypothesis. Nothing here tests it on hardware or with the real loader.
+
+## Uncertainty and limits
+
+- **lab-asm and symbols.** Main's lab-asm does not yet take symbolic DM
+  operands, so the CTest resolves the symbols textually. The `lab.obj.v1`
+  path (2c9951f) was only checked by hand (OBS above). Once it is merged, a
+  CTest can compare obj words with every relocation applied against these
+  substituted words.
+- **Spelling.** asm21k has not yet been run on the symbolic `.s` (the g21k
+  lane's G4p check). The spellings `_priv + 5` and the multi-symbol
+  `.EXTERN` line are standard asm21k syntax but have not been tested with
+  asm21k here.
+- **Own outputs.** Reading back an own `_out<j>` would be emitted as Type 15
+  with I7. No kernel does this.
+- **Cycle model.** `--module` writes no listing. The cycle count equals the
+  absolute kernel's: the instruction stream is the same and Type 14 → 15
+  does not change it. `--listing10` of the absolute emission gives the
+  stream.
+
+## Interface questions (coordinator, MODULE-PACKAGING.md)
+
+- **G4-1 (delayv).** A param used as a circ offset/step is loaded into an M
+  register. Under HYP-P1 that would need `M0 = DM(input1, I7)`, which is
+  outside contract v0.10, lab-asm and lab::v10. Options:
+  - (a) Extend the contract with Type 15 DAG-register moves (ureg ↔
+    DM(data32, Ia), TR p. A-65).
+  - (b) Allow `--module` to route the param through a data register and a
+    private scratch word: `R = DM(input1, I7); DM(_priv + s) = R;
+    M0 = DM(_priv + s)`. This costs +2 words and +1 private word per param,
+    and it changes the instruction selection, which §2 forbids now.
+  - (c) Leave delayv absolute-only.
+  - Until this is decided, delayv is refused. Minimal example:
+    `sharc-kc kernels/delayv.ll --abi abi/delayv.abi --module` → exit 4
+    (`expected/module/delayv.refused`).
+- **G4-2 (param_array).**
+  - §2/§4 place param_array (fir8 c, blockgain w) in the private region,
+    initialised "from the `.abi` default (0 if none)". The `.abi` format
+    has no default syntax, so these coefficient tables would be all zero.
+  - With no preset words (HYP-P2) nothing can set them.
+  - Should param_array get a default syntax, or become pads? The current
+    emission follows §2 as written.
+- **G4-3 (entry symbol).** The `.s` keeps `.GLOBAL <k>_sync;` and the label
+  `<k>_sync:` at word 0, as in the absolute emission (lab.obj.v1 `"entry"`).
+  §4 defines `sync` as STAT at 0 in the module. Please confirm that the
+  module writer maps the entry, and that sharc-kc should not rename the
+  label to `sync`.
+- **G4-4 (circ pointer word).** The pointer word (`_priv + off + L`) holds
+  an absolute DM address (B ≤ p < B + L). Its initial value "buffer start"
+  (§4) therefore needs a type-4 relocation in seg_mod (→ `_priv + off`),
+  not a constant. This is for the module lane. fir8 and comb have one each.
+- **G4-5 (spelling).** Offset 0 is written `_priv`, not `_priv + 0`. The
+  assembler lane's `symbol + k` parser and asm21k must accept both forms.
+
+## Blockers
+
+None for the emitted 28 kernels and the variant. delayv waits for G4-1. No
+root contract change is required for the rest.
+
+## Next check
+
+- Assembler lane: assemble `expected/module/*.s` with `--format obj`. Words
+  with every extern resolved to the P0/P1 addresses must equal this test's
+  substituted words. A test can be added here once `lab.obj.v1` lands.
+- g21k lane: asm21k on `expected/module/*.s`, comparing relocation sites,
+  types and fields.
+- Module lane: build `.dsp` from the objects and the `.abi` (§4). The
+  layout lines of the `.s` header give nIn, nS and the private order.
+
+## Previous step: contract v0.10 emission, the shifter (68a30c3)
 
 - **Branch:** lab/llvm. **Base commit:** b026b86 (main, reached with
   `git merge --ff-only main` from 2e889c8). It contains G3i: lab::v10 decode
@@ -8,7 +315,7 @@
 - **Toolchain:** unchanged (LLVM/Clang 18.1.3, GCC 13, CMake, Python 3.11).
   No new dependency, no network and no fast-math.
 
-## Summary
+### Summary
 
 sharc-kc now emits the contract v0.10 shifter (DOMAIN_V10, D-030;
 IR-SUBSET-V10.md):
@@ -51,7 +358,7 @@ Older outputs are byte-identical:
 - the 4 new `.ll` files regenerate identically with the pinned clang 18 and
   `tools/build_kernels.sh` flags. No old `.ll` was regenerated or touched.
 
-## New kernels (original C, committed `.ll`, `.abi`, `expected/<k>.s` and `<k>.v10.tsv`)
+### New kernels (original C, committed `.ll`, `.abi`, `expected/<k>.s` and `<k>.v10.tsv`)
 
 Sync slots are at 0xC100…, params at 0xC300…, code at 0x9000 and ret_sync
 at 0x8192. All four are straight-line: words = steps on lab::v10::run.
@@ -83,7 +390,7 @@ Hand-written IR cases (golden, and the real machine from lab-asm words):
 - `poison_flags`: shl nuw/nsw, lshr/ashr exact (poison inputs out of the
   interpreter's domain).
 
-## Tests (all unique CTest names)
+### Tests (all unique CTest names)
 
 - `llvm_sharc.v10.asm.<k>` (4): expected `.s` and `.v10.tsv`; `--listing7`,
   `--listing8` and `--listing9` must be refused. Structural checks
@@ -146,7 +453,7 @@ Final runs [TEST, base b026b86 plus this commit, 2026-12-28, GCC 13, LLVM
 - Logs are in the scratch directory
   `/tmp/claude-1000/s/467824994861/scratchpad/llvm-v10/`.
 
-## asm21k fixture (self-generated)
+### asm21k fixture (self-generated)
 
 - `tools/asm21k_words.sh` now also writes `asm21k_words_v10.tsv` (kernels
   with a `.v10.tsv`: 4 kernels, 74 rows) and excludes them from the base
@@ -158,7 +465,7 @@ Final runs [TEST, base b026b86 plus this commit, 2026-12-28, GCC 13, LLVM
   warnings (the known rc 134 "double free" of `asm21k -pp` is tolerated as
   before). The three older tables regenerated `same`.
 
-## Evidence
+### Evidence
 
 - [TEST, `llvm_sharc.v10.emulator 21065 1024`] All 74 asm21k words equal
   lab-asm's words and decode with lab::v10::decode to sharc-kc's v0.10
@@ -174,7 +481,7 @@ Final runs [TEST, base b026b86 plus this commit, 2026-12-28, GCC 13, LLVM
 - [HYP] The hardware behaviour of these forms has not been measured. The
   machine lane's model is the only executable reference.
 
-## Mutation check
+### Mutation check
 
 Two mutants of `src/codegen.cpp` were run by hand. Each was applied with
 sed, rebuilt and run, and the file was then restored from a scratch copy and
@@ -185,7 +492,7 @@ rebuilt:
 - `ashr (shl)` emitted as FEXT without (SE): killed by v10.golden (field12,
   executor != interpreter).
 
-## Uncertainty and limits
+### Uncertainty and limits
 
 - **Count check cost.** A register shift count that is not proven in 0..31
   costs one extra instruction and a dead scratch register per block. BTST
@@ -201,18 +508,18 @@ rebuilt:
 - Not supported: BTST/SV/SZ, EXP/LEFTZ/LEFTO/FPACK/FUNPACK, conditional
   shifter ops, i8/i16 arithmetic, funnel shifts of two values.
 
-## Contract questions (coordinator)
+### Contract questions (coordinator)
 
 - **Q10-1.** May a later step emit `BTST Ry BY Ry`-style checks, or another
   op that faults outside 0..31 without writing a register, for the count
   check? This is not needed now. The current BCLR check is exact
   (DOMAIN_V10 §4) and only costs a scratch register.
 
-## Blockers
+### Blockers
 
 None. No root contract change is needed.
 
-## Next check
+### Next check
 
 - Hardware (coordinator HV items): bitcrush with s = 0 and 31, field12 with
   sign-bit fields, flagrot with k = 32 and k = 2³²−1. Out-of-domain s is not

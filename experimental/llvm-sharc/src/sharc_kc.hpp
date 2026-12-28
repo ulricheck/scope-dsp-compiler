@@ -336,6 +336,29 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
 std::string emit_asm(const CheckedKernel& k, const MachineKernel& mk);
 std::string inst_text(const MInst& m, const MachineKernel& mk);
 
+// sharc-kc --module (include/lab/MODULE-PACKAGING.md §2, D-031): the same
+// instructions with relocatable slot operands. Pads input<i> (sync_in and
+// scalar param slots, .abi order, read DM(input<i>, I7)), outputs _out<j>
+// (sync_out slots, .abi order, DM(_out<j>, I7)) and one private region _priv
+// (state 1 word, state_array/param_array N words, circ L buffer words then the
+// pointer word, .abi order).
+struct ModuleLayout {
+  std::vector<unsigned> pads;          // pad i -> argument index
+  std::vector<unsigned> outs;          // output j -> argument index
+  std::vector<std::int64_t> priv_off;  // argument -> offset in _priv (-1: not private)
+  std::uint32_t priv_size = 0;         // words
+  std::vector<int> pad_of, out_of;     // argument -> pad / output index (-1: none)
+};
+ModuleLayout module_layout(const Abi& abi);
+// The symbolic DM operand of an absolute slot address (`input3`, `_out0`,
+// `_priv`, `_priv + 5`); nullopt if the address is in no slot. `pair` is true
+// for a sync pad or output (the operand is accessed with I7).
+struct ModuleOperand { std::string text; SlotKind kind{}; unsigned arg = 0; bool pair = false; };
+std::optional<ModuleOperand> module_operand(const Abi& abi, const ModuleLayout& lay, std::uint32_t addr);
+// The --module text, or nullopt with `why` when an instruction cannot take a
+// relocatable operand under MODULE-PACKAGING.md §2 (sharc-kc exit status 4).
+std::optional<std::string> emit_module_asm(const CheckedKernel& k, const MachineKernel& mk, std::string& why);
+
 // Lane-local executor of the machine code (NOT the lab emulator): runs the
 // scheduled code with the documented SHARC semantics restricted to the domain.
 ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk,
