@@ -1414,3 +1414,88 @@ Observations only, each with a minimal example in NOTES_V7.md:
   kernels and the A9 oracle rows, and expect bit-identical I/M/L/B, R and
   DM. Rows with a circular postmodify outside the domain should map to
   unsupported_state here.
+
+# Machine lane handoff (contract v0.10, D-030)
+
+- Branch: lab/machine. Base commit: 8b34f76 (main: contract v0.10 5fe3799
+  plus the O10-1 DATAEX amendment), fast-forwarded from f1989a6.
+- Paths changed (machine/ only): CMakeLists.txt, execute_v10.cpp,
+  NOTES_V10.md, HANDOFF.md, tests/check_v10.hpp, tests/gen_v10.hpp,
+  tests/ref_v10.hpp, tests/stub10.hpp, tests/stub_decoder_v10.cpp,
+  tests/shift_v10.cpp, tests/random_v10.cpp, tests/cop_v10.cpp,
+  tests/v9same_v10.cpp, tests/fields_v10.cpp.
+- Provides: `lab::v10::execute`, `step` and `run` in lab_machine. The object
+  references `lab::v10::decode` (decoder lane) as an external symbol only.
+  Test stub `machine_stub_decoder_v10` (made-up tag 0xDD) is never linked
+  into lab_machine. No decoder code and no V10 kernels file used. No new
+  dependencies.
+- CTest names: machine.v10.shift, machine.v10.random, machine.v10.cop,
+  machine.v10.v9same, machine.v10.fields. v0.1–v0.9 unchanged.
+
+## What changed
+
+- `execute_v10.cpp` = `execute_v9.cpp` in `lab::v10` plus `shifter()` for
+  the 30 ops (DOMAIN_V10 §3–§4): operand domains (counts −31..31, positions
+  0..127, fields 1 ≤ len6, bit6 + len6 ≤ 32, Ry[31:12] = 0) →
+  unsupported_number; fill / rotate; OR forms; btst writes no register;
+  only sv / sz / ss written (ss = 0, sv = n > 0 for shifts, sz of OR forms
+  = final value); *_r as cop of rts / jump_pc6 / call_pc6 incl. ELSE; *_i
+  never a cop; false IF c skips the domain; imm ≥ 4096 and the O10-1
+  DATAEX rule are field checks (first). Unused register fields ignored
+  (btst rn, *_i ry, *_r imm), matching the oracle-lane fixed rows.
+- Manual confirmations, HYP notes and observations: NOTES_V10.md. Nothing in
+  TR B-63…B-85 / UM 2-41…2-46 contradicts the contract. The two HYP
+  readings (sv = n > 0 per TR vs UM "significant bits"; sz of OR shifts =
+  final Rn) are exactly what the contract states. sz of OR FDEP is DOC
+  ("output operand").
+
+## Commands
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+    ./build/machine/machine_v10_random_test <seed> <count>
+    ./build/machine/machine_v10_v9same_test <seed> <count>
+
+## Results (TEST, 2026-12-28, Ubuntu 24.04, GCC 13.3.0, g++-13, Debug)
+
+- scripts/test.sh: 365/365 passed (3 upstream module tests skipped as
+  before), no warnings.
+- machine.v10.random (21065, 200000): pass; every shifter op has ok,
+  unsupported, bad_register, unsupported_number and unsupported_state
+  outcomes, sv/sz = 1 results, and (*_r) ok cop runs.
+- machine.v10.v9same (21065, 200000): pass; ok=87459, bad_address=31691,
+  unsupported_state=46368, bad_sequence=6353; sv/sz/ss never change.
+- machine.v10.fields: 1833984 cases, pass. machine.v10.shift and .cop pass.
+
+## Mutation check (scratch copy only, not committed)
+
+- 38 mutants of execute_v10.cpp, applied to a scratch copy with exact
+  string replacement, restored in `finally` and checked with cmp after
+  each (scratch copy verified identical to the worktree at the end).
+- 38/38 killed by the machine.v10.* tests. 4 of them (lshift sign fill,
+  rot direction, fdep_se sign, len-32 mask) and 3 others are also rejected
+  at compile time by the static_asserts; those 7 were re-run with the
+  shifter static_asserts stripped and all 7 were killed by the tests.
+- Includes a v0.9-path mutant (fixed ALU clears sv), killed by v9same and
+  random.
+
+## Evidence
+
+- TEST: the commands above at this commit.
+- DOC: TR pp. B-63…B-85, UM pp. 2-41…2-47 (NOTES_V10.md table).
+- HYP (contract): sv for shifts (HV-shsv), sz of OR shifts (HV-orsz).
+
+## Uncertainty
+
+- Off-domain behaviour (|n| ≥ 32, negative positions, len6 = 0, off-scale
+  fields, the shf8 reading of Ry) is excluded, not modelled.
+- ALU / multiplier flag preservation across shifter ops follows the
+  contract (HV-shflags).
+
+## Blockers / requests
+
+- None. O10-1 is now on main and implemented as specified.
+
+## Next check
+
+- Integration with the real lab_decoder for v0.10 words (Type 2 CU = 10,
+  Type 6) once the decoder lane delivers; g3v10.sh.
