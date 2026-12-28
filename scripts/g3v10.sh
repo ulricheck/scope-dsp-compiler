@@ -54,7 +54,8 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           integration.a8.threeway oracle.a8.rows oracle.a8.second oracle.a8.mutation
           contract.v9 decoder.v9.invalid decoder.v9.sweep decoder.v9.v8_equiv decoder.v9.valid integration.v9.asm integration.v9.kernels integration.v9.ops machine.v9.dag machine.v9.fields machine.v9.random machine.v9.seq machine.v9.v8same oracle.v9.kernels oracle.v9.mutation oracle.v9.ops oracle.v9.repeat oracle.v9.second research.g21k.v9.corpus research.g21k.v9.fields research.g21k.v9.kernels research.g21k.v9.reject
           llvm_sharc.v9.golden llvm_sharc.v9.emulator
-          contract.v10 decoder.v10.invalid decoder.v10.sweep decoder.v10.v9_equiv decoder.v10.valid integration.v10.asm integration.v10.kernels integration.v10.ops machine.v10.cop machine.v10.fields machine.v10.random machine.v10.shift machine.v10.v9same oracle.v10.kernels oracle.v10.mutation oracle.v10.ops oracle.v10.repeat oracle.v10.second research.g21k.v10.corpus research.g21k.v10.fields research.g21k.v10.kernels research.g21k.v10.reject)
+          contract.v10 decoder.v10.invalid decoder.v10.sweep decoder.v10.v9_equiv decoder.v10.valid integration.v10.asm integration.v10.kernels integration.v10.ops machine.v10.cop machine.v10.fields machine.v10.random machine.v10.shift machine.v10.v9same oracle.v10.kernels oracle.v10.mutation oracle.v10.ops oracle.v10.repeat oracle.v10.second research.g21k.v10.corpus research.g21k.v10.fields research.g21k.v10.kernels research.g21k.v10.reject
+          integration.a8v9.threeway oracle.a8v9.rows oracle.a8v9.repeat oracle.a8v9.second oracle.a8v9.mutation)
 for cfg in Debug Release; do
   dir=build-g3i-${cfg,,}
   
