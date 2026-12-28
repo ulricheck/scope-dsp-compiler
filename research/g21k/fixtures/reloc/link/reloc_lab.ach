@@ -1,0 +1,12 @@
+! SHARC Lab g21k lane: original architecture file for linking the G4 relocation probes.
+! .PROCESSOR = ADSP21020 as in a8_lab.ach (the 2106x entries enforce the 21060/62 memory map).
+! seg_ret/seg_ext hold the original extern stub; seg_sync (the probe body) is at 0x9000,
+! seg_pmco (second PM section of r03) at 0xA000, the probes' own DM data at 0xC100.
+.SYSTEM sharc_lab_reloc;
+.PROCESSOR = ADSP21020;
+.SEGMENT /PM /RAM /BEGIN=0x00008192 /END=0x000081FF /WIDTH=48 seg_ret;
+.SEGMENT /PM /RAM /BEGIN=0x00009000 /END=0x00009FFF /WIDTH=48 seg_sync;
+.SEGMENT /PM /RAM /BEGIN=0x0000A000 /END=0x0000AFFF /WIDTH=48 seg_pmco;
+.SEGMENT /DM /RAM /BEGIN=0x0000C000 /END=0x0000C0FF /WIDTH=32 seg_ext;
+.SEGMENT /DM /RAM /BEGIN=0x0000C100 /END=0x0000C7FF /WIDTH=32 seg_dmda;
+.ENDSYS;

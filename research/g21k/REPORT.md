@@ -472,6 +472,74 @@ for LSHIFT, ASHIFT and FDEP; (SE) only for FDEP/FEXT; BTST takes no Rn. No in-co
 disagrees with the TR (1555 corpus words, 70 neighbours, 54 kernel words, 13 accepted
 negatives).
 
+## G4 relocation reference: what asm21k relocates (OBS/TEST, 2026-12-28)
+
+Inputs: main `289b9e3` (D-031), `include/lab/MODULE-PACKAGING.md` §1/§3. Sources: 25 original
+synthetic files `fixtures/reloc/*.s` (6 `r*` forms, 19 `x*` spelling probes), linked with the
+original stub `fixtures/reloc/link/` (seg_sync at 0x9000, ret_sync 0x8192, input<i> 0xC000 + 2i,
+_out<j> 0xC010 + 2j, _priv 0xC018). Repro: `build/assemble_reloc.sh` (TEST-RESULTS R17); for any
+other directory of `.s` (e.g. sharc-kc `--module`): `build/reloc_table.sh BUILD SRC OUT [LINK]`.
+The reader `build/reloc_coff.py` is new code, independent of tools/module-inspector, the module
+lane and `coff21k.py`; it is cross-checked against g21k `cdump` on every object. These are
+assembler/linker conventions of a 1997 tool, not loader or hardware facts.
+
+**Tables** (`fixtures/reloc_g4_*.tsv`; column layout in the `reloc_coff.py` docstring):
+`status` (per source: ok/reject, warnings, message, link), `words` (every object word),
+`relocs` (per relocation: word index, r_type, symbol, class, value, field bits/value, derived
+addend, linked field, link check), `symbols` (COFF symbol table), `linked` (ld21k words).
+
+**Relocation type per form (TEST, 121 relocations in 21 objects).**
+
+| Form | r_type | Symbol named | Field in the object |
+|---|---|---|---|
+| Type 14 `DM(sym ± k)` load/store, Type 15 `DM(sym ± k, Ia)` load/store | 3 R_ADDR32 (bits 31:0) | the symbol written | k for an extern; sym.value + k for a defined one |
+| Type 17 `R/I/M/L/B = sym ± k` | 3 | as above | as above |
+| `MODIFY(I7, sym)` (word `16…`) | 3 | as above | as above |
+| Type 8 absolute `JUMP/CALL sym ± k` (with IF, (DB)) | 2 R_ADDR24 (bits 23:0) | extern, or the **label itself** (C_STAT, or C_EXT if `.GLOBAL`), never `sync` unless written | k, or label value + k |
+| Type 14/15 `PM(sym)`, `PM(sym, I15)` | 2 (24-bit) | the symbol | k |
+| Type 8 `JUMP/CALL (PC, lbl)`, Type 12 `DO lbl UNTIL LCE` (internal) | **6 R_PCRLONG** | the label | **label value (absolute object word), not the relative offset** |
+| Type 8 `(PC, ext)`, `DO ext UNTIL LCE` | 6 | the extern | k (0) |
+| Type 9 `IF c JUMP (PC, lbl), compute` (6-bit) | none | — | resolved by a21000: lbl − own address |
+| DM `.VAR p = sym ± k` | 4 R_ADDR_VAR (DM word bits 39:8) | the symbol | sym.value + k |
+
+Source of the rule (OBS, `asm/action.c` :749-760, :789-799, :827-837, :900-915, `asm/reloc.c`
+:41-90): each routine adds `symbol->value` (0 for an undefined name) to the constant already in
+the field and calls `make_reloc` with the symbol itself, so a relocation always names the
+referenced symbol, never the section symbol. `reloc_pc_rel_short` (:864-880) has no
+`make_reloc`.
+
+**ld21k model (TEST, 118/118 linked relocations `agree`; x06 does not link).** linked field = S + addend (types
+2, 3, 4) and S + addend − address of the word (type 6), S = the symbol's linked address, modulo
+the field width; no other bit changes; unrelocated words are unchanged. For a defined symbol
+the object field already holds sym.value + k, i.e. MODULE-PACKAGING §1's reading "field =
+addend for an undefined symbol, sym.value + addend for a defined one" holds for asm21k objects.
+
+**Numbering quirk (OBS/TEST).** s_vaddr, r_vaddr and defined symbol values are a running word
+count over all preceding sections of the object, both spaces: in r04 (DM `seg_dmda` of 8 words
+first) `seg_sync` starts at 8, `sync` = 8 and every internal field is +8; in r03 the second PM
+section starts at 0x1F and `other` = 0x20. With seg_sync as the only (or first) section, values
+are section offsets.
+
+**Addend range (TEST, r06).** 24-bit fields wrap modulo 2^24 silently (`ret_sync + 0x1000000`
+→ 0, also for `sync + 0x1000000`). 32-bit fields wrap for −2^31 − 1 … 2^32 − 1
+(`_priv − 0x80000001` → 0x7FFFFFFF), but `_priv + 0x100000000` **saturates** to 0xFFFFFFFF
+(as v0.9 finding 2). ld21k does not check overflow (`_priv + 0x7FFFFFFF` links to 0x8000C017).
+
+**Spellings.** Accepted as expected: `1 + sym`, `-1 + sym`, `sym + 1 + 2`, `sym + (-1)`,
+`sym - 1 - 1`. **Rejected** (4): sum of two symbols ("Cannot add two symbols"), `sym * 2`
+("Cannot multiply a symbol"), `DM(I7, sym)` and `IF TRUE R0 = DM(sym, I7)` ("Relative
+displacement must be a constant": the 6-bit Type 4 field takes no symbol). **Silently accepted
+without a relocation** (wrong code, no message): extern difference `DM(_priv - input0)` → 0;
+`LSHIFT R1 BY _priv` → data8 1; `LCNTR = _priv` → count 0; `IF EQ JUMP (PC, ret_sync),
+compute` (Type 9 to an extern) → RELADDR = 0 − own address (0 here); forward label difference
+`lab_d - lab_c` → 0 (backward `lab_b - lab_a` → 1, correct). **Undeclared names** become
+externs silently (C_EXT, relocated); only ld21k fails ("Undefined symbols encountered").
+Unused `.EXTERN` names do not appear in the symbol table.
+
+**Same behaviour on the A8 absolute kernels (TEST, not committed).** `reloc_table.sh` on
+`experimental/llvm-sharc/expected/*.s` (33 files): 33 ok, 46 relocations: 33 `JUMP ret_sync`
+type 2, 2 internal absolute JUMPs type 2 against their labels, 11 DO ends type 6.
+
 ## Remaining uncertainty
 
 - Everything rests on A-1 and A-4 (ISA-COMPATIBILITY, last section).

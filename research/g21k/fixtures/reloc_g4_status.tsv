@@ -1,0 +1,26 @@
+source	status	warnings	message	link
+r01_extern_data	ok	0	-	ok
+r02_extern_jump	ok	0	-	ok
+r03_internal	ok	0	-	ok
+r04_dm_defined	ok	0	-	ok
+r05_module_shape	ok	0	-	ok
+r06_wrap	ok	0	-	ok
+x01_sym_diff_ext	ok	0	-	ok
+x02_sym_sum_ext	reject	1	%asm21000 - x02_sym_sum_ext.is, line 8: User Error R0 = DM(_priv + input0); Illegal addition. Cannot add two symbols. No object code or listing file has been produced.	-
+x03_sym_scaled	reject	1	%asm21000 - x03_sym_scaled.is, line 8: User Error R0 = DM(_priv * 2); Illegal multiplication. Cannot multiply a symbol No object code or listing file has been produced.	-
+x04_const_first	ok	0	-	ok
+x05_multi_const	ok	0	-	ok
+x06_undeclared	ok	0	-	fail: Undefined First referenced Symbol in file undecl_data x06_undeclared.obj undecl_code x06_undeclared.obj %ld21000 - FATAL ERROR Undefined symbols encountered. %ld21000 - Completed with 0 Warnings and 1 Error. No executable has been produced.
+x07_postmod_sym	reject	1	%asm21000 - x07_postmod_sym.is, line 8: User Error R0 = DM(I7, _priv); Relative displacement must be a constant. No object code or listing file has been produced.	-
+x08_shift_sym	ok	0	-	ok
+x09_modify_sym	ok	0	-	ok
+x10_lcntr_sym	ok	0	-	ok
+x11_pcrel_ext	ok	0	-	ok
+x12_do_ext	ok	0	-	ok
+x13_label_diff	ok	0	-	ok
+x14_type9_pcrel	ok	0	-	ok
+x15_type9_ext	ok	0	-	ok
+x16_pm_access	ok	0	-	ok
+x17_dm_i_ureg	ok	0	-	ok
+x18_cond_move	reject	1	%asm21000 - x18_cond_move.is, line 8: User Error IF TRUE R0 = DM(_priv, I7); Relative displacement must be a constant. No object code or listing file has been produced.	-
+x19_fwd_label_diff	ok	0	-	ok
