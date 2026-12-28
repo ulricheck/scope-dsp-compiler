@@ -7,7 +7,9 @@
 //   mode1_store_abs   DM(<addr32>) = MODE1           (Type 14, G = DM, write, UREG 0x7B); imm = address
 //   mode1_store       DM(<data32>, Ia) = MODE1       (Type 15, G = DM, write, UREG 0x7B); ireg, imm = data32
 // New state:
-//   Machine::mode1  MODE1 word (default 0x00010000 = RND32 = 1, the v0.10 behaviour). Bits 0, 1, 13, 15
+//   Machine::mode1  MODE1 word. Default mode1_pulsar2 = 0x000014FC, the word the Pulsar II OS runs sync
+//                   modules with (D-034, OBS studio T2b). mode1_v10 = 0x00010000 gives the v0.10 behaviour.
+//                   Bits 0, 1, 13, 15
 //                   (BR8, BR0, ALUSAT, TRUNC) must be 0, otherwise step/execute return unsupported_state.
 //                   RND32 (bit 16) selects the float precision; all other bits are carried.
 //   Machine::x      the 8 extension bits (39:8 is r[k], 7:0 is x[k]) of each data register.
@@ -22,7 +24,9 @@
 namespace lab::v11 {
 
 inline constexpr int contract_minor = 11;
-inline constexpr std::uint32_t mode1_default = 0x00010000;   // RND32 = 1
+inline constexpr std::uint32_t mode1_v10 = 0x00010000;       // RND32 = 1: a v0.10 run is a v0.11 run with this
+inline constexpr std::uint32_t mode1_pulsar2 = 0x000014FC;   // OBS 2026-12-28 (T2b mode1 step), RND32 = 0
+inline constexpr std::uint32_t mode1_default = mode1_pulsar2; // D-034 (was mode1_v10 under D-033)
 inline constexpr std::uint32_t mode1_required_zero = 0x0000A003;  // BR8, BR0, ALUSAT, TRUNC
 inline constexpr std::uint32_t mode1_rnd32 = 0x00010000;
 

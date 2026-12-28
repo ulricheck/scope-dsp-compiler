@@ -474,3 +474,20 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   - fresh rows for the 17 T2 kernels, predicted by v0.11 with RND32 = 0 and by the oracle.
 
   Running T2b needs the owner's explicit go-ahead (same operator and DSP as D-032).
+
+**D-034 · 2026-12-28 · Default MODE1 = the measured Pulsar II word 0x000014FC (owner).**
+- Owner instruction: "yes, go ahead with D-034". This answers the question raised after studio T2b
+  (HARDWARE-VALIDATION.md, T2b results): MODE1 read on the card = 0x000014FC, with RND32 = 0.
+- **Contract (v0.11 amended, coordinator):**
+  - `lab::v11::mode1_default` = `mode1_pulsar2` = 0x000014FC. `Machine{}` and the v11 runner text
+    default (DOMAIN_V11 §5) follow it.
+  - The D-033 default stays available as `mode1_v10` = 0x00010000.
+  - No semantics change: 0x000014FC passes the §2 check, and its extra bits are carried (HYP-M1).
+- **Regression requirement (unchanged in substance):** v0.11 with `mode1_v10` equals v0.10 on every v0.10
+  row. Tests that meant "the v0.10 word" must name `mode1_v10`, not `mode1_default`.
+- **Unchanged:**
+  - The frozen contracts v0.1-v0.10 and their rows: they keep A-8's RND32 = 1.
+  - The oracle's row sets, which name MODE1 explicitly per row.
+- **A-8 for the Pulsar II OS:** contradicted (OBS) and superseded by this default for v0.11 consumers.
+  Earlier-contract consumers (g4_exec, lab::v10) still model RND32 = 1 and do not predict card float
+  results.

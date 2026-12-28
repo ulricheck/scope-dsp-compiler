@@ -1,5 +1,5 @@
 // integration v0.11 probe (coordinator, D-033): the v0.10 probe protocol over lab::v11, plus the v0.11 state
-// keys MODE1=HEX8 (default 00010000) and X<k>=HEX2 (extension byte of R<k>, default 00) (DOMAIN_V11 §5).
+// keys MODE1=HEX8 (default lab::v11::mode1_default, 000014fc since D-034) and X<k>=HEX2 (extension byte of R<k>, default 00) (DOMAIN_V11 §5).
 // Output adds " MODE1=..." after st= and " X<k>=.." for every nonzero extension. asmdec compares the
 // assembler's v0.11 Instruction (Item::ins11) with lab::v11::decode.
 // Driven by integration/studio_kit/replay_v11.py and integration/g3v11.py. One request per line:

@@ -34,8 +34,12 @@ changes it.
 ## 2. MODE1
 
 - `Machine::mode1` is the 32-bit MODE1 word.
-- **Default 0x00010000** (RND32 = 1): a v0.10 run is a v0.11 run with this value. The reset value 0
-  (TR p. E-17) is not the lab default.
+- **Default 0x000014FC** (`mode1_pulsar2`, D-034): the word read on the card in studio T2b (OBS,
+  `integration.studio.t2b.mode1`). It has RND32 = 0 and sets the carried bits SRCU, SRD1H/L, SRD2H/L,
+  SRRFH/L and IRPTEN.
+  - Under D-033 the default was 0x00010000 (`mode1_v10`, RND32 = 1). A v0.10 run is a v0.11 run with
+    `mode1_v10`, so v0.10 equivalence must name it explicitly.
+  - The reset value 0 (TR p. E-17) is not the lab default.
 - **Bit numbers:** from TR Table E-6 and UM Table 2-2 (p. 2-14): TRUNC = 15, RND32 = 16, ALUSAT = 13,
   BR0 = 1, BR8 = 0. UM Table 2-7 (p. 2-32) lists TRUNC/RND32 as bits 0/1; that is a documentation
   conflict, resolved by the two agreeing sources. HV-mode1bits.
@@ -131,7 +135,8 @@ changes it.
 
 - **Runner state fields** (decode/exec/run lines):
   - `X0`…`X15` (hex2, default 00) for the extensions;
-  - `MODE1` (hex8, default 00010000).
+  - `MODE1` (hex8, default `mode1_default`, 000014FC since D-034; consumers comparing with v0.10 pass
+    `MODE1=00010000`).
   - Output lines print `MODE1=` always. They print `X<k>=` only when nonzero, so v0.10 consumers that
     ignore unknown keys keep working.
 - **Oracle ops schema lab.v11ops.v1:** lab.v10ops plus `mode1` in the inputs.
