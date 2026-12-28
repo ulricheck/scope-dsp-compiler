@@ -40,3 +40,22 @@ copysign	intrinsic @llvm.copysign.f32 is not supported
 sub_nsw	nsw/nuw flags are not supported
 fneg_nsz	fast-math flags { nsz } are not supported
 builtin_sig	@__sharc_fix_q31 must be declared i32(float)
+v9_nonaffine	multiplies two induction-variable terms (not affine)
+v9_oob	which is not provably inside [0, 8)
+v9_iregs	needs an eighth DAG1 index register; I7 is reserved
+v9_mregs	needs a ninth DAG1 modify register (M0-M7
+v9_condstore	a conditional branch inside a counted loop body
+v9_selptr	an array element pointer may only be used as a load or store address
+v9_circ_k	constant offset 16 on circular buffer 'b' must satisfy |offset| < L = 16
+v9_circ_step	constant step -16 on circular buffer 'b' must satisfy |step| < L = 16
+v9_circ_var	R-to-M register moves are outside contract v0.9
+v9_circ_uses	so it may have no other use
+v9_circ_direct	is a circular buffer; access it only through the __sharc_circ_* builtins
+v9_circ_wrongarg	must be a circular buffer slot (kind circ) itself
+v9_circ_sig	@__sharc_circ_read must be declared float(ptr, i32)
+v9_misaligned	byte offset 6 is not a multiple of 4
+v9_store_param	is param_array (read-only)
+v9_escape	an array element pointer may only be used as a load or store address
+v9_outer_iv	the index uses the induction variable of an enclosing or another loop
+v9_reg_init	a loop with a register trip count must start its induction variable at 0
+v9_store_const	storing a constant is not supported in this prototype

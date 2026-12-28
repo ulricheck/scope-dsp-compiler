@@ -1,0 +1,4 @@
+# contract v0.9 negative case v9_outer_iv
+kernel t
+slot 0 a param_array f32 0xC300 16
+slot 1 o sync_out f32 0xC104

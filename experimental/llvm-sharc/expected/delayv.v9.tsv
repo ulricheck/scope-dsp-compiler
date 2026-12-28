@@ -1,0 +1,23 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	mreg	dag	source
+009000	dag_load_imm	always	0	0	0	0	0000c240	0	0	0	0	0	nop	0	00000000	0	b	B0 = 0xC240;
+009001	dag_load_imm	always	0	0	0	0	00000010	0	0	0	0	0	nop	0	00000000	0	l	L0 = 16;
+009002	dag_load_abs	always	0	0	0	0	0000c210	0	0	0	0	0	nop	0	00000000	0	i	I0 = DM(0xC210);
+009003	dag_load_imm	always	0	0	0	1	0000c240	0	0	0	0	0	nop	0	00000000	0	b	B1 = 0xC240;
+009004	dag_load_imm	always	0	0	0	1	00000010	0	0	0	0	0	nop	0	00000000	0	l	L1 = 16;
+009005	dag_load_imm	always	0	0	0	1	00000000	0	0	0	0	0	nop	0	00000000	0	m	M1 = 0;
+009006	dag_load_abs	always	0	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	0	m	M0 = DM(0xC300);
+009007	dag_store_abs	always	0	0	0	0	0000c210	0	0	0	0	0	nop	0	00000000	0	i	DM(0xC210) = I0;
+009008	dag_load_abs	always	0	0	0	1	0000c210	0	0	0	0	0	nop	0	00000000	0	i	I1 = DM(0xC210);
+009009	dm_load_post	always	0	0	0	1	00000000	0	0	0	0	0	nop	0	00000000	0	none	R0 = DM(I1, M0);
+00900a	dm_load	always	0	0	0	1	00000000	0	0	0	0	0	nop	0	00000000	0	none	R0 = DM(0x0, I1);
+00900b	dm_load	always	1	0	0	7	0000c100	0	0	0	0	0	nop	0	00000000	0	none	R1 = DM(0xC100, I7);
+00900c	dm_store_post	always	1	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	1	none	DM(I0, M1) = R1;
+00900d	dag_load_abs	always	0	0	0	2	0000c301	0	0	0	0	0	nop	0	00000000	0	m	M2 = DM(0xC301);
+00900e	dm_load_post	always	1	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	2	none	R1 = DM(I0, M2);
+00900f	dm_load_abs	always	1	0	0	0	0000c302	0	0	0	0	0	nop	0	00000000	0	none	R1 = DM(0xC302);
+009010	mul_f32	always	2	0	1	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	F2 = F0 * F1;
+009011	dm_store	always	2	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC104, I7) = R2;
+009012	dag_store_abs	always	0	0	0	0	0000c210	0	0	0	0	0	nop	0	00000000	0	i	DM(0xC210) = I0;
+009013	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	0	none	JUMP ret_sync (DB);
+009014	dag_load_imm	always	0	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	l	L0 = 0;
+009015	dag_load_imm	always	0	0	0	1	00000000	0	0	0	0	0	nop	0	00000000	0	l	L1 = 0;

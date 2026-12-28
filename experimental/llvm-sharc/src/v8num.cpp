@@ -83,3 +83,24 @@ std::optional<std::int32_t> v8_clip(std::int32_t x, std::int32_t y) {
 }
 
 }  // namespace sharc
+
+namespace sharc {
+
+Circ circ_builtin_of(const std::string& n) {
+  if (n == "__sharc_circ_read") return Circ::read;
+  if (n == "__sharc_circ_write") return Circ::write;
+  if (n == "__sharc_circ_advance") return Circ::advance;
+  return Circ::none;
+}
+
+// IR-SUBSET-V9.md §3: B + ((p - B + k) mod L), the mod taken non-negative.
+// For |k| < L this is the UM 4-10 wrap rule (one add or subtract of L).
+std::optional<std::uint32_t> circ_step(std::uint32_t p, std::uint32_t base, std::uint32_t len, std::int32_t k) {
+  if (len == 0 || p < base || std::uint64_t{p} >= std::uint64_t{base} + len) return std::nullopt;
+  if (static_cast<std::int64_t>(k) <= -static_cast<std::int64_t>(len) || static_cast<std::int64_t>(k) >= len) return std::nullopt;
+  std::int64_t r = (static_cast<std::int64_t>(p - base) + k) % static_cast<std::int64_t>(len);
+  if (r < 0) r += len;
+  return static_cast<std::uint32_t>(base + static_cast<std::uint32_t>(r));
+}
+
+}  // namespace sharc

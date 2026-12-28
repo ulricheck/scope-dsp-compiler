@@ -1,0 +1,6 @@
+# contract v0.9 negative case v9_circ_wrongarg
+kernel t
+slot 0 x sync_in f32 0xC100
+slot 1 s param i32 0xC300
+slot 2 b circ f32 0xC240 16 0xC210
+slot 3 o sync_out f32 0xC104
