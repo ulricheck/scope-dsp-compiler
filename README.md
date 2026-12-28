@@ -58,3 +58,10 @@ If only the two processor manuals are present, filter the manifest with grep '  
 ## 3. Operations
 
 SHA256SUMS covers the initial unpacked kit, including ignored private reference files. Verify it before editing. The Git worktrees intentionally omit that manifest and the reference directory. The older STUDIOPC report refers to tables from its separate analysis kit. Here the included fundamental.csv and raw exports suffice. Do not commit any vendor or studio material. No GPU, ALSA interface, paid VisualDSP++ licence, Rack installation or STUDIOPC credentials are needed.
+
+## Licence
+
+SHARC Lab is free software under the GNU General Public License, version 2 or (at your option) any later
+version (`GPL-2.0-or-later`, D-035). See `COPYING` for the licence text, and `NOTICE.md` for trademarks,
+the material this repository deliberately excludes, and the sources of third-party facts. It is not
+affiliated with Analog Devices, Creamware or Sonic Core.

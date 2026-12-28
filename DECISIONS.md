@@ -491,3 +491,46 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - **A-8 for the Pulsar II OS:** contradicted (OBS) and superseded by this default for v0.11 consumers.
   Earlier-contract consumers (g4_exec, lab::v10) still model RND32 = 1 and do not predict card float
   results.
+
+**D-032 amendment · 2026-12-28 · Kit fork pin 739a2a6 (owner).**
+- Owner instruction: "re-pin the kit to the studio pulsard.py".
+- The studio PC runs the fork's integration branch at 739a2a6, as recorded by the T2b preflight. Since
+  6a1f116 it changes `tools/pulsard.py` (status gains `feedback_order`) and `tools/scope_device.py`.
+- **Kit:** `FORK_COMMIT` is now 739a2a6, and build_kit refuses a fork checkout at any other HEAD.
+  - The default checkout is `sharc-lab-external/studio/fork-739a2a6`, a fresh clone; the 6a1f116 clone
+    is kept.
+  - All 15 tool hashes the studio preflight recorded equal the clone.
+- **Module harness:** its pin `6a1f116` names the four loader files it imports by hash. They are
+  identical at 739a2a6, so the pin stays.
+- **Gate:** `scripts/g4p.sh` 512/512 in Debug and Release on 97e509e.
+
+**D-035 · 2026-12-28 · Licence: GPL-2.0-or-later for the whole repository (owner).**
+- Owner instruction: "GPL-2.0-or-later for the whole repo, run the publication audit", answering the
+  licence choice (WRITER.md §7 trigger 2; research/g21k/LICENSE-REVIEW.md Q1–Q4).
+- `COPYING` holds the GPL-2 text. `NOTICE.md` holds the or-later grant, the trademark and
+  non-affiliation notice, the excluded material, and the sources of third-party facts. README.md gains a
+  licence section.
+- **Consequences:**
+  - `module/loader/upstream_harness.py` (runs in-process with the GPL snd-pulsar modules) and
+    `reimpl_check.py` (written by reading snd-pulsar) are compatible as they are.
+  - **Q1:** no g21k patch files in the repo.
+  - **Q2:** g21k is run-only; its binaries are never redistributed.
+  - **Q3:** A8 (LLVM) stays clean-room by policy (independence, SPEC.md). Porting from GPL sources
+    would now be licence-compatible.
+  - **Q4:** stellar-aria and its EDG front end are not used.
+- **Not decided here:** publication itself. Nothing is pushed or made public until the owner reviews
+  the publication audit and says so.
+
+**D-036 · 2026-12-28 · Studio T3 round 1: value probes on DSP 3 (owner).**
+- Owner answer "Both: A now, B later", to running the re-pinned T2b kit now and building a T3 probe kit
+  to run at the studio.
+- **Kit:** `sharc-lab-studio-kit-t3`, built with `build_kit.py --t3`.
+  - Four original probe modules (integration/studio_kit/t3/) and 47 rows: 17 controls judged against
+    lab::v11 at MODE1 0x000014FC, and 30 HV rows recorded only.
+  - The HV rows cover HV-shcount, HV-shfill, HV-rot, HV-orsz, HV-bitneg, HV-fd, HV-fix40edge and
+    HV-float40, values only.
+- **Out of scope for round 1:** flags (SV, SZ, AV) need conditions or ASTAT stores outside contract
+  v0.11 and lab-asm, so HV-shsv, HV-shflags and the flag parts wait. HV-dataex and HV-shiftop need
+  hand-made instruction words.
+- **Operator and target:** sharc-lab-verification01, DSP 3 only, as D-032. Abort criteria as in
+  TRIAL-NOOP.md §5.

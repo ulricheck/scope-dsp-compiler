@@ -417,3 +417,12 @@ if(TARGET lab-asm AND TARGET integration_v11probe AND TARGET lab_module_encode)
                    ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t2b-20261228-204616.tsv ${CMAKE_CURRENT_BINARY_DIR}/replay_v11_t2b --t2b)
   set_tests_properties(integration.studio.t2b.replay_v11 PROPERTIES TIMEOUT 900)
 endif()
+
+# T3 kit round 1 (D-036): rehearsal with the mock running probe modules on lab::v11 at the card's MODE1.
+if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11probe AND TARGET lab_module_encode)
+  add_test(NAME integration.studio_kit.t3.rehearsal
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                   "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3 --t3 $<TARGET_FILE:integration_v11probe>)
+  set_tests_properties(integration.studio_kit.t3.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()

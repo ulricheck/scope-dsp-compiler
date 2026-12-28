@@ -23,6 +23,7 @@ from g3v10 import Probe  # noqa: E402
 PR = Probe(probe)
 T0 = time.monotonic()
 CORRUPT = os.environ.get("MOCK_CORRUPT") == "1"
+TOLERANT = os.environ.get("MOCK_TOLERANT") == "1"  # T3: rows lab::v11 does not run leave outputs unchanged
 MODE1 = os.environ.get("MOCK_MODE1")  # with the v11 probe: the MODE1 every module runs with (T2b rehearsal)
 NULL, RET, FIRSTSYNC = 0xC514, 0x8192, 0xC406
 state = {"dsps": [{"dsp": d, "modules": 0, "cycles": 0, "budget": 1020, "pm_free": 5600, "dm_free": 6900}
@@ -69,6 +70,8 @@ def run_samples(n):
         t += ["dm:%x=%x" % (a, v) for a, v in dm.items()]
         head, kv = PR.state("run " + " ".join(t))
         if head["S"] != "ok":
+            if TOLERANT:  # T3 rehearsal: a row outside the contract leaves the outputs as they were
+                return dm
             raise RuntimeError("module stopped: %s" % head)
         dm.update({int(k[3:], 16): v for k, v in kv.items() if k.startswith("dm:")})
     return dm

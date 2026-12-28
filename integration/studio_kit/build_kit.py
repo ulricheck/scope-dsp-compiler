@@ -37,11 +37,13 @@ from pathlib import Path
 
 root, labasm, encode, probe, fork_tools, out = (Path(p) for p in sys.argv[1:7])
 T2B = len(sys.argv) > 8 and sys.argv[7] == "--t2b"
-V11PROBE = Path(sys.argv[8]) if T2B else None
+T3 = len(sys.argv) > 8 and sys.argv[7] == "--t3"
+V11PROBE = Path(sys.argv[8]) if (T2B or T3) else None
+MODE1_CARD = 0x000014FC  # lab::v11::mode1_pulsar2 (D-034, OBS T2b)
 sys.path.insert(0, str(root / "integration"))
 from g3v10 import Probe  # noqa: E402
 
-KIT = out / ("sharc-lab-studio-kit-t2b" if T2B else "sharc-lab-studio-kit")
+KIT = out / ("sharc-lab-studio-kit-t2b" if T2B else "sharc-lab-studio-kit-t3" if T3 else "sharc-lab-studio-kit")
 NOOP_SHA = "62fa515901b1f130625b2f0fdfd29d13a79d46840c388eb360fe9dc47bd85b38"
 # stateless kernels (sync_in/param/sync_out only); pow_n excluded (over budget, G4-A3)
 T2 = ["gain_q31", "gain_f32", "attenuverter", "mixer2", "muladd", "clip_knee", "clip_knee_abs", "comp_knee",
@@ -192,6 +194,30 @@ def check_fork_commit():
                          head.stdout.strip() or head.stderr.strip()))
 
 
+def t3_rows(k, dsp, pads, outs, mr):
+    """T3 probe rows (integration/studio_kit/t3/rows.tsv). Rows lab::v11 runs at the card's MODE1 are judged;
+    the others (outside contract v0.11) are recorded only. Every control row must be judged."""
+    rows = []
+    for line in (root / "integration/studio_kit/t3/rows.tsv").read_text().splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        m, tag, ins, hv = line.split("\t")
+        if m != k:
+            continue
+        ins = [int(x, 16) for x in ins.split(",")]
+        if len(ins) != len(pads):
+            raise SystemExit("t3 %s %s: %d inputs, module has %d pads" % (k, tag, len(ins), len(pads)))
+        st, o = mr.run(str(dsp), ins, MODE1_CARD)
+        judged = st == "ok" and all(h[0] == h[1] for h in o)
+        if hv == "control" and not judged:
+            raise SystemExit("t3 %s %s: control row not predicted by lab::v11 (%s)" % (k, tag, st))
+        src = ("lab::v11 at MODE1 %08x" % MODE1_CARD) if judged else ("record only: lab::v11 %s" % st)
+        rows.append((tag, dict(zip([p["slot"] for p in pads], ["%08x" % v for v in ins])),
+                     dict(zip([v["slot"] for _, v in outs], ["%08x" % h[0] for h in o])) if judged else None,
+                     "%s; %s" % (hv, src)))
+    return rows
+
+
 def main():
     check_fork_commit()
     if KIT.exists():
@@ -200,7 +226,7 @@ def main():
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
     mt = modules_tsv()
-    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
+    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else "D-036" if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
           "fork_pin": {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}}}
     # T1: the pinned no-op module
@@ -240,12 +266,18 @@ def main():
                                           "title": "Lab MODE1", "pads": [], "outputs": ["mode1"]}
         ex["mode1"] = {"module": "lab_mode1.dsp", "repeat": 3,
                        "expect": {"0": 0, "1": 0, "13": 0, "15": 0, "16": 0}}
-    for k in T2:
-        f = mt[k]
-        src, abip, trips = f[1], f[2], f[3]
+    if T3:
+        sys.path.insert(0, str(root / "integration/studio_kit"))
+        from v11run import ModuleRunner
+        mr = ModuleRunner(str(root), str(V11PROBE), str(work / "v11"))
+        kernels = [(k, "integration/studio_kit/t3/%s.s" % k, "integration/studio_kit/t3/%s.abi" % k, "-")
+                   for k in ("t3_shift", "t3_bit", "t3_fd", "t3_fix")]
+    else:
+        kernels = [(k, mt[k][1], mt[k][2], mt[k][3]) for k in T2]
+    for k, src, abip, trips in kernels:
         (work / f"{k}.json").write_text(sh(labasm, "--format", "obj", root / src))
         targs = [] if trips == "-" else sum((["--trip", t] for t in trips.split(",")), [])
-        name = f"lab_{k}.dsp"
+        name = f"{k}.dsp" if T3 else f"lab_{k}.dsp"
         sh(py, "-B", root / "module/writer/write_kernel_module.py", work / f"{k}.json", root / abip, KIT / "modules" / name,
            "--json", work / f"{k}.facts.json", *targs)
         facts = json.loads((work / f"{k}.facts.json").read_text())
@@ -253,13 +285,16 @@ def main():
         slots = abi(root / abip)
         pads = sorted(facts["layout"]["inputs"].values(), key=lambda v: v["pad"])
         outs = sorted(facts["layout"]["outputs"].items(), key=lambda x: int(x[0][4:]))
-        if T2B:
+        if T3:
+            rows = t3_rows(k, KIT / "modules" / name, pads, outs, mr)
+        elif T2B:
             rows = t2b_rows(k, KIT / "modules" / name, slots, pads, outs, mr, used)
         else:
             rows = oracle_rows(k, slots) or predicted_rows(k, slots, pr, rng)
             rows = rows[:4] + rows[4:][:: max(1, (len(rows) - 4) // (ROWS_PER - 4))][: ROWS_PER - 4]
         ex["t2"][name] = [{"tag": t, "in": [int(ins[p["slot"]], 16) for p in pads],
-                           "out": [int(o[v["slot"]], 16) for _, v in outs], "source": srcn} for t, ins, o, srcn in rows]
+                           "out": None if o is None else [int(o[v["slot"]], 16) for _, v in outs], "source": srcn}
+                          for t, ins, o, srcn in rows]
         ex["modules"][name] = {"sha256": sha(KIT / "modules" / name), "kernel": k, "numIn": len(pads), "numSyncOut": len(outs),
                                "syncCycles": facts["syncCycles"], "pm_words": len(obj["words"]),
                                "dm_words": facts["sections"]["seg_mod"]["words"],
@@ -267,7 +302,7 @@ def main():
                                "title": f"Lab {k}", "pads": [p["slot"] for p in pads], "outputs": [v["slot"] for _, v in outs]}
     (KIT / "expected.json").write_text(json.dumps(ex, indent=1, sort_keys=True) + "\n")
     shutil.copyfile(root / "integration/studio_kit/studio_kit.py", KIT / "studio_kit.py")
-    shutil.copyfile(root / ("integration/studio_kit/README_T2B.md" if T2B else "integration/studio_kit/README.md"), KIT / "README.md")
+    shutil.copyfile(root / ("integration/studio_kit/README_T2B.md" if T2B else "integration/studio_kit/README_T3.md" if T3 else "integration/studio_kit/README.md"), KIT / "README.md")
     names = sorted(str(p.relative_to(KIT)) for p in KIT.rglob("*") if p.is_file())
     (KIT / "SHA256SUMS").write_text("".join(f"{sha(KIT / n)}  {n}\n" for n in names))
     tgz = out / (KIT.name + ".tar.gz")

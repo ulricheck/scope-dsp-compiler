@@ -418,7 +418,7 @@ def cmd_t1(a):
 
 
 def cmd_t2(a):
-    run = Run("t2")
+    run = Run(a.step)
     if not check_kit(run):
         return run.close()
     ex = expected()
@@ -455,7 +455,7 @@ def cmd_t2(a):
                 run.say("%s: outputs not moved to sync slots (local %s, after connect %s): rows not judged" % (
                     name, ["0x%04x" % x for x in local], ["0x%04x" % x for x in slots]), fail=True)
                 continue
-            good = 0
+            good = rec = 0
             for r in rows:
                 for i, v in enumerate(r["in"]):
                     d.req(cmd="set", id=nid, value=v, **{"in": i})
@@ -464,14 +464,24 @@ def cmd_t2(a):
                 for j, slot in enumerate(slots):
                     w = d.req(cmd="peek", dsp=DSP, addr=slot, count=2)["words"]
                     got.append([x["value"] & 0xFFFFFFFF for x in w])
+                if r["out"] is None:  # T3: outside the contract, recorded only (both halves must still agree)
+                    rec += 1
+                    run.event("row", module=name, tag=r["tag"], inputs=r["in"], want=None, got=got, ok=None, source=r["source"])
+                    run.say("%s %s: RECORD in %s got %s (%s)" % (name, r["tag"], ["%08x" % x for x in r["in"]],
+                            [["%08x" % y for y in g] for g in got], r["source"]), fail=any(g[0] != g[1] for g in got))
+                    continue
                 ok = all(g == [e, e] for g, e in zip(got, r["out"]))
                 good += ok
                 run.event("row", module=name, tag=r["tag"], inputs=r["in"], want=r["out"], got=got, ok=ok, source=r["source"])
                 if not ok:
                     run.say("%s %s: in %s got %s want %s (%s)" % (name, r["tag"], ["%08x" % x for x in r["in"]],
                             [["%08x" % y for y in g] for g in got], ["%08x" % x for x in r["out"]], r["source"]), fail=True)
-            run.say("%s: %d/%d rows equal (%s), outputs at slots %s" % (name, good, len(rows), rows[0]["source"],
-                    ["0x%04x" % s for s in slots]))
+            if rec:
+                run.say("%s: %d/%d judged rows equal, %d recorded, outputs at slots %s" % (
+                    name, good, len(rows) - rec, rec, ["0x%04x" % s for s in slots]))
+            else:
+                run.say("%s: %d/%d rows equal (%s), outputs at slots %s" % (name, good, len(rows), rows[0]["source"],
+                        ["0x%04x" % s for s in slots]))
             if not alive(d):
                 run.say("wclk stopped: abort", fail=True)
                 break
@@ -600,17 +610,17 @@ def cmd_collect(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "mode1", "cleanup", "restore", "collect"))
+    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "t3", "mode1", "cleanup", "restore", "collect"))
     ap.add_argument("--tools", help="snd-pulsar tools directory (pulsar_modules.py, pulsard.py)")
     ap.add_argument("--dsp-dir", default=os.environ.get("PULSAR_DSP_DIR"), help="pulsard's DSP directory (puls2os*.21k)")
     ap.add_argument("--wait", type=float, default=10.0, help="t1: seconds after load/unload")
     ap.add_argument("--settle", type=float, default=0.1, help="t2: seconds after setting inputs")
     a = ap.parse_args()
-    if a.step in ("preflight", "t0", "t1", "t2", "mode1") and not a.tools:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1") and not a.tools:
         ap.error("--tools is required")
-    if a.step in ("preflight", "t0", "t1", "t2", "mode1", "cleanup") and not a.dsp_dir:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "cleanup") and not a.dsp_dir:
         ap.error("--dsp-dir (or PULSAR_DSP_DIR) is required")
-    return {"preflight": cmd_preflight, "t0": cmd_t0, "t1": cmd_t1, "t2": cmd_t2, "cleanup": cmd_cleanup,
+    return {"preflight": cmd_preflight, "t0": cmd_t0, "t1": cmd_t1, "t2": cmd_t2, "t3": cmd_t2, "cleanup": cmd_cleanup,
             "restore": cmd_restore, "collect": cmd_collect, "mode1": cmd_mode1}[a.step](a)
 
 

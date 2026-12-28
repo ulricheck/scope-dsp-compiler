@@ -27,6 +27,7 @@ root, labasm, encode, probe, fork, work = sys.argv[1:7]
 corrupt = "--corrupt" in sys.argv
 nomove = "--nomove" in sys.argv
 t2b = sys.argv[sys.argv.index("--t2b") + 1] if "--t2b" in sys.argv else None
+t3 = sys.argv[sys.argv.index("--t3") + 1] if "--t3" in sys.argv else None
 wrongmode = "--wrongmode" in sys.argv
 if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
     print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
@@ -37,9 +38,9 @@ if os.path.exists(os.path.join(fork, "__pycache__")):
 shutil.rmtree(work, ignore_errors=True)
 os.makedirs(os.path.join(work, "dspdir"))
 here = os.path.dirname(os.path.abspath(__file__))
-kitname = "sharc-lab-studio-kit-t2b" if t2b else "sharc-lab-studio-kit"
+kitname = "sharc-lab-studio-kit-t2b" if t2b else "sharc-lab-studio-kit-t3" if t3 else "sharc-lab-studio-kit"
 subprocess.run([sys.executable, "-B", os.path.join(here, "build_kit.py"), root, labasm, encode, probe, fork,
-                os.path.join(work, "build")] + (["--t2b", t2b] if t2b else []), check=True)
+                os.path.join(work, "build")] + (["--t2b", t2b] if t2b else ["--t3", t3] if t3 else []), check=True)
 with tarfile.open(os.path.join(work, "build", kitname + ".tar.gz")) as t:
     t.extractall(os.path.join(work, "run"), filter="data")
 kit = os.path.join(work, "run", kitname)
@@ -54,7 +55,9 @@ env = dict(os.environ, PULSARD_SOCKET=sock, SHARC_KIT_REHEARSAL="1", SHARC_KIT_C
            MOCK_CORRUPT="1" if corrupt else "0", MOCK_NOMOVE="1" if nomove else "0")
 if t2b:
     env["MOCK_MODE1"] = "00010000" if wrongmode else "00000000"
-mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.py"), root, t2b or probe, sock, dspdir,
+if t3:
+    env["MOCK_MODE1"], env["MOCK_TOLERANT"] = "000014fc", "1"
+mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.py"), root, t2b or t3 or probe, sock, dspdir,
                          os.path.join(work, "mock")], env=env, stdout=subprocess.PIPE, text=True)
 try:
     assert mock.stdout.readline().startswith("mock pulsard ready")
@@ -63,9 +66,11 @@ try:
     steps = (("preflight", []), ("t0", []), ("t1", ["--wait", "0.2"]), ("t2", ["--settle", "0"]), ("cleanup", []), ("collect", []))
     if t2b:
         steps = (("preflight", []), ("t0", []), ("mode1", ["--settle", "0"]), ("t2", ["--settle", "0"]), ("cleanup", []), ("collect", []))
+    if t3:
+        steps = (("preflight", []), ("t0", []), ("t3", ["--settle", "0"]), ("cleanup", []), ("collect", []))
     for step, extra in steps:
         a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir]
-        if step in ("preflight", "t0", "t1", "t2", "mode1"):
+        if step in ("preflight", "t0", "t1", "t2", "t3", "mode1"):
             a += ["--tools", fork]
         if step == "collect":
             a = a[:4]
@@ -110,4 +115,16 @@ pre_fail = [l for l in outs["preflight"].splitlines() if l.startswith("FAIL")]
 if any(rc[s] for s in rc if s != "preflight") or pre_fail:
     print("FAIL rehearsal", rc, pre_fail)
     sys.exit(1)
+if t3:
+    import json as _j
+    ex = _j.load(open(os.path.join(kit, "expected.json")))
+    nrec = sum(r["out"] is None for rows in ex["t2"].values() for r in rows)
+    nj = sum(r["out"] is not None for rows in ex["t2"].values() for r in rows)
+    seen = len(re.findall(r": RECORD in ", outs["t3"]))
+    eq = sum(int(a) for a, b in re.findall(r"\.dsp: (\d+)/(\d+) (?:judged )?rows equal", outs["t3"]))
+    print("t3: %d judged rows equal of %d, %d recorded of %d" % (eq, nj, seen, nrec))
+    if seen != nrec or eq != nj:
+        sys.exit(1)
+    print("PASS rehearsal: preflight, t0, t3 (4 probe modules), cleanup, collect")
+    sys.exit(0)
 print("PASS rehearsal: %s (17 kernels), cleanup, collect" % ("preflight, t0, mode1, t2" if t2b else "preflight, t0, t1, t2"))
