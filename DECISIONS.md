@@ -550,3 +550,25 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - **F8:** README.md starts with a guide for outside readers.
 - **Still not decided:** publication itself (host, visibility, push). It needs an explicit owner
   instruction.
+
+**D-038 · 2026-12-29 · Studio T3 round 2: control flow, float ties and DAG probes on DSP 3 (owner).**
+- Owner instruction: "go ahead with T3 round 2".
+- **Kit:** `sharc-lab-studio-kit-t3r2`, built with `scripts/build_studio_kit.sh --t3r2`.
+  - Six original probe modules (integration/studio_kit/t3r2/) and 33 rows: 17 judged against lab::v11 at
+    MODE1 0x000014FC, and 16 recorded.
+  - **Items:** HV-pcrel, HV-call, HV-short, HV-tie (at the card's 32-bit precision), HV-prec,
+    HV-fixtie, HV-truncneg, the sign of x + (−x) and x × 0, HV-circ, HV-premod, HV-lwrite and
+    HV-imm6wrap.
+- **DAG safety:**
+  - The DAG probes change only I1, M1, L1 and B1. They save them on entry and restore them before the
+    exit jump (B first, because writing B also sets I).
+  - They never touch I7, I8 or the OS's preset M5–M7/M13/M14 (snd-pulsar docs/module_loading.md, DOC-3P:
+    the OS presets the secondary set every word clock).
+  - Checked on lab::v11 for every row it runs to completion: every DAG register is unchanged at exit.
+- **Not in this round:**
+  - HV-par, HV-modwrap and HV-condmove: lab-asm rejects those forms.
+  - The flags (HV-zero, HV-mfor, HV-cvtaf, HV-sub, HV-cb7, HV-shsv, HV-shflags).
+  - HV-dot and HV-lbr: condition loops are outside lab-asm, and HV-lbr could hang the loop.
+  - HV-tie at RND32 = 1: that would need MODE1 to be changed inside a module.
+  - These need round 3 (a probe-only assembler extension).
+- **Operator and target:** sharc-lab-verification01, DSP 3 only, abort criteria as in TRIAL-NOOP.md §5.

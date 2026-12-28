@@ -87,7 +87,7 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           module.kmod.mode1_decode module.kmod.mode1_exec module.kmod.mode1_link3 module.kmod.mode1_link3_fork
           integration.studio_kit.t2b.rehearsal integration.studio_kit.t2b.rehearsal.wrongmode
           integration.studio.t2b.mode1 integration.studio.t2b.rnd32 integration.studio.t2b.replay_v11
-          integration.studio_kit.t3.rehearsal integration.studio.t3.model)
+          integration.studio_kit.t3.rehearsal integration.studio.t3.model integration.studio_kit.t3r2.rehearsal)
 for f in experimental/llvm-sharc/expected/module/*.s; do expected+=("llvm_sharc.module.asm.$(basename "$f" .s)"); done
 for cfg in Debug Release; do
   dir=build-g4p-${cfg,,}
@@ -108,7 +108,8 @@ for cfg in Debug Release; do
            module.kmod.link_fork module.kmod.rack_fork integration.studio_kit.rehearsal \
            integration.studio_kit.rehearsal.corrupt integration.studio_kit.rehearsal.nomove module.kmod.mode1_exec \
            module.kmod.mode1_link3 module.kmod.mode1_link3_fork integration.studio_kit.t2b.rehearsal \
-           integration.studio_kit.t2b.rehearsal.wrongmode integration.studio_kit.t3.rehearsal; do
+           integration.studio_kit.t2b.rehearsal.wrongmode integration.studio_kit.t3.rehearsal \
+           integration.studio_kit.t3r2.rehearsal; do
     if echo "$out" | grep -qE "[0-9]+ - $t \(Skipped\)"; then echo "SKIPPED required test $t in $cfg"; exit 1; fi
   done
 done

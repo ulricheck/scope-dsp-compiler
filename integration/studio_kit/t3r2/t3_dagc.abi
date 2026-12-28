@@ -1,0 +1,14 @@
+# SHARC Lab T3 round 2 probe (original): DAG1 set 1 with a private 8-word buffer.
+kernel t3_dagc
+code_base 0x9000
+ret_sync 0x8192
+slot 0 off sync_in i32 0xC100
+slot 1 m sync_in i32 0xC102
+slot 2 len sync_in i32 0xC104
+slot 3 w state_array i32 0xC200 24
+slot 4 ipost sync_out i32 0xC106
+slot 5 vpost sync_out i32 0xC108
+slot 6 vpre sync_out i32 0xC10A
+slot 7 ipre sync_out i32 0xC10C
+slot 8 ilw sync_out i32 0xC10E
+slot 9 blw sync_out i32 0xC110

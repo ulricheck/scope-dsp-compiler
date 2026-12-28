@@ -1,0 +1,9 @@
+# SHARC Lab T3 round 2 probe (original): same-destination multifunction.
+kernel t3_prec
+code_base 0x9000
+ret_sync 0x8192
+slot 0 a  sync_in  f32 0xC100
+slot 1 b  sync_in  f32 0xC102
+slot 2 c  sync_in  f32 0xC104
+slot 3 d  sync_in  f32 0xC106
+slot 4 f8 sync_out f32 0xC108

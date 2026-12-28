@@ -28,6 +28,7 @@ corrupt = "--corrupt" in sys.argv
 nomove = "--nomove" in sys.argv
 t2b = sys.argv[sys.argv.index("--t2b") + 1] if "--t2b" in sys.argv else None
 t3 = sys.argv[sys.argv.index("--t3") + 1] if "--t3" in sys.argv else None
+t3dir = sys.argv[sys.argv.index("--t3") + 2] if t3 and len(sys.argv) > sys.argv.index("--t3") + 2 else "t3"
 wrongmode = "--wrongmode" in sys.argv
 if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
     print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
@@ -38,9 +39,9 @@ if os.path.exists(os.path.join(fork, "__pycache__")):
 shutil.rmtree(work, ignore_errors=True)
 os.makedirs(os.path.join(work, "dspdir"))
 here = os.path.dirname(os.path.abspath(__file__))
-kitname = "sharc-lab-studio-kit-t2b" if t2b else "sharc-lab-studio-kit-t3" if t3 else "sharc-lab-studio-kit"
+kitname = "sharc-lab-studio-kit-t2b" if t2b else ("sharc-lab-studio-kit-" + t3dir) if t3 else "sharc-lab-studio-kit"
 subprocess.run([sys.executable, "-B", os.path.join(here, "build_kit.py"), root, labasm, encode, probe, fork,
-                os.path.join(work, "build")] + (["--t2b", t2b] if t2b else ["--t3", t3] if t3 else []), check=True)
+                os.path.join(work, "build")] + (["--t2b", t2b] if t2b else ["--t3", t3, t3dir] if t3 else []), check=True)
 with tarfile.open(os.path.join(work, "build", kitname + ".tar.gz")) as t:
     t.extractall(os.path.join(work, "run"), filter="data")
 kit = os.path.join(work, "run", kitname)
@@ -125,6 +126,6 @@ if t3:
     print("t3: %d judged rows equal of %d, %d recorded of %d" % (eq, nj, seen, nrec))
     if seen != nrec or eq != nj:
         sys.exit(1)
-    print("PASS rehearsal: preflight, t0, t3 (4 probe modules), cleanup, collect")
+    print("PASS rehearsal: preflight, t0, t3 (%d probe modules), cleanup, collect" % len(ex["t2"]))
     sys.exit(0)
 print("PASS rehearsal: %s (17 kernels), cleanup, collect" % ("preflight, t0, mode1, t2" if t2b else "preflight, t0, t1, t2"))

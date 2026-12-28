@@ -38,12 +38,13 @@ from pathlib import Path
 root, labasm, encode, probe, fork_tools, out = (Path(p) for p in sys.argv[1:7])
 T2B = len(sys.argv) > 8 and sys.argv[7] == "--t2b"
 T3 = len(sys.argv) > 8 and sys.argv[7] == "--t3"
+T3DIR = (sys.argv[9] if len(sys.argv) > 9 else "t3") if T3 else None  # integration/studio_kit/<T3DIR>: t3 (round 1), t3r2
 V11PROBE = Path(sys.argv[8]) if (T2B or T3) else None
 MODE1_CARD = 0x000014FC  # lab::v11::mode1_pulsar2 (D-034, OBS T2b)
 sys.path.insert(0, str(root / "integration"))
 from g3v10 import Probe  # noqa: E402
 
-KIT = out / ("sharc-lab-studio-kit-t2b" if T2B else "sharc-lab-studio-kit-t3" if T3 else "sharc-lab-studio-kit")
+KIT = out / ("sharc-lab-studio-kit-t2b" if T2B else ("sharc-lab-studio-kit-" + T3DIR) if T3 else "sharc-lab-studio-kit")
 NOOP_SHA = "62fa515901b1f130625b2f0fdfd29d13a79d46840c388eb360fe9dc47bd85b38"
 # stateless kernels (sync_in/param/sync_out only); pow_n excluded (over budget, G4-A3)
 T2 = ["gain_q31", "gain_f32", "attenuverter", "mixer2", "muladd", "clip_knee", "clip_knee_abs", "comp_knee",
@@ -201,7 +202,7 @@ def t3_rows(k, dsp, pads, outs, mr):
     """T3 probe rows (integration/studio_kit/t3/rows.tsv). Rows lab::v11 runs at the card's MODE1 are judged;
     the others (outside contract v0.11) are recorded only. Every control row must be judged."""
     rows = []
-    for line in (root / "integration/studio_kit/t3/rows.tsv").read_text().splitlines():
+    for line in (root / "integration/studio_kit" / T3DIR / "rows.tsv").read_text().splitlines():
         if line.startswith("#") or not line.strip():
             continue
         m, tag, ins, hv = line.split("\t")
@@ -229,7 +230,7 @@ def main():
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
     mt = modules_tsv()
-    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else "D-036" if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
+    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ("D-038" if T3DIR == "t3r2" else "D-036") if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
           "fork_pin": ({"commit": "unpinned (offline replay only)", "files": {}} if str(fork_tools) == "-" else
                        {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}})}
@@ -274,8 +275,10 @@ def main():
         sys.path.insert(0, str(root / "integration/studio_kit"))
         from v11run import ModuleRunner
         mr = ModuleRunner(str(root), str(V11PROBE), str(work / "v11"))
-        kernels = [(k, "integration/studio_kit/t3/%s.s" % k, "integration/studio_kit/t3/%s.abi" % k, "-")
-                   for k in ("t3_shift", "t3_bit", "t3_fd", "t3_fix")]
+        lst = root / "integration/studio_kit" / T3DIR / "modules.txt"
+        names = lst.read_text().split() if lst.exists() else ["t3_shift", "t3_bit", "t3_fd", "t3_fix"]
+        kernels = [(k, "integration/studio_kit/%s/%s.s" % (T3DIR, k), "integration/studio_kit/%s/%s.abi" % (T3DIR, k), "-")
+                   for k in names]
     else:
         kernels = [(k, mt[k][1], mt[k][2], mt[k][3]) for k in T2]
     for k, src, abip, trips in kernels:
@@ -306,7 +309,7 @@ def main():
                                "title": f"Lab {k}", "pads": [p["slot"] for p in pads], "outputs": [v["slot"] for _, v in outs]}
     (KIT / "expected.json").write_text(json.dumps(ex, indent=1, sort_keys=True) + "\n")
     shutil.copyfile(root / "integration/studio_kit/studio_kit.py", KIT / "studio_kit.py")
-    shutil.copyfile(root / ("integration/studio_kit/README_T2B.md" if T2B else "integration/studio_kit/README_T3.md" if T3 else "integration/studio_kit/README.md"), KIT / "README.md")
+    shutil.copyfile(root / ("integration/studio_kit/README_T2B.md" if T2B else ("integration/studio_kit/README_%s.md" % T3DIR.upper()) if T3 else "integration/studio_kit/README.md"), KIT / "README.md")
     names = sorted(str(p.relative_to(KIT)) for p in KIT.rglob("*") if p.is_file())
     (KIT / "SHA256SUMS").write_text("".join(f"{sha(KIT / n)}  {n}\n" for n in names))
     tgz = out / (KIT.name + ".tar.gz")

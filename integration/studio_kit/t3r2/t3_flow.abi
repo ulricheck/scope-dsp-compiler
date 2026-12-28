@@ -1,0 +1,14 @@
+# SHARC Lab T3 round 2 probe (original): control flow.
+kernel t3_flow
+code_base 0x9000
+ret_sync 0x8192
+slot 0 b  sync_in  i32 0xC100
+slot 1 pcrel sync_out i32 0xC102
+slot 2 calln sync_out i32 0xC104
+slot 3 calld sync_out i32 0xC106
+slot 4 s1n1 sync_out i32 0xC108
+slot 5 s1n2 sync_out i32 0xC10A
+slot 6 s1n3 sync_out i32 0xC10C
+slot 7 s2n1 sync_out i32 0xC10E
+slot 8 s2n2 sync_out i32 0xC110
+slot 9 s2n3 sync_out i32 0xC112

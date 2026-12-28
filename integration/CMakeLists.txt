@@ -432,3 +432,12 @@ endif()
 add_test(NAME integration.studio.t3.model
          COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3_model.py
                  ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3-20261228-224105.tsv)
+
+# T3 kit round 2 (D-038): rehearsal of the control-flow, float-tie and DAG probes on lab::v11 at the card's MODE1.
+if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11probe AND TARGET lab_module_encode)
+  add_test(NAME integration.studio_kit.t3r2.rehearsal
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                   "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r2 --t3 $<TARGET_FILE:integration_v11probe> t3r2)
+  set_tests_properties(integration.studio_kit.t3r2.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()
