@@ -1,0 +1,536 @@
+#!/usr/bin/env python3
+"""SHARC Lab studio kit: trials T0, T1 and T2 on DSP 3 (D-032). Operator: sharc-lab-verification01.
+
+Python 3 standard library only. This file contains no snd-pulsar code: T1/T2 talk to the
+installed pulsard over its JSON socket; T0 runs the installed pulsar_modules.py as a separate
+process and, for the word comparison, imports it from the tools directory the operator names.
+
+  python3 studio_kit.py preflight --tools DIR [--dsp-dir DIR]     read only
+  python3 studio_kit.py t0        --tools DIR [--dsp-dir DIR]     dry link, no DSP access
+  python3 studio_kit.py t1        --tools DIR [--dsp-dir DIR]     labnoop load/unload x3 on DSP 3
+  python3 studio_kit.py t2        --tools DIR [--dsp-dir DIR]     kernel modules on DSP 3, outputs to trace only
+  python3 studio_kit.py cleanup   [--dsp-dir DIR]                 remove the kit's .dsp copies from the DSP dir
+  python3 studio_kit.py restore                                   load_project of the saved baseline
+  python3 studio_kit.py collect                                   results/ -> one tarball to bring back
+
+Every step writes into results/<step>-<time>/ (log.jsonl of every request and reply, summary.txt).
+t1, t2, cleanup and restore ask for the confirmation phrase "sharc-lab-verification01 DSP3".
+See README.md for the procedure, the abort criteria and the restore procedure.
+"""
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tarfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DSP = 3
+PHRASE = "sharc-lab-verification01 DSP3"
+SOCK = os.environ.get("PULSARD_SOCKET", "/run/pulsard.sock")
+PM_HEAP = (0x8000, 0x9800)
+DM_HEAP = (0xC000, 0x10000)
+
+
+# ---------------------------------------------------------------- logging
+class Run:
+    def __init__(self, step):
+        self.dir = os.path.join(HERE, "results", "%s-%s" % (step, time.strftime("%Y%m%d-%H%M%S")))
+        os.makedirs(self.dir)
+        self.log = open(os.path.join(self.dir, "log.jsonl"), "a")
+        self.summary = open(os.path.join(self.dir, "summary.txt"), "a")
+        self.fails = 0
+        self.event("start", step=step, argv=sys.argv, kit=kit_manifest_hash())
+
+    def event(self, kind, **kv):
+        kv.update(t=time.time(), kind=kind)
+        self.log.write(json.dumps(kv, sort_keys=True) + "\n")
+        self.log.flush()
+
+    def say(self, msg, fail=False):
+        line = ("FAIL " if fail else "") + msg
+        self.fails += 1 if fail else 0
+        print(line, flush=True)
+        self.summary.write(line + "\n")
+        self.summary.flush()
+
+    def save(self, name, data):
+        with open(os.path.join(self.dir, name), "w") as f:
+            f.write(data if isinstance(data, str) else json.dumps(data, indent=1, sort_keys=True))
+
+    def close(self):
+        self.say("RESULT %s (%d failures)" % ("PASS" if not self.fails else "FAIL", self.fails))
+        self.event("end", fails=self.fails)
+        return 1 if self.fails else 0
+
+
+def kit_manifest_hash():
+    p = os.path.join(HERE, "SHA256SUMS")
+    return hashlib.sha256(open(p, "rb").read()).hexdigest() if os.path.exists(p) else None
+
+
+def sha(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def confirm(run, what):
+    print("\nAbout to: %s\nType the confirmation phrase to continue (anything else aborts):" % what)
+    got = os.environ.get("SHARC_KIT_CONFIRM") if os.environ.get("SHARC_KIT_REHEARSAL") == "1" else input("> ")
+    run.event("confirm", what=what, ok=got == PHRASE)
+    if got != PHRASE:
+        run.say("aborted at confirmation: " + what)
+        sys.exit(run.close() or 2)
+
+
+# ---------------------------------------------------------------- pulsard
+class Daemon:
+    def __init__(self, run):
+        self.run = run
+
+    def req(self, **r):
+        self.run.event("request", req=r)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(20)
+            s.connect(SOCK)
+            s.sendall((json.dumps(r) + "\n").encode())
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+        rep = json.loads(buf)
+        self.run.event("reply", req=r.get("cmd"), rep=rep)
+        if not rep.get("ok"):
+            raise DaemonError("%s: %s" % (r.get("cmd"), rep.get("error")))
+        return rep
+
+    def dsp(self, st=None):
+        st = st or self.req(cmd="status")
+        return next(d for d in st["dsps"] if d["dsp"] == DSP)
+
+    def word(self, dsp, sym=None, addr=None):
+        r = self.req(cmd="peek", dsp=dsp, **({"sym": sym} if sym else {"addr": addr}))
+        return r["words"][0]["value"]
+
+
+class DaemonError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- our modules (own COFF reader, FORMAT.md)
+FH, SH, REL, SYM = (struct.Struct(f) for f in ("<HHIIIHH", "<8sIIIIIIHHI", "<IIH", "<8sIhHBB"))
+
+
+def read_coff(path):
+    b = open(path, "rb").read()
+    magic, nscns, _, symptr, nsyms, opthdr, _ = FH.unpack_from(b, 0)
+    if magic != 0x521C:
+        raise ValueError("%s: not a plain 0x521c module" % path)
+    strtab = b[symptr + 18 * nsyms:]
+    secs = []
+    for i in range(nscns):
+        name, _, vaddr, size, scnptr, relptr, _, nreloc, _, flags = SH.unpack_from(b, 20 + opthdr + 40 * i)
+        wsz = 6 if flags & 1 else 5
+        raw = b[scnptr:scnptr + size]
+        if flags & 1:
+            words = [int.from_bytes(raw[k:k + 6], "big") for k in range(0, size, 6)]
+        else:
+            words = [int.from_bytes(raw[k:k + 4], "big") for k in range(0, size, 5)]
+        rel = [REL.unpack_from(b, relptr + 10 * k) for k in range(nreloc)]
+        secs.append({"name": name.rstrip(b"\0").decode(), "pm": bool(flags & 1), "vaddr": vaddr,
+                     "words": words, "relocs": rel, "wsz": wsz})
+    syms = []
+    for k in range(nsyms):
+        n8, value, scnum, _, sclass, _ = SYM.unpack_from(b, symptr + 18 * k)
+        if n8[:4] == b"\0\0\0\0":
+            off = struct.unpack("<I", n8[4:])[0]
+            name = strtab[off:strtab.index(b"\0", off)].decode()
+        else:
+            name = n8.rstrip(b"\0").decode()
+        syms.append({"name": name, "value": value, "scnum": scnum})
+    return {"sections": secs, "symbols": syms}
+
+
+def relocate(coff, bases, ext):
+    """Our own reading of the loader rule (MODULE-PACKAGING.md §1): returns {section: words}."""
+    out = {}
+    for s in coff["sections"]:
+        if s["name"] not in bases:
+            continue
+        w = list(s["words"])
+        for vaddr, si, t in s["relocs"]:
+            sy = coff["symbols"][si]
+            off = vaddr - s["vaddr"]
+            m, sh = {2: (0xFFFFFF, 0), 3: (0xFFFFFFFF, 0), 4: (0xFFFFFFFF, 0)}[t]
+            field = w[off] & m
+            if sy["scnum"] == 0:
+                val = ext[sy["name"]] + field
+            else:
+                ssec = coff["sections"][sy["scnum"] - 1]
+                val = bases[ssec["name"]] - ssec["vaddr"] + field
+            w[off] = (w[off] & ~m) | (val & m)
+        out[s["name"]] = w
+    return out
+
+
+# ---------------------------------------------------------------- steps
+def expected():
+    return json.load(open(os.path.join(HERE, "expected.json")))
+
+
+def check_kit(run):
+    bad = 0
+    for line in open(os.path.join(HERE, "SHA256SUMS")):
+        h, name = line.split()
+        p = os.path.join(HERE, name)
+        if not os.path.exists(p) or sha(p) != h:
+            run.say("kit file %s missing or changed" % name, fail=True)
+            bad += 1
+    if not bad:
+        run.say("kit files: all hashes match SHA256SUMS")
+    return not bad
+
+
+def cmd_preflight(a):
+    run = Run("preflight")
+    check_kit(run)
+    info = {"uname": platform.uname()._asdict(), "python": sys.version, "user": os.environ.get("USER"),
+            "groups": subprocess.run(["id"], capture_output=True, text=True).stdout.strip()}
+    try:
+        info["os_release"] = open("/etc/os-release").read()
+    except OSError:
+        pass
+    info["tools"] = {}
+    for f in sorted(os.listdir(a.tools)):
+        if f.endswith(".py"):
+            info["tools"][f] = sha(os.path.join(a.tools, f))
+    g = subprocess.run(["git", "-C", a.tools, "log", "-1", "--format=%H %s"], capture_output=True, text=True)
+    info["git_head"] = g.stdout.strip() or g.stderr.strip()
+    gs = subprocess.run(["git", "-C", a.tools, "status", "--short"], capture_output=True, text=True)
+    info["git_status"] = gs.stdout
+    info["dsp_dir"] = a.dsp_dir
+    info["os_images"] = {}
+    for d in range(6):
+        p = os.path.join(a.dsp_dir, "puls2os%d.21k" % d)
+        info["os_images"]["puls2os%d.21k" % d] = sha(p) if os.path.exists(p) else None
+    for name in sorted(expected()["modules"]):
+        p = os.path.join(a.dsp_dir, name)
+        if os.path.exists(p):
+            same = sha(p) == expected()["modules"][name]["sha256"]
+            run.say("DSP dir already has %s (%s)" % (name, "identical to the kit" if same else "DIFFERENT: t1/t2 refuse"),
+                    fail=not same)
+    run.save("preflight.json", info)
+    run.say("snd-pulsar tools: %s" % info["git_head"])
+    pin = expected()["fork_pin"]
+    for f, h in pin["files"].items():
+        got = info["tools"].get(f)
+        run.say("%s %s the fork pin %s" % (f, "matches" if got == h else "DIFFERS from", pin["commit"][:7]))
+    try:
+        d = Daemon(run)
+        st = d.req(cmd="status")
+        run.save("status.json", st)
+        run.say("pulsard: board %s, rate %s" % (st.get("board"), st.get("rate")))
+        d3 = d.dsp(st)
+        run.say("DSP3: %d modules, cycles %d of %d, PM free %d, DM free %d" % (
+            d3["modules"], d3["cycles"], d3["budget"], d3["pm_free"], d3["dm_free"]))
+        if d3["modules"]:
+            run.say("DSP3 is not empty: t1/t2 refuse", fail=True)
+        w1 = d.word(0, sym="wclk")
+        time.sleep(0.3)
+        w2 = d.word(0, sym="wclk")
+        run.say("wclk advancing: %s (%d -> %d)" % (w1 != w2, w1, w2), fail=w1 == w2)
+        run.say("trace node present: %s" % any(n["id"] == "trace" for n in st["nodes"]))
+    except (OSError, DaemonError) as e:
+        run.say("pulsard not reachable (%s): t1/t2 need it" % e, fail=True)
+    return run.close()
+
+
+def import_loader(tools):
+    sys.path.insert(0, tools)
+    import pulsar_modules as pm  # the operator's installed copy, never shipped with the kit
+    return pm
+
+
+def cmd_t0(a):
+    run = Run("t0")
+    if not check_kit(run):
+        return run.close()
+    pm = import_loader(a.tools)
+    ex = expected()
+    for name, m in sorted(ex["modules"].items()):
+        path = os.path.join(HERE, "modules", name)
+        p = subprocess.run([sys.executable, os.path.join(a.tools, "pulsar_modules.py"), "link", path, "--dsp", str(DSP),
+                            "--ops", "--disasm", "--dsp-dir", a.dsp_dir], capture_output=True, text=True)
+        run.save("link-%s.txt" % name, p.stdout + "\n--- stderr\n" + p.stderr)
+        if p.returncode:
+            run.say("%s: dry link exit %d: %s" % (name, p.returncode, p.stderr.strip()[-200:]), fail=True)
+            continue
+        if "outside allocated PM: 0" not in p.stdout:
+            run.say("%s: branch-target check reports targets outside allocated PM" % name, fail=True)
+        try:
+            d = pm.PlutoDsp(os.path.join(a.dsp_dir, "puls2os%d.21k" % DSP), DSP, a.dsp_dir)
+            mod, ops = d.load(path, allow_unresolved=True)
+        except Exception as e:  # noqa: BLE001 (record whatever the installed loader says)
+            run.say("%s: installed loader refused: %r" % (name, e), fail=True)
+            continue
+        unresolved = sorted(getattr(mod, "unresolved", []) or [])
+        if unresolved:
+            run.say("%s: unresolved %s" % (name, unresolved), fail=True)
+        base = {"seg_sync": mod.base["seg_sync"], "seg_mod": mod.base["seg_mod"]}
+        ext = {"ret_sync": d.sym("ret_sync")}
+        for i in range(m["numIn"]):
+            ext["input%d" % i] = d.sym("_null")
+        coff = read_coff(path)
+        want = relocate(coff, base, ext)
+        code = [o for o in ops if o[0] == "code"]
+        data = [o for o in ops if o[0] == "data" and o[2] == base["seg_mod"]]
+        patches = [o for o in ops if o[0] == "patch"]
+        sets = [o for o in ops if o[0] == "set"]
+        rec = {"base": base, "ret_sync": ext["ret_sync"], "_null": d.sym("_null"),
+               "ops": [[o[0], o[1]] + [x if not isinstance(x, (bytes, bytearray)) else x.hex() for x in o[2:]] for o in ops]}
+        run.save("ops-%s.json" % name, rec)
+        ok = True
+        if len(code) != 1 or code[0][2] != base["seg_sync"]:
+            run.say("%s: expected one UploadCode at the seg_sync base, got %d" % (name, len(code)), fail=True)
+            continue
+        got = [int.from_bytes(code[0][3][k:k + 6], "big") for k in range(0, len(code[0][3]), 6)]
+        for pa in patches:
+            for site in pa[2]:
+                k = site - base["seg_sync"]
+                if not 0 <= k < len(want["seg_sync"]):
+                    run.say("%s: patch site 0x%x outside the module" % (name, site), fail=True)
+                    ok = False
+                    continue
+                want["seg_sync"][k] = (want["seg_sync"][k] & ~0xFFFFFF) | (pa[3] & 0xFFFFFF)
+                if k not in m["exit_sites"] or pa[3] != ext["ret_sync"]:
+                    run.say("%s: unexpected patch 0x%x := 0x%x" % (name, site, pa[3]), fail=True)
+                    ok = False
+        if got != want["seg_sync"]:
+            diff = [(k, "%012x" % g, "%012x" % w) for k, (g, w) in enumerate(zip(got, want["seg_sync"])) if g != w]
+            run.say("%s: relocated code differs from the kit's own relocation %s" % (name, diff[:4]), fail=True)
+            ok = False
+        if len(data) != 1 or [x & 0xFFFFFFFF for x in data[0][3]] != want["seg_mod"]:
+            run.say("%s: seg_mod upload differs from the kit's own relocation" % name, fail=True)
+            ok = False
+        fs = [o for o in sets if "_firstsync" in str(o[4]) or o[2] == d.sym("_firstsync")]
+        if not fs or fs[-1][3] != base["seg_sync"]:
+            run.say("%s: _firstsync is not set to the module entry" % name, fail=True)
+            ok = False
+        if not (PM_HEAP[0] <= base["seg_sync"] < PM_HEAP[1] and DM_HEAP[0] <= base["seg_mod"] < DM_HEAP[1]):
+            run.say("%s: placement outside the heaps" % name, fail=True)
+            ok = False
+        if ok:
+            run.say("%s: dry link ok at PM 0x%04x / DM 0x%04x, %d words equal the kit's own relocation" % (
+                name, base["seg_sync"], base["seg_mod"], len(got)))
+    return run.close()
+
+
+def install(run, a, names):
+    for name in names:
+        src, dst = os.path.join(HERE, "modules", name), os.path.join(a.dsp_dir, name)
+        if os.path.exists(dst):
+            if sha(dst) != sha(src):
+                raise SystemExit("refusing: %s exists in the DSP dir with other content" % dst)
+            continue
+        shutil.copyfile(src, dst)
+        run.event("installed", file=dst, sha256=sha(dst))
+
+
+def baseline(run, d):
+    st = d.req(cmd="status")
+    run.save("baseline-status.json", st)
+    proj = d.req(cmd="save_project")
+    run.save("baseline-project.json", proj)
+    shutil.copyfile(os.path.join(run.dir, "baseline-project.json"), os.path.join(HERE, "results", "baseline-project.json"))
+    d3 = d.dsp(st)
+    if d3["modules"]:
+        run.say("DSP3 is not empty", fail=True)
+        sys.exit(run.close())
+    return st, d3
+
+
+def alive(d):
+    w1 = d.word(0, sym="wclk")
+    time.sleep(0.2)
+    return d.word(0, sym="wclk") != w1
+
+
+def cmd_t1(a):
+    run = Run("t1")
+    if not check_kit(run):
+        return run.close()
+    ex = expected()
+    noop = ex["noop"]
+    m = ex["modules"][noop]
+    d = Daemon(run)
+    st, base3 = baseline(run, d)
+    first0 = d.word(DSP, sym="_firstsync")
+    run.say("baseline DSP3: cycles %d, PM free %d, DM free %d, _firstsync 0x%x" % (
+        base3["cycles"], base3["pm_free"], base3["dm_free"], first0))
+    confirm(run, "copy %s into %s, then load and unload it 3 times on DSP 3" % (noop, a.dsp_dir))
+    install(run, a, [noop])
+    for cyc in range(3):
+        nid = None
+        try:
+            nid = d.req(cmd="load", file=noop, dsp=DSP, name="LabNoop")["id"]
+            time.sleep(a.wait)
+            s1 = d.dsp()
+            f1 = d.word(DSP, sym="_firstsync")
+            run.save("loaded-%d.json" % cyc, d.req(cmd="status"))
+            dl = (s1["modules"] - base3["modules"], s1["cycles"] - base3["cycles"],
+                  base3["pm_free"] - s1["pm_free"], base3["dm_free"] - s1["dm_free"])
+            want = (1, m["syncCycles"], m["pm_words"], m["dm_words"])
+            run.say("cycle %d loaded %s: modules +%d, cycles +%d, PM -%d, DM -%d (expected +%d +%d -%d -%d); _firstsync 0x%x" % (
+                cyc, nid, *dl, *want, f1), fail=dl != want or f1 == first0)
+            if not alive(d):
+                run.say("wclk stopped: abort", fail=True)
+                break
+        finally:
+            if nid:
+                d.req(cmd="unload", id=nid)
+        time.sleep(a.wait)
+        s2 = d.dsp()
+        f2 = d.word(DSP, sym="_firstsync")
+        same = all(s2[k] == base3[k] for k in ("modules", "cycles", "pm_free", "dm_free")) and f2 == first0
+        run.say("cycle %d unloaded: back to baseline: %s (_firstsync 0x%x)" % (cyc, same, f2), fail=not same)
+        if not same or not alive(d):
+            run.say("not back to baseline or wclk stopped: abort; run `restore`", fail=True)
+            break
+    run.save("final-status.json", d.req(cmd="status"))
+    return run.close()
+
+
+def cmd_t2(a):
+    run = Run("t2")
+    if not check_kit(run):
+        return run.close()
+    ex = expected()
+    d = Daemon(run)
+    st, base3 = baseline(run, d)
+    trace = any(n["id"] == "trace" for n in st["nodes"])
+    run.say("trace node present: %s" % trace)
+    if not trace:
+        run.say("no trace node (driver without signal traces): outputs cannot be moved to sync slots; T2 not run",
+                fail=True)
+        return run.close()
+    kernels = list(ex["t2"])
+    confirm(run, "copy %d kernel modules into %s and run them one at a time on DSP 3 (outputs to trace only)" % (
+        len(kernels), a.dsp_dir))
+    install(run, a, kernels)
+    for name in kernels:
+        m, rows = ex["modules"][name], ex["t2"][name]
+        nid, wired = None, []
+        try:
+            nid = d.req(cmd="load", file=name, dsp=DSP, name=m["title"])["id"]
+            s1 = d.dsp()
+            if s1["cycles"] - base3["cycles"] != m["syncCycles"]:
+                run.say("%s: DSP3 cycles +%d, expected +%d" % (name, s1["cycles"] - base3["cycles"], m["syncCycles"]), fail=True)
+            local = [d.req(cmd="peek", id=nid, pad="so", index=j)["words"][0]["addr"] for j in range(m["numSyncOut"])]
+            if trace:
+                for j in range(m["numSyncOut"]):
+                    d.req(cmd="connect", src=nid, out=j, dst="trace", **{"in": j})
+                    wired.append(j)
+            slots = [d.req(cmd="peek", id=nid, pad="so", index=j)["words"][0]["addr"] for j in range(m["numSyncOut"])]
+            # an output read in place (not moved to a slot) aliases its neighbour through I7: refuse to judge it
+            moved = trace and all(sl != lo and sl % 2 == 0 for sl, lo in zip(slots, local)) and len(set(slots)) == len(slots)
+            run.event("slots", module=name, local=local, slots=slots, moved=moved)
+            if not moved:
+                run.say("%s: outputs not moved to sync slots (local %s, after connect %s): rows not judged" % (
+                    name, ["0x%04x" % x for x in local], ["0x%04x" % x for x in slots]), fail=True)
+                continue
+            good = 0
+            for r in rows:
+                for i, v in enumerate(r["in"]):
+                    d.req(cmd="set", id=nid, value=v, **{"in": i})
+                time.sleep(a.settle)
+                got = []
+                for j, slot in enumerate(slots):
+                    w = d.req(cmd="peek", dsp=DSP, addr=slot, count=2)["words"]
+                    got.append([x["value"] & 0xFFFFFFFF for x in w])
+                ok = all(g == [e, e] for g, e in zip(got, r["out"]))
+                good += ok
+                run.event("row", module=name, tag=r["tag"], inputs=r["in"], want=r["out"], got=got, ok=ok, source=r["source"])
+                if not ok:
+                    run.say("%s %s: in %s got %s want %s (%s)" % (name, r["tag"], ["%08x" % x for x in r["in"]],
+                            [["%08x" % y for y in g] for g in got], ["%08x" % x for x in r["out"]], r["source"]), fail=True)
+            run.say("%s: %d/%d rows equal (%s), outputs at slots %s" % (name, good, len(rows), rows[0]["source"],
+                    ["0x%04x" % s for s in slots]))
+            if not alive(d):
+                run.say("wclk stopped: abort", fail=True)
+                break
+        except DaemonError as e:
+            run.say("%s: %s" % (name, e), fail=True)
+            break
+        finally:
+            for j in wired:
+                try:
+                    d.req(cmd="disconnect", dst="trace", **{"in": j})
+                except DaemonError as e:
+                    run.say("disconnect trace %d: %s" % (j, e), fail=True)
+            if nid:
+                d.req(cmd="unload", id=nid)
+        s2 = d.dsp()
+        if any(s2[k] != base3[k] for k in ("modules", "cycles")):
+            run.say("%s: DSP3 not back to baseline after unload: abort; run `restore`" % name, fail=True)
+            break
+    run.save("final-status.json", d.req(cmd="status"))
+    return run.close()
+
+
+def cmd_cleanup(a):
+    run = Run("cleanup")
+    confirm(run, "remove the kit's .dsp copies from %s" % a.dsp_dir)
+    for name, m in expected()["modules"].items():
+        p = os.path.join(a.dsp_dir, name)
+        if os.path.exists(p) and sha(p) == m["sha256"]:
+            os.remove(p)
+            run.say("removed %s" % p)
+    return run.close()
+
+
+def cmd_restore(a):
+    run = Run("restore")
+    p = os.path.join(HERE, "results", "baseline-project.json")
+    proj = json.load(open(p))
+    confirm(run, "load_project of the baseline saved by t1/t2 (%s)" % p)
+    d = Daemon(run)
+    d.req(cmd="load_project", project=proj.get("project", proj))
+    run.save("status.json", d.req(cmd="status"))
+    run.say("baseline project reloaded")
+    return run.close()
+
+
+def cmd_collect(a):
+    out = os.path.join(HERE, "sharc-lab-studio-results-%s.tar.gz" % time.strftime("%Y%m%d-%H%M%S"))
+    with tarfile.open(out, "w:gz") as t:
+        t.add(os.path.join(HERE, "results"), arcname="results")
+        t.add(os.path.join(HERE, "SHA256SUMS"), arcname="SHA256SUMS")
+    print("bring back: %s (sha256 %s)" % (out, sha(out)))
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "cleanup", "restore", "collect"))
+    ap.add_argument("--tools", help="snd-pulsar tools directory (pulsar_modules.py, pulsard.py)")
+    ap.add_argument("--dsp-dir", default=os.environ.get("PULSAR_DSP_DIR"), help="pulsard's DSP directory (puls2os*.21k)")
+    ap.add_argument("--wait", type=float, default=10.0, help="t1: seconds after load/unload")
+    ap.add_argument("--settle", type=float, default=0.1, help="t2: seconds after setting inputs")
+    a = ap.parse_args()
+    if a.step in ("preflight", "t0", "t1", "t2") and not a.tools:
+        ap.error("--tools is required")
+    if a.step in ("preflight", "t0", "t1", "t2", "cleanup") and not a.dsp_dir:
+        ap.error("--dsp-dir (or PULSAR_DSP_DIR) is required")
+    return {"preflight": cmd_preflight, "t0": cmd_t0, "t1": cmd_t1, "t2": cmd_t2, "cleanup": cmd_cleanup,
+            "restore": cmd_restore, "collect": cmd_collect}[a.step](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

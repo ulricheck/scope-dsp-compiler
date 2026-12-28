@@ -1249,3 +1249,50 @@ Merged through `integration/g2` into main at this commit.
 - **Result:** every sharc-kc kernel (29) is packaged. Only pow_n is over
   budget.
 
+
+## 2026-12-28 · Studio kit for T0/T1/T2 on DSP 3 (D-032)
+
+- **Owner authorisation (D-032):**
+  - T0 (dry link), T1 (TRIAL-NOOP) and T2 (kernel modules) on DSP 3.
+  - Operator sharc-lab-verification01.
+  - Driver: the owner's snd-pulsar fork, branch integration, 6a1f116.
+  - T3 and the HV probes are not authorised. No agent touches the studio PC.
+- **Kit:** `integration/studio_kit/` (studio_kit.py, README.md, build_kit.py, mock_pulsard.py,
+  rehearse.py) and `scripts/build_studio_kit.sh`.
+  - Output: a deterministic tarball containing labnoop.dsp (pinned 62fa5159…), 17 stateless kernel
+    modules, expected.json (136 T2 rows), the operator README, a stdlib-only driver and SHA256SUMS.
+  - No snd-pulsar code; nothing is compiled on the host.
+  - T2 row sources: 12 kernels use independent oracle rows (lab.a8kernels.v1 and lab.a8v10.v1). The 5
+    without oracle rows (gain_q31, gain_f32, attenuverter, mixer2, muladd) use lab::v10 predictions,
+    labelled "lab-predicted" (TEST, not independent).
+- **Fork facts read for the design (DOC-3P, fork 6a1f116):**
+  - `load` takes a basename from pulsard's DSP dir.
+  - `set` on a sync pad writes both halves of its value slot.
+  - Sync-output slots are allocated only when an output is shared. Connecting an output to the `trace`
+    node does this (`_capture_slot`, then `share_sync_output`, then `alloc_sync_output`). For an
+    already-loaded module, this re-patches the type-3 sites through sysmsg 6, which replaces the low 16
+    bits of the word. That is safe because both addresses are below 0x10000.
+  - An unconnected output writes its local word with I7 aliasing, and the gap word at
+    `off_sync_out(nSO)` absorbs the second half (`off_input(i) = 6 + 2·nAO + nSO + i`).
+  - `peek {id, pad:"so"}` reports the slot once one is shared, and the local word otherwise. T2 therefore
+    requires every output to have moved to an even, distinct slot before it judges any row.
+- **Offline rehearsal (TEST):** `integration.studio_kit.rehearsal{,.corrupt,.nomove}` (skip 77 without
+  LAB_SNDPULSAR_FORK_DIR).
+  - Setup: the kit is unpacked as the operator would. The lab's synthetic OS stub stands in as
+    puls2os3.21k. A mock pulsard (lab reimpl loader plus v10probe, two samples per peek) serves the
+    socket. The fork's own pulsar_modules.py is the "installed" loader for T0.
+  - preflight, t0, t1, t2, cleanup and collect all pass. T0: all 18 modules' uploaded code and seg_mod
+    words are identical between the fork loader and the kit's own COFF relocation.
+  - Negative controls:
+    - output bit flipped: 17/17 kernels fail;
+    - outputs not moved: 17/17 refused, 0 judged;
+    - a kit-relocation mutant (extern +1) makes T0 fail with 34 findings (manual).
+  - Full Release suite in build-studio-kit: no failures. The 4 upstream-harness tests were skipped
+    because LAB_SNDPULSAR_DIR was not set at configure time.
+- **Open, owner and operator:**
+  - Run the kit at the studio.
+  - The module lane is re-pinning its upstream harness to the fork (in progress).
+- **Uncertainty:**
+  - Real OS images reserve more heap than the stub, so the real placement differs. T0 compares at the
+    real placement.
+  - The trace ring allocation needs driver record support. Without it, T2 stops before loading anything.

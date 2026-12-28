@@ -1,0 +1,84 @@
+"""Offline rehearsal of the studio kit (CTest integration.studio_kit.rehearsal[.negative]).
+
+Usage: rehearse.py ROOT LAB_ASM LAB_MODULE_ENCODE V10PROBE FORK_TOOLS WORK [--corrupt]
+
+Builds the kit, unpacks it into WORK/run, writes the lab's synthetic OS stub as DSPDIR/puls2os3.21k,
+starts mock_pulsard.py on a private socket and runs preflight, t0, t1, t2, cleanup and collect exactly
+as the operator would (confirmation phrase supplied by SHARC_KIT_REHEARSAL). FORK_TOOLS is the read-only
+clone of the owner's fork (D-032), used host-only by t0 as the "installed" loader. Expected: every step
+passes; with --corrupt the mock flips one bit of every peeked output word and t2 must fail every kernel;
+with --nomove outputs stay at their local word after connect and t2 must refuse to judge every kernel.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+
+root, labasm, encode, probe, fork, work = sys.argv[1:7]
+corrupt = "--corrupt" in sys.argv
+nomove = "--nomove" in sys.argv
+if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
+    print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
+    sys.exit(77)
+shutil.rmtree(work, ignore_errors=True)
+os.makedirs(os.path.join(work, "dspdir"))
+here = os.path.dirname(os.path.abspath(__file__))
+subprocess.run([sys.executable, "-B", os.path.join(here, "build_kit.py"), root, labasm, encode, probe, fork,
+                os.path.join(work, "build")], check=True)
+with tarfile.open(os.path.join(work, "build", "sharc-lab-studio-kit.tar.gz")) as t:
+    t.extractall(os.path.join(work, "run"), filter="data")
+kit = os.path.join(work, "run", "sharc-lab-studio-kit")
+sys.path.insert(0, os.path.join(root, "module/loader"))
+import upstream_harness  # noqa: E402  (writes the lab's own synthetic OS stub, no upstream code)
+dspdir = os.path.join(work, "dspdir")
+upstream_harness.build_os_stub(os.path.join(dspdir, "puls2os3.21k"))
+import tempfile  # noqa: E402
+sockdir = tempfile.mkdtemp(prefix="labkit")  # AF_UNIX paths are limited to 108 bytes
+sock = os.path.join(sockdir, "pulsard.sock")
+env = dict(os.environ, PULSARD_SOCKET=sock, SHARC_KIT_REHEARSAL="1", SHARC_KIT_CONFIRM="sharc-lab-verification01 DSP3",
+           MOCK_CORRUPT="1" if corrupt else "0", MOCK_NOMOVE="1" if nomove else "0")
+mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.py"), root, probe, sock, dspdir,
+                         os.path.join(work, "mock")], env=env, stdout=subprocess.PIPE, text=True)
+try:
+    assert mock.stdout.readline().startswith("mock pulsard ready")
+    rc = {}
+    outs = {}
+    for step, extra in (("preflight", []), ("t0", []), ("t1", ["--wait", "0.2"]), ("t2", ["--settle", "0"]),
+                        ("cleanup", []), ("collect", [])):
+        a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir]
+        if step in ("preflight", "t0", "t1", "t2"):
+            a += ["--tools", fork]
+        if step == "collect":
+            a = a[:4]
+        p = subprocess.run(a + extra, cwd=kit, env=env, capture_output=True, text=True)
+        rc[step], outs[step] = p.returncode, p.stdout + p.stderr
+        print("== %s rc %d\n%s" % (step, p.returncode, "\n".join(outs[step].splitlines()[-25:])))
+finally:
+    mock.terminate()
+    mock.wait()
+    shutil.rmtree(sockdir, ignore_errors=True)
+left = [f for f in os.listdir(dspdir) if f.endswith(".dsp")]
+if left:
+    print("FAIL cleanup left", left)
+    sys.exit(1)
+if nomove:
+    bad = set(re.findall(r"^FAIL (lab_\w+\.dsp): outputs not moved", outs["t2"], re.M))
+    judged = re.findall(r"^lab_\w+\.dsp: \d+/\d+ rows", outs["t2"], re.M)
+    ok = rc["t2"] != 0 and len(bad) == 17 and not judged
+    print("negative control (outputs not moved): %d/17 kernels refused, %d judged" % (len(bad), len(judged)))
+    sys.exit(0 if ok else 1)
+if corrupt:
+    bad = set(re.findall(r"^FAIL (lab_\w+\.dsp) ", outs["t2"], re.M))
+    n = len(re.findall(r"^lab_\w+\.dsp: \d+/\d+ rows", outs["t2"], re.M))
+    ok = rc["t2"] != 0 and n == 17 and len(bad) == 17 and all(rc[s] == 0 for s in ("t0", "t1"))
+    print("negative control: %d/%d kernels detected" % (len(bad), n))
+    sys.exit(0 if ok else 1)
+# preflight fails by design offline only on facts a mock cannot supply; everything else must pass
+pre_fail = [l for l in outs["preflight"].splitlines() if l.startswith("FAIL")]
+if any(rc[s] for s in ("t0", "t1", "t2", "cleanup", "collect")) or pre_fail:
+    print("FAIL rehearsal", rc, pre_fail)
+    sys.exit(1)
+print("PASS rehearsal: preflight, t0, t1, t2 (17 kernels), cleanup, collect")

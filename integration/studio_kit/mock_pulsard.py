@@ -1,0 +1,159 @@
+"""Offline stand-in for pulsard, for rehearsing the studio kit (coordinator test only, never shipped).
+
+Speaks the pulsard JSON-line protocol on a Unix socket for the commands the kit uses: status,
+save_project, load_project, load, unload, connect/disconnect (to node "trace"), set, peek. Modules
+are placed with the lab's own loader (module/loader/link_image.py, re-implemented loader) and an
+output slot is read by running the relocated image on lab::v10 (integration/v10probe) for two
+samples (I7 = 0, then 1) with the pad values the kit set. Heap and cycle bookkeeping follow the
+TRIAL-NOOP expectations. MOCK_CORRUPT=1 flips bit 0 of every peeked output word; MOCK_NOMOVE=1 leaves
+outputs at their local word after connect (negative controls).
+Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
+"""
+import json
+import os
+import socketserver
+import subprocess
+import sys
+import time
+
+root, probe, sock, dsp_dir, work = sys.argv[1:6]
+sys.path.insert(0, os.path.join(root, "integration"))
+from g3v10 import Probe  # noqa: E402
+
+PR = Probe(probe)
+T0 = time.monotonic()
+CORRUPT = os.environ.get("MOCK_CORRUPT") == "1"
+NULL, RET, FIRSTSYNC = 0xC514, 0x8192, 0xC406
+state = {"dsps": [{"dsp": d, "modules": 0, "cycles": 0, "budget": 1020, "pm_free": 5600, "dm_free": 6900}
+                  for d in range(6)],
+         "nodes": {"trace": {"id": "trace", "kind": "trace"}}, "next": 1, "pm": 0x8200, "dm": 0xC520,
+         "firstsync": RET, "valslot": 0xD800}
+
+
+def facts(path):
+    p = subprocess.run([sys.executable, "-B", os.path.join(root, "module/writer/read_module.py"), path],
+                       capture_output=True, text=True, check=True)
+    return json.loads(p.stdout)
+
+
+def image(n):
+    key = json.dumps(n["values"], sort_keys=True)
+    if n.get("img_key") == key:
+        return n["img"]
+    a = [sys.executable, "-B", os.path.join(root, "module/loader/link_image.py"), n["path"], "--dsp", str(n["dsp"]),
+         "--pm-base", hex(n["pm"]), "--dm-base", hex(n["dm"]), "--loader", "reimpl",
+         "--work", os.path.join(work, n["id"])]
+    os.makedirs(os.path.join(work, n["id"]), exist_ok=True)
+    for i, (slot, _) in n["values"].items():
+        a += ["--input", "input%s=%#x" % (i, slot)]
+    img = json.loads(subprocess.run(a, capture_output=True, text=True, check=True).stdout)
+    n["img"], n["img_key"] = img, key
+    return img
+
+
+def run_samples(n):
+    img = image(n)
+    dm = {}
+    pm = int(img["seg_sync"]["base"], 16)
+    for j, w in enumerate(img["seg_mod"]["words"]):
+        dm[int(img["seg_mod"]["base"], 16) + j] = int(w, 16)
+    for i, (slot, v) in n["values"].items():
+        dm[slot], dm[slot + 1] = v, v
+    dm[NULL], dm[NULL + 1] = 0, 0
+    for i7 in (0, 1):
+        t = ["pc=%x stop=%x max=100000 I7=%x L7=0 pm:%x=000000000000 region:c000:dfff:rw" % (pm, RET, i7, RET)]
+        t += ["pm:%x=%s" % (pm + a, w) for a, w in enumerate(img["seg_sync"]["words"])]
+        t += ["dm:%x=%x" % (a, v) for a, v in dm.items()]
+        head, kv = PR.state("run " + " ".join(t))
+        if head["S"] != "ok":
+            raise RuntimeError("module stopped: %s" % head)
+        dm.update({int(k[3:], 16): v for k, v in kv.items() if k.startswith("dm:")})
+    return dm
+
+
+def handle(req):
+    c = req["cmd"]
+    d3 = state["dsps"]
+    if c == "status":
+        return {"board": "mock", "rate": 44100, "dsps": d3, "nodes": [dict(id=k, kind=v["kind"]) for k, v in state["nodes"].items()],
+                "wires": [], "values": []}
+    if c == "save_project":
+        return {"project": {"mock": True}}
+    if c == "load_project":
+        return {"ids": {}, "errors": []}
+    if c == "load":
+        path = os.path.join(dsp_dir, os.path.basename(req["file"]))
+        f = facts(path)
+        nid = "n%d" % state["next"]
+        state["next"] += 1
+        d = int(req["dsp"])
+        n = {"id": nid, "kind": "module", "path": path, "dsp": d, "pm": state["pm"], "dm": state["dm"], "values": {},
+             "pmw": f["sections"][0]["size"] // 6, "dmw": f["sections"][1]["size"] // 5, "cyc": f["syncCycles"]}
+        state["nodes"][nid] = n
+        x = d3[d]
+        x["modules"] += 1
+        x["cycles"] += n["cyc"]
+        x["pm_free"] -= n["pmw"]
+        x["dm_free"] -= n["dmw"]
+        state["firstsync"] = n["pm"]
+        return {"id": nid}
+    if c == "unload":
+        n = state["nodes"].pop(req["id"])
+        x = d3[n["dsp"]]
+        x["modules"] -= 1
+        x["cycles"] -= n["cyc"]
+        x["pm_free"] += n["pmw"]
+        x["dm_free"] += n["dmw"]
+        state["firstsync"] = RET
+        return {}
+    if c in ("connect", "disconnect"):
+        if req.get("dst") != "trace":
+            raise RuntimeError("mock: only trace wiring")
+        if c == "connect" and os.environ.get("MOCK_NOMOVE") != "1":
+            state["nodes"][req["src"]].setdefault("wired", set()).add(int(req["out"]))
+        return {}
+    if c == "set":
+        n = state["nodes"][req["id"]]
+        i = int(req["in"])
+        slot = n["values"].get(str(i), (None,))[0]
+        if slot is None:
+            slot = state["valslot"]
+            state["valslot"] += 2
+        n["values"][str(i)] = (slot, int(req["value"]) & 0xFFFFFFFF)
+        return {}
+    if c == "peek":
+        if "sym" in req:
+            if req["sym"] == "wclk":
+                return {"words": [{"dsp": req["dsp"], "addr": 0xC400, "value": int((time.monotonic() - T0) * 44100)}]}
+            if req["sym"] == "_firstsync":
+                return {"words": [{"dsp": req["dsp"], "addr": FIRSTSYNC, "value": state["firstsync"]}]}
+            raise RuntimeError("mock: no symbol %s" % req["sym"])
+        if "id" in req:
+            n = state["nodes"][req["id"]]
+            j = int(req.get("index", 0))
+            img = image(n)
+            slot = int(img["outputs"]["_out%d" % j], 16) if j in n.get("wired", ()) else int(img["seg_mod"]["base"], 16) + 5 + j
+            return {"words": [{"dsp": n["dsp"], "addr": slot, "value": 0}]}
+        addr, cnt = int(req["addr"]), int(req.get("count", 1))
+        mods = [n for n in state["nodes"].values() if n["kind"] == "module" and n["dsp"] == int(req["dsp"])]
+        dm = run_samples(mods[-1]) if mods else {}
+        return {"words": [{"dsp": int(req["dsp"]), "addr": addr + k,
+                           "value": (dm.get(addr + k, 0) ^ (1 if CORRUPT else 0))} for k in range(cnt)]}
+    raise RuntimeError("mock: unsupported command %s" % c)
+
+
+class H(socketserver.StreamRequestHandler):
+    def handle(self):
+        line = self.rfile.readline()
+        try:
+            rep = dict(ok=True, **handle(json.loads(line)))
+        except Exception as e:  # noqa: BLE001
+            rep = {"ok": False, "error": repr(e)}
+        self.wfile.write((json.dumps(rep) + "\n").encode())
+
+
+if os.path.exists(sock):
+    os.remove(sock)
+with socketserver.UnixStreamServer(sock, H) as srv:
+    print("mock pulsard ready", flush=True)
+    srv.serve_forever()
