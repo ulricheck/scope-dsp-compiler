@@ -16,6 +16,7 @@ clip_knee	experimental/llvm-sharc/expected/module/clip_knee.s	experimental/llvm-
 comb	experimental/llvm-sharc/expected/module/comb.s	experimental/llvm-sharc/abi/comb.abi	-	-	llvm lane --module
 comp_knee	experimental/llvm-sharc/expected/module/comp_knee.s	experimental/llvm-sharc/abi/comp_knee.abi	-	-	llvm lane --module
 decay_nest	experimental/llvm-sharc/expected/module/decay_nest.s	experimental/llvm-sharc/abi/decay_nest.abi	-	-	llvm lane --module
+delayv	experimental/llvm-sharc/expected/module/delayv.s	experimental/llvm-sharc/abi/delayv.abi	-	-	llvm lane --module (G4-A4 routed params d, step)
 field12	experimental/llvm-sharc/expected/module/field12.s	experimental/llvm-sharc/abi/field12.abi	-	-	llvm lane --module
 fir8	experimental/llvm-sharc/expected/module/fir8.s	experimental/llvm-sharc/abi/fir8.abi	-	-	llvm lane --module
 flagrot	experimental/llvm-sharc/expected/module/flagrot.s	experimental/llvm-sharc/abi/flagrot.abi	-	-	llvm lane --module

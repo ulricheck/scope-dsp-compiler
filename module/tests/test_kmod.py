@@ -165,10 +165,9 @@ def t_build(a):
             text = fh.read()
         lay = facts["layout"]
         m = re.search(r"Module: pads (\d+), outputs (\d+), private words (\d+)", text)
-        if m:   # the header count may name the whole region or the s.2 layout alone (G4-A4 leaves it open)
-            got = (facts["numIn"], facts["numSyncOut"])
-            check(got == tuple(map(int, m.groups()[:2])) and int(m.group(3)) in (lay["priv_size"], lay["slot_words"]),
-                  f"{k['name']}: layout {got}, private {lay['priv_size']}/{lay['slot_words']} != .s header {m.groups()}")
+        if m:   # private words = the whole region, scratch words included (coordinator, G4-A4)
+            got = (facts["numIn"], facts["numSyncOut"], lay["priv_size"])
+            check(got == tuple(map(int, m.groups())), f"{k['name']}: layout {got} != .s header {m.groups()}")
         # G4-A4: `scratch <param> <off>` header lines = the writer's scratch words, params in .abi slot order
         hdr = [(p, int(o, 0)) for p, o in re.findall(r"^\s*\*?\s*scratch\s+(\w+)\s+(0x[0-9a-fA-F]+|\d+)\b", text, re.M)]
         check([o for _, o in hdr] == [x["off"] for x in lay["scratch"]],
