@@ -53,7 +53,9 @@ They are barriers for multifunction pairing.
 - Flags `nuw`/`nsw` on `shl`, `disjoint` on `or` and `exact` on `lshr` are
   accepted. The interpreter marks their poison cases out of domain.
 - Rejected: `mul`, `sext`, other shift amounts, `ashr`, i64 compare, select,
-  phi, store and load.
+  phi, store and load. (From contract v0.10, i32 `shl/lshr/ashr` and
+  sext/zext of a trunc i32 → iN are accepted on the shifter, see
+  IR-SUBSET-V10.md. The i64 forms listed here stay rejected.)
 
 ## 3. Conversions
 

@@ -86,6 +86,28 @@ bool is_v9_op(MOp op) {
   }
 }
 
+bool is_v10_op(MOp op) {
+  switch (op) {
+    case MOp::sh_lshift: case MOp::sh_ashift: case MOp::sh_rot: case MOp::sh_or_lshift: case MOp::sh_or_ashift:
+    case MOp::sh_bset: case MOp::sh_bclr: case MOp::sh_btgl: case MOp::sh_fext: case MOp::sh_fext_se: case MOp::sh_fdep:
+    case MOp::sh_or_fdep:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool is_v10_or(MOp op) { return op == MOp::sh_or_lshift || op == MOp::sh_or_ashift || op == MOp::sh_or_fdep; }
+
+static bool is_v10_field(MOp op) {
+  return op == MOp::sh_fext || op == MOp::sh_fext_se || op == MOp::sh_fdep || op == MOp::sh_or_fdep;
+}
+
+std::uint32_t v10_data8(std::int32_t n) {
+  const std::uint32_t d = static_cast<std::uint32_t>(n) & 0xffu;
+  return d | ((d & 0x80u) ? 0xf00u : 0u);
+}
+
 static bool is_pseudo(MOp op) {
   return op == MOp::label || op == MOp::loop_end || op == MOp::fentry || op == MOp::exit || op == MOp::copy;
 }
@@ -408,6 +430,381 @@ struct Lowering {
     pair_of[I] = {lo, hi};
   }
 
+  // ---- contract v0.10 (IR-SUBSET-V10.md): shifter matching and lowering
+  // A plan is one shifter op that computes an i32 instruction exactly. Each
+  // plan is immediate (Type 6): n for shifts, rotates and bit ops, bit:len
+  // for fields. A root may consume a single-use operand of the same block
+  // (that operand is then not emitted, `sh_skip`), using the operand's plan
+  // parameters, never its IR operands.
+  struct ShPlan {
+    MOp op = MOp::sh_lshift;
+    const llvm::Value* x = nullptr;  // the shifted / source operand (Rx)
+    const llvm::Value* z = nullptr;  // OR forms: the value ORed in (old Rn, tied)
+    std::int32_t n = 0;              // shifts, rotates, bit ops
+    unsigned bit = 0, len = 0;       // fields
+    std::string comment;
+  };
+  std::map<const llvm::Instruction*, ShPlan> sh_plan;
+  std::set<const llvm::Instruction*> sh_skip;
+  std::map<const llvm::Value*, int> sh_neg, sh_mod, sh_negmod;  // per block: -y, c mod 32, -(c mod 32)
+  std::set<const llvm::Value*> sh_checked;                      // per block: checked variable counts
+  std::set<const llvm::Instruction*> sh_cand;                   // see-through operands (dead-value candidates)
+
+  static std::optional<std::uint64_t> cval(const llvm::Value* v) {
+    if (auto* c = llvm::dyn_cast<llvm::ConstantInt>(v)) return c->getZExtValue();
+    return std::nullopt;
+  }
+  static bool is_i32(const llvm::Value* v) { return v->getType()->isIntegerTy(32); }
+  static int log2_exact(std::uint32_t v) { return v && !(v & (v - 1)) ? std::countr_zero(v) : -1; }
+  // len if v = 2^len - 1 (1 <= len <= 32), else 0.
+  static unsigned low_mask(std::uint32_t v) { return v && !(v & (v + 1u)) ? static_cast<unsigned>(std::popcount(v)) : 0u; }
+  // An i32 operand of `root` in the same block whose plan (or IR operands)
+  // the root may read through. The operand is marked as a candidate for the
+  // block's dead-value pass (sh_dead_pass).
+  bool through_ok(const llvm::Value* v, const llvm::Instruction* root) {
+    auto* a = llvm::dyn_cast<llvm::Instruction>(v);
+    return a && is_i32(a) && a->getParent() == root->getParent() && !deferred.count(a) && !cf.absorbed(a) &&
+           !llvm::isa<llvm::PHINode>(a) && !cf.mem.count(a);
+  }
+  const ShPlan* plan_of(const llvm::Value* v) const {
+    auto* a = llvm::dyn_cast<llvm::Instruction>(v);
+    if (!a) return nullptr;
+    auto it = sh_plan.find(a);
+    return it == sh_plan.end() ? nullptr : &it->second;
+  }
+  // The plan of a see-through operand, or nullptr.
+  const ShPlan* through(const llvm::Value* v, const llvm::Instruction* root) {
+    return through_ok(v, root) ? plan_of(v) : nullptr;
+  }
+  void seen(const llvm::Value* v) { sh_cand.insert(llvm::cast<llvm::Instruction>(v)); }
+  static bool imm_shift(const ShPlan* p, MOp op, bool left) {
+    return p && p->op == op && (left ? p->n > 0 : p->n < 0);
+  }
+  static bool right_shift(const ShPlan* p) {
+    return imm_shift(p, MOp::sh_lshift, false) || imm_shift(p, MOp::sh_ashift, false);
+  }
+  // Values lowered to another value's vreg (no own register): never tied.
+  static bool alias_like(const llvm::Instruction* z) {
+    if (llvm::isa<llvm::TruncInst>(z)) return true;
+    if (llvm::isa<llvm::BinaryOperator>(z) && (z->getOpcode() == llvm::Instruction::Shl || z->getOpcode() == llvm::Instruction::LShr ||
+                                               z->getOpcode() == llvm::Instruction::AShr)) {
+      auto c = cval(z->getOperand(1));
+      return c && *c == 0;
+    }
+    if (auto* f = intrinsic_fn(z); f && (f->getIntrinsicID() == llvm::Intrinsic::fshl || f->getIntrinsicID() == llvm::Intrinsic::fshr)) {
+      auto c = cval(llvm::cast<llvm::CallInst>(z)->getArgOperand(2));
+      return c && *c % 32 == 0;
+    }
+    return false;
+  }
+  // z may be the tied Rn of an OR form at `root`: its own register, defined in
+  // this block, and dead after the root (every other user comes earlier).
+  bool tie_ok(const llvm::Value* v, const llvm::Instruction* root) {
+    auto* z = llvm::dyn_cast<llvm::Instruction>(v);
+    return z && is_i32(z) && !llvm::isa<llvm::PHINode>(z) && z->getParent() == root->getParent() && !alias_like(z) &&
+           !sh_skip.count(z) && !cf.absorbed(z) && !deferred.count(z) && last_use_is(z, root) && no_alias_users(z);
+  }
+  // A value with an alias user (a shift or rotate by 0) stays live through
+  // that alias, so last_use_is alone does not show that it dies.
+  static bool no_alias_users(const llvm::Value* v) {
+    for (const llvm::User* u : v->users())
+      if (auto* ui = llvm::dyn_cast<llvm::Instruction>(u); ui && ui->getOperand(0) == v && alias_like(ui) &&
+                                                           !llvm::isa<llvm::TruncInst>(ui))
+        return false;
+    return true;
+  }
+  // FEXT of a right shift by p is FEXT of its operand at bit + p, while the
+  // field stays inside bits 0..31 (no fill bit is read). FDEP of a low field
+  // (FEXT 0:l, or FEXT 0:l (SE) when len <= l) deposits the operand's bits.
+  void normalize(ShPlan& p, const llvm::Instruction* root) {
+    for (int guard = 0; guard < 8; ++guard) {
+      const ShPlan* q = through(p.x, root);
+      if (!q) return;
+      if ((p.op == MOp::sh_fext || p.op == MOp::sh_fext_se) && right_shift(q) &&
+          static_cast<unsigned>(-q->n) + p.bit + p.len <= 32u) {
+        seen(p.x);
+        p.bit += static_cast<unsigned>(-q->n);
+        p.x = q->x;
+        continue;
+      }
+      if (p.op == MOp::sh_fdep && q->bit == 0 && (q->op == MOp::sh_fext || (q->op == MOp::sh_fext_se && p.len <= q->len))) {
+        seen(p.x);
+        p.len = std::min(p.len, q->len);
+        p.x = q->x;
+        continue;
+      }
+      return;
+    }
+  }
+
+  // Plans the block's shifter ops (IR-SUBSET-V10.md §1-§5), in order, so that
+  // a root sees the plans of its operands; then drops the operands that no
+  // emitted instruction reads any more.
+  void plan_shifter(const llvm::BasicBlock* bb) {
+    for (auto& Iref : *bb) {
+      const llvm::Instruction* I = &Iref;
+      if (cf.absorbed(I) || deferred.count(I) || !is_i32(I) || cf.mem.count(I)) continue;
+      const unsigned opc = I->getOpcode();
+      std::optional<ShPlan> P;
+      const llvm::Value* A = I->getNumOperands() > 0 ? I->getOperand(0) : nullptr;
+      auto field = [](MOp op, const llvm::Value* x, unsigned bit, unsigned len, const std::string& c) {
+        ShPlan q;
+        q.op = op;
+        q.x = x;
+        q.bit = bit;
+        q.len = len;
+        q.comment = c;
+        return q;
+      };
+      auto num = [](MOp op, const llvm::Value* x, std::int32_t n, const std::string& c) {
+        ShPlan q;
+        q.op = op;
+        q.x = x;
+        q.n = n;
+        q.comment = c;
+        return q;
+      };
+      if (opc == llvm::Instruction::Shl || opc == llvm::Instruction::LShr || opc == llvm::Instruction::AShr) {
+        auto c = cval(I->getOperand(1));
+        if (!c || *c == 0 || *c > 31) continue;  // register count, alias, or rejected
+        const std::int32_t C = static_cast<std::int32_t>(*c);
+        const ShPlan* pa = through(A, I);
+        if (opc == llvm::Instruction::Shl && pa && pa->bit == 0 && (pa->op == MOp::sh_fext || pa->op == MOp::sh_fext_se)) {
+          // shl (low field of y), p = FDEP y BY p:len (bits past 31 are dropped)
+          P = field(MOp::sh_fdep, A, static_cast<unsigned>(C), 32u - static_cast<unsigned>(C), "shl of a low field");
+        } else if (opc != llvm::Instruction::Shl && imm_shift(pa, MOp::sh_lshift, true) && pa->n <= C) {
+          // lshr/ashr (shl x, a), r with a <= r = FEXT x BY (r - a):(32 - r) [(SE)]
+          seen(A);
+          P = field(opc == llvm::Instruction::AShr ? MOp::sh_fext_se : MOp::sh_fext, pa->x,
+                    static_cast<unsigned>(C - pa->n), 32u - static_cast<unsigned>(C),
+                    opc == llvm::Instruction::AShr ? "ashr of shl: signed field" : "lshr of shl: field");
+        } else if (opc == llvm::Instruction::LShr && through_ok(A, I) && !plan_of(A) &&
+                   llvm::cast<llvm::Instruction>(A)->getOpcode() == llvm::Instruction::And &&
+                   cval(llvm::cast<llvm::Instruction>(A)->getOperand(1)) &&
+                   !llvm::isa<llvm::ConstantInt>(llvm::cast<llvm::Instruction>(A)->getOperand(0))) {
+          // lshr (and x, (2^len - 1) << p), p = FEXT x BY p:len
+          auto* ai = llvm::cast<llvm::Instruction>(A);
+          const std::uint32_t K = static_cast<std::uint32_t>(*cval(ai->getOperand(1)));
+          const unsigned len = low_mask(K >> C);
+          if (len && (K & ((1u << C) - 1u)) == 0u) {
+            seen(A);
+            P = field(MOp::sh_fext, ai->getOperand(0), static_cast<unsigned>(C), len, "lshr of a masked field");
+          }
+        }
+        if (!P)
+          P = num(opc == llvm::Instruction::AShr ? MOp::sh_ashift : MOp::sh_lshift, A, opc == llvm::Instruction::Shl ? C : -C,
+                  std::string(I->getOpcodeName()) + " " + std::to_string(C));
+      } else if (opc == llvm::Instruction::And || opc == llvm::Instruction::Or || opc == llvm::Instruction::Xor) {
+        auto c = cval(I->getOperand(1));
+        if (c && !llvm::isa<llvm::ConstantInt>(A)) {
+          const std::uint32_t K = static_cast<std::uint32_t>(*c);
+          const int kb = log2_exact(opc == llvm::Instruction::And ? ~K : K);
+          if (kb >= 0) {
+            // single bits: or x, 1<<k = BSET; and x, ~(1<<k) = BCLR; xor x, 1<<k = BTGL
+            P = num(opc == llvm::Instruction::Or ? MOp::sh_bset : opc == llvm::Instruction::And ? MOp::sh_bclr : MOp::sh_btgl, A,
+                    kb, "single bit");
+          } else if (opc == llvm::Instruction::And && low_mask(K)) {
+            // and x, 2^len - 1 = FEXT x BY 0:len; of a right shift by p: FEXT p:len
+            // (lshr: len clamped to 32 - p, the bits above are 0)
+            const unsigned len = low_mask(K);
+            const ShPlan* pa = through(A, I);
+            if (imm_shift(pa, MOp::sh_lshift, false)) {
+              seen(A);
+              const unsigned p0 = static_cast<unsigned>(-pa->n);
+              P = field(MOp::sh_fext, pa->x, p0, std::min(len, 32u - p0), "and of lshr: field");
+            } else {
+              P = field(MOp::sh_fext, A, 0, len, "and with 2^" + std::to_string(len) + " - 1: low field");
+            }
+          } else if (opc == llvm::Instruction::And && K && low_mask(K >> std::countr_zero(K))) {
+            // and (shl y, p), (2^len - 1) << p = FDEP y BY p:len
+            const unsigned p0 = static_cast<unsigned>(std::countr_zero(K)), len = low_mask(K >> p0);
+            const ShPlan* pa = through(A, I);
+            if (imm_shift(pa, MOp::sh_lshift, true) && static_cast<unsigned>(pa->n) == p0) {
+              seen(A);
+              P = field(MOp::sh_fdep, pa->x, p0, len, "and of shl: deposited field");
+            }
+          }
+        }
+        if (!P && opc == llvm::Instruction::Or) {
+          // or z, w with w an LSHIFT/ASHIFT/FDEP immediate: the OR form, Rz tied
+          for (int side = 0; side < 2 && !P; ++side) {
+            const llvm::Value* w = I->getOperand(static_cast<unsigned>(side));
+            const llvm::Value* z = I->getOperand(static_cast<unsigned>(1 - side));
+            const ShPlan* pw = through(w, I);
+            if (!pw || !(pw->op == MOp::sh_lshift || pw->op == MOp::sh_ashift || pw->op == MOp::sh_fdep)) continue;
+            if (!tie_ok(z, I) || z == w) continue;
+            ShPlan q = *pw;
+            q.op = pw->op == MOp::sh_lshift ? MOp::sh_or_lshift : pw->op == MOp::sh_ashift ? MOp::sh_or_ashift : MOp::sh_or_fdep;
+            q.z = z;
+            q.comment = "or with " + (pw->comment.empty() ? std::string("a shift") : pw->comment);
+            seen(w);
+            P = q;
+          }
+        }
+      } else if (opc == llvm::Instruction::Call) {
+        const llvm::Function* f = intrinsic_fn(I);
+        if (!f || !(f->getIntrinsicID() == llvm::Intrinsic::fshl || f->getIntrinsicID() == llvm::Intrinsic::fshr)) continue;
+        auto* C = llvm::cast<llvm::CallInst>(I);
+        auto c = cval(C->getArgOperand(2));
+        if (!c || *c % 32 == 0) continue;
+        const bool left = f->getIntrinsicID() == llvm::Intrinsic::fshl;
+        const std::int32_t r = static_cast<std::int32_t>(*c % 32);
+        P = num(MOp::sh_rot, C->getArgOperand(0), left ? r : -r,
+                std::string(left ? "fshl" : "fshr") + "(x, x, " + std::to_string(*c) + "): rotate");
+      } else if (opc == llvm::Instruction::SExt || opc == llvm::Instruction::ZExt) {
+        auto* T = llvm::dyn_cast<llvm::TruncInst>(A);
+        if (!T || !is_i32(T->getOperand(0))) continue;  // i32 -> i64 (v0.8)
+        const unsigned N = T->getType()->getIntegerBitWidth();
+        const bool se = opc == llvm::Instruction::SExt;
+        P = field(se ? MOp::sh_fext_se : MOp::sh_fext, T->getOperand(0), 0, N,
+                  std::string(se ? "sext" : "zext") + " of trunc to i" + std::to_string(N));
+      }
+      if (!P) continue;
+      normalize(*P, I);
+      sh_plan[I] = *P;
+    }
+    sh_dead_pass(bb);
+  }
+  // Does the emitted code of U read the register of A?
+  bool reads(const llvm::Instruction* U, const llvm::Instruction* A, const llvm::BasicBlock* bb,
+             const std::set<const llvm::Instruction*>& dead) const {
+    if (auto it = sh_plan.find(U); it != sh_plan.end()) return it->second.x == A || it->second.z == A;
+    if (llvm::isa<llvm::TruncInst>(U) && cf.absorbed(U)) {  // v0.10 trunc: read by the extensions that use it
+      for (const llvm::User* e : U->users()) {
+        auto* E = llvm::cast<llvm::Instruction>(e);
+        if (E->getParent() != bb) return true;
+        if (dead.count(E)) continue;
+        auto pe = sh_plan.find(E);
+        if (pe == sh_plan.end() || pe->second.x == A) return true;
+      }
+      return false;
+    }
+    return true;
+  }
+  // Drops the see-through operands that no live instruction reads.
+  void sh_dead_pass(const llvm::BasicBlock* bb) {
+    std::set<const llvm::Instruction*> dead;
+    for (auto it = bb->rbegin(); it != bb->rend(); ++it) {
+      const llvm::Instruction* A = &*it;
+      if (!sh_cand.count(A)) continue;
+      bool needed = A->use_empty();
+      for (const llvm::User* u : A->users()) {
+        auto* U = llvm::dyn_cast<llvm::Instruction>(u);
+        if (!U || U->getParent() != bb || llvm::isa<llvm::PHINode>(U) || U->isTerminator()) { needed = true; break; }
+        if (dead.count(U)) continue;
+        if (reads(U, A, bb, dead)) { needed = true; break; }
+      }
+      if (needed) continue;
+      dead.insert(A);
+      sh_plan.erase(A);
+      sh_skip.insert(A);
+    }
+  }
+
+  MInst sh_inst(MOp op, int d, int a, std::uint32_t imm, const std::string& comment) {
+    MInst m;
+    m.op = op;
+    m.d = d;
+    m.a = a;
+    m.imm = imm;
+    m.comment = comment;
+    return m;
+  }
+  void lower_plan(const llvm::Instruction* I, const ShPlan& p) {
+    std::uint32_t imm;
+    if (is_v10_field(p.op)) {
+      if (p.len < 1 || p.bit + p.len > 32) { error("internal: shifter field outside DOMAIN_V10 §3"); return; }
+      imm = p.bit | p.len << 6;
+    } else {
+      const bool bitop = p.op == MOp::sh_bset || p.op == MOp::sh_bclr || p.op == MOp::sh_btgl;
+      if (bitop ? (p.n < 0 || p.n > 31) : (p.n < -31 || p.n > 31 || p.n == 0)) {
+        error("internal: shifter operand outside DOMAIN_V10 §3");
+        return;
+      }
+      imm = v10_data8(p.n);
+    }
+    MInst m = sh_inst(p.op, fresh(), operand(p.x), imm, p.comment);
+    if (is_v10_or(p.op)) {
+      m.tie_src = operand(p.z);
+      m.tied_to_a = true;
+    }
+    code.push_back(m);
+    vreg_of[I] = m.d;
+  }
+  // A variable count y must satisfy 0 <= y <= 31 (LLVM poison otherwise).
+  // Unless that is proven, BCLR Ry BY Ry stops the machine with
+  // unsupported_number for y outside 0..127, and the shift itself for
+  // |count| > 31: together exactly y outside 0..31 (IR-SUBSET-V10.md §2).
+  // y is proven in 0..31: by the checker's value range, as a zext of an iN
+  // with N <= 5, or as an unsigned field (FEXT plan) of at most 5 bits.
+  bool count_proven(const llvm::Value* y) const {
+    const auto r = i32_value_range(y);
+    if (r.first >= 0 && r.second <= 31) return true;
+    if (auto* z = llvm::dyn_cast<llvm::ZExtInst>(y); z && z->getSrcTy()->getIntegerBitWidth() <= 5) return true;
+    const ShPlan* p = plan_of(y);
+    return p && p->op == MOp::sh_fext && p->len <= 5;
+  }
+  void count_check(const llvm::Value* y) {
+    if (sh_checked.count(y)) return;
+    sh_checked.insert(y);
+    if (count_proven(y)) return;
+    const int yv = operand(y);
+    MInst c = sh_inst(MOp::sh_bclr, fresh(), yv, 0, "shift count check: unsupported_number unless 0 <= y <= 127");
+    c.b = yv;
+    code.push_back(c);
+  }
+  int memo_neg(std::map<const llvm::Value*, int>& memo, const llvm::Value* key, int v, const std::string& what) {
+    auto it = memo.find(key);
+    if (it != memo.end()) return it->second;
+    const int t = fresh();
+    code.push_back(op3(MOp::isub, t, zero(), v, what));
+    memo[key] = t;
+    return t;
+  }
+  // c mod 32 for a rotate count: FEXT c BY 0:5 unless c is proven in 0..31.
+  int mod32(const llvm::Value* c) {
+    auto it = sh_mod.find(c);
+    if (it != sh_mod.end()) return it->second;
+    int t = operand(c);
+    if (!count_proven(c)) {
+      MInst m = sh_inst(MOp::sh_fext, fresh(), t, 0u | 5u << 6, "rotate count mod 32");
+      code.push_back(m);
+      t = m.d;
+    }
+    sh_mod[c] = t;
+    return t;
+  }
+  // i32 shifts and rotates without a plan: an alias (count 0) or a register count.
+  void lower_v10(const llvm::Instruction* I) {
+    auto* C = llvm::dyn_cast<llvm::CallInst>(I);
+    const llvm::Value* x = C ? C->getArgOperand(0) : I->getOperand(0);
+    const llvm::Value* y = C ? C->getArgOperand(2) : I->getOperand(1);
+    if (auto c = cval(y); c && (C ? *c % 32 == 0 : *c == 0)) {
+      vreg_of[I] = operand(x);  // shift or rotate by 0: the operand itself
+      alias.insert(I);
+      return;
+    }
+    MInst m;
+    m.a = operand(x);
+    if (C) {
+      const bool left = C->getCalledFunction()->getIntrinsicID() == llvm::Intrinsic::fshl;
+      const int t = mod32(y);
+      m.op = MOp::sh_rot;
+      // c already in 0..31: -(c mod 32) is the right-shift count 0 - c
+      m.b = left ? t : t == operand(y) ? memo_neg(sh_neg, y, t, "rotate right: 0 - c") : memo_neg(sh_negmod, y, t, "rotate right: 0 - (c mod 32)");
+      m.comment = left ? "fshl(x, x, c): rotate left by c mod 32" : "fshr(x, x, c): rotate right by c mod 32";
+    } else {
+      count_check(y);
+      const unsigned opc = I->getOpcode();
+      m.op = opc == llvm::Instruction::AShr ? MOp::sh_ashift : MOp::sh_lshift;
+      m.b = opc == llvm::Instruction::Shl ? operand(y) : memo_neg(sh_neg, y, operand(y), "right shift: count 0 - y");
+      m.comment = opc == llvm::Instruction::Shl ? "shl by a register count" : opc == llvm::Instruction::LShr ? "lshr by a register count" : "ashr by a register count";
+    }
+    m.d = fresh();
+    code.push_back(m);
+    vreg_of[I] = m.d;
+  }
+
   // ---- contract v0.9 (IR-SUBSET-V9.md): DAG1 setup and memory operations
   static MInst dag_inst(const DagOp& d) {
     MInst m;
@@ -486,6 +883,19 @@ struct Lowering {
   void lower_inst(const llvm::Instruction* I) {
     if (auto mi = cf.mem.find(I); mi != cf.mem.end()) {
       lower_v9(I, mi->second);
+      return;
+    }
+    if (auto pi = sh_plan.find(I); pi != sh_plan.end()) {  // contract v0.10 shifter op
+      lower_plan(I, pi->second);
+      return;
+    }
+    if (I->getType()->isIntegerTy(32) && (I->getOpcode() == llvm::Instruction::Shl || I->getOpcode() == llvm::Instruction::LShr ||
+                                          I->getOpcode() == llvm::Instruction::AShr)) {
+      lower_v10(I);
+      return;
+    }
+    if (auto* f = intrinsic_fn(I); f && (f->getIntrinsicID() == llvm::Intrinsic::fshl || f->getIntrinsicID() == llvm::Intrinsic::fshr)) {
+      lower_v10(I);
       return;
     }
     if (I->getType()->isIntegerTy(64) || (I->getOpcode() == llvm::Instruction::Trunc)) {
@@ -650,7 +1060,7 @@ struct Lowering {
         int f = operand(fv);
         int base = f;
         const bool f_reusable = llvm::isa<llvm::Instruction>(fv) && !llvm::isa<llvm::PHINode>(fv) && !alias.count(fv) &&
-                                last_use_is(fv, S);
+                                last_use_is(fv, S) && no_alias_users(fv);
         if (!f_reusable) {
           MInst cp;
           cp.op = is_int ? MOp::ipass : MOp::fpass;
@@ -846,8 +1256,14 @@ struct Lowering {
           }
         }
       }
+      sh_neg.clear();
+      sh_mod.clear();
+      sh_negmod.clear();
+      sh_checked.clear();
+      plan_shifter(bb);  // contract v0.10 (IR-SUBSET-V10.md)
       for (auto& I : *bb) {
-        if (llvm::isa<llvm::PHINode>(&I) || I.isTerminator() || cf.absorbed(&I) || deferred.count(&I)) continue;
+        if (llvm::isa<llvm::PHINode>(&I) || I.isTerminator() || cf.absorbed(&I) || deferred.count(&I) || sh_skip.count(&I))
+          continue;
         lower_inst(&I);
       }
       const llvm::Instruction* term = bb->getTerminator();
@@ -959,7 +1375,7 @@ struct Pairing {
 
   static bool barrier(const MInst& m) {
     return is_pseudo(m.op) || is_branch(m.op) || m.op == MOp::do_loop || m.op == MOp::fcomp ||
-           m.op == MOp::cond_fpass || m.op == MOp::iadd || is_v8_op(m.op);
+           m.op == MOp::cond_fpass || m.op == MOp::iadd || is_v8_op(m.op) || is_v10_op(m.op);
   }
   static std::vector<int> uses_of(const MInst& m) {
     std::vector<int> u;
@@ -1249,7 +1665,7 @@ struct Alloc {
     };
     // Ties of conditional PASS: the result inherits the false value's register.
     for (const MInst& m : code)
-      if ((m.op == MOp::cond_fpass || is_v8_op(m.op)) && m.tie_src >= 0 && find(m.d) != find(m.tie_src))
+      if ((m.op == MOp::cond_fpass || is_v8_op(m.op) || is_v10_or(m.op)) && m.tie_src >= 0 && find(m.d) != find(m.tie_src))
         parent[static_cast<std::size_t>(find(m.d))] = find(m.tie_src);
     // Copy coalescing (phi, argument and result copies).
     for (std::size_t i = 0; i < code.size(); ++i) {
@@ -1693,8 +2109,28 @@ static std::string compute_text(const MInst& m) {
     case MOp::trunc_by: return R(m.d) + " = TRUNC " + F(m.a) + " BY " + R(m.b);
     case MOp::ffloat: return F(m.d) + " = FLOAT " + R(m.a);
     case MOp::ffloat_by: return F(m.d) + " = FLOAT " + R(m.a) + " BY " + R(m.b);
-    default: return "?";
+    default: break;
   }
+  if (is_v10_op(m.op)) {  // contract v0.10 (TR Table B-6 syntax, accepted by asm21k and lab-asm)
+    const char* name = "?";
+    switch (m.op) {
+      case MOp::sh_lshift: case MOp::sh_or_lshift: name = "LSHIFT"; break;
+      case MOp::sh_ashift: case MOp::sh_or_ashift: name = "ASHIFT"; break;
+      case MOp::sh_rot: name = "ROT"; break;
+      case MOp::sh_bset: name = "BSET"; break;
+      case MOp::sh_bclr: name = "BCLR"; break;
+      case MOp::sh_btgl: name = "BTGL"; break;
+      case MOp::sh_fext: case MOp::sh_fext_se: name = "FEXT"; break;
+      default: name = "FDEP"; break;
+    }
+    std::string by;
+    if (m.b >= 0) by = R(m.b);
+    else if (is_v10_field(m.op)) by = std::to_string(m.imm & 0x3fu) + ":" + std::to_string(m.imm >> 6 & 0x3fu);
+    else by = std::to_string(static_cast<std::int32_t>(static_cast<std::int8_t>(m.imm & 0xffu)));
+    return R(m.d) + " = " + (is_v10_or(m.op) ? R(m.d) + " OR " : std::string()) + name + " " + R(m.a) + " BY " + by +
+           (m.op == MOp::sh_fext_se ? " (SE)" : "");
+  }
+  return "?";
 }
 
 std::string inst_text(const MInst& m, const MachineKernel& mk) {
@@ -1758,7 +2194,7 @@ static const char* type_of(const MInst& m, bool pcrel) {
     case MOp::load_post6: case MOp::store_post6: return "T4";
     case MOp::dag_imm: return "T17";
     case MOp::dag_load: case MOp::dag_store: return "T14";
-    default: return "T2";
+    default: return is_v10_op(m.op) && m.b < 0 ? "T6" : "T2";
   }
 }
 
@@ -1786,6 +2222,9 @@ std::string emit_asm(const CheckedKernel& k, const MachineKernel& mk) {
   if (k.uses_dag)
     o << " * DAG1 (contract v0.9, experimental/llvm-sharc/IR-SUBSET-V9.md): I0-I6 and M0-M7 allocated, I7 is\n"
       << " * never postmodified; every B, L, I and M is set explicitly; circular L restored to 0 at exit.\n";
+  if (uses_v10(mk))
+    o << " * Shifter (contract v0.10, experimental/llvm-sharc/IR-SUBSET-V10.md): no SV/SZ reader; register\n"
+      << " * shift counts are checked to 0..31 on the machine (unsupported_number otherwise).\n";
   o << " * Instructions: " << mk.size << " (body " << mk.body_len << ", jump 1, nop " << mk.nops
     << "); registers R0-R" << (mk.regs_used ? mk.regs_used - 1 : 0);
   if (k.uses_cfg)
@@ -1915,6 +2354,29 @@ static std::string compute7(const MInst& m, LogicalInst7& l) {
   const bool one = m.op == MOp::ipass || m.op == MOp::inot || m.op == MOp::fneg || m.op == MOp::fabs ||
                    m.op == MOp::fix || m.op == MOp::trunc || m.op == MOp::ffloat;
   if (m.op == MOp::icomp) { l.rx = u(m.a); l.ry = u(m.b); return "comp_i32"; }
+  if (is_v10_op(m.op)) {  // contract v0.10 (lab::v10::Op names, contract_v10.hpp field usage)
+    l.rn = u(m.d);
+    l.rx = u(m.a);
+    const bool reg = m.b >= 0;
+    if (reg) l.ry = u(m.b);
+    else l.imm = m.imm;
+    std::string n;
+    switch (m.op) {
+      case MOp::sh_lshift: n = "lshift"; break;
+      case MOp::sh_ashift: n = "ashift"; break;
+      case MOp::sh_rot: n = "rot"; break;
+      case MOp::sh_or_lshift: n = "or_lshift"; break;
+      case MOp::sh_or_ashift: n = "or_ashift"; break;
+      case MOp::sh_bset: n = "bset"; break;
+      case MOp::sh_bclr: n = "bclr"; break;
+      case MOp::sh_btgl: n = "btgl"; break;
+      case MOp::sh_fext: n = "fext"; break;
+      case MOp::sh_fext_se: n = "fext_se"; break;
+      case MOp::sh_fdep: n = "fdep"; break;
+      default: n = "or_fdep"; break;
+    }
+    return n + (reg ? "_r" : "_i");
+  }
   if (!is_v8_op(m.op)) return "";
   l.rn = u(m.d);
   l.rx = u(m.a);
@@ -1948,6 +2410,15 @@ static std::string compute7(const MInst& m, LogicalInst7& l) {
 bool uses_v9(const MachineKernel& mk) {
   for (const MInst& m : mk.code)
     if (is_v9_op(m.op)) return true;
+  return false;
+}
+
+bool uses_v10(const MachineKernel& mk) {
+  for (const MInst& m : mk.code) {
+    if (is_v10_op(m.op)) return true;
+    for (const MInst& c : m.cop)
+      if (is_v10_op(c.op)) return true;
+  }
   return false;
 }
 

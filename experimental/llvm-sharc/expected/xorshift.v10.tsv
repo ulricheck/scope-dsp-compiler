@@ -1,0 +1,16 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	mreg	dag	source
+009000	dm_load_abs	always	0	0	0	0	0000c200	0	0	0	0	0	nop	0	00000000	0	none	R0 = DM(0xC200);
+009001	lshift_i	always	1	0	0	0	0000000d	0	0	0	0	0	nop	0	00000000	0	none	R1 = LSHIFT R0 BY 13;
+009002	xor_i32	always	2	1	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	R2 = R1 XOR R0;
+009003	lshift_i	always	0	2	0	0	00000fef	0	0	0	0	0	nop	0	00000000	0	none	R0 = LSHIFT R2 BY -17;
+009004	xor_i32	always	1	0	2	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	R1 = R0 XOR R2;
+009005	lshift_i	always	0	1	0	0	00000005	0	0	0	0	0	nop	0	00000000	0	none	R0 = LSHIFT R1 BY 5;
+009006	xor_i32	always	2	0	1	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	R2 = R0 XOR R1;
+009007	dm_store_abs	always	2	0	0	0	0000c200	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC200) = R2;
+009008	dm_store	always	2	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC104, I7) = R2;
+009009	ashift_i	always	0	2	0	0	00000ff8	0	0	0	0	0	nop	0	00000000	0	none	R0 = ASHIFT R2 BY -8;
+00900a	dm_store	always	0	0	0	7	0000c106	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC106, I7) = R0;
+00900b	load_imm	always	0	0	0	0	ffffffe1	0	0	0	0	0	nop	0	00000000	0	none	R0 = 0xFFFFFFE1;
+00900c	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	0	none	JUMP ret_sync (DB);
+00900d	float_by_i32	always	1	2	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	F1 = FLOAT R2 BY R0;
+00900e	dm_store	always	1	0	0	7	0000c108	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC108, I7) = R1;

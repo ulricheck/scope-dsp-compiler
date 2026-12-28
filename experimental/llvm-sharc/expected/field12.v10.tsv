@@ -1,0 +1,21 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	mreg	dag	source
+009000	dm_load	always	0	0	0	7	0000c100	0	0	0	0	0	nop	0	00000000	0	none	R0 = DM(0xC100, I7);
+009001	fext_i	always	1	0	0	0	00000304	0	0	0	0	0	nop	0	00000000	0	none	R1 = FEXT R0 BY 4:12;
+009002	dm_store	always	1	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC104, I7) = R1;
+009003	fext_se_i	always	1	0	0	0	0000030c	0	0	0	0	0	nop	0	00000000	0	none	R1 = FEXT R0 BY 12:12 (SE);
+009004	dm_store	always	1	0	0	7	0000c106	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC106, I7) = R1;
+009005	fext_se_i	always	1	0	0	0	00000404	0	0	0	0	0	nop	0	00000000	0	none	R1 = FEXT R0 BY 4:16 (SE);
+009006	dm_store	always	1	0	0	7	0000c108	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC108, I7) = R1;
+009007	fext_se_i	always	1	0	0	0	00000200	0	0	0	0	0	nop	0	00000000	0	none	R1 = FEXT R0 BY 0:8 (SE);
+009008	dm_store	always	1	0	0	7	0000c10a	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC10A, I7) = R1;
+009009	dm_load_abs	always	1	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	0	none	R1 = DM(0xC300);
+00900a	lshift_i	always	2	1	0	0	00000014	0	0	0	0	0	nop	0	00000000	0	none	R2 = LSHIFT R1 BY 20;
+00900b	dm_load_abs	always	1	0	0	0	0000c301	0	0	0	0	0	nop	0	00000000	0	none	R1 = DM(0xC301);
+00900c	or_fdep_i	always	2	1	0	0	00000308	0	0	0	0	0	nop	0	00000000	0	none	R2 = R2 OR FDEP R1 BY 8:12;
+00900d	bset_i	always	1	2	0	0	00000002	0	0	0	0	0	nop	0	00000000	0	none	R1 = BSET R2 BY 2;
+00900e	dm_store	always	1	0	0	7	0000c10c	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC10C, I7) = R1;
+00900f	dm_load_abs	always	1	0	0	0	0000c302	0	0	0	0	0	nop	0	00000000	0	none	R1 = DM(0xC302);
+009010	fext_i	always	2	0	0	0	00000400	0	0	0	0	0	nop	0	00000000	0	none	R2 = FEXT R0 BY 0:16;
+009011	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	0	none	JUMP ret_sync (DB);
+009012	or_lshift_i	always	2	1	0	0	00000010	0	0	0	0	0	nop	0	00000000	0	none	R2 = R2 OR LSHIFT R1 BY 16;
+009013	dm_store	always	2	0	0	7	0000c10e	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC10E, I7) = R2;

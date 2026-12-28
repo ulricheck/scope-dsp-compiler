@@ -1,0 +1,8 @@
+# sharc-kc kernel ABI manifest v1 (contract v0.10 shifter: xorshift32 noise).
+kernel xorshift
+code_base 0x9000
+ret_sync 0x8192
+slot 0 state   state    i32 0xC200
+slot 1 raw     sync_out i32 0xC104
+slot 2 noise24 sync_out i32 0xC106
+slot 3 noisef  sync_out f32 0xC108

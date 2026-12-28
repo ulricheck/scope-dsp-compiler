@@ -32,7 +32,6 @@ icmp_i64	only i32 compares are supported
 icmp_two_uses	an integer compare must have exactly one use
 i64_mul	opcode 'mul' is outside the supported IR subset
 shl_31	shifts are supported only as i64 shl/lshr by exactly 32
-ashr	opcode 'ashr' is outside the supported IR subset
 sext	opcode 'sext' is outside the supported IR subset
 select_i64	only float and i32 selects are supported
 umin	intrinsic @llvm.umin.i32 is not supported
@@ -59,3 +58,13 @@ v9_escape	an array element pointer may only be used as a load or store address
 v9_outer_iv	the index uses the induction variable of an enclosing or another loop
 v9_reg_init	a loop with a register trip count must start its induction variable at 0
 v9_store_const	storing a constant is not supported in this prototype
+v10_shl_32	shift amount 32 is >= 32, which is poison in LLVM IR
+v10_fsh_two	a funnel shift of two different values; only rotates
+v10_fsh_i64	only i32 funnel shifts (rotates) are supported
+v10_trunc_use	a trunc of an i32 to i8 may only feed sext/zext back to i32
+v10_ext_notrunc	sext/zext to i32 is supported only of a trunc of an i32 value
+v10_shl_i16	or as i32 shl/lshr/ashr on the contract v0.10 shifter
+v10_ashr_i64	shifts are supported only as i64 shl/lshr by exactly 32
+v10_shift_const	constant expression should have been folded
+v10_ctlz	intrinsic @llvm.ctlz.i32 is not supported
+v10_fsh_const	constant expression should have been folded

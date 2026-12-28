@@ -1,12 +1,15 @@
 // sharc-kc: experimental restricted LLVM IR -> SHARC assembly translator.
 // Usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv]
-//                 [--listing7 out.tsv] [--listing8 out.tsv] [--listing9 out.tsv] [--stats] [--abs-branches] [--no-multifunction]
+//                 [--listing7 out.tsv] [--listing8 out.tsv] [--listing9 out.tsv] [--listing10 out.tsv] [--stats]
+//                 [--abs-branches] [--no-multifunction]
 //                 [--no-short-branches] [--interpret --set name=value ... --samples N]
 // Exit status: 0 ok, 1 usage or I/O error, 2 rejected by the subset checker or
 // register allocator, 3 logical listing requested but not expressible in v0.2
 // or v0.7 (the other listings, if requested, are still written). The v0.8
 // listing (--listing8) has the v0.7 format with lab::v8::Op names; the v0.9
-// listing (--listing9) adds the mreg and dag columns (IR-SUBSET-V9.md §6).
+// listing (--listing9) adds the mreg and dag columns (IR-SUBSET-V9.md §6); the
+// v0.10 listing (--listing10) has the v0.9 columns with lab::v10::Op names
+// (IR-SUBSET-V10.md §6).
 // A listing of an older contract is refused (exit 3) when the kernel needs a
 // newer form.
 #include <algorithm>
@@ -25,7 +28,7 @@ using namespace sharc;
 
 static int usage() {
   std::cerr << "usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv] [--listing7 out.tsv]\n"
-               "                [--listing8 out.tsv] [--listing9 out.tsv]\n"
+               "                [--listing8 out.tsv] [--listing9 out.tsv] [--listing10 out.tsv]\n"
                "                [--stats] [--abs-branches] [--no-multifunction] [--no-short-branches]\n"
                "                [--interpret [--set name=value]... [--samples N]]\n";
   return 1;
@@ -39,7 +42,7 @@ static bool write_file(const std::string& path, const std::string& text) {
 }
 
 int main(int argc, char** argv) {
-  std::string in, abi_path, out_path, listing_path, listing7_path, listing8_path, listing9_path;
+  std::string in, abi_path, out_path, listing_path, listing7_path, listing8_path, listing9_path, listing10_path;
   bool stats = false, interp = false;
   CompileOptions opt;
   unsigned samples = 1;
@@ -53,6 +56,7 @@ int main(int argc, char** argv) {
     else if (a == "--listing7") listing7_path = next();
     else if (a == "--listing8") listing8_path = next();
     else if (a == "--listing9") listing9_path = next();
+    else if (a == "--listing10") listing10_path = next();
     else if (a == "--abs-branches") opt.pcrel = false;
     else if (a == "--no-multifunction") opt.multifunction = false;
     else if (a == "--no-short-branches") opt.short_branches = false;
@@ -157,18 +161,33 @@ int main(int argc, char** argv) {
   const std::string text = emit_asm(*ck, *mk);
   if (!out_path.empty() && !write_file(out_path, text)) { std::cerr << "sharc-kc: cannot write " << out_path << "\n"; return 1; }
   if (out_path.empty() && listing_path.empty() && listing7_path.empty() && listing8_path.empty() && listing9_path.empty() &&
-      !stats)
+      listing10_path.empty() && !stats)
     std::cout << text;
   if (stats)
     std::cout << "kernel " << abi.kernel << " instructions " << mk->size << " body " << mk->body_len
               << " nops " << mk->nops << " regs " << mk->regs_used << " s2 " << (ck->uses_s2 ? 1 : 0) << "\n";
   bool v7_refused = false;
-  if (!listing9_path.empty() && !write_file(listing9_path, listing9_tsv(logical_listing7(*ck, *mk)))) {
-    std::cerr << "sharc-kc: cannot write " << listing9_path << "\n";
+  const bool v10 = uses_v10(*mk);
+  auto refuse10 = [&](const char* which) {
+    std::cerr << in << ": note: the kernel uses contract v0.10 forms; no " << which << " listing (use --listing10)\n";
+    v7_refused = true;
+  };
+  if (!listing10_path.empty() && !write_file(listing10_path, listing9_tsv(logical_listing7(*ck, *mk)))) {
+    std::cerr << "sharc-kc: cannot write " << listing10_path << "\n";
     return 1;
   }
+  if (!listing9_path.empty()) {
+    if (v10) {
+      refuse10("v0.9");
+    } else if (!write_file(listing9_path, listing9_tsv(logical_listing7(*ck, *mk)))) {
+      std::cerr << "sharc-kc: cannot write " << listing9_path << "\n";
+      return 1;
+    }
+  }
   if (!listing8_path.empty()) {
-    if (uses_v9(*mk)) {
+    if (v10) {
+      refuse10("v0.8");
+    } else if (uses_v9(*mk)) {
       std::cerr << in << ": note: the kernel uses contract v0.9 forms; no v0.8 listing (use --listing9)\n";
       v7_refused = true;
     } else if (!write_file(listing8_path, listing7_tsv(logical_listing7(*ck, *mk)))) {
@@ -177,7 +196,9 @@ int main(int argc, char** argv) {
     }
   }
   if (!listing7_path.empty()) {
-    if (uses_v9(*mk)) {
+    if (v10) {
+      refuse10("v0.7");
+    } else if (uses_v9(*mk)) {
       std::cerr << in << ": note: the kernel uses contract v0.9 forms; no v0.7 listing (use --listing9)\n";
       v7_refused = true;
     } else if (uses_v8(*mk)) {
