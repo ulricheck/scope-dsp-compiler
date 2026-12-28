@@ -6,7 +6,7 @@ changes it.
   HARDWARE-VALIDATION.md). v0.11 models MODE1 and the 40-bit register file so that both modes can be
   predicted.
 - **Sources:** UM rev 2.0 pp. 2-4/2-5, 2-7…2-9, 2-13…2-15, 2-27, 2-29, 2-32/2-33, 2-41, 5-40/5-41; TR
-  rev 2.0 Table A-9 (p. A-25), Type 14 (p. A-63), Type 15 (pp. A-65/A-66), Table E-6 (pp. E-18/E-19).
+  rev 2.0 Table A-9 (p. A-26), Type 14 (p. A-63), Type 15 (pp. A-65/A-66), Table E-6 (pp. E-18/E-19).
   Lanes re-read and cite pages, and report disagreements with a minimal example.
 - **Evidence classes:** DOC unless marked HYP or OBS.
 
@@ -20,7 +20,7 @@ changes it.
 | mode1_store_abs | `DM(<addr32>) = MODE1` | Type 14 (TR A-63), G = DM, D = write, UREG = MODE1 | imm = address |
 | mode1_store | `DM(<data32>, Ia) = MODE1` | Type 15 (TR A-65), G = DM, D = write, UREG = MODE1 | ireg (0-7), imm = data32 |
 
-  - UREG MODE1 = 0x7B: group 0111, register 1011 (TR Table A-9). The decoder lane takes the bit
+  - UREG MODE1 = 0x7B: group 0111, register 1011 (TR Table A-9, p. A-26). The decoder lane takes the bit
     positions of G, D, I and UREG from the TR. asm21k gives an independent OBS encoding (g21k lane).
     If the two disagree, stop and report.
   - Still `unsupported`:
