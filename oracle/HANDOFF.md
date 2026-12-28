@@ -1201,3 +1201,144 @@ The coordinator's integration test can do the following:
    I/M/L/B, R[rn] and the dm writes, ignoring `rule`.
 2. Assemble the V9 listings, run them with I7 ∈ {0, 1}, and compare out,
    state, steps, error and RunResult.pc against reject_pc.
+
+# Oracle handoff (contract v0.10, D-030): lab.v10ops.v1 and lab.v10kernels.v1
+
+- Base commit: 5fe3799 (main, fast-forwarded into lab/oracle from 3802cab)
+- Sources read: include/lab/DOMAIN_V10.md (and V9…V2 through it),
+  include/lab/contract_v10.hpp (names only), integration/kernels/V10-KERNELS.md.
+  Not read or used: decoder/, machine/, assembler/, research/g21k/,
+  integration/*.py.
+- Paths changed (oracle/ only): v10_exact.py, generate_v10.py, V10-SCHEMA.md,
+  tests/v10_second.py, tests/common_v10.py,
+  tests/test_v10_{ops,kernels,repeat,second,mutation}.py, CMakeLists.txt
+  (5 CTests), HANDOFF.md. No older file is changed.
+- Dependencies: none beyond Python 3.10+ stdlib.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v10.py --seed 21065 --count 1024 --mode ops     | sha256sum
+python3 -I -B oracle/generate_v10.py --seed 21065 --count 1024 --mode kernels | sha256sum
+CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+TMPDIR=<scratch> python3 -B oracle/tests/test_v10_mutation.py      # mutated copies only in TMPDIR
+~~~
+
+## Results (TEST)
+
+- ops (superseded by the O10-1 follow-up below): 93a8b82e5d23f192ed80ad5e0d6f4cf3ec3676de916da30d33c43ad5d3e1e250
+  (2284 rows: 68 fixed + 1192 sweep + 1024); identical under Python 3.11.15 and
+  3.12.3 (`oracle.v10.repeat`).
+- kernels: 97d06a951deae7288088077e5643c19449e98a3bcb2973aeae3a0da50935ffc2
+  (1226 rows: 18 fixed + 184 sweep + 1024).
+- Outcomes, ops: ok 1904 (125 of them a false condition), unsupported_number
+  317, bad_register 35, unsupported_state 19, unsupported 9. Per-op table in
+  V10-SCHEMA.md.
+- Outcomes, kernels: shifts 418 rows (ok 368, unsupported_number@9002 50);
+  fields 415 (ok 370, @9002 45); bits 393 (ok 352: x < 0 189, x ≥ 0 163;
+  @9003 18, @9008 23). Steps 19 / 17 / 17.
+- Coverage asserted by `oracle.v10.ops` / `.kernels`: every n in −31…31 per
+  shift op and form; out-of-domain counts (_r ±32, ±128, 0x100, 2³¹; _i ±32,
+  −128, 127); positions 0/31/32/127 ok and −1/128 (_r), −1/−128 (_i)
+  rejected; field len6 = 1, len6 = 32, bit6 + len6 = 32, len6 = 0, bit6 +
+  len6 = 33, y[31:12] ≠ 0; both SE signs; OR forms with Rn ≠ 0; btst writes
+  nothing with the stated sz/sv; a false IF c with an out-of-domain operand
+  for each of the 30 ops; every computed row changes only sz/sv (ss = 0).
+  Kernels: every n −31…31 and ±32, ±128, 0x100; fields len6 1/32, bit6 +
+  len6 = 32 and each SE sign (x[31], the r field sign, p[11]); bits k ∈
+  {0, 3, 31, 32, 127} with x of both signs, out-of-domain k for both signs,
+  s out of domain at 9008 (x ≥ 0) and unchecked (x < 0); ≥ 150 rows each.
+- `oracle.v10.second`: every row of ops seeds 21065 and 7 and kernels seeds
+  21065 (1024) and 3 (512) agrees with the second method (bit strings; the
+  listings parsed and run for I7 0/1 × both start statuses). Listing and
+  dataflow prose agree on every row (class, PC, outputs, steps, status). No
+  disagreement found.
+- `oracle.v10.repeat`: byte-identical, both hashes pinned, the 17 v1…v9
+  hashes unchanged, the A8 manifest unchanged and `generate_a8.py --check`
+  passes.
+- `oracle.v10.mutation` (mutated copies only in TMPDIR, my scratch): 39
+  mutations, all caught by the second method and by the generator: lshift
+  sign fill; ashift zero fill; rot direction; sv for rot, for n = 0, the UM
+  "bits lost" reading; OR sz from the shifted value; count domain ±32; 8-bit
+  count reading of Ry; position max 31 / 255; p > 31 clearing or wrapping;
+  bit sv never set; btst sz inverted; btst writing; field width 33; y[31:12]
+  ignored or only bit 31; FDEP (SE) no fill or fill from x[31]; FEXT (SE)
+  from x[31]; FDEP keeping low bits; FEXT without mask; ss kept; ALU flags
+  cleared; condition before bad_register; a false condition checking the
+  domain; imm limit 256; bad_register before unsupported; shifts d without
+  OR, XOR without flags, e from a; fields t without SE, q with SE, r from R3;
+  bits ELSE PC, s checked on both paths, bits_neg with ASHIFT.
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` (Debug, ./build):
+  365 tests, 362 passed, 3 skipped (module.loader.upstream, module.encoder.sharc_dis,
+  module.noop.upstream: pre-existing skips, not oracle), 0 failed, including
+  oracle.v10.{ops,kernels,repeat,second,mutation}.
+
+## Evidence
+
+TEST (two independent methods agree on every row; hand fixed rows asserted
+in the generator and the tests). The semantics are DOMAIN_V10 (DOC, with
+HV-shsv and HV-orsz HYP as stated there). No hardware or asm21k claim.
+
+## Uncertainty
+
+- **DATAEX ≠ sext(DATA[7]) at execute level (question for the
+  coordinator).** DOMAIN_V10 §1 makes such a Type 6 word `unsupported` at
+  decode, but the execute-level rule lists only imm ≥ 4096. For a direct
+  `execute()` call it is not stated whether, say, `lshift_i` with imm =
+  0x0fd is `unsupported` or n = s8(0xfd) = −3. No row has such an imm (the
+  primary raises ValueError, the second method asserts). Minimal example:
+  `{op: lshift_i, rn: 2, rx: 0, imm: 0x0fd, R0 = 1}` → `unsupported` or
+  R2 = 0 with sv = 0? A one-line ruling in DOMAIN_V10 §1 would let the
+  oracle add these rows.
+- **Not encodable in data8:** +128, 0x100 and 2³¹ (counts) and 128
+  (position) exist only for the _r forms; _i uses −128 and 127 instead.
+- **Unused fields:** three fixed rows rely on "Unused register fields are
+  ignored" (btst_r rn = 16, lshift_i ry = 17, lshift_r imm = 0x1234 → ok).
+  If the machine lane treats them differently, those rows are the place to
+  look.
+- **btst rn:** every other btst row has rn = 0 (the decode rule).
+- **BTST in the bits kernel** is not observable at the end (later shifter
+  ops overwrite sz/sv); it is covered by the ops rows.
+- **I7** is not a row key: the kernels' outputs and status do not depend on
+  it, and the second method asserts that for every row.
+
+## Blockers
+
+None. No root contract change is required; the DATAEX question above is
+optional.
+
+## Next check
+
+1. Run each lab.v10ops.v1 row through lab::v10::execute on a Machine with
+   R from `in` and status from `status_in`; compare status, R[rn] (or no
+   write) and the 22-bit status.
+2. Assemble the V10 listings, run them with I7 ∈ {0, 1} and both start
+   statuses, and compare out, steps, the final status, error and
+   RunResult.pc against reject_pc.
+
+## Follow-up: O10-1 (DATAEX rule at execute level)
+
+- Base: main 8b34f76 (DOMAIN_V10 §1, O10-1) merged into lab/oracle (a
+  normal merge: lab/oracle already had 21498ce, so --ff-only was not
+  possible).
+- Change: v10_exact.execute and the second method make a data8 _i op
+  (every _i op except fdep*/fext*) with imm[11:8] != sext(imm[7])
+  `unsupported`, as a field check right after imm ≥ 4096 (before
+  bad_register, the condition and the domain). 11 new fixed rows (79 in
+  all): lshift_i 0fd (unsupported) / ffd (n = −3, ok), ashift_i f7f,
+  rot_i 101, bset_i 180, btst_i 77f, or_lshift_i 0fd with rn 16 and bclr_i
+  803 with rx 20 (unsupported before bad_register; imm[7] = 1 and 0), 0fd
+  under a false IF EQ (unsupported), canonical imm with rn 16
+  (bad_register), fext_i 1c4 (field op, not affected: ok, 4:7). New test
+  `test_dataex_rule` in oracle.v10.ops; 3 new mutations (42 in all: rule
+  removed, rule applied to field ops, sign of imm[7] ignored), all caught.
+- ops: 04b9a7e3a557ff83046d901b87bb46e961bd972eb9378f473887c0d89e482c8b
+  (2295 rows: 79 fixed + 1192 sweep + 1024). Outcomes: ok 1906 (125 a
+  false condition), unsupported_number 317, bad_register 36,
+  unsupported_state 19, unsupported 17.
+- kernels unchanged: 97d06a951deae7288088077e5643c19449e98a3bcb2973aeae3a0da50935ffc2.
+- The 17 v1…v9 hashes and the A8 manifest are unchanged.
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 365 tests, 362 passed, 3 skipped (the same
+  pre-existing module.* skips), 0 failed.
+- The DATAEX uncertainty above is resolved; the three "unused fields
+  ignored" rows are confirmed by the coordinator.

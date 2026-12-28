@@ -68,3 +68,10 @@ foreach(t IN ITEMS ops kernels repeat second mutation)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v9_${t}.py)
   set_tests_properties(oracle.v9.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
 endforeach()
+
+# Contract v0.10 (D-030): shifter ops (_r and _i forms), 3 V10 kernels (oracle/V10-SCHEMA.md).
+foreach(t IN ITEMS ops kernels repeat second mutation)
+  add_test(NAME oracle.v10.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v10_${t}.py)
+  set_tests_properties(oracle.v10.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
+endforeach()
