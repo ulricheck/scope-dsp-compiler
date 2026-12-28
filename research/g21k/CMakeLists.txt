@@ -39,3 +39,10 @@ foreach(_c IN ITEMS fixture consistency findings reader)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_reloc.py
                    ${PROJECT_SOURCE_DIR} ${_c})
 endforeach()
+# G4p (MODULE-PACKAGING.md s.5/s.6): asm21k tables of the sharc-kc --module outputs
+# (fixtures/reloc_kmod_*.tsv over experimental/llvm-sharc/expected/module/*.s).
+foreach(_c IN ITEMS fixture consistency findings)
+  add_test(NAME research.g21k.kmod.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_reloc.py
+                   ${PROJECT_SOURCE_DIR} kmod-${_c})
+endforeach()

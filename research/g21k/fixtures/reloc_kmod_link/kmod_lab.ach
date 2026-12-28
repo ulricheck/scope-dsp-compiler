@@ -1,0 +1,8 @@
+! SHARC Lab g21k lane: original architecture file for linking sharc-kc --module outputs
+! (experimental/llvm-sharc/expected/module/*.s) with kmod_stub.asm. ADSP21020 as a8_lab.ach.
+.SYSTEM sharc_lab_kmod;
+.PROCESSOR = ADSP21020;
+.SEGMENT /PM /RAM /BEGIN=0x00008192 /END=0x000081FF /WIDTH=48 seg_ret;
+.SEGMENT /PM /RAM /BEGIN=0x00009000 /END=0x00009FFF /WIDTH=48 seg_sync;
+.SEGMENT /DM /RAM /BEGIN=0x0000C000 /END=0x0000C3FF /WIDTH=32 seg_ext;
+.ENDSYS;

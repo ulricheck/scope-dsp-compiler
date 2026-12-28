@@ -2,7 +2,17 @@
 """Checks of the G4 relocation reference tables (fixtures/reloc_g4_*.tsv, D-031).
 
 SHARC Lab original code (2026-12-28).
-usage: check_reloc.py ROOT {fixture|consistency|findings|reader}
+usage: check_reloc.py ROOT {fixture|consistency|findings|reader|kmod-fixture|kmod-consistency|kmod-findings}
+
+The kmod-* modes run fixture / consistency on fixtures/reloc_kmod_*.tsv, the asm21k tables of
+the sharc-kc --module outputs experimental/llvm-sharc/expected/module/*.s (build/
+assemble_kmod.sh, stub fixtures/reloc_kmod_link), and kmod-findings checks them against
+MODULE-PACKAGING.md s.2/s.6: every source assembles (0 warnings) and links; one section
+seg_sync; the single C_EXT defined symbol (entry) at 0; the undefined symbols are exactly the
+.EXTERN names of the source and only ret_sync/input<i>/_out<j>/_priv; extern relocations are
+type 3 (data) or type 2 (JUMP ret_sync), with addends inside the s.6 signed ranges; internal
+relocations are type 6 ((PC, lbl), DO ends) or type 2 (absolute JUMP) against local labels;
+every relocation link_check agree.
 
 fixture      if LAB_G21K_BUILD names a route-2 g21k build and the local image
              sharc-lab-g21k-multilib:1 exists (no pull), rerun build/assemble_reloc.sh
@@ -58,13 +68,26 @@ class Fail(Exception):
     pass
 
 
+STUB_G4 = {"ret_sync": 0x8192, "ext_fn": 0x8193, "_priv": 0xC018}
+STUB_G4.update({"input%d" % i: 0xC000 + 2 * i for i in range(8)})
+STUB_G4.update({"_out%d" % j: 0xC010 + 2 * j for j in range(4)})
+STUB_KMOD = {"ret_sync": 0x8192, "_priv": 0xC020}  # fixtures/reloc_kmod_link/kmod_stub.asm
+STUB_KMOD.update({"input%d" % i: 0xC000 + 2 * i for i in range(8)})
+STUB_KMOD.update({"_out%d" % j: 0xC010 + 2 * j for j in range(8)})
+SETS = {"g4": dict(prefix="reloc_g4", src="research/g21k/fixtures/reloc", stub=STUB_G4,
+                   driver="assemble_reloc.sh"),
+        "kmod": dict(prefix="reloc_kmod", src="experimental/llvm-sharc/expected/module", stub=STUB_KMOD,
+                     driver="assemble_kmod.sh")}
+CFG = SETS["g4"]
+
+
 def load(fix, name):
-    with open(os.path.join(fix, "reloc_g4_%s.tsv" % name), encoding="utf-8", newline="") as f:
+    with open(os.path.join(fix, "%s_%s.tsv" % (CFG["prefix"], name)), encoding="utf-8", newline="") as f:
         return list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
 
 
 def sources(root):
-    d = os.path.join(root, "research/g21k/fixtures/reloc")
+    d = os.path.join(root, CFG["src"])
     return sorted(f[:-2] for f in os.listdir(d) if f.endswith(".s"))
 
 
@@ -170,16 +193,11 @@ def consistency(root):
         len(st), sum(len(v) for v in words.values()), len(rel), len(linked))
 
 
-STUB = {"ret_sync": 0x8192, "ext_fn": 0x8193, "_priv": 0xC018}
-STUB.update({"input%d" % i: 0xC000 + 2 * i for i in range(8)})
-STUB.update({"_out%d" % j: 0xC010 + 2 * j for j in range(4)})
-
-
 def linked_symbol(t, src, name, sy):
-    """Linked value of a symbol: STUB (fixtures/reloc/link/reloc_stub.asm) for undefined
+    """Linked value of a symbol: the set's stub address (CFG["stub"]) for undefined
     names, else the linked address of its section's first word + (value - section start)."""
     if sy["scnum"] == "0":
-        return STUB[name]
+        return CFG["stub"][name]
     secs = [r for r in t["symbols"] if r["source"] == src and r["sclass"] == "3"
             and r["scnum"] == sy["scnum"] and r["name"].startswith("seg_")]
     sec = secs[0]
@@ -383,22 +401,72 @@ def fixture(root):
     tmp = tempfile.mkdtemp(prefix="g21k-reloc-")
     try:
         out = os.path.join(tmp, "out")
-        p = subprocess.run(["bash", os.path.join(root, "research/g21k/build/assemble_reloc.sh"), build, out],
+        p = subprocess.run(["bash", os.path.join(root, "research/g21k/build", CFG["driver"]), build, out],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         same = [ln for ln in p.stdout.splitlines() if ln.startswith("same: ")]
         if p.returncode != 0 or len(same) != len(TABLES):
-            raise Fail("assemble_reloc.sh rc=%d:\n%s" % (p.returncode, p.stdout))
+            raise Fail("%s rc=%d:\n%s" % (CFG["driver"], p.returncode, p.stdout))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return "fixture: all %d tables byte-identical with the reader output; " % len(TABLES) + consistency(root)
 
 
+def kmod_findings(root):
+    msg = consistency(root)
+    fix = os.path.join(root, "research/g21k/fixtures")
+    t = {n: load(fix, n) for n in TABLES}
+    for r in t["status"]:
+        if (r["status"], r["warnings"], r["message"], r["link"]) != ("ok", "0", "-", "ok"):
+            raise Fail("%s: not a clean assemble + link: %s" % (r["source"], r))
+    if {(r["section"], r["space"]) for r in t["words"]} != {("seg_sync", "pm")}:
+        raise Fail("a section other than seg_sync (PM)")
+    ext = re.compile(r"^(ret_sync|_priv|input\d+|_out\d+)$")
+    for src in sources(root):
+        with open(os.path.join(root, CFG["src"], src + ".s"), encoding="utf-8") as f:
+            text = re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+        decl = set()
+        for m in re.finditer(r"\.EXTERN\s+([^;]*);", text):
+            decl |= {n.strip() for n in m.group(1).split(",") if n.strip()}
+        sy = [r for r in t["symbols"] if r["source"] == src]
+        undef = {r["name"] for r in sy if r["scnum"] == "0"}
+        if undef != decl or not all(ext.match(n) for n in undef):
+            raise Fail("%s: undefined symbols %s != .EXTERN %s" % (src, sorted(undef), sorted(decl)))
+        entry = [r for r in sy if r["scnum"] == "1" and r["sclass"] == "2"]
+        if len(entry) != 1 or entry[0]["value"] != "00000000":
+            raise Fail("%s: entry symbols %s" % (src, entry))
+    counts = {}
+    for r in t["relocs"]:
+        key = (r["source"], r["index"], r["text"])
+        if r["link_check"] != "agree":
+            raise Fail("%s: link_check %s" % (key, r["link_check"]))
+        add = int(r["addend"])
+        if r["scnum"] == "0":
+            kind = "ext%s" % r["r_type"]
+            lim = {"3": 1 << 31, "2": 1 << 23}.get(r["r_type"])
+            if lim is None or not -lim <= add < lim or (r["r_type"] == "2" and r["symbol"] != "ret_sync"):
+                raise Fail("%s: extern relocation type %s addend %d" % (key, r["r_type"], add))
+        else:
+            kind = "int%s" % r["r_type"]
+            if r["r_type"] not in ("2", "6") or r["sclass"] != "3" or add != 0:
+                raise Fail("%s: internal relocation type %s class %s addend %d" % (key, r["r_type"], r["sclass"], add))
+        counts[kind] = counts.get(kind, 0) + 1
+    return "kmod-findings: %s; %s" % (", ".join("%s %d" % kv for kv in sorted(counts.items())), msg)
+
+
+MODES = {"fixture": ("g4", "fixture"), "consistency": ("g4", "consistency"), "findings": ("g4", "findings"),
+         "reader": ("g4", "reader"), "kmod-fixture": ("kmod", "fixture"),
+         "kmod-consistency": ("kmod", "consistency"), "kmod-findings": ("kmod", "kmod_findings")}
+
+
 def main(argv):
-    if len(argv) != 2 or argv[1] not in ("fixture", "consistency", "findings", "reader"):
+    global CFG
+    if len(argv) != 2 or argv[1] not in MODES:
         sys.stderr.write(__doc__)
         return 2
+    sset, fn = MODES[argv[1]]
+    CFG = SETS[sset]
     try:
-        print(globals()[argv[1]](argv[0]))
+        print(globals()[fn](argv[0]))
     except Fail as e:
         print("FAIL: %s" % e)
         return 1
