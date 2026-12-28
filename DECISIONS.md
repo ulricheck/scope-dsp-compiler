@@ -426,3 +426,26 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - **Lanes:** llvm (`--module`), assembler (`lab.obj.v1`), g21k (asm21k
   relocation fixtures), then module (writer, reader, loaders).
 - No module goes to hardware; every operator trial stays owner-gated.
+
+**D-032 · 2026-12-28 · Studio trials T0, T1, T2 authorised (owner).**
+- Owner instruction: "yes, build the kit for T0+T1+2 on DSP 3, operator-name:
+  sharc-lab-verification01". The driver on the studio PC (Debian 13) is the owner's fork
+  of snd-pulsar, branch `integration`
+  (github.com/ulricheck/SONIC_CORE_SCOPE_PCI_x64-Linux-driver, read-only clone at
+  6a1f116 in sharc-lab-external/studio/fork; ff06f21 + 63 commits, `relocate()` unchanged).
+- **Scope (operator only; no agent touches STUDIOPC):**
+  - **T0:** preflight and dry link of the kit modules with the installed
+    `pulsar_modules.py` against the card's own OS images. No DSP access.
+  - **T1:** TRIAL-NOOP on **DSP 3**: labnoop.dsp load and unload, 3 cycles.
+  - **T2:** stateless kernel modules, one at a time, on DSP 3. Inputs are set to
+    constants with pulsard `set`. Each output is wired only to the `trace` node,
+    with no audio path. Outputs are read with `peek` (both halves of the slot)
+    and compared bit for bit with the expected rows.
+- **Delivery:** prebuilt studio kit (`.dsp` files, expected values,
+  SHA256SUMS, a stdlib-only Python driver of pulsard's JSON socket). No
+  compilation on the host, and no snd-pulsar code in the kit. Results come back as one
+  tarball by file exchange.
+- Abort criteria and restore as in module/TRIAL-NOOP.md §5. Baseline:
+  `save_project` before any change, `load_project` to restore.
+- Not authorised: any other DSP, audio-path wiring, pow_n (over budget),
+  T3 contract HV probes.
