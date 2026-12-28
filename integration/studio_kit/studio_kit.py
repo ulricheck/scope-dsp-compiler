@@ -238,6 +238,8 @@ def cmd_preflight(a):
     run.save("preflight.json", info)
     run.say("snd-pulsar tools: %s" % info["git_head"])
     pin = expected()["fork_pin"]
+    if not pin["files"]:
+        run.say("this kit has no fork pin (built for offline replay only): do not run it on the card", fail=True)
     for f, h in pin["files"].items():
         got = info["tools"].get(f)
         run.say("%s %s the fork pin %s" % (f, "matches" if got == h else "DIFFERS from", pin["commit"][:7]))

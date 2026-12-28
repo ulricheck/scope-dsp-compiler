@@ -1448,3 +1448,14 @@ Merged through `integration/g2` into main at this commit.
     and F4 (identity in history: keep).
   - Fixes F2, F3 and F6, optional F7 and F8.
 - **Gate:** `scripts/g4p.sh` 513/513 in Debug and Release on e0c74d0. With the model test, 514.
+
+## 2026-12-28 · Publication readiness
+
+- **D-037 fixes:** applied, main a96c4a4, `scripts/g4p.sh` 514/514 with default paths.
+- **Fresh clone of main, no external checkouts:** 493 passed, 19 skipped (the snd-pulsar/fork tests and the
+  kit rehearsals). Two failed: `integration.studio.t{2,2b}.replay_v11`. The replay rebuilt the kit through
+  the fork pin check.
+  - Fixed: the replay builds an unpinned kit ("offline replay only") without the fork, and preflight
+    refuses any kit without a pin.
+- **ROADMAP.md:** refreshed (G3j, G5 in progress, publication, next milestones).
+- **Branches:** every lane branch is merged into main, so pushing main loses nothing.

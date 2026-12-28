@@ -187,7 +187,10 @@ def t2b_rows(k, dsp, slots, pads, outs, mr, used):
 
 
 def check_fork_commit():
-    """The fork checkout must be at FORK_COMMIT (read-only git query; the pinned file hashes come from it)."""
+    """The fork checkout must be at FORK_COMMIT (read-only git query; the pinned file hashes come from it).
+    FORK_TOOLS "-" builds an unpinned kit for offline replay only (replay_v11.py); it must never go to the studio."""
+    if str(fork_tools) == "-":
+        return
     head = subprocess.run(["git", "-C", str(fork_tools.parent), "rev-parse", "HEAD"], capture_output=True, text=True)
     if head.returncode != 0 or not head.stdout.startswith(FORK_COMMIT):
         raise SystemExit("fork checkout %s is not at the kit pin %s (HEAD %s)" % (fork_tools.parent, FORK_COMMIT,
@@ -228,7 +231,8 @@ def main():
     mt = modules_tsv()
     ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else "D-036" if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
-          "fork_pin": {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}}}
+          "fork_pin": ({"commit": "unpinned (offline replay only)", "files": {}} if str(fork_tools) == "-" else
+                       {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}})}
     # T1: the pinned no-op module
     tsv = sh(encode, root / "module/kernels/noop.kernel.tsv")
     (work / "n.tsv").write_text(tsv)

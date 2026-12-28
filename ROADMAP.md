@@ -1,6 +1,6 @@
 # Roadmap
 
-| Gate | State (2026-12-26) | Exit criterion |
+| Gate | State (2026-12-28) | Exit criterion |
 |---|---|---|
 | G0 environment | **done** | 2/2 baseline tests, hashes, resources recorded |
 | G1 independent lanes | **done** (decoder 431d715, machine 29db16c, oracle a195e6a) | each lane's tests pass in Debug and Release with GCC 13 |
@@ -20,74 +20,36 @@
 | G3h contract v0.9 | **accepted** (D-029): DAG1 Type 3/4 moves, circular postmodify, DAG register load/store, Type 15 relaxation; `scripts/g3v9.sh` 359/359 Debug+Release | HV-circ/imm6wrap/modwrap/cb7/lwrite/premod/condmove on hardware (owner-gated); next: A8 addressing emission, shifter |
 | G3i contract v0.10 | **accepted** (D-030): shifter, 15 ops in Type 2 (IF c, branch cop) and Type 6 (no access) forms; Status sv/sz/ss; `scripts/g3v10.sh` 392/392 Debug+Release | HV-shsv/shcount/shfill/rot/orsz/bitneg/fd/dataex/shiftop/shflags on hardware (owner-gated); A8 shifter emission done; G4 packaging done (G4p) |
 | Lab encoder/assembler | **accepted** (D-028, 1691348): all v0.3–v0.8 forms; reproduces every in-contract asm21k word; integration.asm.roundtrip | g21k is out of the build path (test reference only); next: module writer packages lab-asm output |
-| G5 hardware validation | not authorized | HARDWARE-VALIDATION.md |
+| G3j contract v0.11 | **accepted** (D-033): MODE1 state (RND32 modelled; BR8/BR0/ALUSAT/TRUNC must be 0), 40-bit register file, MODE1 stores; **D-034** default MODE1 = the measured 0x000014FC; `scripts/g4p.sh` 514/514 Debug+Release | studio T2 replay 136/136, oracle blind 136/136 |
+| G5 hardware validation | **in progress**, owner-run on DSP 3 of the Pulsar II (D-032, D-033, D-036): T0 dry link, T1 no-op load/unload, T2 17 kernels (integer exact; float mismatches → finding R1, RND32 = 0), T2b MODE1 read-back 0x000014FC + 136/136 fresh rows, T3 round 1 shifter/FIX edge values (47/47 modelled) | HARDWARE-VALIDATION.md; open HV items below |
+| Publication | **prepared** (D-035, D-037): GPL-2.0-or-later (reference-models GPL-3.0-or-later), audit clean, fresh clone 514 tests with external checkouts skipped | owner creates the repository and instructs the push |
 
-## Next milestones (recommended order)
+## Next milestones (recommended order, 2026-12-28)
 
-1. **Behavioural track first (paths A/B).** Run the LINVOL/VCA gain mismatch
-   record (research/vcv REPORT, `integration/MISMATCH-LINVOL.md`) once the owner
-   supplies R8/R9. No ISA work is needed for it.
-2. **G3-a: the decoder as a disassembler for one authorized example.** Pick the
-   example (R2/R5). Inventory the instruction forms it uses. Extend the decoder
-   form by form, each with a hand-derived TSV, a coordinator review and the
-   external MAME disassembly cross-check. Revisit D-004 (unspecified bits).
-3. **G3-b: interpreter state model.**
-   - ASTAT/STKY multiplier and ALU flags, MODE1 (RND32, TRUNC, ALUSAT);
-   - 40-bit register file;
-   - DAG1/DAG2 I/M/L/B with circular buffers;
-   - PM/DM memory with address-range bounds, step bounds, conditions,
-     delayed branches.
-   Use independent trace tests and an oracle extension for rounding modes.
-4. **G3-c: lifter (optional worker).** Single-assignment expressions with
-   explicit state and sample delays, compared against interpreter traces.
-5. **G4 preparation, offline only.**
-   - an encoder that never validates against itself (R10 asm21k as the external
-     oracle);
-   - a plain 0x521c COFF writer;
-   - an offline link check against the upstream loader as an external tool (A6
-     D1/D5).
-   The first operator trial would be a no-op module load and unload (A6 Q2).
+1. **T3 round 2: remaining HV items as value probes.** About 30 HV items of contracts v0.3–v0.10 are not yet
+   observed:
+   - HV-zero, HV-tie (v0.3);
+   - HV-pcrel, HV-prec (v0.5);
+   - HV-call, HV-par (v0.6);
+   - HV-short, HV-lcnt, HV-dot, HV-lbr (v0.7);
+   - HV-cvtaf, HV-sub, HV-truncneg (v0.8);
+   - HV-circ, HV-imm6wrap, HV-modwrap, HV-cb7, HV-lwrite, HV-premod, HV-condmove (v0.9).
+   Most need only a probe module and rows, like T3 round 1, which makes them one studio visit.
+2. **Flag probes (T3 round 3).** HV-shsv, HV-shflags and the flag parts of HV-bitneg, HV-orsz and
+   HV-fix40edge. They need the SV/SZ/AV conditions or ASTAT stores in lab-asm as a probe-only
+   extension (assembler lane). HV-dataex and HV-shiftop need hand-made words.
+3. **Contract v0.12 (owner decision).** Bring the T3-observed behaviours (T3-S1, T3-B1, T3-F1, T3-X1) into the
+   contract, so that the lab predicts them instead of returning `unsupported_number`. First check the FIX
+   overflow value (0xFFFFFFFF) against the TR.
+4. **First audio-path use (not authorised).** Until now every module writes only to the trace node. The next
+   real milestone is a lab module (gain or mixer) wired into audio on the card, heard and measured. It needs
+   an abort and restore plan for the audio path and an owner decision.
+5. **Wider hardware coverage.** Other DSPs of the Pulsar II, and the Scope SP (14 DSPs; board-ID question
+   A6 Q12).
+6. **Open items:**
+   - MM-001 needs the R8/R9 captures;
+   - pow_n exceeds its cycle budget;
+   - R3 board photos;
+   - the VCV report (research/vcv) may also be marked GPL-3.0-or-later (D-037 note).
 
-## G3 feasibility and effort (assessment, HYP)
-
-**Feasible: yes, technically.**
-- G1/G2 proved the three-way method (hand-derived DOC words, an independent
-  oracle, an integrated runner, mutation-checked) works and is cheap:
-  - about 10 minutes of wall time per lane for one form, run in parallel;
-  - a full gate run takes 12 s.
-- The manuals are sufficient for encodings. Three independent decoders agree:
-  ours, the coordinator's review and MAME's disassembler.
-
-**What dominates the effort is not instruction count but state and evidence:**
-- The minimum for a realistic sync gain kernel is about 8–15 instruction
-  forms:
-  - type-2/1 compute, ALU and multiplier float ops;
-  - type-3/type-15 `DM(…, I7)` moves;
-  - immediate loads, the return or jump back into the chain;
-  - a few DAG modifies.
-  Supporting state: flags, MODE1 rounding, 40-bit registers, DAG circular
-  addressing, memory.
-- Estimate with the current parallel workflow:
-  - G3-a (decoder subset): 3–5 working days;
-  - G3-b (interpreter state model with traces): 1–2 weeks;
-  - G3-c (lifter): 1 week.
-  That is roughly **2–4 weeks** of lab effort *after* an authorized example
-  exists.
-- Without R5 (an owner-authored or authorized example), G3 has no
-  dependency-driven target. SPEC forbids extending speculatively.
-
-**Main uncertainties:**
-- no OBS for numeric or flag behaviour (R14);
-- DSP identity (R3);
-- whether the real code uses forms the conservative decoder rejects (D-004);
-- path C ends in an unsupported loader path with an operator-only go/no-go
-  trial (K6).
-
-**Recommendation.** Do not start broad ISA expansion now. First:
-1. Settle R1/R2.
-2. Obtain R5, or define an original synthetic sync kernel that uses only the
-   documented I7 sync-I/O forms.
-3. Run the cheap behavioural track (paths A/B) in parallel.
-ISA work is justified only if the mismatch cannot be solved by mapping or atom
-graphs, or if native modules are a confirmed goal *and* the no-op loader trial
-succeeds.
+The G3 feasibility assessment of 2026-12-26 that stood here is in the git history (ROADMAP.md before D-037).
