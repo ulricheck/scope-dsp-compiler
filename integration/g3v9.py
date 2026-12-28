@@ -85,6 +85,12 @@ def corpus_rows(root: Path) -> list[tuple[str, str, str]]:
     return rows
 
 
+def mode1_store_word(word: str) -> bool:
+    """DOMAIN_V11 §1: DM(<addr32>) = MODE1 (Type 14) or DM(<data32>, Ia) = MODE1 (Type 15)."""
+    w = int(word, 16)
+    return (w >> 32) == 0x117B or (((w >> 40) & 0xF1) == 0xA1 and ((w >> 32) & 0xFF) == 0x7B)
+
+
 def cmd_asm(a) -> None:
     pr = Probe(a.probe)
     rows = corpus_rows(Path(a.root))
@@ -98,7 +104,13 @@ def cmd_asm(a) -> None:
         r = pr.ask(f"asmdec {word} {text}").split()
         res = dict(zip(r[0::2], r[1::2]))
         s = stats.setdefault(src, [0, 0])
-        if res["A"] == "ok":
+        if res["A"] == "ok" and mode1_store_word(word):
+            # contract v0.11 form (D-033): lab-asm emits the asm21k word, and this older decoder must reject it;
+            # the v0.11 decode is checked by integration.v11.asm
+            if res["W"] != word.lower() or res["D"] != "unsupported":
+                errors.append(f"{src}: {text!r} v0.11 MODE1 store: asm21k={word} lab-asm={res['W']} decode={res['D']} (want unsupported)")
+            s[0] += 1
+        elif res["A"] == "ok":
             if res["W"] != word.lower() or res["D"] != "ok" or res["F"] != "eq":
                 errors.append(f"{src}: {text!r} asm21k={word} lab-asm={res['W']} decode={res['D']} fields={res['F']}")
             s[0] += 1
