@@ -8,6 +8,8 @@ cd "$(dirname "$0")/.."
 j=${LAB_JOBS:-4}
 export LAB_SNDPULSAR_DIR="${LAB_SNDPULSAR_DIR:-/home/ecku/projects/sharc-lab-external/module/snd-pulsar}"
 [[ -f $LAB_SNDPULSAR_DIR/tools/pulsar_modules.py ]] || { echo "LAB_SNDPULSAR_DIR not a snd-pulsar checkout"; exit 1; }
+export LAB_SNDPULSAR_FORK_DIR="${LAB_SNDPULSAR_FORK_DIR:-/home/ecku/projects/sharc-lab-external/studio/fork}"
+[[ -f $LAB_SNDPULSAR_FORK_DIR/tools/pulsar_modules.py ]] || { echo "LAB_SNDPULSAR_FORK_DIR not the fork checkout (D-032)"; exit 1; }
 [[ $j =~ ^[1-9][0-9]*$ ]] || exit 2
 expected=(contract vectors decoder.valid decoder.invalid machine.product machine.alias
           machine.errors oracle.exact oracle.repeat integration.selftest integration.tsv
@@ -67,7 +69,10 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           research.g21k.kmod.fixture research.g21k.kmod.consistency research.g21k.kmod.findings
           module.kmod.build module.kmod.reader module.kmod.inspector module.kmod.reimpl module.kmod.negative module.kmod.cycles module.kmod.link module.kmod.upstream
           module.loader.upstream module.noop.upstream
-          integration.g4.reloc.synthetic integration.g4.reloc.kmod integration.g4.exec integration.g4.exec.negative)
+          integration.g4.reloc.synthetic integration.g4.reloc.kmod integration.g4.exec integration.g4.exec.negative
+          module.loader.upstream_fork module.noop.upstream_fork module.loader.rack_fork module.noop.rack_fork
+          module.kmod.upstream_fork module.kmod.link_fork module.kmod.rack_fork
+          integration.studio_kit.rehearsal integration.studio_kit.rehearsal.corrupt integration.studio_kit.rehearsal.nomove)
 for f in experimental/llvm-sharc/expected/module/*.s; do expected+=("llvm_sharc.module.asm.$(basename "$f" .s)"); done
 for cfg in Debug Release; do
   dir=build-g4p-${cfg,,}
@@ -83,7 +88,10 @@ for cfg in Debug Release; do
   echo "== $cfg ($dir): $(grep -c 'Test *#' <<<"$listed") tests listed"
   out=$(ctest --test-dir "$dir" --output-on-failure --parallel "$j") || { echo "$out"; exit 1; }
   echo "$out" | tail -12
-  for t in module.kmod.upstream module.loader.upstream module.noop.upstream; do
+  for t in module.kmod.upstream module.loader.upstream module.noop.upstream module.loader.upstream_fork \
+           module.noop.upstream_fork module.loader.rack_fork module.noop.rack_fork module.kmod.upstream_fork \
+           module.kmod.link_fork module.kmod.rack_fork integration.studio_kit.rehearsal \
+           integration.studio_kit.rehearsal.corrupt integration.studio_kit.rehearsal.nomove; do
     if echo "$out" | grep -qE "[0-9]+ - $t \(Skipped\)"; then echo "SKIPPED required test $t in $cfg"; exit 1; fi
   done
 done

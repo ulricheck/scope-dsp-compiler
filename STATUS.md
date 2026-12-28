@@ -1296,3 +1296,28 @@ Merged through `integration/g2` into main at this commit.
   - Real OS images reserve more heap than the stub, so the real placement differs. T0 compares at the
     real placement.
   - The trace ring allocation needs driver record support. Without it, T2 stops before loading anything.
+
+## 2026-12-28 · Module lane pinned to the fork (lab/module 462ef40); kit fix
+
+- **Module lane (TEST):** the upstream harness now pins ff06f21 and the fork 6a1f116 separately.
+  - Pin selection is by file hashes. A second audit hook refuses opening any unpinned file in tools/.
+  - New `rack` mode for the studio path: `Rack(PULSAR2)` on DSP 3, with set_in_pad, share_sync_output
+    and unload.
+  - New tests: module.{loader,noop}.{upstream,rack}_fork and module.kmod.{upstream,link,rack}_fork.
+  - **ff06f21 vs fork:** identical for all 36 modules in placement, relocated words, ops, heaps after
+    load and unload, and the _firstsync restore.
+  - **Differences (loader-internal only):**
+    - the fork drops placed_syms on unload;
+    - its _allocate is all-or-nothing (path not exercised);
+    - tcb_base_limit comes from `last` (5 for PULSAR2, as before).
+  - **For the kit:** sync slots are never given back, and pulsard has its own slot pool, so slot
+    addresses on the card depend on history. The kit already takes them from `peek` after connect.
+- **Kit fix:** T0 ran the installed pulsar_modules.py without -B, which wrote __pycache__ for
+  sc_decode, sharc_dis and pulsar_boards into the tools directory. The module lane reported this; it
+  happened in the read-only fork clone, and I have removed that cache.
+  - T0 now runs with -B and sets dont_write_bytecode before importing.
+  - The rehearsal fails if tools/__pycache__ exists before or after it runs.
+- `LAB_SNDPULSAR_FORK_DIR` is the checkout root everywhere. scripts/g4p.sh now requires it, plus the
+  7 fork tests and the 3 kit rehearsals, with none skipped.
+- **Gate:** `scripts/g4p.sh` 466/466 in Debug and Release, required tests not skipped; the fork clone is
+  clean afterwards.

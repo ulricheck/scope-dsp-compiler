@@ -331,8 +331,12 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND EXISTS "${PROJECT_SOURCE_D
 endif()
 
 # Studio kit (D-032): offline rehearsal of T0/T1/T2 against a mock pulsard; T0 uses the read-only clone of the
-# owner's snd-pulsar fork (LAB_SNDPULSAR_FORK_DIR = its tools/ directory) host-only. Skips (77) without it.
-set(LAB_SNDPULSAR_FORK_DIR "$ENV{LAB_SNDPULSAR_FORK_DIR}" CACHE PATH "tools/ of the snd-pulsar fork clone (studio kit rehearsal)")
+# owner's snd-pulsar fork (LAB_SNDPULSAR_FORK_DIR = the checkout, as in module/) host-only. Skips (77) without it.
+set(LAB_SNDPULSAR_FORK_DIR "$ENV{LAB_SNDPULSAR_FORK_DIR}" CACHE PATH "snd-pulsar fork checkout (6a1f116)")
+set(_fork_tools "")
+if(LAB_SNDPULSAR_FORK_DIR)
+  set(_fork_tools "${LAB_SNDPULSAR_FORK_DIR}/tools")
+endif()
 if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET lab_module_encode)
   foreach(_mode IN ITEMS "" corrupt nomove)
     if(_mode STREQUAL "")
@@ -345,7 +349,7 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET lab_module_encode)
     add_test(NAME ${_name}
              COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
                      $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
-                     "${LAB_SNDPULSAR_FORK_DIR}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_${_mode}rehearsal ${_flag})
+                     "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_${_mode}rehearsal ${_flag})
     set_tests_properties(${_name} PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   endforeach()
 endif()

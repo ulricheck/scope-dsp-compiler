@@ -23,6 +23,9 @@ nomove = "--nomove" in sys.argv
 if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
     print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
     sys.exit(77)
+if os.path.exists(os.path.join(fork, "__pycache__")):
+    print("FAIL: %s/__pycache__ exists before the rehearsal; remove it (the tools directory must stay read-only)" % fork)
+    sys.exit(1)
 shutil.rmtree(work, ignore_errors=True)
 os.makedirs(os.path.join(work, "dspdir"))
 here = os.path.dirname(os.path.abspath(__file__))
@@ -60,6 +63,9 @@ finally:
     mock.terminate()
     mock.wait()
     shutil.rmtree(sockdir, ignore_errors=True)
+if os.path.exists(os.path.join(fork, "__pycache__")):
+    print("FAIL the kit wrote bytecode into the snd-pulsar tools directory", fork)
+    sys.exit(1)
 left = [f for f in os.listdir(dspdir) if f.endswith(".dsp")]
 if left:
     print("FAIL cleanup left", left)

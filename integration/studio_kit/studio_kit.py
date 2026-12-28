@@ -253,6 +253,7 @@ def cmd_preflight(a):
 
 
 def import_loader(tools):
+    sys.dont_write_bytecode = True  # never write into the operator's snd-pulsar checkout
     sys.path.insert(0, tools)
     import pulsar_modules as pm  # the operator's installed copy, never shipped with the kit
     return pm
@@ -266,7 +267,7 @@ def cmd_t0(a):
     ex = expected()
     for name, m in sorted(ex["modules"].items()):
         path = os.path.join(HERE, "modules", name)
-        p = subprocess.run([sys.executable, os.path.join(a.tools, "pulsar_modules.py"), "link", path, "--dsp", str(DSP),
+        p = subprocess.run([sys.executable, "-B", os.path.join(a.tools, "pulsar_modules.py"), "link", path, "--dsp", str(DSP),
                             "--ops", "--disasm", "--dsp-dir", a.dsp_dir], capture_output=True, text=True)
         run.save("link-%s.txt" % name, p.stdout + "\n--- stderr\n" + p.stderr)
         if p.returncode:
