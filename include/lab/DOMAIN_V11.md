@@ -6,7 +6,7 @@ changes it.
   HARDWARE-VALIDATION.md). v0.11 models MODE1 and the 40-bit register file so that both modes can be
   predicted.
 - **Sources:** UM rev 2.0 pp. 2-4/2-5, 2-7…2-9, 2-13…2-15, 2-27, 2-29, 2-32/2-33, 2-41, 5-40/5-41; TR
-  rev 2.0 Table A-9 (p. A-26), Type 14 (p. A-63), Type 15 (pp. A-65/A-66), Table E-6 (pp. E-18/E-19).
+  rev 2.0 Table A-9 (p. A-26), Type 14 (p. A-63), Type 15 (pp. A-65/A-66), Table E-6 (pp. E-18…E-20; bits 15/16 on E-20).
   Lanes re-read and cite pages, and report disagreements with a minimal example.
 - **Evidence classes:** DOC unless marked HYP or OBS.
 
@@ -51,6 +51,8 @@ changes it.
     The lab's register files are read as the currently selected ones.
   - HYP-M1: no in-scope instruction changes a select, so which bank is active is not observable.
 - No in-scope instruction writes MODE1.
+- **Note O11-2:** run() with pc == stop performs no step, so it returns ok with 0 steps whatever MODE1
+  holds. The §2 check applies to every step that runs.
 
 ## 3. Register file
 
@@ -97,6 +99,13 @@ changes it.
 - **fix_f32, fix_by_f32, trunc_f32, trunc_by_f32:**
   - The operand is F40(r, x) in N0₄₀, and v = F40 · 2ˢ.
   - The DOMAIN_V8 §4 domain and rounding apply to that v. The result is fixed-point, so x = 0.
+  - **Amendment O11-1 (machine lane):** with a 40-bit operand, rounding can reach ±2³¹ although
+    |v| < 2³¹; for example 4effffff:ff (2³¹ − ½) rounds to 2³¹ with ties to even.
+    - FIX is therefore `unsupported_number` whenever the rounded magnitude is 2³¹ or more. This is the
+      same exclusion v0.10 makes for −2³¹.
+    - TRUNC is unaffected: it rounds toward zero.
+    - The TR's AV rule (p. B-40) looks only at the exponent and does not decide this case
+      (HV-fix40edge).
 - **Flags** are the v0.10 definitions evaluated on the 40-bit result.
 - **Conditions are unchanged.** Their inputs are flags.
 
@@ -148,4 +157,5 @@ changes it.
 | HV-mode1bits | MODE1 read back in a sync module (T2b): RND32 = 0 and TRUNC = ALUSAT = BR0 = BR8 = 0 expected under R1; records the carried bits |
 | HV-rnd32 | Fresh T2 rows predicted under RND32 = 0 (T2b) |
 | HV-float40 | FLOAT of an int32 with more than 24 significant bits, then a float multiply (q31_pan's path; studio T2 OBS consistent) |
+| HV-fix40edge | FIX of 4effffff:ff and ceffffff:ff under RND32 = 0: result and AV (excluded, O11-1) |
 | HV-store40 | A 40-bit result stored to 32-bit DM is truncated, not rounded (studio T2 OBS: `integration.studio.t2.rnd32`) |
