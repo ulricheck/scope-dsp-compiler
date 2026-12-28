@@ -4,6 +4,26 @@
 - **Worktree:** /home/ecku/projects/sharc-lab-workers/assembler
 - **Base commit:** 5fe3799 (main, contract v0.10), fast-forwarded from 2c54f94
 
+## v0.10 follow-up: g21k v10 tables (lab/g21k af5e9e7)
+
+- The tables are not on main yet (6ca812e). I tested against `git archive af5e9e7 research/g21k/fixtures`
+  in a scratch root (`/tmp/claude-1000/s/467824994861/scratchpad/assembler-v10/root`); no g21k files are
+  committed here, so the tests on this branch still print SKIP for v10.
+- **Reject rule changed** (coordinator request): for an `undefined` row whose `tr_word` is `-`, an accepted
+  word must equal the asm21k `word` column. Rows with a TR word keep the TR-word rule. The two affected
+  rows, `R1 = LSHIFT R2 BY +3` -> `023e00000312` and `R1 = FDEP R2 BY 0x08:010` -> `023e10118812`, equal
+  asm21k. Checked the rule fires: altering that asm21k word in the scratch copy gives a FAIL.
+- **Pinned** (applied when the tables are present):
+  - `asm21k_words_v10` / `asm21k_linked_v10`: 1625 rows, 1525 accepted and bit-exact, 100 rejected. The
+    rejected rows by diagnostic: 30 conditional branch + compute without ELSE (HV-par), 16 shifter + data
+    access, 29 EXP/LEFTZ/LEFTO/FPACK/FUNPACK, 25 SV/SZ/NOT SV/NOT SZ conditions.
+  - `asm21k_reject_v10`: 99 rows, 15 accepted (13 equal to the TR word, 2 `undefined` rows equal to
+    asm21k), 84 rejected including all 76 expected rejections.
+  - `v10_words`: 3 kernels, 54 words bit-exact from both the fixture .asm and V10-KERNELS.md
+    (pin (3, 54); v9 pinned (3, 58) the same way).
+  - `asm21k_relocs_v10.tsv` has a header only.
+- Lab-asm itself is unchanged; only `tests/check.py` and this file changed.
+
 ## v0.10 update (D-030, shifter)
 
 - **Paths changed** (assembler/ only): `include/lab_assembler/{encode,assemble}.hpp`,
