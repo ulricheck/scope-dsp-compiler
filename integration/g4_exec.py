@@ -13,8 +13,8 @@ region, outputs are read at the allocated sync slot + I7. Expected values:
   (lab.a8v9.v1) and oracle/a8v10/rows.json (lab.a8v10.v1), each pinned by sha256;
 - for the 8 oldest kernels (no oracle rows): DIFFERENTIAL only, the absolute image
   (expected/<k>.s, lab-asm words) run on the same inputs (weaker; labelled).
-Every ok run must stop at ret_sync with empty stacks, change no DM word except outputs and
-private state, leave I7/M7/B7 unchanged and L7 = 0, and end every L0-L6 at 0 or its entry value; steps <= syncCycles (the module's descriptor).
+Every ok run must stop at ret_sync with empty stacks, change no DM word except outputs,
+private state and G4-A4 scratch words, leave I7/M7/B7 unchanged and L7 = 0, and end every L0-L6 at 0 or its entry value; steps <= syncCycles (the module's descriptor).
 Rejected rows must give the oracle's error class. Entry registers R0-R15/DAG are seeded junk and
 the entry status is 000000, 3fffff or junk. A negative control corrupts one expected output.
 Usage: g4_exec.py ROOT LAB_ASM V10PROBE WORKDIR [SNDPULSAR_DIR]
@@ -149,7 +149,8 @@ def run(pr: Probe, k: str, slots: list, facts: dict, img: dict, case: dict, i7: 
         if s["name"] in po:
             b = pb + po[s["name"]]
             n = s["n"] + (1 if s["kind"] == "circ" else 0)
-            allowed.update(range(b, b + n))
+            if s["kind"] != "param_array":  # read-only: any change is a stray write
+                allowed.update(range(b, b + n))
             w = [f"{got.get(b + j, 0):08x}" for j in range(n)]
             if s["kind"] == "state":
                 state[s["name"]] = w[0]
@@ -157,6 +158,9 @@ def run(pr: Probe, k: str, slots: list, facts: dict, img: dict, case: dict, i7: 
                 state[s["name"]] = {"ptr": f"{s['addr'] + int(w[-1], 16) - b:08x}", "buf": w[:-1]}
             else:
                 state[s["name"]] = w
+    if pb:  # G4-A4 scratch words (after the slot layout) may change; they are not compared
+        lay = sum(s["n"] + (1 if s["kind"] == "circ" else 0) for s in slots if s["name"] in po)
+        allowed.update(range(pb + lay, pb + int(img["private"]["words"])))
     msg = ""
     for a in sorted(set(got) | set(dm)):
         if a not in allowed and got.get(a) != dm.get(a):
