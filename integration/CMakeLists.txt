@@ -273,6 +273,9 @@ endif()
 # G3i (contract v0.10, D-030): coordinator three-way checks through integration/v10probe.
 if(TARGET lab_assembler AND TARGET lab_machine AND EXISTS "${PROJECT_SOURCE_DIR}/machine/execute_v10.cpp"
    AND EXISTS "${PROJECT_SOURCE_DIR}/oracle/generate_v10.py" AND EXISTS "${PROJECT_SOURCE_DIR}/research/g21k/fixtures/v10_words.tsv")
+  add_executable(integration_v11probe v11probe.cpp)
+  target_link_libraries(integration_v11probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_options(integration_v11probe PRIVATE -Wall -Wextra -Werror)
   add_executable(integration_v10probe v10probe.cpp)
   target_link_libraries(integration_v10probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
   target_compile_options(integration_v10probe PRIVATE -Wall -Wextra -Werror)
@@ -358,3 +361,12 @@ endif()
 add_test(NAME integration.studio.t2.rnd32
          COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rnd32_check.py
                  ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t2-20261228-182048.tsv)
+
+# Contract v0.11 acceptance (D-033): studio T2 rows replayed through the kit modules on lab::v11.
+if(TARGET lab-asm AND TARGET integration_v11probe AND TARGET lab_module_encode)
+  add_test(NAME integration.studio.t2.replay_v11
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/replay_v11.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v11probe>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t2-20261228-182048.tsv ${CMAKE_CURRENT_BINARY_DIR}/replay_v11)
+  set_tests_properties(integration.studio.t2.replay_v11 PROPERTIES TIMEOUT 600)
+endif()

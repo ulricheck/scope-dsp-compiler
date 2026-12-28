@@ -9,12 +9,13 @@ process and, for the word comparison, imports it from the tools directory the op
   python3 studio_kit.py t0        --tools DIR [--dsp-dir DIR]     dry link, no DSP access
   python3 studio_kit.py t1        --tools DIR [--dsp-dir DIR]     labnoop load/unload x3 on DSP 3
   python3 studio_kit.py t2        --tools DIR [--dsp-dir DIR]     kernel modules on DSP 3, outputs to trace only
+  python3 studio_kit.py mode1     --tools DIR [--dsp-dir DIR]     T2b kits only: MODE1 read-back module on DSP 3
   python3 studio_kit.py cleanup   [--dsp-dir DIR]                 remove the kit's .dsp copies from the DSP dir
   python3 studio_kit.py restore                                   load_project of the saved baseline
   python3 studio_kit.py collect                                   results/ -> one tarball to bring back
 
 Every step writes into results/<step>-<time>/ (log.jsonl of every request and reply, summary.txt).
-t1, t2, cleanup and restore ask for the confirmation phrase "sharc-lab-verification01 DSP3".
+t1, t2, mode1, cleanup and restore ask for the confirmation phrase "sharc-lab-verification01 DSP3".
 See README.md for the procedure, the abort criteria and the restore procedure.
 """
 import argparse
@@ -493,6 +494,76 @@ def cmd_t2(a):
     return run.close()
 
 
+MODE1_BITS = {0: "BR8", 1: "BR0", 2: "SRCU", 3: "SRD1H", 4: "SRD1L", 5: "SRD2H", 6: "SRD2L", 7: "SRRFH", 10: "SRRFL",
+              11: "NESTM", 12: "IRPTEN", 13: "ALUSAT", 14: "SSE", 15: "TRUNC", 16: "RND32"}  # TR Table E-6
+
+
+def cmd_mode1(a):
+    """T2b (DOMAIN_V11 HV-mode1bits): a module whose only output is DM(_out0, I7) = MODE1, read in both halves."""
+    run = Run("mode1")
+    if not check_kit(run):
+        return run.close()
+    ex = expected()
+    if "mode1" not in ex:
+        run.say("this kit has no MODE1 read-back module (T2b kits only)", fail=True)
+        return run.close()
+    spec = ex["mode1"]
+    name, m = spec["module"], ex["modules"][spec["module"]]
+    d = Daemon(run)
+    st, base3 = baseline(run, d)
+    if not any(n["id"] == "trace" for n in st["nodes"]):
+        run.say("no trace node: the output cannot be moved to a sync slot; not run", fail=True)
+        return run.close()
+    confirm(run, "copy %s into %s, load it on DSP 3 %d times and read MODE1" % (name, a.dsp_dir, spec["repeat"]))
+    install(run, a, [name])
+    words = []
+    for k in range(spec["repeat"]):
+        nid, wired = None, False
+        try:
+            nid = d.req(cmd="load", file=name, dsp=DSP, name=m["title"])["id"]
+            s1 = d.dsp()
+            if s1["cycles"] - base3["cycles"] != m["syncCycles"]:
+                run.say("DSP3 cycles +%d, expected +%d" % (s1["cycles"] - base3["cycles"], m["syncCycles"]), fail=True)
+            local = d.req(cmd="peek", id=nid, pad="so", index=0)["words"][0]["addr"]
+            d.req(cmd="connect", src=nid, out=0, dst="trace", **{"in": 0})
+            wired = True
+            slot = d.req(cmd="peek", id=nid, pad="so", index=0)["words"][0]["addr"]
+            if slot == local or slot % 2:
+                run.say("output not moved to a sync slot (local 0x%04x, after connect 0x%04x)" % (local, slot), fail=True)
+                break
+            time.sleep(a.settle)
+            w = [x["value"] & 0xFFFFFFFF for x in d.req(cmd="peek", dsp=DSP, addr=slot, count=2)["words"]]
+            run.event("mode1", cycle=k, slot=slot, words=w)
+            words.append(w)
+            if w[0] != w[1]:
+                run.say("cycle %d: the two halves differ: %08x %08x" % (k, w[0], w[1]), fail=True)
+            if not alive(d):
+                run.say("wclk stopped: abort", fail=True)
+                break
+        finally:
+            if wired:
+                d.req(cmd="disconnect", dst="trace", **{"in": 0})
+            if nid:
+                d.req(cmd="unload", id=nid)
+        s2 = d.dsp()
+        if any(s2[x] != base3[x] for x in ("modules", "cycles")):
+            run.say("DSP3 not back to baseline after unload: abort; run `restore`", fail=True)
+            break
+    if words:
+        v = words[0][0]
+        named = ", ".join("%s=%d" % (nm, (v >> b) & 1) for b, nm in sorted(MODE1_BITS.items()))
+        run.say("MODE1 = 0x%08x (%s)" % (v, named))
+        if any(w != words[0] for w in words):
+            run.say("MODE1 differs between loads: %s" % [["%08x" % x for x in w] for w in words], fail=True)
+        for b, want in sorted(spec["expect"].items(), key=lambda t: int(t[0])):
+            got = (v >> int(b)) & 1
+            run.say("  %s (bit %s) = %d, R1/D-033 expects %d%s" % (MODE1_BITS[int(b)], b, got, want,
+                    "" if got == want else "  <-- differs"), fail=got != want)
+        run.save("mode1.json", {"words": words, "mode1": v})
+    run.save("final-status.json", d.req(cmd="status"))
+    return run.close()
+
+
 def cmd_cleanup(a):
     run = Run("cleanup")
     confirm(run, "remove the kit's .dsp copies from %s" % a.dsp_dir)
@@ -527,18 +598,18 @@ def cmd_collect(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "cleanup", "restore", "collect"))
+    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "mode1", "cleanup", "restore", "collect"))
     ap.add_argument("--tools", help="snd-pulsar tools directory (pulsar_modules.py, pulsard.py)")
     ap.add_argument("--dsp-dir", default=os.environ.get("PULSAR_DSP_DIR"), help="pulsard's DSP directory (puls2os*.21k)")
     ap.add_argument("--wait", type=float, default=10.0, help="t1: seconds after load/unload")
     ap.add_argument("--settle", type=float, default=0.1, help="t2: seconds after setting inputs")
     a = ap.parse_args()
-    if a.step in ("preflight", "t0", "t1", "t2") and not a.tools:
+    if a.step in ("preflight", "t0", "t1", "t2", "mode1") and not a.tools:
         ap.error("--tools is required")
-    if a.step in ("preflight", "t0", "t1", "t2", "cleanup") and not a.dsp_dir:
+    if a.step in ("preflight", "t0", "t1", "t2", "mode1", "cleanup") and not a.dsp_dir:
         ap.error("--dsp-dir (or PULSAR_DSP_DIR) is required")
     return {"preflight": cmd_preflight, "t0": cmd_t0, "t1": cmd_t1, "t2": cmd_t2, "cleanup": cmd_cleanup,
-            "restore": cmd_restore, "collect": cmd_collect}[a.step](a)
+            "restore": cmd_restore, "collect": cmd_collect, "mode1": cmd_mode1}[a.step](a)
 
 
 if __name__ == "__main__":
