@@ -1499,3 +1499,101 @@ Observations only, each with a minimal example in NOTES_V7.md:
 
 - Integration with the real lab_decoder for v0.10 words (Type 2 CU = 10,
   Type 6) once the decoder lane delivers; g3v10.sh.
+
+# Machine lane handoff (contract v0.11, D-033)
+
+- Branch: lab/machine. Base commit: 8801cce (main: D-033 contract v0.11).
+- Paths changed (machine/ only): CMakeLists.txt, execute_v11.cpp,
+  NOTES_V11.md, HANDOFF.md, tests/check_v11.hpp, tests/stub11.hpp,
+  tests/stub_decoder_v11.cpp, tests/ref_v11.hpp, tests/rnd32_v11.cpp,
+  tests/mode1_v11.cpp, tests/v10same_v11.cpp, tests/random_v11.cpp,
+  tests/v10vec_adapter_v11.cpp.
+- Provides: `lab::v11::execute`, `step` and `run` in lab_machine. The object
+  references `lab::v11::decode` (decoder lane) as an external symbol only.
+  Test stub `machine_stub_decoder_v11` (made-up tag 0xDE) is never linked
+  into lab_machine. No new dependencies.
+- CTest names: machine.v11.rnd32, machine.v11.mode1, machine.v11.v10same,
+  machine.v11.random, machine.v11.v10vec.shift, machine.v11.v10vec.cop,
+  machine.v11.v10vec.fields, machine.v11.v10vec.random. v0.1–v0.10 unchanged.
+
+## What changed
+
+- `execute_v11.cpp` = `execute_v10.cpp` in `lab::v11`, with F40 arithmetic on
+  w = r << 8 | x: RN_p with p = 24 (RND32 = 1, x flushed on input, result x = 0)
+  or p = 32 (RND32 = 0, all 40 bits in and out); exact uint64 products; exact
+  sums for exponent difference ≤ 31 and a proved sticky reduction above
+  (NOTES_V11.md). FLOAT exact in 40 bits in both modes. Fixed-point results,
+  loads and load_imm write x = 0; stores write r. MODE1 required-0 bits →
+  unsupported_state first in execute() and step(). mode1_store_abs /
+  mode1_store as dm_store_abs / dm_store (Type 15).
+- No host floating point; no 128-bit integers.
+
+## Commands
+
+    LAB_JOBS=4 bash scripts/test.sh
+    ./build/machine/machine_v11_random_test <seed> <count>
+    ./build/machine/machine_v11_v10same_test <seed> <count>
+
+## Results (TEST, 2026-12-28, Ubuntu 24.04, GCC 13.3.0, g++-13, Debug)
+
+- scripts/test.sh (LAB_JOBS=4): 476/476 passed (14 upstream module tests
+  skipped, as before: they need the external fork checkout), no warnings.
+- machine.v11.v10same (21065, 200000): pass, no mismatch with lab::v10
+  (execute and step; half the cases with random carried MODE1 bits; 6-op
+  float sequences keep x, so FLOAT's x reaches RND32 = 1 consumers).
+- machine.v11.v10vec.*: every machine.v10.shift / cop / fields vector and the
+  ref10 random sweep (21065, 200000) pass on lab::v11 through the adapter,
+  with x = 0 and mode1 unchanged after every call (FLOAT excepted).
+- machine.v11.random (21065, 200000): pass against the exact 768-bit
+  reference in both modes; per-op ok / unsupported_number / x ≠ 0 /
+  modes-differ coverage guard met.
+- machine.v11.rnd32: the pinned studio row 3e29667c · be277555 gives
+  bcdd9efd:f3 → DM bcdd9efd under RND32 = 0 and bcdd9efe under RND32 = 1
+  (OBS values in integration/studio_kit/observed/t2-20261228-182048.tsv,
+  lab_gain_f32 pred7). FLOAT 0x7fffffff → ·0.75 / ·0.25 → FIX gives
+  5fffffff / 20000000 under RND32 = 0, matching the q31_pan edge:in=7fffffff
+  observed outputs (5fffff80 / 1fffffe0 under RND32 = 1, the v0.10 values).
+- Mutation check (scratch backup, restored, cmp verified): 8/8 mutants of
+  execute_v11.cpp killed (2 by static_assert).
+
+## Evidence
+
+- TEST: the commands above at this commit.
+- DOC: UM pp. 2-5, 2-15, 2-33, 5-40; TR pp. B-26, B-39, B-41, Table E-6
+  (NOTES_V11.md table).
+- OBS (consistency only, not a replay): the gain_f32 pred7 and q31_pan
+  edge:in=7fffffff rows above.
+
+## Uncertainty
+
+- RND32 = 0 itself is HYP-R1 (not read back; HV-mode1bits).
+- O11-1: FIX of |v| = 2³¹ − 1/2 (only reachable with x ≠ 0) is excluded
+  (unsupported_number), a conservative reading; see Requests.
+- The full 136-row studio replay is the coordinator's (integration/); I did
+  not run it.
+
+## Requests to the coordinator
+
+- **O11-1 (contract ambiguity).** DOMAIN_V8 §4 / V11 §3.2 admit
+  2⁻¹²⁶ ≤ |v| < 2³¹ but do not say what FIX gives when rounding reaches
+  2³¹. Minimal failing example: RND32 = 0, R0 = 4effffff:ff
+  (v = 2³¹ − 1/2), `R1 = FIX F0` → round-to-even 2³¹ (not an int32); the
+  negative 0xceffffff:ff → −2³¹ (the v0.10 overflow value). Implemented as
+  unsupported_number for |round(v)| ≥ 2³¹; please confirm or amend so the
+  oracle lane agrees.
+- O11-2 (minor): run() with an invalid mode1 at pc == stop_pc returns ok,
+  0 steps (§2 names only step/execute).
+- Table E-6 MODE1 bits 15/16 are on printed p. E-20 of the PDF with sha256
+  2395faeb…; DOMAIN_V11 cites pp. E-18/E-19 (page offset only).
+
+## Probe text fields (for integration/, DOMAIN_V11 §5)
+
+- `MODE1` hex8 (default 00010000) ↔ Machine::mode1; `X0`…`X15` hex2
+  (default 00) ↔ Machine::x[k]. Print MODE1 always, X<k> only when nonzero.
+  T2b replay under R1: MODE1=00000000. Details in NOTES_V11.md.
+
+## Next check
+
+- Integration: replay the 17 T2 kernels on lab::v11 with MODE1=00000000
+  (expect 136/136 per D-033), and three-way with the decoder (Type 14/15
+  UREG 0x7B) and oracle lab.v11ops.v1 rows, including the O11-1 rows.
