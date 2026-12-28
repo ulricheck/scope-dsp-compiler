@@ -7,6 +7,7 @@ kscalar	module/kernels/kmod/kscalar.s	module/kernels/kmod/kscalar.abi	-	2c81f067
 karrays	module/kernels/kmod/karrays.s	module/kernels/kmod/karrays.abi	-	04cc872d6db3c9b84374a7ea41f5fba6f01d82d9796bc0ffeb67c5e3659fe8b8	own test source
 kregloop	module/kernels/kmod/kregloop.s	module/kernels/kmod/kregloop.abi	7=255	dd7d5094eae3f36f8c00f055a47583a1ed75c7374027ff0a131bf39489d2f843	own test source
 kroute	module/kernels/kmod/kroute.s	module/kernels/kmod/kroute.abi	-	349f375754e0753c5012f6fa8b32dc5c1aa522553f7078d4fa0fb12793ec6f0d	own test source (G4-A4 routed params d, s into M0, M1)
+labmode1	module/kernels/labmode1.s	module/kernels/labmode1.abi	-	ed85a348f8da3ed8f9666df1985088f9f3981f79d16bf0968054f4ebacc34ad4	own T2b source (D-033, HV-mode1bits): DM(_out0, I7) = MODE1, contract v0.11
 attenuverter	experimental/llvm-sharc/expected/module/attenuverter.s	experimental/llvm-sharc/abi/attenuverter.abi	-	-	llvm lane --module
 biquad	experimental/llvm-sharc/expected/module/biquad.s	experimental/llvm-sharc/abi/biquad.abi	-	-	llvm lane --module
 bitcrush	experimental/llvm-sharc/expected/module/bitcrush.s	experimental/llvm-sharc/abi/bitcrush.abi	-	-	llvm lane --module

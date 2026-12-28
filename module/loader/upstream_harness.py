@@ -404,6 +404,8 @@ def mode_kmod(root: str, module: str, work: str, rest: list[str]) -> int:
            "ops": pm.format_ops(ex0["ops"]).splitlines(), "image": img,
            "connect_ops": pm.format_ops(ex["connect_ops"]).splitlines(),
            "unload_ops": pm.format_ops(ex0["unload_ops"]).splitlines(),
+           "placed": {"dsp": kw["dsp"], "ops": pm.format_ops(ex["ops"]).splitlines(),
+                      "unload_ops": pm.format_ops(ex["unload_ops"]).splitlines()},
            "op_shapes": sorted({op_shape(o) for e in (ex0, ex) for o in e["ops"] + e["connect_ops"] + e["unload_ops"]}),
            "heap": {"default": {"loaded": ex0["heap_loaded"], "unloaded": ex0["heap_unloaded"]},
                     "placed": {"loaded": ex["heap_loaded"], "unloaded": ex["heap_unloaded"]}},

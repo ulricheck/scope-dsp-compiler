@@ -1,0 +1,5 @@
+# SHARC Lab module lane T2b kernel (original): MODE1 read-back, one sync output (DOMAIN_V11 s.6 HV-mode1bits).
+kernel labmode1
+code_base 0x9000
+ret_sync 0x8192
+slot 0 mode1 sync_out i32 0xC104

@@ -105,3 +105,39 @@ if(TARGET lab-asm)
     set_tests_properties(module.kmod.${_c}_fork PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
   endforeach()
 endif()
+
+# ---- T2b MODE1 read-back module labmode1 (D-033, DOMAIN_V11 s.6 HV-mode1bits) on contract v0.11 ----------
+# decode: lab::v11::decode of the linked words (runs now). exec: lab::v11::run, only once the machine lane's
+# v0.11 (machine/execute_v11.cpp) is in the tree; until then module_kernel_exec_v11 run exits 77 (skip) and
+# the run code is compiled (not linked) by module_kernel_exec_v11_run_obj so it stays warning-clean.
+if(TARGET lab-asm AND TARGET lab_decoder)
+  add_executable(module_kernel_exec_v11 tests/kernel_exec_v11.cpp)
+  target_compile_options(module_kernel_exec_v11 PRIVATE ${LAB_MODULE_WARNINGS})
+  target_link_libraries(module_kernel_exec_v11 PRIVATE lab_decoder)
+  if(TARGET lab_machine AND EXISTS "${PROJECT_SOURCE_DIR}/machine/execute_v11.cpp")
+    target_link_libraries(module_kernel_exec_v11 PRIVATE lab_machine)
+    target_compile_definitions(module_kernel_exec_v11 PRIVATE LAB_MODULE_HAVE_V11_MACHINE=1)
+  else()
+    add_library(module_kernel_exec_v11_run_obj OBJECT tests/kernel_exec_v11.cpp)
+    target_link_libraries(module_kernel_exec_v11_run_obj PRIVATE lab_contract)
+    target_compile_options(module_kernel_exec_v11_run_obj PRIVATE ${LAB_MODULE_WARNINGS})
+    target_compile_definitions(module_kernel_exec_v11_run_obj PRIVATE LAB_MODULE_HAVE_V11_MACHINE=1)
+  endif()
+  foreach(_c IN ITEMS decode exec)
+    add_test(NAME module.kmod.mode1_${_c}
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py mode1_${_c} --asm $<TARGET_FILE:lab-asm>
+                     --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.mode1_${_c}
+                     --exec $<TARGET_FILE:module_kernel_exec_v11>)
+    set_tests_properties(module.kmod.mode1_${_c} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+  endforeach()
+  # labmode1 on DSP 3 with --loader both, against each pin (skip 77 without that checkout)
+  add_test(NAME module.kmod.mode1_link3
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py mode1_link3 --asm $<TARGET_FILE:lab-asm>
+                   --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.mode1_link3
+                   --sndpulsar "${LAB_SNDPULSAR_DIR}" --pin ff06f21)
+  add_test(NAME module.kmod.mode1_link3_fork
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py mode1_link3 --asm $<TARGET_FILE:lab-asm>
+                   --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.mode1_link3_fork
+                   --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin 6a1f116)
+  set_tests_properties(module.kmod.mode1_link3 module.kmod.mode1_link3_fork PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
