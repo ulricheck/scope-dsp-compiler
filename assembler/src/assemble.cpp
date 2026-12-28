@@ -1633,6 +1633,8 @@ Program assemble(std::string_view source, const Options& opt) {
             if (q + 1 >= body.size()) fail("malformed .SEGMENT");
             if (body[q + 1].up != "PM") fail("only /PM code segments are supported");
             q += 2;
+          } else if (reloc) {
+            fail("a lab.obj.v1 object has the single section seg_sync (PM): write .SEGMENT /PM seg_sync (MODULE-PACKAGING.md s.6 Q-G4-3)");
           }
           if (q + 1 != body.size() || body[q].kind != Tok::ident) fail("malformed .SEGMENT (expected a name)");
           if (reloc && body[q].raw != "seg_sync")
@@ -1707,8 +1709,6 @@ Program assemble(std::string_view source, const Options& opt) {
     } else {
       prog.entry = it->second.first;
     }
-    for (const auto& [u, d] : extern_decl) prog.externs.push_back(d.first);
-    std::sort(prog.externs.begin(), prog.externs.end());
   }
   Lookup lookup = [&](const std::string& sym) -> std::optional<std::pair<std::uint32_t, bool>> {
     const std::string u = upper(sym);
@@ -1744,11 +1744,17 @@ Program assemble(std::string_view source, const Options& opt) {
     // statement makes a second one unreachable in the v0.10 forms; checked anyway).
     std::set<std::size_t> seen;
     for (auto& r : prog.relocs) {
-      if (r.external) r.symbol = extern_decl.at(upper(r.symbol)).first;
+      if (r.external) {
+        r.symbol = extern_decl.at(upper(r.symbol)).first;
+        prog.externs.push_back(r.symbol);
+      }
       if (r.kind == RelocKind::abs24 || r.kind == RelocKind::abs32)
         if (!seen.insert(r.index).second)
           error(prog.items[r.index].line, prog.items[r.index].text, "two relocations in one word are not allowed (MODULE-PACKAGING.md s.3)");
     }
+    // G4-A1 Q-G4-8: only the referenced declared names, sorted by byte value.
+    std::sort(prog.externs.begin(), prog.externs.end());
+    prog.externs.erase(std::unique(prog.externs.begin(), prog.externs.end()), prog.externs.end());
   }
   std::stable_sort(prog.errors.begin(), prog.errors.end(), [](const Diagnostic& a, const Diagnostic& b) { return a.line < b.line; });
   if (!opt.keep_going && !prog.errors.empty()) {

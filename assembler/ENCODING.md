@@ -193,8 +193,10 @@ fields hold the raw label value, as in the asm21k `.21k` relocation tables.
   - PC-relative references to labels (Type 8/9 `(PC, label)`, Type 12 `DO label`) carry no relocation.
     A PC-relative reference to an extern is rejected (it would need type 6, which is not emitted).
   - `relocs` are sorted by word, at most one per word; an extern is named as first declared.
-    `externs` lists every declared `.EXTERN` (used or not) once, in ascending byte order.
-  - Section rules: at most one `.SEGMENT`, named `seg_sync` (none is also accepted); exactly one
+    `externs` lists the referenced declared names once, in ascending byte order; declared but unused
+    names are allowed and left out (G4-A1 Q-G4-8).
+  - Section rules: at most one `.SEGMENT`, written `.SEGMENT /PM seg_sync` (none is also accepted,
+    coordinator answer to G4-A1 Q-G4-3); any other `.SEGMENT`, `.VAR` and PM/MODIFY forms are rejected; exactly one
     `.GLOBAL`, which must be a label at offset 0 and becomes `entry`; a label `sync` must be at
     offset 0; `.EXTERN sync` and a name that is both `.EXTERN` and a label are rejected.
   - On any error nothing is written to stdout (also with `--keep-going`) and the exit status is 1.

@@ -88,8 +88,10 @@ def check_shape(text: str, what: str) -> dict | None:
         seen.append(r["word"])
     if seen != sorted(set(seen)):
         fail(f"{what}: relocs not sorted by word or more than one per word: {seen}")
-    if obj["externs"] != sorted(set(obj["externs"])):
-        fail(f"{what}: externs not sorted/unique: {obj['externs']}")
+    # G4-A1 Q-G4-8: only the referenced declared names, sorted by byte value
+    used = sorted({r["symbol"] for r in obj["relocs"] if r["symbol"] != "sync"})
+    if obj["externs"] != used:
+        fail(f"{what}: externs {obj['externs']} != referenced names {used}")
     return obj
 
 
@@ -184,6 +186,26 @@ REJECT: list[tuple[str, list[str], str, int, str]] = [
     ("label-in-type14", OBJ, body("R0 = DM(lbl);"), 1, "label lbl in a DM address or data field"),
     ("label-in-type15", OBJ, body("R0 = DM(lbl + 1, I7);"), 1, "label lbl in a DM address or data field"),
     ("label-in-type17", OBJ, body("I0 = r_sync;"), 1, "label r_sync in a DM address or data field"),
+    # G4-A1 Q-G4-4..6 negative cases (asm21k accepts these silently)
+    ("g4a1-modify-extern", OBJ, body("MODIFY(I0, _priv);"), 1, "MODIFY is outside the contract"),
+    ("g4a1-modify-ret-sync", OBJ, body("MODIFY(I7, ret_sync);"), 1, "MODIFY is outside the contract"),
+    ("g4a1-pm-abs-load", OBJ, body("R0 = PM(_priv);"), 1, "PM data accesses are outside the contract"),
+    ("g4a1-pm-abs-store", OBJ, body("PM(_priv) = R1;"), 1, "PM data accesses are outside the contract"),
+    ("g4a1-pm-index-load", OBJ, body("R0 = PM(_priv, I8);"), 1, "PM data accesses are outside the contract"),
+    ("g4a1-pm-index-store", OBJ, body("PM(_priv, I8) = R0;"), 1, "PM data accesses are outside the contract"),
+    ("g4a1-var-in-seg-sync", OBJ, body(".VAR x = _priv;"), 1, "unsupported directive .VAR"),
+    ("g4a1-var-dm-segment", OBJ, ".SEGMENT /DM seg_dmda;\n.VAR x = _priv;\n.ENDSEG;\n" + body("NOP;"), 1,
+     "only /PM code segments are supported"),
+    ("g4a1-lcntr-label", OBJ, body("LCNTR = lbl, DO lbl UNTIL LCE;"), 1, "loop count must be an integer 1..0xFFFF or R0-R15, got 'lbl'"),
+    ("g4a1-do-pc-extern", OBJ, body("LCNTR = 2, DO (PC, ret_sync) UNTIL LCE;"), 1, "type 6 relocation"),
+    ("g4a1-do-type13-extern", OBJ, body("DO ret_sync UNTIL LCE;"), 1, "DO ... UNTIL without an LCNTR load"),
+    ("g4a1-shifter-bitlen", OBJ, body("R0 = FDEP R1 BY _priv:4;"), 1, "expected Ry or an immediate after BY, got '_priv'"),
+    ("g4a1-shifter-btst", OBJ, body("BTST R1 BY ret_sync;"), 1, "expected Ry or an immediate after BY, got 'ret_sync'"),
+    ("g4a1-label-difference-dm", OBJ, body("R0 = DM(lbl - r_sync);"), 1, "lbl - r_sync is not relocatable"),
+    ("g4a1-label-difference-t17", OBJ, body("I0 = lbl - r_sync;"), 1, "lbl - r_sync is not relocatable"),
+    ("g4a1-extern-difference-t8", OBJ, body("JUMP ret_sync - _priv;"), 1, "ret_sync - _priv is not relocatable"),
+    ("g4a1-segment-no-pm", OBJ, ".SEGMENT seg_sync;\n.GLOBAL e;\n.EXTERN ret_sync;\ne: JUMP ret_sync;\n.ENDSEG;\n", 1,
+     "write .SEGMENT /PM seg_sync"),
     ("two-symbols-one-word", OBJ, body("LCNTR = _priv, DO ret_sync UNTIL LCE;"), 1, "loop count must be an integer 1..0xFFFF or R0-R15, got '_priv'"),
     # symbol differences and other expressions
     ("difference-type14", OBJ, body("R0 = DM(_priv - input0);"), 1, "_priv - input0 is not relocatable"),

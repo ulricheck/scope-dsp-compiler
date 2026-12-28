@@ -2,7 +2,43 @@
 
 - **Branch:** lab/assembler
 - **Worktree:** /home/ecku/projects/sharc-lab-workers/assembler
-- **Base commit:** 289b9e3 (main, D-031 G4 packaging interfaces), fast-forwarded from 5fe3799
+- **Base commit:** 5d5b489 (main, MODULE-PACKAGING G4-A1 s.6), fast-forwarded from 5fe3799 via 289b9e3
+
+## G4-A1 follow-up (MODULE-PACKAGING.md s.6, coordinator answers)
+
+- I rebased the unpushed lab.obj.v1 commit onto 5d5b489. No root or include files are touched.
+- **Changed:**
+  - `externs` now lists only the referenced declared names, sorted by byte value (Q-G4-8).
+    forms_case.json loses `_unused`. obj.py checks that `externs` equals the sorted set of extern reloc
+    symbols.
+  - With `--format obj`, a `.SEGMENT` must be `/PM seg_sync`. Before, a bare `.SEGMENT seg_sync`
+    was accepted. No `.SEGMENT` at all stays accepted (answer 4). `--format words` is unchanged.
+- **Kept as confirmed:**
+  - compact JSON on one line;
+  - one `.GLOBAL` at offset 0;
+  - signed addend ranges (type 3: -2^31..2^31-1, type 2: -2^23..2^23-1, now in Q-G4-7);
+  - labels rejected in data fields;
+  - no type 6.
+- **New negative cases (Q-G4-4..6):** 17 probes, each with its diagnostic:
+  - `MODIFY(I0, _priv)` and `MODIFY(I7, ret_sync)`;
+  - `R0 = PM(_priv)`, `PM(_priv) = R1`, `R0 = PM(_priv, I8)` and `PM(_priv, I8) = R0`;
+  - `.VAR x = _priv` in seg_sync, and in a `/DM seg_dmda` segment;
+  - `LCNTR = lbl, DO ..` (`LCNTR = _priv` forms were already covered);
+  - `DO (PC, ret_sync) UNTIL LCE` and Type 13 `DO ret_sync UNTIL LCE` (`LCNTR = 2, DO ret_sync` was
+    already covered);
+  - shifter `FDEP R1 BY _priv:4` and `BTST R1 BY ret_sync`;
+  - the label differences `DM(lbl - r_sync)` and `I0 = lbl - r_sync`, and the extern difference
+    `JUMP ret_sync - _priv`;
+  - `.SEGMENT seg_sync` without /PM.
+
+  None of these needed a code change: lab-asm already rejected them all.
+- **Results:** `assembler.obj.reject`: 72 probes (was 55). forms and property pass. The property
+  counts for seed 31 are now 1293 type 2 and 3478 type 3: fewer externs means fewer random draws, so
+  the generated sequence shifted. `--format words` is still byte-identical to the 289b9e3 build on
+  83 sources x 8 option sets. `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` on 5d5b489: 406/406 passed (3 `module.*` skipped as on main), no warnings.
+- **Note (internal `ureg = lbl`):** asm21k relocates `ureg = lbl` as type 2 against the label (s.6).
+  lab-asm rejects a label in a Type 17 field, as the coordinator confirmed (answer 6). A source that
+  uses it will therefore be an asm21k/lab-asm difference at the gate.
 
 ## G4p: `lab-asm --format obj` (lab.obj.v1, D-031, include/lab/MODULE-PACKAGING.md s.3)
 
@@ -83,8 +119,7 @@
 - **Interface questions for MODULE-PACKAGING.md s.3** (my choices, all easy to change):
   1. JSON layout: s.3 shows the object over three lines. I write it as one compact line (no spaces,
      `\n` only at the end). Please confirm the bytes.
-  2. `externs` order: ascending byte order of the declared spelling, including declared but
-     unused externs. Declaration order, or only used names, would also fit the text.
+  2. `externs` order: superseded by G4-A1 Q-G4-8 (referenced names only, see the follow-up above).
   3. `entry`: I require exactly one `.GLOBAL`, which must be a label at offset 0, because s.4 enters
      at `sync` = 0. Otherwise the source is rejected. A label named `sync` must also be at 0.
   4. Section: I reject a `.SEGMENT` name other than `seg_sync`, and a second segment. A source with

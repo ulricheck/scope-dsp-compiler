@@ -86,8 +86,8 @@ struct Program {
   std::vector<Reloc> relocs;
   std::map<std::string, std::uint32_t> labels;  // label -> PM address in this frame
   std::vector<Diagnostic> errors;
-  // Relocatable frame only: the single .GLOBAL label (at offset 0) and the .EXTERN names in
-  // ascending byte order, each as first declared.
+  // Relocatable frame only: the single .GLOBAL label (at offset 0) and the referenced .EXTERN
+  // names in ascending byte order, each as first declared (G4-A1 Q-G4-8).
   std::string entry;
   std::vector<std::string> externs;
   bool ok() const { return errors.empty(); }
