@@ -449,3 +449,28 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   `save_project` before any change, `load_project` to restore.
 - Not authorised: any other DSP, audio-path wiring, pow_n (over budget),
   T3 contract HV probes.
+
+**D-033 · 2026-12-28 · Contract v0.11 = MODE1 and the 40-bit register file; T2b kit (owner).**
+- Owner instruction: "go ahead with contract v0.11 and prepare the T2b kit", in answer to finding R1
+  (studio T2, HARDWARE-VALIDATION.md 2026-12-28: float results match RND32 = 0, contradicting A-8).
+- **Binding documents:** contract_v11.hpp and DOMAIN_V11.md.
+- **Scope:**
+  - MODE1 becomes Machine state. RND32 is modelled. BR8, BR0, ALUSAT and TRUNC must be 0
+    (unsupported_state otherwise). The other bits are carried.
+  - The data registers become 40 bits: an 8-bit extension per register.
+  - Float ops follow RND32: a 24- or 32-bit significand. Fixed-point writes, loads and immediates
+    zero the extension; DM stores drop it.
+  - Two new ops: `DM(<addr32>) = MODE1` (Type 14) and `DM(<data32>, Ia) = MODE1` (Type 15).
+    Loads into MODE1 stay out of scope.
+  - With MODE1 = 0x00010000, v0.11 must equal v0.10 on every v0.10 row. This is a regression
+    requirement.
+- **Acceptance:**
+  - the usual three-way (decoder, machine, oracle) on lab.v11ops.v1 and the A8 kernels under both
+    RND32 values;
+  - the studio replay: the 17 kit modules on v0.11 with RND32 = 0 must reproduce all 136 rows
+    observed in T2.
+- **T2b kit (prepared, not run):**
+  - a MODE1 read-back module on DSP 3;
+  - fresh rows for the 17 T2 kernels, predicted by v0.11 with RND32 = 0 and by the oracle.
+
+  Running T2b needs the owner's explicit go-ahead (same operator and DSP as D-032).
