@@ -891,3 +891,128 @@ None. No root change needed.
   - `B0 = 0xC220` → `0f400000c220`;
   - `I0 = DM(0xC210)` → `10100000c210`.
 - Which encoding asm21k picks for `DM(<small>, Ia)` (Type 4 or Type 15) is a question for the g21k lane. Both encodings decode correctly here.
+
+# Decoder lane handoff (G3i, contract v0.10, D-030)
+
+- **Base commit:** `lab/decoder` fast-forwarded to main `5fe3799` (contract v0.10).
+- Only `decoder/` changed. The v0.1-v0.9 decoders, TSVs and tests are unchanged.
+- **Independence:** I did not read `integration/kernels/V10-KERNELS.md`, `research/g21k/`, or the `assembler/` and `oracle/` sources. The bit fields come from TR page renders: B-2 (compute field), B-63/B-64 (Table B-6), A-39/A-40 (Type 6), plus A-32/A-50/A-56 as before. The B-65…B-84 per-op page headers were checked in the extracted text. Citations per field are in FIELDS_V10.md.
+
+## TR reading vs the contract (DOMAIN_V10 §1)
+
+No contradiction.
+- Type 2 compute field: 22 `0`, CU 21-20 (`10` = shifter), OPCODE 19-12, RN 11-8, RX 7-4, RY 3-0 (B-2).
+- The 15 opcodes and the 6 excluded opcodes are exactly as in DOMAIN_V10 §1 (B-63/B-64 renders).
+- Type 6 without access (A-40 render) has this layout:
+  - 47-40 `00000010`, 39-38 blank, 37-33 COND, 32-31 blank, 30-27 DATAEX, 26-23 blank;
+  - 22 `0`, 21-16 SHIFTOP, 15-8 DATA, 7-4 RN, 3-0 RX.
+- **SHIFTOP = OPCODE[7:2] is not stated in the TR.** The TR says only "SHIFTOP Specifies the Shifter operation", with no table. I implemented the mapping as the contract specifies (OBS, HV-shiftop).
+  - The mapping is consistent with the TR: every Table B-6 opcode has bits 1:0 = `00`, and B-63 says the immediate form "uses the same opcode".
+- The TR does not mention DATAEX for the data8 ops. The rule DATAEX = sext(DATA[7]) comes from the contract only (HV-dataex).
+
+## Paths changed
+
+- `decoder/src/decode_v10.cpp`: `lab::v10::decode`.
+  - `lab::v9::decode` runs first. A word it accepts is returned converted, with op indices 1:1.
+  - Rejected words with top byte 0x01 (Type 2), 0x02 (Type 6 without access), 0x09 (Type 9 PC-relative) or 0x0a (Type 11 RTS) are checked against the v0.10 shifter rules.
+- `decoder/cases_v10.tsv`: 4651 rows, in the cases_v9.tsv layout.
+  - 2213 new rows: 755 ok, 1438 unsupported, 20 bad_word.
+  - 2438 v0.9 rows, prefixed `v0.9 regression |`. A further 22 v0.9 rows share a word with a new row; they are `unsupported` in both files, so they are merged.
+  - Six former v0.9 negatives are now ok and are marked `v0.9 unsupported, v0.10 ok`: one Type 2 FEXT, four Type 6 words, and one RTS with an LSHIFT cop.
+- `decoder/FIELDS_V10.md`: citations, the TR-vs-contract notes, the SHIFTOP table, the field table, hand examples, the row inventory and uncertainties.
+- `decoder/tests/decoder_v10_test.cpp`: `decoder.v10.valid`, `.invalid`, `.sweep` and `.v9_equiv`.
+- `decoder/CMakeLists.txt`: the source, the test executable and 4 CTest entries.
+
+No new dependencies. The TSV composer and the mutation script are in scratch only and not committed:
+- `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v10/gen_cases_v10.py`;
+- `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v10/mutants_v10.py`. It works on a copy of the tree, restores the source in a `finally`, and writes the log `mut2.log`.
+
+## Test oracle (independent of decode_v10.cpp)
+
+The oracle re-encodes:
+1. It reads a candidate shifter instruction off the field positions, using its own opcode table.
+2. Its own encoder builds the canonical word: blanks 0, DATAEX = sext(DATA[7]) for data8 ops, BTST RN = 0.
+3. The word is a v0.10 form only if the two words are equal, the COND is in the set and the ELSE rule holds.
+
+Every other word must equal the lifted `lab::v9::decode`.
+
+## Commands and results (GCC 13.3, 2026-12-28)
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh     # 364/364 passed (3 module.* skipped as before)
+    LAB_JOBS=4 python3 /tmp/claude-1000/s/467824994861/scratchpad/decoder-v10/mutants_v10.py <fresh dir>
+
+- **decoder.v10.valid:** 3472 checks, 0 failures.
+  - Each ok row is checked against the decoder, the oracle and the v9 rule. Each new-form row must also re-encode to its word.
+  - Coverage gates, for each of the 30 new ops: at least 16 rows; every RN (except btst), RX and RY (`_r`) value 0-15; all 7 conditions.
+  - Data8 `_i` ops: DATA 0, 1, 0x7f, 0x80, 0xfd, 0xff.
+  - Field `_i` ops: imm 0, 0xfff, 0:32, 31:1, DATAEX ∉ {0, F}, and bit6 + len6 > 32.
+  - Every `_r` op appears as a cop of rts, jump_pc6 and call_pc6, with and without ELSE.
+- **decoder.v10.invalid:** 81,158 checks, 0 failures.
+  - The error rows, and bits 48-63 on every ok word.
+  - Explicit exclusions:
+    - every CU = 10 opcode outside the 15, every CU = 11 opcode, and bit 22 = 1, in Type 2 and as a cop;
+    - every COND outside the set, in all four types;
+    - every blank bit of Types 2, 6, 9 and 11;
+    - both ELSE-rule directions for every COND;
+    - Type 6 with access (47-40 = 0x80-0x9f);
+    - every DATA × every wrong DATAEX for the 9 data8 ops;
+    - every SHIFTOP outside the 15;
+    - BTST with RN 1-15, in both forms and as a cop.
+- **decoder.v10.sweep:** 48,696,384 checks, 0 failures. Every predicted acceptance count matched exactly.
+  - Single-bit flips of every ok word, against the oracle.
+  - Type 6, all 2^24 values of bits 39-16: exactly 735 forms.
+  - Type 6, COND TRUE, SHIFTOP × DATAEX × DATA × RN, with explicit expectations: 426,240.
+  - Type 2, every compute field (2^23) × {TRUE, GT}: 115,200.
+  - Types 2/9/11, bits 39-23 (2^17) × 20 compute fields: 27,195.
+  - 3,000,000 random words, seed 0x10010, biased: 339,980 accepted.
+- **decoder.v10.v9_equiv:** 69,113,515 checks, 0 failures.
+  - Outside the v0.10 forms, v10 equals v9 exactly. Inside them, v9 returns `unsupported`.
+  - Inputs: the TSV rows; every 47-40 × 39-24 (2^24) × 4 low fields (0, 0x7fffff, an LSHIFT compute field, a Type 6 ASHIFT tail); 2,000,000 random words, seed 0x90010.
+- **Mutation check: 96 of 96 mutants killed**, 62 by `valid` and 34 by `invalid`. None needed `sweep` alone, and none died only from a build failure.
+  - Dispatch: v9 result ignored; each path rejected; Type 6 at a wrong top byte; extra top bytes; Type 9 decoded as rts.
+  - Condition mapping errors.
+  - Opcode table: swaps, missing ops, EXP/FUNPACK accepted, data8 flag flipped.
+  - Compute field: bit 22 or CU unchecked; opcode, RN, RX or RY moved, narrowed or dropped; BTST RN check dropped or narrowed.
+  - Blanks of Types 2, 9 and 11; the ELSE rule (dropped or one-sided); J, E, B and RELADDR.
+  - Type 6:
+    - each blank group and bit 22;
+    - COND forced;
+    - SHIFTOP unshifted, widened or moved;
+    - the DATAEX rule dropped, applied to the field ops, reduced to one bit, or taking its sign from the wrong DATA bit;
+    - DATAEX, DATA, RN and RX moved;
+    - imm narrowed or reordered;
+    - the r op used for the i op.
+  - `from_v9` dropping each of its 17 fields.
+  - A first run killed 3 mutants only by the build (duplicate case labels or an unused function), and 1 mutant (an extra Type 2 top byte) only in `sweep`. I replaced the 3 with behavioural mutants, and added 35 Type 2 neighbour rows (47-40 = 0x00, 0x03, 0x05, 0x11, 0x21, 0x41, 0x81). All are now killed by the table modes.
+  - Equivalent mutants, not counted:
+    - the default branch returning `unsupported` instead of the v9 error;
+    - `from_v9` mapping every error to `unsupported`.
+
+## Evidence
+
+- **DOC:** TR Rev 2.0 (sha256 `2395faeb…4c69`), all checked on renders:
+  - B-2, B-63/B-64 (Table B-6) and A-39/A-40 (Type 6);
+  - A-32, A-50 and A-56, unchanged;
+  - UM Table 3-4 (COND codes).
+- **OBS (contract):** SHIFTOP = OPCODE[7:2], and the DATAEX rule for data8 ops. Both come from asm21k via DOMAIN_V10 and are not in the TR. The one asm21k word quoted in DOMAIN_V10 (`023e7801fd01`) decodes as `ashift_i rn=0 rx=1 imm=0xffd`.
+- **TEST:** the commands above.
+- **HYP / lab policy:** the Type 6 blank bits must be 0, and BTST RN must be 0.
+
+## Uncertainty
+
+- No asm21k cross-check beyond `023e7801fd01`, by the independence rule.
+- SHIFTOP mapping (HV-shiftop) and the DATAEX rule (HV-dataex) depend on the contract's OBS, not on the TR.
+- The decoder outputs the raw 12-bit `imm`. Every operand domain check is left to execute (DOMAIN_V10 §3).
+
+## Blockers
+
+None. No root change needed.
+
+## Next check
+
+- Coordinator: compare `lab::v10::decode` with the asm21k words for the V10 kernels, first of all:
+  - `R3 = FEXT R1 BY 8:4` → `023e08100831`;
+  - `IF GT R2 = LSHIFT R6 BY 30` → `022400001e26`;
+  - `R4 = ASHIFT R5 BY R6` → `013e00204456`;
+  - `BTST R7 BY R8` → `013e002cc078`.
+- Confirm that asm21k emits Type 6 FDEP/FEXT with the length in imm[11:6] (TR A-40: "the six MSBs are the length value").
