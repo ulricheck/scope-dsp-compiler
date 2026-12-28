@@ -112,9 +112,12 @@ PINNED: dict[str, tuple[int, int]] = {
     # v9 (g21k lane f70c830, applied only when the tables are present): the 67 rejected rows are PM/DAG2,
     # COND != TRUE, MODIFY, compute + move and non-DAG1 uregs (DOMAIN_V9 s.1), reviewed row by row.
     "v9 words": (800, 733), "v9 linked": (800, 733),
+    # v10 (g21k lane af5e9e7, applied only when present): the 100 rejected rows are conditional branch +
+    # parallel compute without ELSE (30, HV-par), shifter + data access (16), EXP/LEFTZ/LEFTO/FPACK/FUNPACK
+    # (29) and the SV/SZ/NOT SV/NOT SZ conditions (25), DOMAIN_V10 s.1, reviewed by diagnostic class.
+    "v10 words": (1625, 1525), "v10 linked": (1625, 1525),
 }
-# Optional corpus tables from the g21k lane (pinned once they land and are reviewed; v10 unpinned so far:
-# every accepted row must still be bit-exact).
+# Optional corpus tables from the g21k lane, checked and pinned when present (v9 f70c830, v10 af5e9e7).
 CORPUS_V9 = [("v9 words", "asm21k_words_v9.tsv", True, False), ("v9 linked", "asm21k_linked_v9.tsv", False, True),
              ("v10 words", "asm21k_words_v10.tsv", True, False), ("v10 linked", "asm21k_linked_v10.tsv", False, True)]
 RELOCS = ["asm21k_relocs.tsv", "asm21k_relocs_v5.tsv", "asm21k_relocs_v6.tsv", "asm21k_relocs_v7.tsv", "asm21k_relocs_v8.tsv"]
@@ -192,7 +195,7 @@ def check_corpus(verbose: bool) -> None:
 # ------------------------------------------------------------------ reject
 REJECT_TABLES = ["asm21k_reject.tsv", "asm21k_reject_v4.tsv", "asm21k_reject_v5.tsv", "asm21k_reject_v6.tsv",
                  "asm21k_reject_v7.tsv", "asm21k_reject_v8.tsv", "asm21k_reject_v9.tsv", "asm21k_reject_v10.tsv"]
-# Checked only when present; v10 is not pinned yet (g21k lane in progress), its rows still must agree.
+# Checked (and pinned) only when present.
 OPTIONAL_REJECT = {"asm21k_reject_v9.tsv", "asm21k_reject_v10.tsv"}
 # DOMAIN_V9 s.1 exclusions: (probe, expected diagnostic substring, source).
 V9_REJECT = [
@@ -298,6 +301,11 @@ REJECT_PINNED = {"asm21k_reject.tsv": (12, 1), "asm21k_reject_v4.tsv": (66, 10),
 # asm21k_reject_v8.tsv accepts the 9 Type 2 shifter rows and the 2 Type 6 rows (LSHIFT BY 4, BCLR BY 3).
 REJECT_PINNED["asm21k_reject_v6.tsv"] = (60, 3)
 REJECT_PINNED["asm21k_reject_v8.tsv"] = (85, 25)
+# v10 (g21k lane af5e9e7, applied when present): 15 accepted = data8/bit6:len6 edge values, IF TRUE, and
+# spelling rows (`BY +3`, `BY -0`, `BY 8 : 8`, `BY 0x08:010`, spacing/case of `BY -3`), all equal to the TR word
+# or, for the 2 `undefined` rows without one, the asm21k word. The 84 rejected rows include all 76 expected
+# rejections; the 8 asm21k-accepted ones are Type 6 + move, SV/SZ conditions and expressions (`BY 1+2`).
+REJECT_PINNED["asm21k_reject_v10.tsv"] = (99, 15)
 
 
 def check_reject(verbose: bool) -> None:
@@ -322,6 +330,11 @@ def check_reject(verbose: bool) -> None:
                     want = V1_ACCEPT.get(r["text"])
                     if want is None or it["word"] != want:
                         fail(f"{table}: {r['text']} accepted as {it['word']}, no pinned TR word {want}")
+                elif r["expect"] == "undefined" and r["tr_word"].strip() in ("-", ""):
+                    # Spelling rows with no TR word (asm21k evaluates the expression/spacing, e.g.
+                    # `BY +3`, `BY 0x08:010`): an accepted word must equal the asm21k word.
+                    if it["word"] != r["word"].lower():
+                        fail(f"{table}: {r['text']} (undefined, no TR word) accepted as {it['word']}, asm21k {r['word']}")
                 else:
                     tr = r["tr_word"].lower()
                     if tr in ("-", "") or it["word"] != tr:
@@ -493,6 +506,10 @@ def check_kernels(verbose: bool) -> None:
         extra = set(listings) - set(kernels)
         if extra:
             fail(f"V{v}-KERNELS.md listings without fixture words: {sorted(extra)}")
+        # Pinned (kernels, words) for the optional tables: v9 f70c830, v10 af5e9e7 (V10-KERNELS.md 19 + 17 + 18).
+        kpin = {9: (3, 58), 10: (3, 54)}.get(v)
+        if kpin and kpin != (len(kernels), nwords):
+            fail(f"V{v} kernels: pinned (kernels, words) {kpin}, got {(len(kernels), nwords)}")
         print(f"V{v} kernels: {len(kernels)} kernels, {nwords} words bit-exact (fixture .asm and V{v}-KERNELS.md listing)")
 
     # 2. A8 / V3 kernels: a8_words.tsv (object) and a8_check.tsv (linked at 0x9000).
