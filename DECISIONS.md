@@ -403,3 +403,24 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - **Excluded:** EXP, LEFTZ/LEFTO, FPACK/FUNPACK, and Type 6 with a data
   access.
 - **Gate:** G3i, run by scripts/g3v10.sh.
+
+**D-031 · 2026-12-28 · G4 packaging of lab-asm output (G4p).**
+- Owner instruction: "go ahead with G4 packaging of lab-asm output".
+- **Binding document:** include/lab/MODULE-PACKAGING.md (interfaces between
+  sharc-kc `--module`, lab-asm `lab.obj.v1`, the module writer and the
+  coordinator checks).
+- **Design** (loader facts DOC-3P, snd-pulsar ff06f21, read only):
+  - per-instance state lives in seg_mod (seg_dmda is shared by instances);
+  - slot operands become relocations: `inputN` (type 3, I7), `_out<j>`
+    (type 3, remapped by the loader to the sync slot), `_priv + off`
+    (type 3), `ret_sync` (type 2);
+  - **HYP-P1:** a scalar param is a sync input pad read with I7 (LINVOL Vol
+    precedent);
+  - **HYP-P2:** no preset words in seg_mod (FORMAT §7 [L]/UNK);
+  - **HYP-P3:** pad type/min/max for f32 pads.
+- **Independence:** asm21k assembles the same symbolic sources to COFF; its
+  words and relocation tables must equal lab-asm's. Relocated images are run
+  on lab::v10 against the existing oracle rows.
+- **Lanes:** llvm (`--module`), assembler (`lab.obj.v1`), g21k (asm21k
+  relocation fixtures), then module (writer, reader, loaders).
+- No module goes to hardware; every operator trial stays owner-gated.
