@@ -39,6 +39,7 @@ It exits 0 only if all 8 committed tables regenerate byte-identically (result 20
 - `v6_words.tsv` (51 rows), `v6_check.tsv`, `asm21k_words_v6.tsv` (126), `asm21k_relocs_v6.tsv` (10), `asm21k_linked_v6.tsv` (126), `tr_check_v6.tsv`, `asm21k_reject_v6.tsv` (60); inputs `v6/*.asm`, `f14_v6.asm` and `reject_v6.tsv`: see R12. `assemble_fixtures.sh` also skips `*_v6.asm`.
 - `v5_words.tsv` (29 rows), `v5_check.tsv`, `asm21k_words_v5.tsv` (76), `asm21k_relocs_v5.tsv` (17), `asm21k_linked_v5.tsv` (76), `tr_check_v5.tsv`, `asm21k_reject_v5.tsv` (45); inputs `v5/*.asm`, `f13_v5.asm` and `reject_v5.tsv`: see R11. `assemble_fixtures.sh` also skips `*_v5.asm`.
 - `v4_words.tsv` (78 rows), `v4_check.tsv`, `asm21k_words_v4.tsv` (57), `tr_check_v4.tsv`, `asm21k_reject_v4.tsv` (66), `pcrel_probe.tsv` (19); inputs `v4/*.asm`, `f12_v4.asm`, `reject_v4.tsv` and `pcrel/pcrel_probe.asm`: see R10. `f12_v4.asm` is not part of the 268-row v1 corpus. `assemble_fixtures.sh` skips `*_v4.asm`.
+- `v11_mode1_{status,words,relocs,symbols,linked,fields}.tsv` (33 sources, 33 words, 3 relocations); inputs `v11/*.s` and the G4 stub `reloc/link/`: see R19.
 - `asm21k_reject.tsv`, `tr_check.tsv`, `lane_compare.tsv`, `cc/kernels.{c,s}`, `cc/kernels_words.tsv`.
 
 Extraction uses our own COFF reader (`build/coff21k.py`). `make_tsv.py` fails unless the following all match for every row:
@@ -593,6 +594,17 @@ TEST: 4/4 pass (fixture both with and without `LAB_G21K_BUILD`); `CC=gcc-13 CXX=
 - **Update (main `fbf4153`, G4-A4 delayv param routing):** `delayv.s` replaces `delayv.refused`. **30/30 now assemble (0 warnings, 0 rejects) and link; 479 words, 253 relocations, all link_check agree** (extern type 3 ×210, type 2 ×30; internal type 6 ×11, type 2 ×2). delayv: 26 words, 16 relocations, all extern and 0 internal: type 3 ×15 (`input0`…`input3`, `_out0`, `_priv` + 0/16 ×4/17 ×2/18 ×2) and type 2 ×1 (`ret_sync`); all agree. The rows of the other 29 kernels are byte-identical to the previous tables. The stub's 512 `_priv` words cover delayv's 19. `scripts/test.sh`: see HANDOFF.
 
 **Offline CTests** (`tests/check_reloc.py kmod-*`): `research.g21k.kmod.{fixture,consistency,findings}`. `fixture` and `consistency` work as in R17, over the module directory and the kmod stub; the consistency check fails if a `.s` is added or removed without regenerating. `findings` checks the bullets above: clean status, a single seg_sync, the entry at 0, undefined = `.EXTERN`, the extern types and G4-A1 addend ranges, internal type 2/6 against local labels with addend 0, and every link_check agree.
+
+### R19. Contract v0.11 MODE1 stores (D-033) through route 2 (main `8801cce`, 2026-12-28)
+
+**Repro:** `research/g21k/build/assemble_v11.sh <route-2 build> <fresh out dir>` (also the last step of `run_all.sh`) = `reloc_table.sh <build> fixtures/v11 <out> fixtures/reloc/link`, then `v11_mode1.py` (TR-only field decode + `tr_check.py` word) and a byte comparison with `fixtures/v11_mode1_{status,words,relocs,symbols,linked,fields}.tsv`. TEST: two fresh runs, all 6 tables byte-identical.
+
+- **33 probes: 23 assembled (0 warnings) and linked, 10 rejected; 33 words, 3 relocations (type 3, `_out0`, all link_check agree).**
+- **Every word decodes, from TR bit positions alone, as the text says** (Type 14/15/3/17, G, D, I, UREG with Table A-9 names); 28/28 words `tr_check.py` can build are equal, 0 disagree. Words: REPORT.md "Contract v0.11 MODE1 stores".
+- Rejected (TR excludes too): DM with I8/I15, PM with I7, IF on Type 14/15 forms, a compute on Type 14/15, `DM(I7,<imm>)=MODE1`, `DM(…,M7)`, `(DB)`.
+- Accepted silently although the TR excludes the operand: hex > 2³²−1 saturates to 0xFFFFFFFF (Type 14 and 15), −1 is written as 0xFFFFFFFF.
+
+**Offline CTests** (`tests/check_v11.py`): `research.g21k.v11.{fixture,consistency,fields,findings}`. `fixture` reruns g21k with `LAB_G21K_BUILD` (else consistency); `consistency` is the R17 table check over the v11 set; `fields` regenerates `v11_mode1_fields.tsv` and re-derives G/D/I/UREG/imm from each `DM(…)=MODE1` text; `findings` pins the words, relocations, rejects and saturations above.
 
 ## Uncertainties
 
