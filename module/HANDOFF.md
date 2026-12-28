@@ -1,5 +1,74 @@
 # HANDOFF: module lane
 
+## G4-A4 param routing (MODULE-PACKAGING.md §9; owner: "go ahead with delayv param routing")
+
+- Branch `lab/module`, base main `2a39be4` (G4-A4 amendment). Paths changed (only `module/`):
+  `writer/write_kernel_module.py`, `writer/read_module.py`, `loader/link_image.py`, `tests/test_kmod.py`,
+  `kernels/modules.tsv` (+1 row), new `kernels/kmod/kroute.{s,abi}`, WRITER.md §8, CYCLES.md §5, this file.
+  `reimpl_check.py` and `upstream_harness.py` are unchanged: both load the larger region generically; their images are
+  compared as before and the scratch report is added by `link_image.py` after the comparison.
+- **Writer.** Private region = max(§2 layout, highest referenced `_priv` offset + 1). Offsets past the layout are
+  scratch words: initialised 0, every reference Type 14, at least one Type 14 store and one Type 14 load each, and
+  contiguous after the layout (a referenced offset that leaves a gap is refused). Type 17 against a scratch offset is
+  refused. Facts JSON `layout`: `priv_size` = whole region (unchanged value for every existing kernel),
+  new `slot_words` (§2 layout) and `scratch` = `[{"off", "seg_mod_word"}]`.
+- **Reader** (`--abi`): words past the independently re-read layout must each be referenced, only by Type 14, written
+  and read; they are 0 by the existing seg_mod rule. Facts `private.slot_words`, `private.scratch` (offsets).
+- **link_image** `--abi K.abi`: `private.slot_words` and `private.scratch` = `[{"off", "addr"}]` (DM address at the
+  placement); exit 1 if the region is smaller than the layout or a scratch word is not 0 in the linked image. Without
+  `--abi`, `private.scratch` is `null`. **Coordinator:** `integration/g4_exec.py` does not pass `--abi` yet; either pass
+  it, or take the scratch words from the facts JSON `layout.scratch` (`priv_base`-relative, translate by the seg_mod base).
+- **Cycle model.** No new rule needed: the routed `<dag> = DM(_priv + s)` is a Type 14 load into I/M/L/B, already a DAG
+  write, so the following DAG access pays +1 (UM p. 13-4). New unit checks: routed load into M0 then `DM(I0, M0)` = 9,
+  same with the load into a data register = 8. kroute = 25 (22 words, stalls at 3, 6, 11; hand-counted).
+- **Own test source kroute**: params d, s routed into M0/M1 via `_priv + 10`, `+ 11` and used as circ modifies;
+  g read as data; circ 8, state, sync_out. 1611 bytes, syncCycles 25, sha256 `349f375754e0753c5012f6fa8b32dc5c1aa522553f7078d4fa0fb12793ec6f0d` (pinned).
+- **Negative cases** (`module.kmod.negative`, each checked for its reason): writer: gap after a used scratch word,
+  offset past the layout leaving a gap, scratch only in Type 17, never read, never written; reader: unreferenced word
+  after the scratch words, Type 17 site, never read, non-zero; link_image: non-zero scratch word, `.abi` layout
+  larger than the region.
+- **delayv**: `experimental/llvm-sharc/expected/module/delayv.s` is not in this tree (`delayv.refused` still is), so no
+  row was added. After the llvm merge it is exactly one row (WRITER.md §8 gives it); `module.kmod.build` fails until
+  it is added (`.s` not listed) and also checks the `.s` header `scratch <param> <off>` lines against the writer.
+  Dry run (scratchpad only, not committed): a hand-routed delayv (d → `_priv + 17`, step → `+ 18`) packaged,
+  read and linked with `--loader both`: 19 private words, scratch [17, 18], syncCycles 29.
+- Every existing `.dsp` is byte-identical: kscalar/karrays/kregloop pins, labgain `60ea5a23…`, labnoop `62fa5159…`
+  (pinned tests pass); the 29 llvm modules have no scratch, so writer output is unchanged.
+
+### Build and test (G4-A4)
+
+```
+LAB_JOBS=4 bash scripts/test.sh
+LAB_SNDPULSAR_DIR=/home/ecku/projects/sharc-lab-external/module/snd-pulsar \
+  CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-rel-g4a4 -DCMAKE_BUILD_TYPE=Release
+cmake --build build-rel-g4a4 --parallel 4 && ctest --test-dir build-rel-g4a4 --parallel 4
+python3 module/loader/link_image.py kroute.dsp --abi module/kernels/kmod/kroute.abi --loader both
+```
+
+Results (TEST, 2026-12-28, GCC 13, Python 3.12):
+- `scripts/test.sh` (Debug): **456/456 pass**, 4 skipped (upstream-only), 0 compiler warnings.
+- Clean Release `build-rel-g4a4` with `LAB_SNDPULSAR_DIR`: **456/456 pass, 0 skipped**, 0 compiler warnings.
+- Mutation checks (by hand, reverted): dropping the writer's contiguity check fails 2 `module.kmod.negative` cases;
+  dropping the reader's "scratch word not referenced" check fails 1.
+
+### Evidence and uncertainty (G4-A4)
+
+| item | class | if wrong |
+|---|---|---|
+| scratch sizing, contiguity, value 0 | interface (§9) + TEST (writer, reader, both loaders agree) | — |
+| scratch form rule (Type 14 only, ≥ 1 store and ≥ 1 load) | my reading of §9 ("routed param" pattern); not stated as a rule | a legitimate routing that reads the scratch word by another form would be refused; say so and I relax it |
+| not checked: load targets a DAG register; store precedes load on every path | — | a read-before-write reads 0 (initial value), not the param; the coordinator's lab::v10 run catches it |
+| `.s` header `private words` = region or §2 layout | §9 does not say; both accepted | tighten once the llvm delayv header exists |
+| routed-load stall | DOC (UM p. 13-4), existing rule | — |
+
+### Next checks (G4-A4)
+
+1. Coordinator: merge the llvm delayv, add its single `modules.tsv` row, pass `--abi` (or use `layout.scratch`) in
+   g4_exec and exclude the scratch words from the "no other DM word changes" check.
+2. Settle the scratch form rule (table above) if the llvm delayv uses another form.
+
+---
+
 ## G4 kernel modules (D-031, MODULE-PACKAGING.md §4 + G4-A1 + G4-A2)
 
 - Branch `lab/module`. Base: integration `30ac9ec`, fast-forwarded (`git merge --ff-only`) to `0543aca`

@@ -1,0 +1,11 @@
+# SHARC Lab module lane test kernel (original): two params routed into M registers (G4-A4), a third read as data.
+kernel kroute
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x   sync_in  f32 0xC100
+slot 1 d   param    i32 0xC300
+slot 2 s   param    i32 0xC301
+slot 3 g   param    f32 0xC302
+slot 4 buf circ     f32 0xC240 8 0xC210
+slot 5 n   state    i32 0xC220
+slot 6 y   sync_out f32 0xC104

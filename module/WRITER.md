@@ -202,13 +202,17 @@ Checks:
 
 ## 8. G4 kernel modules (`writer/write_kernel_module.py`, D-031)
 
-Binding interface: include/lab/MODULE-PACKAGING.md §4 with G4-A1 (§6) and G4-A2 (§7).
+Binding interface: include/lab/MODULE-PACKAGING.md §4 with G4-A1 (§6), G4-A2 (§7), G4-A3 (§8) and G4-A4 (§9,
+param routing through scratch words).
 
 Pipeline: `lab-asm --format obj K.s > K.obj.json`, then
 `write_kernel_module.py K.obj.json K.abi K.dsp [--json facts.json] [--trip WORD=N]`.
 The kernel list is `kernels/modules.tsv` (name, source, abi, trips, pin, note). Adding a kernel is one row.
-It holds the 3 own test sources (`kernels/kmod/*.s`, `*.abi`, sha256 pinned) and the 29 llvm `--module` sources
-(`experimental/llvm-sharc/expected/module/*.s`, delayv refused by G4-1; determinism checked, hashes not pinned).
+It holds the 4 own test sources (`kernels/kmod/*.s`, `*.abi`, sha256 pinned) and the 29 llvm `--module` sources
+(`experimental/llvm-sharc/expected/module/*.s`; determinism checked, hashes not pinned). delayv is still refused in
+this tree (`delayv.refused`); once the llvm lane's routed `delayv.s` is merged it is one row
+(`delayv	experimental/llvm-sharc/expected/module/delayv.s	experimental/llvm-sharc/abi/delayv.abi	-	-	llvm lane --module`)
+and `module.kmod.build` fails until that row is there.
 `clip_knee_abs` uses `clip_knee.abi`.
 
 | item | value | evidence |
@@ -216,11 +220,13 @@ It holds the 3 own test sources (`kernels/kmod/*.s`, `*.abi`, sha256 pinned) and
 | input | lab.obj.v1: keys in order, schema/section/space, 12-digit words, relocs sorted, field = addend in the field width, signed addend range (Q-G4-7), `externs` = referenced names sorted (Q-G4-8) | MODULE-PACKAGING §3, §6 |
 | symbols | imports EXT scnum 0: `input0..input<nIn-1>`, `ret_sync`. Defined STAT: `sync` seg_sync 0; `_out<j>` seg_mod 5 + j; `_priv` seg_mod 6 + nS + nIn (only with private words) | §4 (DOC-3P loader facts §1) |
 | seg_sync | object words. Defined-symbol fields are rewritten to `sym.value + addend` (sync: the internal offset; `_out<j>`: 5 + j; `_priv`: 6 + nS + nIn + k). Import fields stay = addend (0) | §1, FORMAT §4 |
-| allowed sites | `ret_sync`: t2 Type 8 JUMP; `sync`: t2 Type 8, 0 ≤ k < n; `inputN`: t3 0xAE (read via I7), k = 0, N < nIn; `_out<j>`: t3 0xAE/0xAF, k = 0, j < nS; `_priv`: t3 Type 14 (0x10/0x11) or Type 17 into I/B, 0 ≤ k < private size. Anything else is refused | §2, §3 |
-| seg_mod | `next 0, fnInit 0, fnSync (t4 → sync), fnAsync 0, changed 0`, nS sync-out words + 1 spare, nIn input words (t4 → inputN), private region in .abi order (state 1, state_array/param_array N, circ L buffer words + pointer). No preset words (HYP-P2). All 0 except the circ pointer = `_priv.value + buffer offset` with a t4 relocation against `_priv` (G4-4). param_array words are 0 (G4-2, HYP-P4) | §4, §7 |
+| allowed sites | `ret_sync`: t2 Type 8 JUMP; `sync`: t2 Type 8, 0 ≤ k < n; `inputN`: t3 0xAE (read via I7), k = 0, N < nIn; `_out<j>`: t3 0xAE/0xAF, k = 0, j < nS; `_priv`: t3 Type 14 (0x10/0x11) or Type 17 into I/B, 0 ≤ k < §2 layout; k ≥ layout (scratch): Type 14 only. Anything else is refused | §2, §3, §9 |
+| scratch words (G4-A4) | `_priv` offsets past the §2 layout. They must be exactly layout, layout + 1, … (no gap: an offset that leaves an unreferenced word between it and the layout is refused), every reference is Type 14, and each word has at least one Type 14 store (0x11) and one Type 14 load (0x10). Whether the load targets a DAG register and the store precedes it on every path is not checked (instruction selection; the value is the same) | §9 |
+| seg_mod | `next 0, fnInit 0, fnSync (t4 → sync), fnAsync 0, changed 0`, nS sync-out words + 1 spare, nIn input words (t4 → inputN), private region in .abi order (state 1, state_array/param_array N, circ L buffer words + pointer), then the scratch words (0). Region size = max(§2 layout, highest referenced `_priv` offset + 1). No preset words (HYP-P2). All 0 except the circ pointer = `_priv.value + buffer offset` with a t4 relocation against `_priv` (G4-4). param_array words are 0 (G4-2, HYP-P4) | §4, §7 |
 | seg_desc | `nIn, 0, nS, syncCycles, 0, flags 0`, then per pad (inputs = sync_in + param in slot order, then sync_out): i32 `0x8001, 0x80000000, 0x7FFFFFFF`; f32 `0x8002, 0xBF800000 (-1.0f), 0x3F800000 (1.0f)` | §4 (HYP-P1 params are pads, HYP-P3 ranges) |
 | syncCycles | `max(flow_model bound, seg_sync length)`. The length floor keeps the upstream convention "syncCycles = seg_sync length" (FORMAT §8) as a lower bound and the reader's check; it only matters for kernels whose worst path skips code (clip_knee 17 → 18, clip_knee_abs 18 → 19) | CYCLES.md §5 |
 | seg_name | `lab_<kernel>`, `SHARC Lab <kernel> kernel (original, sharc-kc)`, then per pad `<slot name>`, `<slot name> (<kind> <type>)` | names from the .abi; format chosen here (HYP, no vendor rule known) |
+| facts JSON `layout` | `priv_base`; `priv_size` = whole private region (slots + scratch); `slot_words` = §2 layout; `scratch` = `[{"off": k, "seg_mod_word": priv_base + k}, …]` (empty without routed params); `private` = the slot list; `inputs`, `outputs` | §9 |
 | determinism | timdat 0, no environment input; `module.kmod.build` builds twice with TZ / SOURCE_DATE_EPOCH changed and compares bytes | TEST |
 
 Own test sources (all slot kinds between them; `module.kmod.build` checks the coverage):
@@ -230,6 +236,7 @@ Own test sources (all slot kinds between them; `module.kmod.build` checks the co
 | kscalar | sync_in, param, state, sync_out | 2-word loop ×4, non-delayed conditional PC-relative jump | 1156 | 21 | `2c81f067…5a570f51` |
 | karrays | sync_in, param_array 4, circ 4, state_array 3, sync_out f32 + i32 | circ via B0/L0/I0, Type 3/4 streams, loop ×4, non-delayed CALL/RTS, absolute internal `IF GE JUMP` (t2 → sync) | 1366 | 46 | `04cc872d…5fe8b8` |
 | kregloop | sync_in, param i32, sync_out | `LCNTR = R1` guarded to 1..255 (trip 7=255), Type 9 with ELSE | 1117 | 269 | `dd7d5094…89d2f843` |
+| kroute | sync_in, 2 routed params i32 (d → M0, s → M1 via scratch `_priv + 10`, `+ 11`), param f32, circ 8, state, sync_out | straight line; routed M used as circ modify (Type 3), 3 DAG stalls | 1611 | 25 | `349f3757…93ec6f0d` |
 
 Validation (TEST, every listed kernel):
 - `module.kmod.reader`: `read_module.py MODULE --abi K.abi` reports no error. The reader (no writer code) checks every
@@ -240,6 +247,14 @@ Validation (TEST, every listed kernel):
   `--abi` an independent re-reading of the .abi (pads, outputs, private size, circ pointer offsets, pad types and
   names).
 - `module.kmod.inspector`: tools/module-inspector parses each module with no errors and both layout checks true.
-- `module.kmod.negative`: 16 object, 4 writer and 6 .abi refusals; 14 reader rejections of mutated modules; 7
-  link_image refusals; each prints its reason.
+- `module.kmod.negative`: 16 object, 4 writer and 6 .abi refusals; 5 scratch refusals on kroute (gap after a used
+  scratch word, a referenced offset past the layout leaving a gap, scratch only in Type 17, never read, never
+  written; each checked for its reason); 18 reader rejections of mutated modules (4 scratch: unreferenced word after
+  the scratch words, Type 17 site, never read, non-zero); 9 link_image refusals (2 scratch: non-zero scratch word,
+  `.abi` layout larger than the region) and `private.scratch` = null without `--abi`.
+- `module.kmod.build` also checks the `.s` header `scratch <param> <off>` lines against `layout.scratch` and that the
+  routed params are scalar params in `.abi` slot order; the header's `private words` may name either the whole region
+  or the §2 layout.
+- `module.kmod.link` passes `--abi` and checks `private.slot_words` and `private.scratch` (offset, DM address) at the
+  3 placements for both loaders.
 - labgain.dsp and labnoop.dsp are unchanged (`module.writer.build`, `module.noop.build`, pinned hashes).

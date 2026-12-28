@@ -98,6 +98,13 @@ lab-asm, hand-counted): straight line 6, 1-word loop N = 2: 9 and N = 3: 8, 2-wo
 non-delayed conditional jump 8, DAG write then use 7, CALL/RTS 10, register loop with bound 5: 17, nested loops 28,
 and 8 refusals plus raw-word refusals (Type 1, PM accesses, LCNTR = 0, falling off the end).
 
+**Routed params (G4-A4).** The routing `Rk = DM(input<i>, I7); DM(_priv + s) = Rk; <dag> = DM(_priv + s);` needs no new
+rule: the third word is a Type 14 load into I/M/L/B, which the model already counts as a DAG register write, so the
+next DAG-addressing word (Type 3/4/15) pays +1 (UM p. 13-4). The Type 14 store and load of the same internal word
+cost 1 each (no memory stall, §1 preconditions). Unit checks: routed load into M0 followed by `DM(I0, M0)` 9
+(entry +1, use +1), the same with the load into a data register 8. kroute: 22 words, stalls at words 3 (after the
+I0 load), 6 and 11 (after the routed M0 and M1 loads), 25 cycles (hand-counted).
+
 **Trip bound (HYP-C2).** The .abi carries no loop bound. `kernels/modules.tsv` gives it per kernel:
 - `pow_n` `8=65535`: the guard skips the loop for n ≤ 0 and for n − 65536 ≥ 0 (`IF LE`/`IF GE` before the DO), so
   1 ≤ n ≤ 65535; the oracle rows use counts up to 65535 (oracle/A8-KERNELS-SCHEMA.md).

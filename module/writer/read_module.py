@@ -12,6 +12,9 @@ Usage: read_module.py FILE.dsp [--abi KERNEL.abi]  -> JSON facts on stdout, exit
 G4 kernel modules (MODULE-PACKAGING.md s.4): every relocation site, the pads,
 the private region (_priv) and its circ pointers are checked; --abi re-reads the
 kernel .abi independently and compares pads, names and the private layout.
+G4-A4 (s.9): with --abi, private words past the s.2 slot layout are scratch words:
+each must be 0, referenced only by Type 14 DM(_priv + k), written and read, and the
+scratch words must follow the layout without a gap (facts private.scratch).
 """
 from __future__ import annotations
 
@@ -245,6 +248,7 @@ class Reader:
         # relocations and the instruction forms at each site
         imports = set()
         ret_sites = []
+        self.priv_sites = []                     # (seg_sync word, top byte, private offset) for check_abi
         mod_rel = {}
         for s in self.secs:
             for vaddr, symndx, rtype in s["relocs"]:
@@ -305,6 +309,8 @@ class Reader:
                         if not form or not priv_lo <= field < priv_lo + priv_n:
                             self.err(f"{at}: private site is not Type 14 DM(_priv + k) or Type 17 I/B = _priv + k "
                                      f"inside the private region (field 0x{field:x})")
+                        else:
+                            self.priv_sites.append((vaddr, top, field - priv_lo))
                     else:
                         self.err(f"{at}: type-3 relocation against an unexpected symbol")
                 else:
@@ -368,8 +374,22 @@ class Reader:
         size = off
         if (f.get("numIn"), f.get("numSyncOut")) != (len(pads), len(outs)):
             self.err(f"abi: {len(pads)} pads / {len(outs)} outputs, module {f.get('numIn')} / {f.get('numSyncOut')}")
-        if f.get("private", {}).get("words") != size:
-            self.err(f"abi: {size} private words, module {f.get('private', {}).get('words')}")
+        words = f.get("private", {}).get("words", 0)
+        if words < size:
+            self.err(f"abi: {size} private words, module {words}")
+        # G4-A4: scratch words size..words-1 (one per routed param, after the slot layout)
+        scratch = list(range(size, words))
+        for k in scratch:
+            tops = [t for _, t, o in getattr(self, "priv_sites", []) if o == k]
+            if not tops:
+                self.err(f"abi: private word {k} past the {size}-word slot layout is not referenced "
+                         "(scratch words follow the layout without a gap, G4-A4)")
+            elif any(t not in (0x10, 0x11) for t in tops):
+                self.err(f"abi: scratch word {k} is referenced by a form other than Type 14 DM(_priv + k)")
+            elif 0x11 not in tops or 0x10 not in tops:
+                self.err(f"abi: scratch word {k} is {'never written' if 0x11 not in tops else 'never read'} by Type 14")
+        f["private"]["slot_words"] = size
+        f["private"]["scratch"] = scratch
         if f.get("private", {}).get("pointers", {}) != ptrs:
             self.err(f"abi: circ pointers {ptrs}, module {f.get('private', {}).get('pointers')}")
         want = [{"i32": "0x00008001", "f32": "0x00008002"}.get(s[3], "?") for s in pads + outs]
