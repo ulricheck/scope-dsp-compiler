@@ -1486,3 +1486,91 @@ None.
 Coordinator three-way (integration/): run each row on lab-asm words and the
 lab machine; compare out/state words, and the error class only for the 51
 bitcrush rejections. Verify the sha256 above first.
+
+# Oracle handoff (contract v0.11: lab.v11ops.v1, lab.a8v11.v1, studio T2 predictions)
+
+- Base: 8801cce (lab/oracle = main at D-033). The O11-1 ruling (DOMAIN_V11
+  §3.2, main 7cc31f3) was received as a coordinator message and applied; this
+  branch was not rebased onto 7cc31f3.
+- Sources read: include/lab/DOMAIN_V11.md, contract_v11.hpp, D-033, the older
+  DOMAIN_V*.md, the oracle's own v3…v10 / a8 / a8v9 / a8v10 models, kernel C
+  and .abi files, TR/UM text for MODE1, RND32, FIX/FLOAT. Not read or used:
+  machine/, any lab C++ output, integration/studio_kit/rnd32_check.py.
+- Studio TSV: the generator reads columns 1, 2 and 4 only (split at most 4
+  times, field 4 never indexed). Columns 6 (got) and 7 (ok) were never read.
+  After generation, as a self-check only, out_rnd32_1 was compared with
+  column 5 (want): 136/136 equal. The committed predictions were not changed
+  after that comparison.
+- Paths changed (oracle/ only): v11_exact.py, generate_v11.py, V11-SCHEMA.md,
+  a8v11_exact.py, generate_a8v11.py, A8V11-SCHEMA.md, a8v11/rows.json,
+  a8v11/studio_t2_predicted.json, tests/{v11_second,a8v11_second,common_v11,
+  common_a8v11}.py, tests/test_v11_{ops,repeat,second,mutation}.py,
+  tests/test_a8v11_{rows,studio,repeat,second,mutation}.py, CMakeLists.txt
+  (9 CTests), HANDOFF.md.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v11.py --seed 21065 --count 1024 | sha256sum
+python3 -I -B oracle/generate_a8v11.py --check oracle/a8v11/rows.json
+python3 -I -B oracle/generate_a8v11.py --studio --check oracle/a8v11/studio_t2_predicted.json
+CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+~~~
+
+## Results (TEST)
+
+- lab.v11ops.v1 seed 21065 count 1024: sha256
+  fa6283809712c025f9c0747f2e348c01ce50e90649cfbdf34ae625c175467b35,
+  3915 rows (ok 3034, unsupported_number 487, unsupported_state 266,
+  bad_register 87, bad_address 28, unsupported 12).
+- oracle/a8v11/rows.json sha256
+  7139cf80bdb9f20b74e9744bb28c29f345f3f83fd9cec31aa2e795d434a20a30 (9954 rows).
+- oracle/a8v11/studio_t2_predicted.json sha256
+  590fd70dc999dea28d5afe29fa8a5f21d104bbbaedbe1440220b346be20bd742
+  (136 rows, 17 kernels × 8; 33 rows predict a different word under
+  MODE1 = 0 than under 0x00010000: attenuverter 1, clip_knee 3,
+  clip_knee_abs 3, comp_knee 2, decay_nest 2, gain_f32 3, mixer2 3,
+  ms_width 4, muladd 2, q31_pan 3, quant 3, shaper2 4; all 136 ok).
+- MODE1 = 0x00010000 equals v0.10: every row of the v0.3/v0.5/v0.8/v0.9/
+  v0.10 outputs (seed 21065, count 1024) converted to v0.11 gives the old
+  outcome (FLOAT: X carries the 8 bits below binary32, r unchanged); every
+  a8 / a8v9 / a8v10 source row reproduced under 0x00010000.
+- Second methods: v11_second (integer F40) agrees with every row of seeds
+  21065 and 7; a8v11_second (integer F40, all arms first, DM word map for
+  I7 = 0 and 1) agrees with every committed row and every studio row in
+  both modes.
+- Mutations: 33 of v11_exact.py, 27 of a8v11_exact.py, all caught.
+- 19 older pinned outputs, the A8 manifest and the a8v9 / a8v10 rows unchanged.
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` (Debug, ./build): 477 tests, 463 passed, 14 skipped (module.* and integration.studio_kit.rehearsal*, pre-existing skips), 0 failed, including oracle.v11.{ops,repeat,second,mutation} and oracle.a8v11.{rows,studio,repeat,second,mutation}.
+
+## Evidence
+
+TEST: two independent methods per schema agree on every emitted row; the
+studio file is a blind prediction (OBS comparison is the coordinator's).
+
+## Uncertainty
+
+- O11-1 (resolved by ruling, DOMAIN_V11 §3.2): FIX / FIX BY with |v| < 2³¹ and
+  |RNE(v)| ≥ 2³¹ is unsupported_number (RND32 = 0 only). Hand rows 4effffff:ff,
+  ceffffff:ff (FIX and TRUNC), ±(1 − 2⁻³²) BY 31; a8v11 edge rows q31_pan
+  (aux ±0x55555555, pan 1.5) and quant (in ±65535, steps 32768.5). Before the
+  ruling the -2³¹ side was emitted as ok (0x80000000) in coverage; now rejected.
+- O11-2 (run() with pc == stop checks no MODE1): not covered, as instructed.
+- C memory model (HYP): C scalars in 40-bit registers, every pointer-slot
+  access a 32-bit DM access, no store-to-load forwarding (blockgain buf[k],
+  fir8 snap[k]). A listing that keeps a value in a register across a store
+  would give different RND32 = 0 words for those kernels.
+- FLOAT under RND32 = 1 now leaves X ≠ 0 (DOMAIN_V11 §3.3): the one visible
+  change against v0.10 rows.
+- lab.a8v11.studio.v1 head carries extra keys (mode1, source, source_sha256,
+  columns_read) and rows carry out_rnd32_1 / modes_differ for information.
+
+## Blockers
+
+None.
+
+## Next check
+
+Coordinator: compare studio_t2_predicted.json `out` with T2b observations
+(MODE1 = 0) and the existing column 6; run lab.v11ops.v1 and lab.a8v11.v1
+three-way against the machine lane.

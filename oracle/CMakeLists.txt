@@ -89,3 +89,17 @@ foreach(t IN ITEMS rows repeat second mutation)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_a8v10_${t}.py)
   set_tests_properties(oracle.a8v10.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
 endforeach()
+
+# Contract v0.11 (D-033): MODE1 state, 40-bit register file, RND32, MODE1 stores (oracle/V11-SCHEMA.md).
+foreach(t IN ITEMS ops repeat second mutation)
+  add_test(NAME oracle.v11.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v11_${t}.py)
+  set_tests_properties(oracle.v11.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
+endforeach()
+
+# A8 kernels under contract v0.11 MODE1 (lab.a8v11.v1) and the studio T2 predictions (oracle/A8V11-SCHEMA.md).
+foreach(t IN ITEMS rows studio repeat second mutation)
+  add_test(NAME oracle.a8v11.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_a8v11_${t}.py)
+  set_tests_properties(oracle.a8v11.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
+endforeach()
