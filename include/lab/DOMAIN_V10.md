@@ -55,7 +55,13 @@ LEFTZ 1000 1000, LEFTO 1000 1100, FPACK 1001 0000 and FUNPACK 1001 0100.
     - **FDEP/FEXT:** bit6 = imm[5:0] and len6 = imm[11:6].
   - btst_i requires RN = 0.
 - **Execute-level field rules** (as v0.9 O9-1): imm ≥ 4096 on an _i op is
-  `unsupported`. Unused register fields are ignored.
+  `unsupported`.
+  - **Amendment (O10-1, oracle lane):** for the data8 _i ops (all except
+    fdep*/fext*), an imm whose bits 11:8 are not the sign extension of
+    imm[7] is also `unsupported` at execute level, the same rule as the
+    decoder.
+    - Example: lshift_i with imm = 0x0fd is `unsupported`; imm = 0xffd
+      means n = −3. Unused register fields are ignored.
 
 ## 2. Register model
 
