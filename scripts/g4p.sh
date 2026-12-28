@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# G4p acceptance (D-031, MODULE-PACKAGING.md): the G3i list + module packaging; clean Debug and Release trees, GCC 13,
+# the upstream host-only loader required (LAB_SNDPULSAR_DIR, read only; no hardware, no operator step).
+set -euo pipefail
+export CC="${CC:-/usr/bin/gcc-13}"
+export CXX="${CXX:-/usr/bin/g++-13}"
+cd "$(dirname "$0")/.."
+j=${LAB_JOBS:-4}
+export LAB_SNDPULSAR_DIR="${LAB_SNDPULSAR_DIR:-/home/ecku/projects/sharc-lab-external/module/snd-pulsar}"
+[[ -f $LAB_SNDPULSAR_DIR/tools/pulsar_modules.py ]] || { echo "LAB_SNDPULSAR_DIR not a snd-pulsar checkout"; exit 1; }
+[[ $j =~ ^[1-9][0-9]*$ ]] || exit 2
+expected=(contract vectors decoder.valid decoder.invalid machine.product machine.alias
+          machine.errors oracle.exact oracle.repeat integration.selftest integration.tsv
+          integration.review integration.protocol integration.g2 integration.alias
+          integration.negative contract.v2 decoder.v2.valid decoder.v2.invalid
+          decoder.v2.sweep machine.v2.ssfr machine.v2.memory machine.v2.branch machine.v2.kernel
+          machine.v2.atomic oracle.v2.exact oracle.v2.repeat oracle.v2.rejected integration.v2.selftest
+          integration.v2.tsv integration.v2.review integration.v2.kernel integration.v2.ssfr
+          integration.v2.negative integration.v2.protocol mismatch.stimulus mismatch.discriminate
+          mismatch.reject integration.g21k.v1 integration.g21k.v2
+          contract.v3 decoder.v3.valid decoder.v3.invalid decoder.v3.sweep
+          machine.v3.float machine.v3.flags machine.v3.cond machine.v3.memory machine.v3.kernels
+          machine.v3.atomic machine.v3.random oracle.v3.exact oracle.v3.repeat oracle.v3.kernels
+          integration.v3.selftest integration.v3.tsv integration.v3.asm integration.v3.ops
+          integration.v3.cond integration.v3.kernels integration.v3.negative integration.v3.protocol
+          machine.v3.v031 contract.v4 integration.v4.selftest integration.v4.tsv integration.v4.asm
+          integration.v4.ops integration.v4.jumps integration.v4.kernels integration.v4.negative
+          integration.v4.protocol integration.v4.v3-ops integration.v4.v3-cond integration.v4.v3-kernels
+          decoder.v4.valid decoder.v4.invalid decoder.v4.sweep decoder.v4.v3_equiv machine.v4.jump machine.v4.mf
+          machine.v4.random machine.v4.program machine.v4.atomic machine.v4.v3same oracle.v4.exact oracle.v4.kernels
+          oracle.v4.repeat oracle.v4.mutation
+          contract.v5 integration.v5.selftest integration.v5.tsv integration.v5.asm integration.v5.ops
+          integration.v5.jumps integration.v5.kernels integration.v5.negative integration.v5.protocol
+          integration.v5.v4-ops integration.v5.v4-jumps integration.v5.v4-kernels integration.v5.v3-ops
+          integration.v5.v3-cond integration.v5.v3-kernels
+          decoder.v5.valid decoder.v5.invalid decoder.v5.sweep decoder.v5.v4_equiv machine.v5.jumppc machine.v5.overlap machine.v5.random machine.v5.program machine.v5.atomic machine.v5.v4same oracle.v5.ops oracle.v5.kernels oracle.v5.repeat oracle.v5.mutation
+          contract.v6 integration.v6.selftest integration.v6.tsv integration.v6.asm integration.v6.branches
+          integration.v6.ops integration.v6.kernels integration.v6.negative integration.v6.protocol
+          integration.v6.v5-ops integration.v6.v5-jumps integration.v6.v5-kernels integration.v6.v5-negative
+          integration.v6.v4-ops integration.v6.v4-jumps integration.v6.v4-kernels integration.v6.v3-ops
+          integration.v6.v3-cond integration.v6.v3-kernels
+          research.g21k.v6.kernels research.g21k.v6.corpus research.g21k.v6.reject research.g21k.v6.fields
+          decoder.v6.valid decoder.v6.invalid decoder.v6.sweep decoder.v6.v5_equiv machine.v6.call machine.v6.fields machine.v6.random machine.v6.program machine.v6.atomic machine.v6.v5same oracle.v6.ops oracle.v6.kernels oracle.v6.repeat oracle.v6.mutation
+          contract.v7 integration.v7.selftest integration.v7.tsv integration.v7.asm integration.v7.loops
+          integration.v7.ops integration.v7.kernels integration.v7.negative integration.v7.protocol
+          integration.v7.v6-ops integration.v7.v6-branches integration.v7.v6-kernels integration.v7.v6-negative
+          integration.v7.v5-ops integration.v7.v5-jumps integration.v7.v5-kernels integration.v7.v5-negative
+          integration.v7.v4-ops integration.v7.v4-jumps integration.v7.v4-kernels integration.v7.v3-ops
+          integration.v7.v3-cond integration.v7.v3-kernels
+          decoder.v7.invalid decoder.v7.sweep decoder.v7.v6_equiv decoder.v7.valid
+          machine.v7.atomic machine.v7.fields machine.v7.loop machine.v7.program machine.v7.random machine.v7.v6same
+          oracle.v7.kernels oracle.v7.mutation oracle.v7.ops oracle.v7.repeat
+          research.g21k.v7.corpus research.g21k.v7.fields research.g21k.v7.kernels research.g21k.v7.reject
+          contract.v8 integration.v8.selftest integration.v8.tsv integration.v8.asm integration.v8.ops integration.v8.kernels integration.v8.negative integration.v8.protocol integration.v8.v7-loops integration.v8.v7-ops integration.v8.v7-kernels integration.v8.v7-negative integration.v8.v6-ops integration.v8.v6-branches integration.v8.v6-kernels integration.v8.v6-negative integration.v8.v5-ops integration.v8.v5-jumps integration.v8.v5-kernels integration.v8.v5-negative integration.v8.v4-ops integration.v8.v4-jumps integration.v8.v4-kernels integration.v8.v3-ops integration.v8.v3-cond integration.v8.v3-kernels
+          decoder.v8.invalid decoder.v8.sweep decoder.v8.v7_equiv decoder.v8.valid machine.v8.alu machine.v8.cop machine.v8.fields machine.v8.random machine.v8.v7same oracle.v8.kernels oracle.v8.mutation oracle.v8.ops oracle.v8.repeat research.g21k.v8.corpus research.g21k.v8.fields research.g21k.v8.kernels research.g21k.v8.reject
+          integration.asm.roundtrip assembler.unit assembler.roundtrip assembler.corpus assembler.reject assembler.kernels
+          integration.a8.threeway oracle.a8.rows oracle.a8.second oracle.a8.mutation
+          contract.v9 decoder.v9.invalid decoder.v9.sweep decoder.v9.v8_equiv decoder.v9.valid integration.v9.asm integration.v9.kernels integration.v9.ops machine.v9.dag machine.v9.fields machine.v9.random machine.v9.seq machine.v9.v8same oracle.v9.kernels oracle.v9.mutation oracle.v9.ops oracle.v9.repeat oracle.v9.second research.g21k.v9.corpus research.g21k.v9.fields research.g21k.v9.kernels research.g21k.v9.reject
+          llvm_sharc.v9.golden llvm_sharc.v9.emulator
+          contract.v10 decoder.v10.invalid decoder.v10.sweep decoder.v10.v9_equiv decoder.v10.valid integration.v10.asm integration.v10.kernels integration.v10.ops machine.v10.cop machine.v10.fields machine.v10.random machine.v10.shift machine.v10.v9same oracle.v10.kernels oracle.v10.mutation oracle.v10.ops oracle.v10.repeat oracle.v10.second research.g21k.v10.corpus research.g21k.v10.fields research.g21k.v10.kernels research.g21k.v10.reject
+          integration.a8v9.threeway oracle.a8v9.rows oracle.a8v9.repeat oracle.a8v9.second oracle.a8v9.mutation
+          llvm_sharc.v10.asm.xorshift llvm_sharc.v10.asm.bitcrush llvm_sharc.v10.asm.field12 llvm_sharc.v10.asm.flagrot llvm_sharc.v10.golden llvm_sharc.v10.emulator
+          integration.a8v10.threeway oracle.a8v10.rows oracle.a8v10.repeat oracle.a8v10.second oracle.a8v10.mutation
+          assembler.obj.forms assembler.obj.reject assembler.obj.property
+          llvm_sharc.module.emulator
+          research.g21k.reloc.fixture research.g21k.reloc.consistency research.g21k.reloc.findings research.g21k.reloc.reader
+          research.g21k.kmod.fixture research.g21k.kmod.consistency research.g21k.kmod.findings
+          module.kmod.build module.kmod.reader module.kmod.inspector module.kmod.reimpl module.kmod.negative module.kmod.cycles module.kmod.link module.kmod.upstream
+          module.loader.upstream module.noop.upstream
+          integration.g4.reloc.synthetic integration.g4.reloc.kmod integration.g4.exec integration.g4.exec.negative)
+for f in experimental/llvm-sharc/expected/module/*.s; do expected+=("llvm_sharc.module.asm.$(basename "$f" .s)"); done
+for cfg in Debug Release; do
+  dir=build-g4p-${cfg,,}
+  
+  rm -rf "$dir"
+  cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE=$cfg >/dev/null
+  grep -q 'CMAKE_CXX_COMPILER:FILEPATH=.*g++-1[3-9]' "$dir/CMakeCache.txt" || { echo "not GCC 13+"; exit 1; }
+  cmake --build "$dir" --parallel "$j" >/dev/null
+  listed=$(ctest --test-dir "$dir" -N)
+  for t in "${expected[@]}"; do
+    grep -qE "Test +#[0-9]+: $t\$" <<<"$listed" || { echo "MISSING ctest $t in $cfg"; exit 1; }
+  done
+  echo "== $cfg ($dir): $(grep -c 'Test *#' <<<"$listed") tests listed"
+  out=$(ctest --test-dir "$dir" --output-on-failure --parallel "$j") || { echo "$out"; exit 1; }
+  echo "$out" | tail -12
+  for t in module.kmod.upstream module.loader.upstream module.noop.upstream; do
+    if echo "$out" | grep -qE "[0-9]+ - $t \(Skipped\)"; then echo "SKIPPED required test $t in $cfg"; exit 1; fi
+  done
+done

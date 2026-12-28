@@ -126,3 +126,13 @@ offset). Both are valid loader input (§1). Hence:
 - **G4-4 (circ pointer):** the pointer word's initial value is the buffer start, written as a
   **type-4 relocation** against `_priv` with the buffer offset as field (`sym.value + addend`).
 - **G4-5:** `_priv` alone (offset 0) and `_priv + k` are both valid; asm21k accepts both.
+
+## 8. Amendment G4-A3 (2026-12-28, after the module lane's delivery e96193f)
+
+- **Register loop bounds:** kept in `module/kernels/modules.tsv` (`trips WORD=N`, HYP-C2, the bounding
+  guard named in the note) for G4p. A later step may move them into the `.abi`.
+- **Budget:** syncCycles is reported, not limited. A module whose syncCycles exceeds the per-sample
+  budget (937 cycles at 60 MHz, A-2) is packaged and checked but marked **over budget, not
+  loadable** in STATUS. In G4p this is only pow_n (65550, from its 0..65535 register count).
+- **syncCycles floor:** max(model bound, seg_sync length) is accepted (clip_knee 18, clip_knee_abs 19).
+- **Names:** seg_name `lab_<kernel>`, pads `<slot>` / `<slot> (<kind> <type>)` are accepted.

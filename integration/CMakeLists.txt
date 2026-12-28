@@ -298,3 +298,29 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND EXISTS "${PROJECT_SOURCE_D
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/a8v10_threeway.py
                    ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v10probe>)
 endif()
+
+# G4p (D-031, MODULE-PACKAGING §5/§6): lab.obj.v1 against asm21k COFF relocation tables (research/g21k).
+if(TARGET lab-asm AND EXISTS "${PROJECT_SOURCE_DIR}/research/g21k/fixtures/reloc_kmod_relocs.tsv")
+  add_test(NAME integration.g4.reloc.synthetic
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g4_reloc.py $<TARGET_FILE:lab-asm>
+                   ${PROJECT_SOURCE_DIR}/research/g21k/fixtures/reloc ${PROJECT_SOURCE_DIR}/research/g21k/fixtures reloc_g4
+                   r01_extern_data,r02_extern_jump,r05_module_shape)
+  add_test(NAME integration.g4.reloc.kmod
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g4_reloc.py $<TARGET_FILE:lab-asm>
+                   ${PROJECT_SOURCE_DIR}/experimental/llvm-sharc/expected/module ${PROJECT_SOURCE_DIR}/research/g21k/fixtures reloc_kmod
+                   attenuverter,biquad,bitcrush,blockgain,clip_knee_abs,clip_knee,comb,comp_knee,decay_nest,field12,fir8,flagrot,gain_f32,gain_q31,iclamp,mixer2,ms_width,muladd,onepole,phase64,phase_acc,phase_u32,pow_n,q31_pan,quant,rect_limit,shaper2,smooth8,xorshift)
+endif()
+
+# G4p (D-031, MODULE-PACKAGING §5): relocated kernel modules on lab::v10 against the oracle rows.
+# With LAB_SNDPULSAR_DIR set, link_image runs both loaders (re-implemented and upstream host-only) and requires agreement.
+if(TARGET lab-asm AND TARGET integration_v10probe AND EXISTS "${PROJECT_SOURCE_DIR}/module/kernels/modules.tsv")
+  add_test(NAME integration.g4.exec
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g4_exec.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v10probe> ${CMAKE_CURRENT_BINARY_DIR}/g4_exec
+                   "${LAB_SNDPULSAR_DIR}")
+  add_test(NAME integration.g4.exec.negative
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g4_exec.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v10probe> ${CMAKE_CURRENT_BINARY_DIR}/g4_exec_neg
+                   "" --corrupt)
+  set_tests_properties(integration.g4.exec integration.g4.exec.negative PROPERTIES TIMEOUT 900)
+endif()

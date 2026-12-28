@@ -1141,3 +1141,65 @@ Merged through `integration/g2` into main at this commit.
 - **Next candidates:** G4 packaging of lab-asm output; EXP/LEFTZ in a later
   contract; the ADI C-runtime I7 ABI point.
 
+## 2026-12-28 · G4p (packaging of lab-asm output, D-031): ACCEPTED offline
+
+- **Interfaces:** include/lab/MODULE-PACKAGING.md (289b9e3) plus amendments
+  G4-A1 (e4498d4, 5d5b489), G4-A2 (21e3954) and G4-A3. Loader facts are
+  DOC-3P (snd-pulsar ff06f21, read only). Per-instance state lives in
+  seg_mod. Slot operands become relocations (`inputN`, `_out<j>`,
+  `_priv + off`, `ret_sync`). Assumptions HYP-P1 (params are sync pads),
+  HYP-P2 (no preset words), HYP-P3 (f32 pad range), HYP-P4 (param_array
+  written by the host, initialised 0), HYP-C1/C2 (cycle model).
+- **Lanes** (scope checked: each touched only its own folder):
+  - g21k 76f0caf and 751c5aa: asm21k COFF relocation reference, with its own
+    COFF reader. 25 synthetic sources, then all 29 sharc-kc `--module`
+    sources (0 rejects, 0 warnings, all linked; 237 relocations, of which 13
+    are internal). Eight asm21k behaviours differing from the interface were
+    raised as Q-G4-1…8 and answered in G4-A1.
+  - assembler cf62baa and 70a962a: `lab-asm --format obj` (lab.obj.v1). 72
+    rejection probes, including every form asm21k accepts silently.
+    Property test: obj words with the relocations resolved equal
+    `--format words`. `--format words` is byte-identical on 83 sources × 8
+    option sets. Mutation check 13/13.
+  - llvm eb7fcbd: `sharc-kc --module` for 29 kernels. delayv is refused
+    (G4-A2: it would need Type 15 DAG moves). The absolute emission is
+    byte-identical. Emulator check at two placements.
+  - module e96193f: `write_kernel_module.py`, a flow cycle model with loops,
+    reader/inspector/re-implemented and upstream loader extensions, and
+    `link_image.py`. 32 modules (29 kernels + 3 own sources) are
+    deterministic. labgain/labnoop are byte-identical.
+- **Coordinator checks (TEST):**
+  - `integration.g4.reloc.kmod`: for all 29 kernels, lab.obj.v1 against the
+    asm21k COFF tables. The 224 extern relocations are equal (word, type,
+    symbol, field). Internal references agree at the linked level at seg_sync
+    0x9000 and 0x8A37, and the asm21k image reproduces ld21k's link. The
+    negative control (one bit in a relocated field, or in a plain word) is
+    caught in 29/29. `integration.g4.reloc.synthetic` does the same for the 3
+    in-scope synthetic sources; lab-asm rejects the other 22.
+  - `integration.g4.exec`: each kernel goes lab-asm obj → .dsp → link_image,
+    with both loaders, which must agree, at DSP 0 (0x8200/0xC520) and DSP 5
+    (0x9000/0xD000). It then runs on lab::v10, with junk registers and
+    three entry statuses: 19,200 runs. 21 kernels reproduce the independent
+    oracle rows (lab.a8, lab.a8v9, lab.a8v10): outputs, state,
+    state_array, circ buffers and pointers (translated to the module frame),
+    and the error class on rejected rows. The 8 oldest kernels (no oracle
+    rows) are checked DIFFERENTIALLY against their absolute images only.
+    Every run has no stray DM write and I7/M7/B7/L7 intact, and the maximum
+    steps ≤ syncCycles. The negative control (`.negative`) is detected in
+    29/29.
+  - One harness correction: the first version also required I0–I6/M/B to be
+    unchanged. That is wrong for the v0.9 kernels (IR-SUBSET-V9 §4 makes them
+    scratch), so it now uses the a8v9 rule.
+- **Gate:** `scripts/g4p.sh` (the G3i list plus 49 G4p tests and the
+  `llvm_sharc.module.asm.*` tests; LAB_SNDPULSAR_DIR required, and the
+  upstream tests must not skip): 456/456 in Debug and Release.
+- **Over budget:** pow_n, syncCycles 65550 > 937 (60 MHz). It is packaged and
+  checked, but not loadable within a sample period. All other kernels are
+  ≤ 143 cycles.
+- **Not shown (owner-gated):** acceptance by the real loader/OS on a card,
+  the seg_mod/preset layout and pad attributes against an authorised plain
+  module (A5 A1), and how the host writes param_array words. No module went to
+  hardware; TRIAL-NOOP is not run.
+- **Next candidates:** delayv via data-register param routing; register loop
+  bounds in the .abi; EXP/LEFTZ contract step; the C-runtime I7 ABI point.
+
