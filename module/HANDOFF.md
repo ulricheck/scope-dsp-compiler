@@ -1,5 +1,114 @@
 # HANDOFF: module lane
 
+## Fork pin: upstream harness against the studio driver (D-032; snd-pulsar fork, integration 6a1f116)
+
+- Branch `lab/module`, base main `bd5939d`. Paths changed (only `module/`): `loader/upstream_harness.py`,
+  `loader/link_image.py`, `tests/test_kmod.py`, `tests/test_pipeline.py`, `CMakeLists.txt`, WRITER.md §7, this file.
+- **Second pin.** `upstream_harness.PINS` holds one sha256 set per upstream: `ff06f21` (pulsar_modules, sc_decode,
+  sharc_dis) and `6a1f116` (pulsar_modules `b9cbbd05…`, new pulsar_boards `ef8dd1e7…`, sc_decode and sharc_dis
+  byte-identical to ff06f21). The pin is detected from the hashes; `--pin=NAME` (harness), `--pin NAME`
+  (link_image) or `LAB_SNDPULSAR_PIN` require one; a mismatch is exit 77 with the differing files named. Reports
+  carry `"pin"` and the upstream label. pulsar_boards imports only `os`; no other new upstream import.
+- **Same safety, tightened.** Same audit hook (socket, subprocess, ctypes, mmap, /dev /sys /proc /run) and the same
+  `descramble`/`keystream_byte` replacement and plain-0x521c `sc_decode.load`. New: a second audit hook refuses
+  opening any file in the checkout's `tools/` that is not in the active pin set (blocks lazy imports such as
+  `pulsar_modules -> pulsar_loader`; checked: `import pulsar_loader` raises), and any file in a subdirectory
+  (`__pycache__`); `sys.dont_write_bytecode` + a non-existent `sys.pycache_prefix`, so no bytecode is read from or
+  written into the checkout; after import, every module loaded from `tools/` must be pinned.
+- **New harness mode `rack`** (fork only, 77 on ff06f21): the studio path. `Rack(dsp_dir, board=PULSAR2)` with the
+  synthetic OS stub copied as every `puls2os<d>.21k`, `Rack.load(MODULE, 3)`; its ops must equal a bare
+  `PlutoDsp(stub, 3, last=5).load`, the as-loaded relocated words must equal `reimpl_check.check`, then every input
+  gets a constant with `Rack.set_in_pad` (as pulsard `set`), every sync output a slot with
+  `Rack.share_sync_output`, and the patched seg_sync and slots must equal `reimpl_check.link_image(dsp=3,
+  inputs=<value slots>)`; `Rack.unload` must restore `_firstsync`, both heaps and leave `placed_syms` empty.
+- **kmod report** now also has `unload_ops`, `op_shapes` and `heap` (blocks after load and after unload, default
+  and requested placement); every op is checked against the recorded shapes (below).
+- **CTest** (skip 77 when `LAB_SNDPULSAR_FORK_DIR` is unset; CMake cache var of the same name):
+  `module.loader.upstream_fork`, `module.noop.upstream_fork`, `module.loader.rack_fork`, `module.noop.rack_fork`,
+  `module.kmod.upstream_fork`, `module.kmod.link_fork` (`link_image --loader both`, 3 placements, skips instead
+  of falling back to reimpl), `module.kmod.rack_fork`. The existing `module.*.upstream`, `module.kmod.*` and
+  `module.encoder.sharc_dis` now require `--pin ff06f21`. `module.kmod.negative` gains (no upstream code): a
+  checkout matching no pin, `--pin ff06f21` / `6a1f116` / `bogus` on it, and link_image `--pin` on it all exit 77;
+  an import of an unpinned file from a synthetic `tools/` is blocked.
+
+### Results: ff06f21 vs fork 6a1f116 (TEST, 2026-12-28, GCC 13, Python 3.12, synthetic OS stub)
+
+Modules: labgain, labnoop, the 4 own sources (kscalar, karrays, kregloop, kroute) and the 30 llvm kernels
+(34 `modules.tsv` rows, delayv and pow_n included).
+- **No difference.** Every report of `module.kmod.upstream` vs `.upstream_fork` (34 kernels) and of
+  `module.loader.upstream` / `module.noop.upstream` vs `_fork` is identical after dropping the `upstream`/`pin`
+  fields: placement (default first fit and 0x8400/0xC700), relocated seg_sync and seg_mod words, load, connect and
+  unload ops (text and tuple shapes), branch targets checked, heap blocks after load and after unload (back to
+  baseline `pm [0x8000+0x200 used, 0x8200+0x1600 free]`, `dm [0xC400+0x120 used, 0xC520+0x1AE0 free]`), and the
+  `_firstsync -> ret_sync` restore. `link_image --loader both` agrees for every module at DSP 1 0x8400/0xC600,
+  DSP 0 first fit 0x8200/0xC520 and DSP 5 0x9000/0xD000 with both pins.
+- **Rack on DSP 3** (fork): agrees for all 34 kernels, labgain and labnoop; ops all addressed to DSP3; labnoop and
+  labgain unload is exactly `DSP3 SetValue 0xC406 = 0x00008192 _firstsync -> ret_sync`.
+- **Host-state differences found (data, not in the ops):**
+  1. `placed_syms` after unload: ff06f21 keeps the module's symbols (9 left for fir8), the fork removes them (0).
+     Only affects disassembly labels, not ops.
+  2. `_allocate` is all-or-nothing in the fork (heap save/restore on a failed reservation); not exercised (no
+     failing load here). ff06f21 leaves a partial reservation on failure.
+  3. `tcb_base_limit` uses `last` (`Rack(board=PULSAR2)` → 5, as ff06f21's hard-coded 5). DSP 3 limit 0xC100.
+- **Both pins (relevant to the studio kit):** sync slots are never given back. Three load / `alloc_sync_output` /
+  unload cycles of fir8 on DSP 3 get slots 0xC0E4, 0xC0E6, 0xC0E8 (`tcb_count` 4 → 6). pulsard wraps
+  `alloc_sync_output` with a slot pool (`pulsard.py:289-310`, `_reuse_sync_slot`), so on the card the slot depends
+  on pulsard state and on modules already on DSP 3, and `tcb_count` starts from the constant 3
+  (`pulsar_modules.py:405`), not from the OS image. The kit must take the slot from the installed ops / pulsard,
+  not from `0xC0E0 + 4 + 2j`.
+
+### Op tuples (fork 6a1f116 = ff06f21, pulsar_modules.py:14-19; checked for every op produced here)
+
+| kind | tuple | meaning (upstream docstring / `execute`) |
+|---|---|---|
+| code | `("code", dsp:int, addr:int, data:bytes, label:str)` | UploadCode at PM addr; 6 bytes per 48-bit word, big endian |
+| data | `("data", dsp:int, addr:int, words:list[int], label:str)` | UploadData at DM addr; each = top 32 bits of a 40-bit DM word; a long all-zero list may go as sysmsg 0x11 clearMem |
+| set | `("set", dsp:int, addr:int, value:int, label:str)` | SetValue of one DM word |
+| patch | `("patch", dsp:int, addrs:list[int], value:int, label:str)` | UploadData(addrs → codeBuf, default 0xC41D) + sysmsg 6 (len, value): low 16 bits of each PM word := value |
+| sysmsg | `("sysmsg", dsp:int, type:int, a:int, b:int, label:str)` | sysmsg {a, b, type}, wait for ack (seen here: 0xB sync block head) |
+
+`_upload_op` builds code/data with `dsp=None`; `_fix` fills in the DSP before `load` returns. `execute` also knows a
+`("sleep", ms)` kind (not produced by load/connect/unload). Rack.load = PlutoDsp.load (same ops, checked).
+
+### Build and test
+
+```
+LAB_JOBS=4 bash scripts/test.sh                                  # Debug, no checkout: fork tests skip
+LAB_SNDPULSAR_DIR=/home/ecku/projects/sharc-lab-external/module/snd-pulsar \
+LAB_SNDPULSAR_FORK_DIR=/home/ecku/projects/sharc-lab-external/studio/fork \
+  CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-rel-fork -DCMAKE_BUILD_TYPE=Release
+cmake --build build-rel-fork --parallel 4 && ctest --test-dir build-rel-fork --parallel 4
+python3 -I module/loader/upstream_harness.py --sndpulsar=$FORK --pin=6a1f116 rack fir8.dsp WORK
+```
+
+`scripts/test.sh` (Debug, no checkout): **463/463 pass**, 11 skipped (the 4 ff06f21 upstream tests and the 7 `_fork`
+tests), 0 compiler warnings. Release `build-rel-fork` with both `LAB_SNDPULSAR_DIR` and `LAB_SNDPULSAR_FORK_DIR`:
+**463/463 pass, 0 skipped**, 0 compiler warnings (456 before + 7 new CTest names).
+
+### Evidence and uncertainty
+
+| item | class | if wrong |
+|---|---|---|
+| fork loader = ff06f21 loader for these modules | TEST (identical reports, 36 modules, synthetic stub) | the card's OS images reserve other blocks: placement differs, relocation rule does not |
+| op tuple shapes | DOC-3P (docstring) + TEST (every op checked) | — |
+| Rack(board=PULSAR2) on DSP 3 path | TEST host-only; pulsard's own wrappers (slot pool, trace wiring) not run | slot addresses on the card differ (see above) |
+| sync slot growth | TEST (both pins) + DOC-3P (pulsard.py:291 comment) | — |
+
+### Blockers
+
+None. Note: `/home/ecku/projects/sharc-lab-external/studio/fork/tools/__pycache__/` appeared at 15:09/15:16 with
+3.11 and 3.12 bytecode of pulsar_boards, sc_decode, sharc_dis (no pulsar_modules). Not written by this harness
+(checked on a scratch copy: no `__pycache__` created); some other process imports those files from the read-only
+clone. Left untouched.
+
+### Next checks
+
+1. Coordinator kit: compare installed-loader ops on DSP 3 against `link_image --dsp 3 --loader both` words, with
+   input and output addresses taken from the ops (slot pool), not from the formula.
+2. T0 with the card's OS images: the same `rack` comparison with real `puls2os3.21k` placement (operator side).
+
+---
+
 ## G4-A4 param routing (MODULE-PACKAGING.md §9; owner: "go ahead with delayv param routing")
 
 - Branch `lab/module`, base main `2a39be4` (G4-A4 amendment). Paths changed (only `module/`):

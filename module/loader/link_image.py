@@ -3,7 +3,7 @@
 
     link_image.py MODULE.dsp [--pm-base ADDR] [--dm-base ADDR] [--dsp N]
                   [--input inputN=ADDR ...] [--map MAP.json]
-                  [--loader reimpl|upstream|both] [--sndpulsar DIR] [--work DIR]
+                  [--loader reimpl|upstream|both] [--sndpulsar DIR] [--pin NAME] [--work DIR]
                   [--abi KERNEL.abi]
 
 MAP.json is {"input0": "0xC100", ...} (inputN -> DM address of the source sync slot);
@@ -18,7 +18,8 @@ allocated slot per _out<j>, the private-region base, the entry and the exit site
 
 --loader reimpl (default) uses loader/reimpl_check.py (no upstream code). upstream
 runs the pinned snd-pulsar host-only loader through loader/upstream_harness.py
-(LAB_SNDPULSAR_DIR or --sndpulsar; exit 77 if absent). both runs the two and
+(LAB_SNDPULSAR_DIR or --sndpulsar; exit 77 if absent; the pin, ff06f21 or the
+fork 6a1f116, is detected from the file hashes, --pin requires one). both runs the two and
 exits 1 unless the images are identical.
 
 --abi (G4-A4, MODULE-PACKAGING.md s.9): the kernel .abi is re-read here (slot layout
@@ -100,9 +101,9 @@ def add_scratch(img: dict, abi: str | None) -> None:
         pv["scratch"].append({"off": k, "addr": f"0x{a:04x}"})
 
 
-def run_upstream(root: str, module: str, kw: dict, work: str | None) -> dict:
+def run_upstream(root: str, module: str, kw: dict, work: str | None, pin: str | None = None) -> dict:
     import upstream_harness as H
-    why = H.verify_checkout(root)
+    why = H.verify_checkout(root, pin)
     if why:
         raise FileNotFoundError(why)
     H.install_guard()
@@ -126,6 +127,7 @@ def main(argv=None) -> int:
     ap.add_argument("--map")
     ap.add_argument("--loader", choices=("reimpl", "upstream", "both"), default="reimpl")
     ap.add_argument("--sndpulsar", default=os.environ.get("LAB_SNDPULSAR_DIR", ""))
+    ap.add_argument("--pin", default=None, help="require this upstream pin (upstream_harness.PINS)")
     ap.add_argument("--work")
     ap.add_argument("--abi")
     a = ap.parse_args(argv)
@@ -139,7 +141,7 @@ def main(argv=None) -> int:
         if a.loader in ("reimpl", "both"):
             images["reimpl"] = reimpl_check.link_image(a.module, **kw)
         if a.loader in ("upstream", "both"):
-            images["upstream"] = run_upstream(a.sndpulsar, a.module, kw, a.work)
+            images["upstream"] = run_upstream(a.sndpulsar, a.module, kw, a.work, a.pin)
     except FileNotFoundError as e:
         print(f"SKIP: {e}", file=sys.stderr)
         return 77

@@ -167,11 +167,15 @@ Checks:
 (This records facts and a conservative reading. It is not legal advice. Decisions belong to the owner, D-010.)
 
 - **What it uses.** At run time it imports from a separate checkout outside every lab checkout
-  (`LAB_SNDPULSAR_DIR`, snd-pulsar @ ff06f21, pinned by file sha256):
+  (`LAB_SNDPULSAR_DIR`, snd-pulsar @ ff06f21, or `LAB_SNDPULSAR_FORK_DIR`, the owner's fork, branch
+  integration @ 6a1f116 (D-032); each pinned by file sha256, `upstream_harness.PINS`):
   - `tools/pulsar_modules.py` and `tools/sc_decode.py`, which are **GPL-2.0-or-later** (SPDX headers;
     packaging/deb/copyright "GPL-2+");
   - `tools/sharc_dis.py`, which is **BSD-3-Clause** (MAME-derived; it keeps the copyright notice and
-    disclaimer).
+    disclaimer);
+  - fork only: `tools/pulsar_boards.py` (imported by the fork's `pulsar_modules.py`), **GPL-2.0-or-later**
+    (SPDX header). No other file of the checkout may be opened (audit hook), and no bytecode is read from or
+    written into it.
 - **What is in the lab repo.**
   - No upstream line is copied into `module/`. The harness contains only our code and the import statements.
   - Upstream is not vendored, packaged or distributed by the lab. The generated `.dsp` files are produced by our

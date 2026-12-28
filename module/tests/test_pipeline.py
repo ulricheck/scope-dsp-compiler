@@ -333,7 +333,8 @@ def t_loader_reimpl_negative(a):
 
 
 def _harness(a, args):
-    cmd = [sys.executable, "-I", os.path.join(MOD, "loader", "upstream_harness.py"), f"--sndpulsar={a.sndpulsar}"]
+    cmd = [sys.executable, "-I", os.path.join(MOD, "loader", "upstream_harness.py"), f"--sndpulsar={a.sndpulsar}",
+           f"--pin={a.pin}"]
     return subprocess.run(cmd + args, capture_output=True, text=True)
 
 
@@ -343,6 +344,8 @@ def t_loader_upstream(a):
     if r.returncode == 77:
         print(r.stderr.strip())
         return 77
+    with open(os.path.join(a.work, "report.json"), "w", encoding="utf-8") as fh:
+        fh.write(r.stdout)
     print(r.stdout[-2500:])
     check(r.returncode == 0, f"upstream harness rc {r.returncode}: {r.stderr[-800:]}")
     if r.returncode == 0:
@@ -469,6 +472,8 @@ def t_noop_upstream(a):
     if r.returncode == 77:
         print(r.stderr.strip())
         return 77
+    with open(os.path.join(a.work, "report.json"), "w", encoding="utf-8") as fh:
+        fh.write(r.stdout)
     print(r.stdout[-2500:])
     check(r.returncode == 0, f"upstream harness rc {r.returncode}: {r.stderr[-800:]}")
     if r.returncode == 0:
@@ -477,6 +482,32 @@ def t_noop_upstream(a):
         check(rep["sharc_dis_loaded"] == ["JUMP 0x08192 (DB)", "NOP", "NOP"], f"sharc_dis {rep['sharc_dis_loaded']}")
         check(rep["unload_ops"] == ["DSP1 SetValue   0xC406 = 0x00008192  _firstsync -> ret_sync"], "unload ops")
     return 0
+
+
+def _rack(a, kind):
+    """Fork pin only: labgain/labnoop through Rack(board=PULSAR2) on DSP 3 (upstream_harness.py rack)."""
+    dsp, _ = build(a, kind)
+    r = _harness(a, ["rack", dsp, os.path.join(a.work, "rack")])
+    if r.returncode == 77:
+        print(r.stderr.strip())
+        return 77
+    with open(os.path.join(a.work, "report.json"), "w", encoding="utf-8") as fh:
+        fh.write(r.stdout)
+    print(r.stdout[-2500:])
+    check(r.returncode == 0, f"rack harness rc {r.returncode}: {r.stderr[-800:]}")
+    if r.returncode == 0:
+        rep = json.loads(r.stdout)
+        check(rep["agrees_with_reimplementation"] and rep["heap"]["after_unload"] == rep["heap"]["before"], "rack")
+        check(rep["unload_ops"] == ["DSP3 SetValue   0xC406 = 0x00008192  _firstsync -> ret_sync"], "unload ops")
+    return 0
+
+
+def t_loader_rack(a):
+    return _rack(a, "gain")
+
+
+def t_noop_rack(a):
+    return _rack(a, "noop")
 
 
 def t_noop_exec(a):
@@ -504,6 +535,7 @@ CASES = {
     "noop.build": t_noop_build, "noop.nop_literal": t_noop_nop_literal, "noop.inspector": t_noop_inspector,
     "noop.reader": t_noop_reader, "noop.cycles": t_noop_cycles, "noop.reimpl": t_noop_reimpl,
     "noop.upstream": t_noop_upstream, "noop.exec": t_noop_exec,
+    "loader.rack": t_loader_rack, "noop.rack": t_noop_rack,
 }
 
 
@@ -514,6 +546,7 @@ def main() -> int:
     ap.add_argument("--work", required=True)
     ap.add_argument("--root", default=os.path.dirname(MOD))
     ap.add_argument("--sndpulsar", default="")
+    ap.add_argument("--pin", default="", help="upstream pin to require (ff06f21, 6a1f116); empty: detect")
     ap.add_argument("--exec", default="")
     a = ap.parse_args()
     shutil.rmtree(a.work, ignore_errors=True)

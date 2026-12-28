@@ -41,6 +41,8 @@ set_tests_properties(module.encoder.g21k PROPERTIES SKIP_RETURN_CODE 77)
 # ---- writer / reader / cycles / loader (Python, stdlib only) ---------------
 set(LAB_SNDPULSAR_DIR "$ENV{LAB_SNDPULSAR_DIR}" CACHE PATH
     "Optional read-only snd-pulsar checkout pinned at ff06f21 (outside all checkouts) for module.loader.upstream")
+set(LAB_SNDPULSAR_FORK_DIR "$ENV{LAB_SNDPULSAR_FORK_DIR}" CACHE PATH
+    "Optional read-only checkout of the owner's snd-pulsar fork, integration 6a1f116 (D-032), for *.upstream_fork")
 foreach(_c IN ITEMS writer.build writer.deterministic writer.inspector writer.reader writer.negative
                     writer.no_scrambled cycles.model cycles.clock cycles.reject
                     loader.reimpl loader.reimpl_negative
@@ -55,8 +57,16 @@ foreach(_c IN ITEMS loader.upstream encoder.sharc_dis noop.upstream)
   add_test(NAME module.${_c}
            COMMAND ${_mod_py} ${_mod_dir}/tests/test_pipeline.py ${_c}
                    --encode $<TARGET_FILE:lab_module_encode> --work ${_mod_out}/t_${_c}
-                   --root ${PROJECT_SOURCE_DIR} --sndpulsar "${LAB_SNDPULSAR_DIR}")
+                   --root ${PROJECT_SOURCE_DIR} --sndpulsar "${LAB_SNDPULSAR_DIR}" --pin ff06f21)
   set_tests_properties(module.${_c} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endforeach()
+# The same against the fork (pin 6a1f116), plus the studio path Rack(board=PULSAR2) on DSP 3 (*.rack_fork).
+foreach(_c IN ITEMS loader.upstream noop.upstream loader.rack noop.rack)
+  add_test(NAME module.${_c}_fork
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_pipeline.py ${_c}
+                   --encode $<TARGET_FILE:lab_module_encode> --work ${_mod_out}/t_${_c}_fork
+                   --root ${PROJECT_SOURCE_DIR} --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin 6a1f116)
+  set_tests_properties(module.${_c}_fork PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 endforeach()
 
 # Executes relocated kernel words in the lab machine (contract v0.2 emulator).
@@ -82,8 +92,16 @@ if(TARGET lab-asm)
   foreach(_c IN ITEMS build reader inspector reimpl negative cycles link upstream)
     add_test(NAME module.kmod.${_c}
              COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py ${_c} --asm $<TARGET_FILE:lab-asm>
-                     --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.${_c} --sndpulsar "${LAB_SNDPULSAR_DIR}")
+                     --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.${_c} --sndpulsar "${LAB_SNDPULSAR_DIR}"
+                     --pin ff06f21)
     set_tests_properties(module.kmod.${_c} PROPERTIES TIMEOUT 600)
   endforeach()
   set_tests_properties(module.kmod.upstream PROPERTIES SKIP_RETURN_CODE 77)
+  foreach(_c IN ITEMS upstream link rack)
+    add_test(NAME module.kmod.${_c}_fork
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py ${_c} --asm $<TARGET_FILE:lab-asm>
+                     --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.${_c}_fork
+                     --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin 6a1f116 --require-upstream)
+    set_tests_properties(module.kmod.${_c}_fork PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+  endforeach()
 endif()
