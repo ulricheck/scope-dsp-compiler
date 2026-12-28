@@ -323,3 +323,14 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 - **Uncertainty:** the stub addresses are arbitrary. The G4-A1 rule's "two different seg_sync bases" check needs a second link, which is not done here; only base 0x9000 was used.
 - **Blockers:** none.
 - **Next check:** the coordinator can diff `reloc_kmod_relocs.tsv` extern rows (word, type, symbol, field) against lab-asm `lab.obj.v1`, and compare `reloc_kmod_linked.tsv` with lab.obj.v1 relocated against the same stub values (seg_sync 0x9000). A second base needs another `.ach` (a one-line change in a copy of `kmod_lab.ach`).
+
+## delayv update (G4-A4, coordinator): TEST, 2026-12-28
+
+- **Base.** `git merge --ff-only fbf4153` (integration "Merge lab/llvm 83ac948 (G4-A4 delayv param routing)"). Paths changed: `fixtures/reloc_kmod_*.tsv` (regenerated), TEST-RESULTS R18 (update bullet), this file. The stub is unchanged: its `_priv` region has 512 words, and delayv needs 19.
+- **Command:** `research/g21k/build/assemble_kmod.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`, then the tables were copied to fixtures. A rerun with `LAB_G21K_BUILD` set (`kmod-fixture`) gives byte-identical tables.
+- **Results.** 30/30 kernels ok, 0 warnings, 0 rejects, 30/30 linked. 479 words, 253 relocations, all link_check agree. **delayv: ok, 0 warnings, no reject, linked; 26 words, 16 relocations, all extern:** type 3 ×15 (`input0`…`input3` ×1 each, `_out0` ×1, `_priv` + 0 ×2, + 16 ×4, + 17 ×2, + 18 ×2) and type 2 ×1 (`JUMP ret_sync`). It has no internal relocations. The other 29 kernels' rows are unchanged.
+- **Tests:** `research.g21k.kmod.{fixture,consistency,findings}` pass; `scripts/test.sh` result is below.
+- **`scripts/test.sh` (`CC=gcc-13 CXX=g++-13 LAB_JOBS=4`): 454/456 passed, 4 skipped by design, 2 failed. Neither failure is in this lane, and both come from delayv.s arriving at fbf4153:**
+  - `integration.g4.reloc.kmod` fails with "FAIL delayv: lab-asm accepted a source outside the comparable set". `delayv` is missing from the COMPARABLE list in `integration/CMakeLists.txt:308-311`, which the coordinator owns. Run by hand with that list + `delayv`, `integration/g4_reloc.py build/assembler/lab-asm experimental/llvm-sharc/expected/module research/g21k/fixtures reloc_kmod <list>,delayv` passes: "delayv: 26 words, 16 extern relocations equal; linked equal at 9000, 8a37 and ld21k", 240 extern relocations in total, and both negative controls fail all 30 sources.
+  - `module.kmod.build` fails with "delayv.s: llvm --module source missing from modules.tsv" (`module/tests/test_kmod.py:141`). This belongs to the module lane: `module/kernels/modules.tsv` needs a delayv row.
+  - `research.g21k.kmod.{fixture,consistency,findings}` and `research.g21k.reloc.*` all pass.

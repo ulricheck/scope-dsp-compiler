@@ -8,6 +8,7 @@ clip_knee_abs	ok	0	-	ok
 comb	ok	0	-	ok
 comp_knee	ok	0	-	ok
 decay_nest	ok	0	-	ok
+delayv	ok	0	-	ok
 field12	ok	0	-	ok
 fir8	ok	0	-	ok
 flagrot	ok	0	-	ok
