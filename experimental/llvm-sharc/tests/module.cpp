@@ -5,8 +5,7 @@
 //
 // For every committed kernel (abi/*.abi, plus the --abs-branches variant
 // clip_knee_abs):
-//   - the --module text equals expected/module/<k>.s (delayv: refused, see
-//     HANDOFF.md);
+//   - the --module text equals expected/module/<k>.s;
 //   - lab-asm does not take symbolic DM operands yet, so the symbols are
 //     replaced textually by concrete addresses (two placements: input<i> at
 //     chosen sync-slot pairs, _out<j> at chosen pairs, _priv at a chosen base,
@@ -14,20 +13,29 @@
 //     real lab-asm (lab::assembler::assemble, the --format words path);
 //   - every word without a relocated operand equals the absolute emission's
 //     word, and every relocated word has the absolute word's instruction
-//     (except a param read: Type 14 -> Type 15 with I7);
+//     (except a param read: Type 14 -> Type 15 with I7); a param routed by
+//     G4-A4 (MODULE-PACKAGING.md section 9; delayv d and step) is the absolute
+//     DAG load preceded by `Rk = DM(input<i>, I7)` and `DM(_priv + s) = Rk`,
+//     and loads from its scratch word _priv + s;
 //   - the relocated image runs on the real lab::v10::run (I7 = 0/1, junk in
 //     every R, I0-6, M, L0-6, B and flags), with DM regions limited to the
 //     placed pads (read only), outputs and private words, bit-exact against the
 //     IR interpreter, native C and the absolute image on the same machine;
 //     params are supplied at their pad slot + I7, the other half holds a
-//     marker; steps equal the absolute image's and the lane-local executor's;
-//     no DM change outside the outputs (this half) and the state words; pads,
+//     marker; steps equal the absolute image's (plus 2 per routed param) and
+//     the lane-local executor's; scratch words hold junk before the run;
+//     no DM change outside the outputs (this half), the state words and the
+//     scratch words; pads,
 //     param arrays and the other buffer half unchanged; unnamed registers and
-//     I7/L7/B7/M7 unchanged; named L registers 0; PM unchanged; empty stacks.
+//     I7/L7/B7/M7 unchanged; named L registers 0; PM unchanged; empty stacks;
+//   - out-of-domain inputs (bitcrush counts; delayv d, step and the circular
+//     pointer) stop every image with the absolute image's error at the
+//     corresponding instruction.
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <regex>
 #include <set>
@@ -87,9 +95,7 @@ const Kernel kKernels[] = {
     {"iclamp", "iclamp", false}, {"phase64", "phase64", false}, {"rect_limit", "rect_limit", false},
     {"quant", "quant", false}, {"fir8", "fir8", false}, {"comb", "comb", false}, {"blockgain", "blockgain", false},
     {"xorshift", "xorshift", false}, {"bitcrush", "bitcrush", false}, {"field12", "field12", false},
-    {"flagrot", "flagrot", false}};
-// Kernels whose --module emission is refused, with a substring of the reason.
-const std::pair<const char*, const char*> kRefused[] = {{"delayv", "loads a DAG register (M0)"}};
+    {"flagrot", "flagrot", false}, {"delayv", "delayv", false}};
 
 enum class Family { v2, v7, v8, v9, v10 };
 Family family(const std::string& k) {
@@ -205,7 +211,20 @@ struct Place {
   std::vector<v10::Region> regions;
   std::map<std::string, std::uint32_t> sym;  // module symbol -> address (empty: absolute image)
   bool param_pad = true;                     // a param is a sync pad pair (module) or one word (absolute)
+  std::vector<std::uint32_t> scratch;        // G4-A4 scratch words (module images)
 };
+
+// G4-A4: the `scratch <param> <off>` header lines of a module text, in order.
+std::vector<std::pair<std::string, std::uint32_t>> scratch_lines(const std::string& text) {
+  std::vector<std::pair<std::string, std::uint32_t>> out;
+  static const std::regex re(R"(^ \*   scratch (\w+) (\d+)$)");
+  std::istringstream in(text);
+  for (std::string line; std::getline(in, line);) {
+    std::smatch m;
+    if (std::regex_match(line, m, re)) out.emplace_back(m[1].str(), static_cast<std::uint32_t>(std::stoul(m[2].str())));
+  }
+  return out;
+}
 
 Place absolute_place(const sharc::Abi& abi) {
   Place p;
@@ -221,7 +240,7 @@ Place absolute_place(const sharc::Abi& abi) {
 
 // Placement n: pads, outputs and the private region at chosen addresses
 // (P0: ascending with gaps; P1: pads in reverse order, odd private base).
-Place module_place(const sharc::Abi& abi, const sharc::ModuleLayout& lay, unsigned n) {
+Place module_place(const sharc::Abi& abi, const sharc::ModuleLayout& lay, unsigned n, unsigned nscratch) {
   Place p;
   p.name = "P" + std::to_string(n);
   p.addr.assign(abi.slots.size(), 0);
@@ -245,7 +264,8 @@ Place module_place(const sharc::Abi& abi, const sharc::ModuleLayout& lay, unsign
       p.ptr[s.arg] = p.addr[s.arg] + s.len;
     }
   p.sym["_priv"] = priv;
-  if (lay.priv_size) p.regions.push_back({priv, priv + lay.priv_size - 1, true, true});
+  for (unsigned i = 0; i < nscratch; ++i) p.scratch.push_back(priv + lay.priv_size + i);
+  if (lay.priv_size + nscratch) p.regions.push_back({priv, priv + lay.priv_size + nscratch - 1, true, true});
   return p;
 }
 
@@ -322,6 +342,7 @@ v10::Machine machine_for(const v10::Machine& prog, const sharc::Abi& abi, const 
         break;
     }
   }
+  for (std::uint32_t a : p.scratch) m.dm[a] = 0x5C0A0000u + (a & 0xFFFFu);  // junk: never read before written
   return m;
 }
 
@@ -336,6 +357,7 @@ std::set<std::uint32_t> changeable(const sharc::Abi& abi, const Place& p, unsign
       for (std::uint32_t e = 0; e < s.len; ++e) out.insert(a + e);
     if (s.kind == sharc::SlotKind::circ) out.insert(p.ptr[s.arg]);
   }
+  out.insert(p.scratch.begin(), p.scratch.end());
   return out;
 }
 
@@ -381,7 +403,7 @@ bool build_image(const std::string& k, const std::string& text, const sharc::Abi
   return true;
 }
 
-struct Outcome { v10::Error error = v10::Error::ok; std::uint64_t steps = 0; Words words; };
+struct Outcome { v10::Error error = v10::Error::ok; std::uint64_t steps = 0; std::uint32_t pc = 0; Words words; };
 
 // Runs one sample on one image and checks the machine-level invariants.
 Outcome run_one(const std::string& k, const sharc::Abi& abi, const Image& img, const Words& w, unsigned i7) {
@@ -391,6 +413,7 @@ Outcome run_one(const std::string& k, const sharc::Abi& abi, const Image& img, c
   const v10::RunResult rr = v10::run(m, abi.ret_sync, 1u << 22);
   o.error = rr.error;
   o.steps = rr.steps;
+  o.pc = rr.pc;
   if (rr.error != v10::Error::ok) return o;
   const std::string where = k + " " + img.place.name + " I7=" + std::to_string(i7);
   if (m.pc != abi.ret_sync) fail(where + ": did not stop at ret_sync");
@@ -417,35 +440,98 @@ Outcome run_one(const std::string& k, const sharc::Abi& abi, const Image& img, c
   return o;
 }
 
+// The module statements against the absolute words (G4-A4): mod_of_abs[i] is
+// the module statement of absolute word i; a routed DAG load (routed[i]) is
+// preceded by its two added statements `Rk = DM(input<i>, I7)` and
+// `DM(_priv + s) = Rk` (rk[i] = k, off[i] = s).
+struct WordMap {
+  std::vector<std::string> stmts;  // module statements (code only)
+  std::vector<bool> sym_stmt;      // statement has a relocated operand
+  std::vector<std::size_t> mod_of_abs;
+  std::vector<bool> routed;
+  std::vector<int> rk;
+  std::vector<std::uint32_t> off;
+  std::size_t routed_before(std::size_t abs_index) const {
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < abs_index && i < routed.size(); ++i) n += routed[i];
+    return n;
+  }
+};
+
+bool word_map(const std::string& modtext, const std::vector<std::pair<std::string, std::uint32_t>>& scratch,
+              std::size_t nabs, WordMap& wm, std::string& err) {
+  std::istringstream in(modtext);
+  bool body = false;
+  static const std::regex sym(R"(\b(input\d+|_out\d+|_priv)\b)");
+  for (std::string line; std::getline(in, line);) {
+    if (line.size() > 5 && line.compare(line.size() - 6, 6, "_sync:") == 0) { body = true; continue; }
+    if (!body || line.rfind(".ENDSEG", 0) == 0) continue;
+    std::string code = line.substr(0, line.find("/*"));
+    if (code.find(';') == std::string::npos) continue;
+    code = code.substr(code.find_first_not_of(' '));
+    code = code.substr(0, code.find_last_not_of(' ') + 1);
+    wm.stmts.push_back(code);
+    wm.sym_stmt.push_back(std::regex_search(code, sym));
+  }
+  std::set<std::uint32_t> offs;
+  for (auto& [n, o] : scratch) offs.insert(o);
+  static const std::regex ld(R"(^R(\d+) = DM\(input\d+, I7\);$)"), st(R"(^DM\(_priv \+ (\d+)\) = R(\d+);$)");
+  for (std::size_t j = 0; j < wm.stmts.size(); ++j) {
+    std::smatch m1, m2;
+    if (j + 2 < wm.stmts.size() && std::regex_match(wm.stmts[j], m1, ld) && std::regex_match(wm.stmts[j + 1], m2, st) &&
+        offs.count(static_cast<std::uint32_t>(std::stoul(m2[1].str())))) {
+      if (m1[1].str() != m2[2].str()) { err = "routing triple with two registers at " + wm.stmts[j]; return false; }
+      wm.mod_of_abs.push_back(j + 2);
+      wm.routed.push_back(true);
+      wm.rk.push_back(std::stoi(m1[1].str()));
+      wm.off.push_back(static_cast<std::uint32_t>(std::stoul(m2[1].str())));
+      j += 2;
+      continue;
+    }
+    wm.mod_of_abs.push_back(j);
+    wm.routed.push_back(false);
+    wm.rk.push_back(-1);
+    wm.off.push_back(0);
+  }
+  std::size_t nr = 0;
+  for (bool r : wm.routed) nr += r;
+  if (wm.mod_of_abs.size() != nabs) { err = "module statements do not map onto the absolute words"; return false; }
+  if (nr < scratch.size()) { err = "a scratch word has no routing triple"; return false; }
+  return true;
+}
+
 // Relocated words against the absolute words: identical unless the statement
 // has a relocated operand; then the same instruction except imm (and a param
-// read: dm_load_abs -> dm_load with I7).
-void compare_words(const std::string& k, const std::string& pname, const lab::assembler::Program& absp,
-                   const lab::assembler::Program& modp, const std::string& modtext, unsigned& relocated) {
-  if (absp.items.size() != modp.items.size()) {
-    fail(k + " " + pname + ": " + std::to_string(modp.items.size()) + " words, absolute " + std::to_string(absp.items.size()));
-    return;
-  }
-  // The module statements in order (lab-asm items carry the substituted text).
-  std::vector<bool> sym_stmt;
-  {
-    std::istringstream in(modtext);
-    bool body = false;
-    static const std::regex sym(R"(\b(input\d+|_out\d+|_priv)\b)");
-    for (std::string line; std::getline(in, line);) {
-      if (line.size() > 5 && line.compare(line.size() - 6, 6, "_sync:") == 0) { body = true; continue; }
-      if (!body || line.rfind(".ENDSEG", 0) == 0) continue;
-      const std::string code = line.substr(0, line.find("/*"));
-      if (code.find(';') == std::string::npos) continue;
-      sym_stmt.push_back(std::regex_search(code, sym));
-    }
-  }
-  if (sym_stmt.size() != modp.items.size()) { fail(k + ": statement count mismatch"); return; }
+// read: dm_load_abs -> dm_load with I7; a routed DAG load: from the scratch
+// word, after `Rk = DM(input<i>, I7)` and `DM(_priv + s) = Rk`).
+void compare_words(const std::string& k, const Place& pl, const lab::assembler::Program& absp,
+                   const lab::assembler::Program& modp, const WordMap& wm, std::uint32_t base, unsigned& relocated) {
+  const std::string& pname = pl.name;
+  if (wm.stmts.size() != modp.items.size()) { fail(k + ": statement count mismatch"); return; }
+  for (std::size_t j = 0; j < modp.items.size(); ++j)
+    if (modp.items[j].addr != base + j) fail(k + " " + pname + ": module word " + std::to_string(j) + " not contiguous");
   for (std::size_t i = 0; i < absp.items.size(); ++i) {
     const auto& a = absp.items[i];
-    const auto& b = modp.items[i];
-    if (a.addr != b.addr) fail(k + " " + pname + ": PM address differs at " + std::to_string(i));
-    if (!sym_stmt[i]) {
+    const std::size_t j = wm.mod_of_abs[i];
+    const auto& b = modp.items[j];
+    if (a.addr != base + i) fail(k + " " + pname + ": absolute PM address differs at " + std::to_string(i));
+    if (wm.routed[i]) {
+      relocated += 3;
+      const std::uint32_t sa = pl.sym.at("_priv") + wm.off[i];
+      const auto& l = modp.items[j - 2].ins10;
+      const auto& st = modp.items[j - 1].ins10;
+      if (!(l.op == v10::Op::dm_load && l.ireg == 7 && l.rn == static_cast<unsigned>(wm.rk[i])))
+        fail(k + " " + pname + ": `" + modp.items[j - 2].text + "` is not Rk = DM(pad, I7)");
+      if (!(st.op == v10::Op::dm_store_abs && st.rn == static_cast<unsigned>(wm.rk[i]) && st.imm == sa))
+        fail(k + " " + pname + ": `" + modp.items[j - 1].text + "` is not DM(scratch) = Rk");
+      v10::Instruction x = a.ins10, y = b.ins10;
+      if (y.imm != sa) fail(k + " " + pname + ": `" + b.text + "` does not load the scratch word");
+      x.imm = y.imm = 0;
+      if (!(x.op == v10::Op::dag_load_abs && x == y))
+        fail(k + " " + pname + ": `" + b.text + "` is not the DAG load of `" + a.text + "`");
+      continue;
+    }
+    if (!wm.sym_stmt[j]) {
       if (a.word != b.word) fail(k + " " + pname + ": `" + b.text + "` differs from the absolute word `" + a.text + "`");
       continue;
     }
@@ -484,13 +570,43 @@ void check_kernel(const Kernel& kn, std::uint64_t seed, unsigned nvec) {
     fail(k + ": expected/module/" + k + ".s is missing or stale");
   const std::string abs_text = sharc::emit_asm(*ck, *mk);
   const sharc::ModuleLayout lay = sharc::module_layout(abi);
+  // G4-A4 scratch words: after the section 2 layout, one per routed param, in .abi order.
+  const auto scratch = scratch_lines(*mtext);
+  {
+    std::size_t n = 0;
+    for (const sharc::Slot& s : abi.slots)
+      for (auto& [name, off] : scratch)
+        if (name == s.name) {
+          if (s.kind != sharc::SlotKind::param || off != lay.priv_size + n) fail(k + ": scratch " + name + " is not the next word after the layout");
+          ++n;
+        }
+    if (n != scratch.size()) fail(k + ": scratch line names no param");
+  }
+  const unsigned nscratch = static_cast<unsigned>(scratch.size());
 
   std::vector<Image> imgs(3);
   imgs[0].place = absolute_place(abi);
-  imgs[1].place = module_place(abi, lay, 0);
-  imgs[2].place = module_place(abi, lay, 1);
+  imgs[1].place = module_place(abi, lay, 0, nscratch);
+  imgs[2].place = module_place(abi, lay, 1, nscratch);
   lab::assembler::Program absp;
   if (!build_image(k, abs_text, abi, imgs[0], absp)) return;
+  WordMap wm;
+  {
+    std::string werr;
+    if (!word_map(*mtext, scratch, absp.items.size(), wm, werr)) { fail(k + ": " + werr); return; }
+  }
+  std::size_t nrouted = 0;
+  for (bool r : wm.routed) nrouted += r;
+  // The module image's error, PC and steps for an absolute image outcome.
+  auto mod_pc = [&](const Outcome& a) {
+    return a.pc == abi.ret_sync ? a.pc : abi.code_base + static_cast<std::uint32_t>(wm.mod_of_abs.at(a.pc - abi.code_base));
+  };
+  auto mod_steps = [&](const Outcome& a) {
+    return a.steps + 2u * (a.error == v10::Error::ok ? nrouted : wm.routed_before(a.pc - abi.code_base));
+  };
+  auto same = [&](const Outcome& a, const Outcome& m) {
+    return m.error == a.error && m.pc == mod_pc(a) && m.steps == mod_steps(a);
+  };
   unsigned relocated = 0;
   for (std::size_t n = 1; n < imgs.size(); ++n) {
     std::string serr;
@@ -498,7 +614,7 @@ void check_kernel(const Kernel& kn, std::uint64_t seed, unsigned nvec) {
     if (!serr.empty()) { fail(k + ": " + serr); return; }
     lab::assembler::Program modp;
     if (!build_image(k, t, abi, imgs[n], modp)) return;
-    compare_words(k, imgs[n].place.name, absp, modp, *mtext, relocated);
+    compare_words(k, imgs[n].place, absp, modp, wm, abi.code_base, relocated);
   }
 
   Rng rng(seed * 1000003u + fnv(k));
@@ -525,11 +641,11 @@ void check_kernel(const Kernel& kn, std::uint64_t seed, unsigned nvec) {
         std::vector<Outcome> res;
         for (const Image& img : imgs) res.push_back(run_one(k, abi, img, w, i7));
         for (std::size_t n2 = 1; n2 < res.size(); ++n2)
-          if (res[n2].error != res[0].error || res[n2].steps != res[0].steps)
+          if (!same(res[0], res[n2]))
             fail(k + " " + imgs[n2].place.name + " v" + std::to_string(v) + " I7=" + std::to_string(i7) + ": error " +
                  std::to_string(static_cast<int>(res[n2].error)) + " steps " + std::to_string(res[n2].steps) +
                  ", absolute image error " + std::to_string(static_cast<int>(res[0].error)) + " steps " +
-                 std::to_string(res[0].steps));
+                 std::to_string(res[0].steps) + " (+" + std::to_string(mod_steps(res[0]) - res[0].steps) + " routed)");
         if (res[0].error == v10::Error::unsupported_number) { ++narrower; all_ok = false; continue; }
         if (res[0].error != v10::Error::ok) {
           fail(k + " v" + std::to_string(v) + ": run error " + std::to_string(static_cast<int>(res[0].error)));
@@ -569,11 +685,53 @@ void check_kernel(const Kernel& kn, std::uint64_t seed, unsigned nvec) {
           else
             ++bad;
       }
+  // delayv (as tests/v9.cpp): out-of-domain circular pointers, offsets d and
+  // steps leave the interpreter's domain and stop the absolute image with
+  // unsupported_state; every module image stops with the same error at the
+  // corresponding instruction (d and step are read through their scratch words).
+  if (k == "delayv")
+    for (const sharc::Slot& s : abi.slots) {
+      if (s.kind != sharc::SlotKind::circ) continue;
+      std::vector<std::pair<std::string, std::function<void(Words&)>>> cases;
+      const std::size_t po = abi.flat(s.arg) + s.len;
+      for (std::uint32_t p : {s.addr - 1u, s.addr + s.len, s.addr + s.len + 1u, s.addr + 2u * s.len, 0u, 0xFFFFFFFFu})
+        cases.push_back({"p = " + std::to_string(p), [po, p](Words& w) { w[po] = p; }});
+      for (std::int32_t d : {16, -16, 17, INT32_MAX, INT32_MIN}) {
+        cases.push_back({"d = " + std::to_string(d), [d](Words& w) { w[1] = static_cast<std::uint32_t>(d); }});
+        cases.push_back({"step = " + std::to_string(d), [d](Words& w) { w[2] = static_cast<std::uint32_t>(d); w[1] = 3; }});
+      }
+      for (auto& [what, f] : cases)
+        for (unsigned i7 = 0; i7 < 2; ++i7) {
+          Words w(abi.flat_size(), 0);
+          gen(src, abi, w, rng, 5, true);
+          f(w);
+          Words gold = w;
+          if (sharc::interpret(*ck, gold).in_domain) fail(k + ": " + what + " is in the interpreter's domain");
+          const Outcome a = run_one(k, abi, imgs[0], w, i7);
+          if (a.error != v10::Error::unsupported_state) {
+            fail(k + " absolute: " + what + ": error " + std::to_string(static_cast<int>(a.error)) + ", want unsupported_state");
+            continue;
+          }
+          ++bad;
+          for (std::size_t n2 = 1; n2 < imgs.size(); ++n2) {
+            const Outcome m = run_one(k, abi, imgs[n2], w, i7);
+            if (!same(a, m))
+              fail(k + " " + imgs[n2].place.name + ": " + what + " I7=" + std::to_string(i7) + ": error " +
+                   std::to_string(static_cast<int>(m.error)) + " pc " + hex(m.pc) + " steps " + std::to_string(m.steps) +
+                   ", absolute unsupported_state at " + hex(a.pc) + " after " + std::to_string(a.steps));
+            else
+              ++bad;
+          }
+        }
+    }
   std::printf("%-14s %2zu words (%u relocated over 2 placements); pads %zu, outputs %zu, private %u words; runs %u "
               "x 3 images (vectors %u, samples <= %u, golden out-of-domain %u, machine-narrower %u, max steps %llu)%s\n",
               k.c_str(), absp.items.size(), relocated, lay.pads.size(), lay.outs.size(), lay.priv_size, ran, nvec, S,
               golden_out, narrower, static_cast<unsigned long long>(max_steps),
-              bad ? (", out-of-domain counts " + std::to_string(bad)).c_str() : "");
+              bad ? (", out-of-domain runs " + std::to_string(bad)).c_str() : "");
+  if (nscratch)
+    std::printf("%-14s G4-A4: module %zu words, %zu routed DAG loads, scratch words %u (_priv + %u..), +%zu steps per run\n",
+                k.c_str(), wm.stmts.size(), nrouted, nscratch, lay.priv_size, 2 * nrouted);
   if (ran < nvec) fail(k + ": too few emulator runs (" + std::to_string(ran) + ")");
 }
 
@@ -584,24 +742,6 @@ int main(int argc, char** argv) {
   const std::uint64_t seed = std::strtoull(argv[1], nullptr, 10);
   const unsigned nvec = static_cast<unsigned>(std::strtoul(argv[2], nullptr, 10));
   for (const Kernel& kn : kKernels) check_kernel(kn, seed, nvec);
-  // Refused kernels: the reason names the instruction that has no module form.
-  for (const auto& [k, want] : kRefused) {
-    const std::string dir = LS_DIR;
-    std::string abi_text, err;
-    sharc::Abi abi;
-    llvm::LLVMContext ctx;
-    std::vector<sharc::Diagnostic> diags;
-    if (!sharc::read_text_file(dir + "/abi/" + k + ".abi", abi_text) || !sharc::parse_abi(abi_text, abi, err)) { fail(k); continue; }
-    auto mod = sharc::load_ir_file(dir + "/kernels/" + k + ".ll", ctx, err);
-    auto ck = mod ? sharc::check_kernel(*mod, abi, diags) : std::nullopt;
-    auto mk = ck ? sharc::compile(*ck, diags) : std::nullopt;
-    std::string why;
-    if (!mk) { fail(std::string(k) + ": does not compile"); continue; }
-    if (sharc::emit_module_asm(*ck, *mk, why) || why.find(want) == std::string::npos)
-      fail(std::string(k) + ": --module must be refused (" + want + "), got: " + why);
-    else
-      std::printf("%-14s refused: %s\n", k, why.c_str());
-  }
   if (failures) { std::fprintf(stderr, "%d failures\n", failures); return 1; }
   std::puts("llvm_sharc.module.emulator: OK");
   return 0;

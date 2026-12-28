@@ -1,1 +1,0 @@
-kernels/delayv.ll: error: --module: `M0 = DM(0xC300);`: param 'd' is a sync input pad (HYP-P1) and must be read as Type 15 with I7, but this read loads a DAG register (M0); contract v0.10 moves DAG registers only with DM(<addr32>) (Type 14), so `M0 = DM(input1, I7)` is not a contract form (MODULE-PACKAGING.md §2)
