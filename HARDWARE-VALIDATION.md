@@ -133,3 +133,12 @@ procedure, and authorized captures of existing atoms.
 | HV-lwrite | does writing L change I or B? |
 | HV-premod | premodify restrictions on silicon rev 0.3 (UM 4-6) |
 | HV-condmove | with a false COND on a Type 3/4 postmodify, is the I update also suppressed? (A9-6) |
+
+## Contract v0.10 (D-030, DOMAIN_V10 §6)
+
+HV-shsv, HV-shcount, HV-shfill, HV-rot, HV-orsz, HV-bitneg, HV-fd,
+HV-dataex, HV-shiftop and HV-shflags. Each check is defined in
+include/lab/DOMAIN_V10.md §6.
+
+**Priority:** HV-shsv, HV-orsz and HV-shiftop must be settled before the SV
+or SZ conditions are added to any contract.

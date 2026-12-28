@@ -383,3 +383,23 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   COND = TRUE. The manual does not settle whether a false condition also
   suppresses the postmodify update.
 - **Gate:** G3h, run by scripts/g3v9.sh.
+
+**D-030 · 2026-12-28 · Contract v0.10 = the shifter (G3i).**
+- Owner instruction: "go ahead with contract v0.10 shifter in parallel" (in
+  parallel with the A8 v0.9 emission).
+- **Binding documents:** contract_v10.hpp, DOMAIN_V10.md and
+  integration/kernels/V10-KERNELS.md.
+- **Scope:**
+  - 15 shifter ops, in register form (Type 2, IF c, branch cop) and immediate
+    form (Type 6 without access);
+  - Status gains sv, sz and ss.
+- **New principle:**
+  - value ambiguities are excluded;
+  - flag-only ambiguities that no in-scope instruction can observe get one
+    stated reading (HYP) plus an HV check (SV for left shifts follows the
+    per-op TR text; SZ of the OR forms uses the final value);
+  - SV/SZ conditions stay out of scope until those checks are settled.
+- **Type 6 SHIFTOP = OPCODE[7:2]** is OBS (asm21k), not DOC (HV-shiftop).
+- **Excluded:** EXP, LEFTZ/LEFTO, FPACK/FUNPACK, and Type 6 with a data
+  access.
+- **Gate:** G3i, run by scripts/g3v10.sh.

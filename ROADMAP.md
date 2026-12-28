@@ -18,6 +18,7 @@
 | G3f contract v0.7 | **accepted** (D-025): DO UNTIL LCE loops, loop stack; `scripts/g3v7.sh` 268/268 Debug+Release | HV-short/HV-lcnt/HV-dot/HV-lbr on hardware (owner-gated); next: A8 emission of v0.4–v0.7 forms (D-026) |
 | G3g contract v0.8 | **accepted** (D-027): FIX/TRUNC/FLOAT, fixed ALU and logic, float ABS/NEG/MIN/MAX; `scripts/g3v8.sh` 321/321 Debug+Release | HV-float40/fixtie/cvtaf/sub/truncneg on hardware (owner-gated); next: shifter (SV/SZ/SS), DAG + circular buffers |
 | G3h contract v0.9 | **accepted** (D-029): DAG1 Type 3/4 moves, circular postmodify, DAG register load/store, Type 15 relaxation; `scripts/g3v9.sh` 359/359 Debug+Release | HV-circ/imm6wrap/modwrap/cb7/lwrite/premod/condmove on hardware (owner-gated); next: A8 addressing emission, shifter |
+| G3i contract v0.10 | **in progress** (D-030): shifter, 15 ops in Type 2 and Type 6 (no access) forms; Status sv/sz/ss | lanes, then `scripts/g3v10.sh` |
 | Lab encoder/assembler | **accepted** (D-028, 1691348): all v0.3–v0.8 forms; reproduces every in-contract asm21k word; integration.asm.roundtrip | g21k is out of the build path (test reference only); next: module writer packages lab-asm output |
 | G5 hardware validation | not authorized | HARDWARE-VALIDATION.md |
 
