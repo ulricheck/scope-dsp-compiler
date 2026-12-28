@@ -49,8 +49,27 @@ The "ureg may not be from the same DAG as Ia/Mb" rule of Types 3 and 15 (TR A-33
 A-65) is enforced (not-in-tr) only when SAME_DAG_RULE is set (the v0.9 scripts set it):
 the frozen v1 table has `I0 = DM(0x1, I1);` (f05_memory.asm line 12) as agree, and
 it must regenerate byte-identically. Type 17 / Type 14 values outside 32 bits are not-in-tr. Type 16 also takes decimal <data32>.
+2026-12-28 (contract v0.10): the shifter, TR Table B-6 (pp. B-63/B-64) and Type 6 (TR
+A-39..A-41), enforced only when V10 is set (the v0.10 scripts set it; every older table
+keeps the v0.8 Type 6 reading with DATAEX masked and regenerates byte-identically):
+  * Type 2 compute CU = 10 gains the Table B-6 rows missing from SHIFT (the OR forms,
+    which need the same Rn on both sides, and FDEP/FEXT (SE)); BTST takes no Rn.
+  * an immediate shifter operand in a COMPUTE field (Type 2/9/11 cop, Type 3 compute)
+    is not-in-tr: "instruction types must obtain the y-input from the Register File"
+    (TR p. B-63); only Type 6 carries <data8> or <bit6>:<len6>.
+  * Type 6 without data access: 000 00010 COND(37:33) DATAEX(30:27) 0(22) SHIFTOP(21:16)
+    DATA(15:8) RN(7:4) RX(3:0); with data access: 100 0 I(43:41) M(40:38) COND G(32)
+    D(31) DATAEX(30:27) DREG(26:23) 0 SHIFTOP DATA RN RX (G and D as v0.9).
+    <data8> is read as an 8-bit two's complement value -128..127 (negative counts are
+    TR syntax; the TR gives no signedness); DATAEX for <data8> is not defined by the
+    TR, and the builder writes sext(DATA[7]) (the DOMAIN_V10 s.1 reading; asm21k OBS),
+    so a word that differs only there is a DISAGREE, not masked. <bit6>:<len6> are two
+    6-bit fields (0..63 each), imm = len6:bit6 = DATAEX:DATA (TR A-40 text).
+  * SHIFTOP = OPCODE[7:2] of the Table B-6 row is NOT in the TR (A-40 says only
+    "specifies the Shifter operation"); it is the OBS reading of asm21k (DOMAIN_V10,
+    HV-shiftop), recorded per op in fixtures/shiftop_v10.tsv.
 
-usage: tr_check.py WORDS.tsv LINKED.tsv RELOCS.tsv FIXDIR  -> TSV on stdout + summary on stderr
+usage: tr_check.py WORDS.tsv LINKED.tsv RELOCS.tsv FIXDIR [--same-dag|--v10]  -> TSV on stdout + summary on stderr
 """
 import csv
 import re
@@ -108,6 +127,22 @@ SHIFT = [
     (r"R(?P<n>\d+)=LEFTOR(?P<x>\d+)", 0x8C), (r"R(?P<n>\d+)=FPACKF(?P<x>\d+)", 0x90),
     (r"F(?P<n>\d+)=FUNPACKR(?P<x>\d+)", 0x94),
 ]
+SHIFT_V10 = [  # TR Table B-6 rows not in SHIFT (V10 only); "n2" must equal "n" (Rn = Rn OR ...)
+    (r"R(?P<n>\d+)=R(?P<n2>\d+)ORLSHIFTR(?P<x>\d+)BYR(?P<y>\d+)", 0x20),
+    (r"R(?P<n>\d+)=R(?P<n2>\d+)ORASHIFTR(?P<x>\d+)BYR(?P<y>\d+)", 0x24),
+    (r"R(?P<n>\d+)=FDEPR(?P<x>\d+)BYR(?P<y>\d+)\(SE\)", 0x4C),
+    (r"R(?P<n>\d+)=R(?P<n2>\d+)ORFDEPR(?P<x>\d+)BYR(?P<y>\d+)", 0x64),
+    (r"R(?P<n>\d+)=R(?P<n2>\d+)ORFDEPR(?P<x>\d+)BYR(?P<y>\d+)\(SE\)", 0x6C),
+    (r"R(?P<n>\d+)=FEXTR(?P<x>\d+)BYR(?P<y>\d+)\(SE\)", 0x48),
+]
+V10 = False
+D8 = r"-?(?:0X[0-9A-F]+|\d+)"
+SHIFT_IMM_RE = (r"(?:R(?P<n>\d+)=(?:R(?P<n2>\d+)OR)?(?P<op>LSHIFT|ASHIFT|ROT|BCLR|BSET|BTGL)|(?P<op2>BTST))"
+                r"R(?P<x>\d+)BY(?P<d>%s)" % D8)
+FIELD_IMM_RE = (r"R(?P<n>\d+)=(?:R(?P<n2>\d+)OR)?(?P<op>FDEP|FEXT)R(?P<x>\d+)BY(?P<b>%s):(?P<l>%s)(?P<se>\(SE\))?"
+                % (D8, D8))
+FIELD_IMM = {("FDEP", False, False): 0x44, ("FDEP", True, False): 0x64, ("FDEP", False, True): 0x4C,
+             ("FDEP", True, True): 0x6C, ("FEXT", False, False): 0x40, ("FEXT", False, True): 0x48}
 SHIFT_IMM = {"LSHIFT": 0x00, "ASHIFT": 0x04, "ROT": 0x08, "BCLR": 0xC4, "BSET": 0xC0, "BTGL": 0xC8, "BTST": 0xCC}
 MOD2 = {"SSI": 0x70, "SUI": 0x50, "USI": 0x60, "UUI": 0x40, "SSF": 0x78, "SUF": 0x58, "USF": 0x68,
         "UUF": 0x48, "SSFR": 0x79, "SUFR": 0x59, "USFR": 0x69, "UUFR": 0x49}  # TR Table B-4: 01yx f00r
@@ -216,10 +251,17 @@ def single_compute(c):
     m = fm(r"(?P<mr>MR[012][FB])=R(?P<n>\d+)", c)
     if m:
         return (1 << 22) | (1 << 16) | (MR[m.group("mr")] << 12) | (reg(m, "n") << 8)
-    for pat, op in SHIFT:
+    if V10 and re.fullmatch(r".*(?:FDEP|FEXT).*\(EX\)", c):
+        raise NotInTR("(EX) is an EXP modifier only (TR Table B-6, p. B-64)")
+    for pat, op in SHIFT + (SHIFT_V10 if V10 else []):
         m = fm(pat, c)
         if m:
+            if V10 and m.groupdict().get("n2") is not None and m.group("n2") != m.group("n"):
+                raise NotInTR("TR Table B-6 OR form is Rn = Rn OR ... (same Rn)")
             return (2 << 20) | (op << 12) | (reg(m, "n") << 8) | (reg(m, "x") << 4) | reg(m, "y")
+    if V10 and (fm(SHIFT_IMM_RE, c) or fm(FIELD_IMM_RE, c)):
+        raise NotInTR("immediate shifter operand outside Type 6: a COMPUTE field takes the y-input "
+                      "from the Register File (TR p. B-63)")
     if re.search(r"\b(SIN|COS|EXP2|LOG2|SQR)\b", c):
         raise NotInTR("function-unit operation")
     raise Uncovered("compute form not in checker: " + c)
@@ -338,10 +380,15 @@ def build(text, pm_addr, labels):
     has_if = t.startswith("IF")
     m = re.fullmatch(r"IF(NOT)?(\w+?)(JUMP|CALL|RTS|RTI|R\d|F\d|DM|MR|COMP|BTST)(.*)", t)
     if t.startswith("IF"):
-        m = re.fullmatch(r"IF(NOT[A-Z0-9_]+|[A-Z0-9_]+?)(?=JUMP|CALL|RTS|RTI|[RF]\d|DM\(|PM\(|MRF|MRB|COMP)(.*)", t)
+        m = re.fullmatch(r"IF(NOT[A-Z0-9_]+%s|[A-Z0-9_]+?)(?=JUMP|CALL|RTS|RTI|[RF]\d|DM\(|PM\(|MRF|MRB|COMP%s)(.*)"
+                         % (("?", "|BTST") if V10 else ("", "")), t)
         if not m or m.group(1) not in COND:
             raise Uncovered("condition")
         cond, t = COND[m.group(1)], m.group(2)
+    if V10:
+        w6 = type6(t, cond)
+        if w6 is not None:
+            return w6
     # ---- Group IV / misc -------------------------------------------------------
     simple = {"NOP": 0, "IDLE": 0x0080 << 32, "IDLE16": 0x00A0 << 32, "RFRAME": 0x1900 << 32}
     if t in simple:
@@ -594,6 +641,72 @@ def build(text, pm_addr, labels):
     return (0x01 << 40) | (cond << 33) | compute(t)
 
 
+def shiftimm(c):
+    """Type 6 shiftimm text (spaceless) -> (OPCODE, DATAEX, DATA, RN, RX), or None (V10 reading)."""
+    m = fm(SHIFT_IMM_RE, c)
+    if m:
+        op = m.group("op") or m.group("op2")
+        if m.group("n2") is not None:
+            if op not in ("LSHIFT", "ASHIFT"):
+                raise NotInTR("TR Table B-6 has no Rn = Rn OR %s" % op)
+            if m.group("n2") != m.group("n"):
+                raise NotInTR("TR Table B-6 OR form is Rn = Rn OR ... (same Rn)")
+        code = SHIFT_IMM[op] | (0x20 if m.group("n2") is not None else 0)
+        try:
+            d = num(m.group("d"))
+        except ValueError:
+            raise Uncovered("operand spelling " + m.group("d"))
+        if not -128 <= d <= 127:
+            raise NotInTR("<data8> outside -128..127 (8-bit two's complement, TR A-40 DATA)")
+        n = 0 if op == "BTST" else int(m.group("n"))
+        return code, 0xF if d < 0 else 0, d & 0xFF, n, int(m.group("x"))
+    m = fm(FIELD_IMM_RE, c)
+    if m:
+        orf = m.group("n2") is not None
+        key = (m.group("op"), orf, m.group("se") is not None)
+        if key not in FIELD_IMM:
+            raise NotInTR("TR Table B-6 has no Rn = Rn OR FEXT")
+        if orf and m.group("n2") != m.group("n"):
+            raise NotInTR("TR Table B-6 OR form is Rn = Rn OR ... (same Rn)")
+        try:
+            b, ln = num(m.group("b")), num(m.group("l"))
+        except ValueError:
+            raise Uncovered("operand spelling %s:%s" % (m.group("b"), m.group("l")))
+        if not (0 <= b < 64 and 0 <= ln < 64):
+            raise NotInTR("<bit6>/<len6> outside 0..63 (two 6-bit values, TR A-40 DATA)")
+        imm = ln << 6 | b
+        return FIELD_IMM[key], imm >> 8, imm & 0xFF, int(m.group("n")), int(m.group("x"))
+    return None
+
+
+def type6(t, cond):
+    """Type 6 (TR A-39..A-41), with or without a DM|PM(Ia, Mb) dreg access; None if t is not."""
+    m = fm(r"(?P<s>.+?)(?:,(?:(?P<r1>[RF]\d+)=(?P<sp1>DM|PM)\(I(?P<i1>\d+),M(?P<m1>\d+)\)"
+           r"|(?P<sp2>DM|PM)\(I(?P<i2>\d+),M(?P<m2>\d+)\)=(?P<r2>[RF]\d+)))?", t)
+    if not m:
+        return None
+    si = shiftimm(m.group("s"))
+    if si is None:
+        return None
+    op, dx, data, n, x = si
+    if n > 15 or x > 15:
+        raise NotInTR("no register R%d (TR Table A-9: numbers 0-15)" % max(n, x))
+    low = ((op >> 2) << 16) | (data << 8) | (n << 4) | x
+    if m.group("sp1") is None and m.group("sp2") is None:
+        return (0x02 << 40) | (cond << 33) | (dx << 27) | low
+    if m.group("r1"):
+        r, sp, i, mm, d = m.group("r1"), m.group("sp1"), int(m.group("i1")), int(m.group("m1")), 0
+    else:
+        r, sp, i, mm, d = m.group("r2"), m.group("sp2"), int(m.group("i2")), int(m.group("m2")), 1
+    g, ii, mf = dag(i, mm)
+    if g != (sp == "PM"):
+        raise NotInTR("DM uses DAG1, PM uses DAG2")
+    if int(r[1:]) > 15:
+        raise NotInTR("no register %s" % r)
+    return (0b1000 << 44) | (ii << 41) | (mf << 38) | (cond << 33) | (g << 32) | (d << 31) | (dx << 27) | \
+        (int(r[1:]) << 23) | low
+
+
 def source_labels(fixdir, rows, lk):
     """label -> linked PM address of the next instruction line (labels on their own line)."""
     import os
@@ -613,9 +726,9 @@ def source_labels(fixdir, rows, lk):
     return out
 
 
-def main(words, linked, relocs, fixdir, strict=False):
-    global SAME_DAG_RULE
-    SAME_DAG_RULE = strict
+def main(words, linked, relocs, fixdir, strict=False, v10=False):
+    global SAME_DAG_RULE, V10
+    SAME_DAG_RULE, V10 = strict, v10
     rel = {(r["source"], r["line"]) for r in csv.DictReader(open(relocs, encoding="utf-8"), delimiter="\t")}
     lk = {(r["source"], r["line"]): r for r in csv.DictReader(open(linked, encoding="utf-8"), delimiter="\t")}
     counts = {}
@@ -649,5 +762,7 @@ def main(words, linked, relocs, fixdir, strict=False):
 if __name__ == "__main__":
     if len(sys.argv) == 6 and sys.argv[5] == "--same-dag":
         main(*sys.argv[1:5], strict=True)
+    elif len(sys.argv) == 6 and sys.argv[5] == "--v10":
+        main(*sys.argv[1:5], strict=True, v10=True)
     else:
         main(*sys.argv[1:5])

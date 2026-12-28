@@ -1,4 +1,4 @@
-# SHARC Lab g21k research lane: offline checks of the committed contract v0.6, v0.7, v0.8 and v0.9 tables.
+# SHARC Lab g21k research lane: offline checks of the committed contract v0.6 ... v0.10 tables.
 # Original lab file (2026-12-27). Needs only Python 3.10+; g21k is not built or run.
 # Registered through the root CMakeLists.txt component list (research/g21k, added by the
 # coordinator for contract v0.6).
@@ -23,5 +23,11 @@ endforeach()
 foreach(_c IN ITEMS kernels corpus reject fields)
   add_test(NAME research.g21k.v9.${_c}
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_v9.py
+                   ${PROJECT_SOURCE_DIR} ${_c})
+endforeach()
+# Contract v0.10 (D-030): shifter kernels, Type 2/6/9/11 shifter corpus, negatives and fields (SHIFTOP).
+foreach(_c IN ITEMS kernels corpus reject fields)
+  add_test(NAME research.g21k.v10.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_v10.py
                    ${PROJECT_SOURCE_DIR} ${_c})
 endforeach()

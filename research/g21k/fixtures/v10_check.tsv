@@ -1,0 +1,55 @@
+kernel	line	pm_addr	text	object_word	linked_word	reloc	tr_ref	tr_meaning	listing_meaning	verdict	asm_warnings
+shifts	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+shifts	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+shifts	9	009002	R2 = LSHIFT R0 BY R1;	013e00200201	013e00200201	-	T2	lshift_r: R2 = LSHIFT R0 BY R1	lshift_r: R2 = LSHIFT R0 BY R1	agree	-
+shifts	10	009003	R3 = ASHIFT R0 BY R1;	013e00204301	013e00204301	-	T2	ashift_r: R3 = ASHIFT R0 BY R1	ashift_r: R3 = ASHIFT R0 BY R1	agree	-
+shifts	11	009004	R4 = ROT R0 BY R1;	013e00208401	013e00208401	-	T2	rot_r: R4 = ROT R0 BY R1	rot_r: R4 = ROT R0 BY R1	agree	-
+shifts	12	009005	R5 = LSHIFT R0 BY -16;	023e7800f050	023e7800f050	-	T6	lshift_i: R5 = LSHIFT R0 BY -16	lshift_i: R5 = LSHIFT R0 BY -16	agree	-
+shifts	13	009006	R5 = R5 OR LSHIFT R0 BY 16;	023e00081050	023e00081050	-	T6	or_lshift_i: R5 = R5 OR LSHIFT R0 BY 16	or_lshift_i: R5 = R5 OR LSHIFT R0 BY 16	agree	-
+shifts	14	009007	R6 = ASHIFT R3 BY -4;	023e7801fc63	023e7801fc63	-	T6	ashift_i: R6 = ASHIFT R3 BY -4	ashift_i: R6 = ASHIFT R3 BY -4	agree	-
+shifts	15	009008	R7 = R2 XOR R4;	013e00042724	013e00042724	-	T2	xor_i32: R7 = R2 XOR R4	xor_i32: R7 = R2 XOR R4	agree	-
+shifts	16	009009	R6 = R6 OR ASHIFT R7 BY 1;	023e00090167	023e00090167	-	T6	or_ashift_i: R6 = R6 OR ASHIFT R7 BY 1	or_ashift_i: R6 = R6 OR ASHIFT R7 BY 1	agree	-
+shifts	17	00900a	DM(0xC104, I7) = R2;	af020000c104	af020000c104	-	T15	DM[I7 + 0x0000c104] <- R2	DM[I7 + 0x0000c104] <- R2	agree	-
+shifts	18	00900b	DM(0xC106, I7) = R3;	af030000c106	af030000c106	-	T15	DM[I7 + 0x0000c106] <- R3	DM[I7 + 0x0000c106] <- R3	agree	-
+shifts	19	00900c	DM(0xC108, I7) = R4;	af040000c108	af040000c108	-	T15	DM[I7 + 0x0000c108] <- R4	DM[I7 + 0x0000c108] <- R4	agree	-
+shifts	20	00900d	DM(0xC10A, I7) = R5;	af050000c10a	af050000c10a	-	T15	DM[I7 + 0x0000c10a] <- R5	DM[I7 + 0x0000c10a] <- R5	agree	-
+shifts	21	00900e	DM(0xC10C, I7) = R6;	af060000c10c	af060000c10c	-	T15	DM[I7 + 0x0000c10c] <- R6	DM[I7 + 0x0000c10c] <- R6	agree	-
+shifts	22	00900f	DM(0xC10E, I7) = R7;	af070000c10e	af070000c10e	-	T15	DM[I7 + 0x0000c10e] <- R7	DM[I7 + 0x0000c10e] <- R7	agree	-
+shifts	23	009010	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff182	R_PCRLONG	T8pc	jump pc -3710 -> 0x008192 delayed	jump pc -3710 -> 0x008192 delayed	agree	-
+shifts	24	009011	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+shifts	25	009012	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+fields	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+fields	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+fields	9	009002	R2 = FEXT R0 BY R1;	013e00240201	013e00240201	-	T2	fext_r: R2 = FEXT R0 BY R1	fext_r: R2 = FEXT R0 BY R1	agree	-
+fields	10	009003	R3 = FEXT R0 BY 8:8;	023e10100830	023e10100830	-	T6	fext_i: R3 = FEXT R0 BY 8:8	fext_i: R3 = FEXT R0 BY 8:8	agree	-
+fields	11	009004	R4 = FEXT R0 BY 24:8 (SE);	023e10121840	023e10121840	-	T6	fext_se_i: R4 = FEXT R0 BY 24:8 (SE)	fext_se_i: R4 = FEXT R0 BY 24:8 (SE)	agree	-
+fields	12	009005	R5 = FDEP R3 BY 0:8;	023e10110053	023e10110053	-	T6	fdep_i: R5 = FDEP R3 BY 0:8	fdep_i: R5 = FDEP R3 BY 0:8	agree	-
+fields	13	009006	R5 = R5 OR FDEP R4 BY 16:8;	023e10191054	023e10191054	-	T6	or_fdep_i: R5 = R5 OR FDEP R4 BY 16:8	or_fdep_i: R5 = R5 OR FDEP R4 BY 16:8	agree	-
+fields	14	009007	R6 = FDEP R4 BY R1 (SE);	013e0024c641	013e0024c641	-	T2	fdep_se_r: R6 = FDEP R4 BY R1 (SE)	fdep_se_r: R6 = FDEP R4 BY R1 (SE)	agree	-
+fields	15	009008	R8 = 0;	0f0800000000	0f0800000000	-	T17	R8 <- imm 0x00000000	R8 <- imm 0x00000000	agree	-
+fields	16	009009	R8 = R8 OR FDEP R2 BY 4:12 (SE);	023e181b0482	023e181b0482	-	T6	or_fdep_se_i: R8 = R8 OR FDEP R2 BY 4:12 (SE)	or_fdep_se_i: R8 = R8 OR FDEP R2 BY 4:12 (SE)	agree	-
+fields	17	00900a	DM(0xC104, I7) = R2;	af020000c104	af020000c104	-	T15	DM[I7 + 0x0000c104] <- R2	DM[I7 + 0x0000c104] <- R2	agree	-
+fields	18	00900b	DM(0xC106, I7) = R5;	af050000c106	af050000c106	-	T15	DM[I7 + 0x0000c106] <- R5	DM[I7 + 0x0000c106] <- R5	agree	-
+fields	19	00900c	DM(0xC108, I7) = R6;	af060000c108	af060000c108	-	T15	DM[I7 + 0x0000c108] <- R6	DM[I7 + 0x0000c108] <- R6	agree	-
+fields	20	00900d	DM(0xC10A, I7) = R8;	af080000c10a	af080000c10a	-	T15	DM[I7 + 0x0000c10a] <- R8	DM[I7 + 0x0000c10a] <- R8	agree	-
+fields	21	00900e	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff184	R_PCRLONG	T8pc	jump pc -3708 -> 0x008192 delayed	jump pc -3708 -> 0x008192 delayed	agree	-
+fields	22	00900f	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+fields	23	009010	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+bits	7	009000	R0 = DM(0xC100, I7);	ae000000c100	ae000000c100	-	T15	R0 <- DM[I7 + 0x0000c100]	R0 <- DM[I7 + 0x0000c100]	agree	-
+bits	8	009001	R1 = DM(0xC300);	10010000c300	10010000c300	-	T14	R1 <- DM[abs 0x0000c300]	R1 <- DM[abs 0x0000c300]	agree	-
+bits	9	009002	R7 = DM(0xC302);	10070000c302	10070000c302	-	T14	R7 <- DM[abs 0x0000c302]	R7 <- DM[abs 0x0000c302]	agree	-
+bits	10	009003	R2 = BSET R0 BY R1;	013e002c0201	013e002c0201	-	T2	bset_r: R2 = BSET R0 BY R1	bset_r: R2 = BSET R0 BY R1	agree	-
+bits	11	009004	R3 = BCLR R2 BY 3;	023e00310332	023e00310332	-	T6	bclr_i: R3 = BCLR R2 BY 3	bclr_i: R3 = BCLR R2 BY 3	agree	-
+bits	12	009005	R4 = BTGL R3 BY R1;	013e002c8431	013e002c8431	-	T2	btgl_r: R4 = BTGL R3 BY R1	btgl_r: R4 = BTGL R3 BY R1	agree	-
+bits	13	009006	BTST R4 BY 31;	023e00331f04	023e00331f04	-	T6	btst_i: BTST R4 BY 31	btst_i: BTST R4 BY 31	agree	-
+bits	14	009007	R5 = PASS R0;	013e00021500	013e00021500	-	T2	pass_i32: R5 = PASS R0	pass_i32: R5 = PASS R0	agree	-
+bits	15	009008	IF LT JUMP (PC, bits_neg), ELSE R6 = ASHIFT R0 BY R7;	090212204607	090212204607	-	T9pc	if LT: jump pc6 +2 -> 0x00900a else ashift_r: R6 = ASHIFT R0 BY R7	if LT: jump pc6 +2 -> 0x00900a else ashift_r: R6 = ASHIFT R0 BY R7	agree	-
+bits	16	009009	JUMP (PC, bits_done);	073e0000000b	073e00000002	R_PCRLONG	T8pc	jump pc +2 -> 0x00900b	jump pc +2 -> 0x00900b	agree	-
+bits	18	00900a	R6 = LSHIFT R0 BY -1;	023e7800ff60	023e7800ff60	-	T6	lshift_i: R6 = LSHIFT R0 BY -1	lshift_i: R6 = LSHIFT R0 BY -1	agree	-
+bits	20	00900b	DM(0xC104, I7) = R2;	af020000c104	af020000c104	-	T15	DM[I7 + 0x0000c104] <- R2	DM[I7 + 0x0000c104] <- R2	agree	-
+bits	21	00900c	DM(0xC106, I7) = R3;	af030000c106	af030000c106	-	T15	DM[I7 + 0x0000c106] <- R3	DM[I7 + 0x0000c106] <- R3	agree	-
+bits	22	00900d	DM(0xC108, I7) = R4;	af040000c108	af040000c108	-	T15	DM[I7 + 0x0000c108] <- R4	DM[I7 + 0x0000c108] <- R4	agree	-
+bits	23	00900e	DM(0xC10A, I7) = R6;	af060000c10a	af060000c10a	-	T15	DM[I7 + 0x0000c10a] <- R6	DM[I7 + 0x0000c10a] <- R6	agree	-
+bits	24	00900f	JUMP (PC, ret_sync) (DB);	073e04000000	073e04fff183	R_PCRLONG	T8pc	jump pc -3709 -> 0x008192 delayed	jump pc -3709 -> 0x008192 delayed	agree	-
+bits	25	009010	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-
+bits	26	009011	NOP;	000000000000	000000000000	-	T21	nop	nop	agree	-

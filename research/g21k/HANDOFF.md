@@ -183,6 +183,7 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 
 ## Next checks
 
+0. **v0.10:** integration can read `fixtures/v10_words.tsv`; decoder can diff `asm21k_linked_v10.tsv`/`asm21k_reject_v10.tsv`; `research.g21k.v10.*` run in `scripts/test.sh`.
 0. **v0.8:** integration can read `fixtures/v8_words.tsv`; decoder can diff `asm21k_linked_v8.tsv`/`asm21k_reject_v8.tsv`; `research.g21k.v8.*` run in `scripts/test.sh`.
 0. **v0.7:** integration can read `fixtures/v7_words.tsv`; decoder can diff `asm21k_linked_v7.tsv`/`asm21k_reject_v7.tsv`. `research/g21k` is now in the root build, so `research.g21k.v6.*` and `research.g21k.v7.*` run in `scripts/test.sh`.
 0. **v0.6:** (done in main) wire `research/g21k` into the root build. Integration can read `fixtures/v6_words.tsv` and `asm21k_linked_v6.tsv`/`asm21k_reject_v6.tsv`.
@@ -240,3 +241,35 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
   - the decoder lane can diff its v9 cases against `asm21k_linked_v9.tsv`: the in-contract sections are `ok`, and the neighbours and accepted negatives are `unsupported`;
   - the lab assembler must emit Type 15 for a plain `DM(n, Ia)` and Type 4 U = 0 for `IF TRUE … DM(d, Ia)`;
   - it must also reject data6 outside −32…31, 32-bit overflow and same-DAG transfers.
+
+## Contract v0.10 follow-up (D-030, shifter, coordinator): TEST, 2026-12-28
+
+- **Base.** `git merge --ff-only main` fast-forwarded lab/g21k from f70c830 to main `5fe3799`. Inputs: `include/lab/DOMAIN_V10.md`, `include/lab/contract_v10.hpp`, `integration/kernels/V10-KERNELS.md`, TR Table B-6 (pp. B-63/B-64), p. B-1/B-2 and Type 6 (pp. A-39…A-41), pdftotext of the TR (sha256 `2395faeb…`).
+- **Paths changed** (all under `research/g21k/`):
+  - new: `build/assemble_v10.sh`, `build/v10_tsv.py`, `build/v10_reject.py`, `build/v10_shiftop.py`, `build/gen_v10_corpus.py`, `fixtures/v10/*.asm` (3), `fixtures/f16_v10.asm` (generated), `fixtures/reject_v10.tsv`, `tests/check_v10.py`;
+  - outputs: `fixtures/v10_words.tsv`, `v10_check.tsv`, `asm21k_words_v10.tsv`, `asm21k_relocs_v10.tsv` (header only), `asm21k_linked_v10.tsv`, `tr_check_v10.tsv`, `asm21k_reject_v10.tsv`, `shiftop_v10.tsv`;
+  - edited: `build/tr_check.py` (Table B-6 OR/(SE) rows, Type 6 with and without access, data8 and bit6:len6 range checks, DATAEX = sext for data8, immediate operands outside Type 6 not-in-tr, `(EX)` on FEXT/FDEP not-in-tr, IF … BTST; all behind `V10` / `--v10`, so the older tables are unchanged), `CMakeLists.txt` (v10 tests), `build/assemble_fixtures.sh` (skips `*_v10.asm`), `build/run_all.sh` (runs `assemble_v10.sh` last), BUILD, REPORT, TEST-RESULTS (R16) and this file.
+- **Commands:**
+  - `research/g21k/build/assemble_v10.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 8 tables "same";
+  - `assemble_v4.sh` … `assemble_v9.sh` rerun into scratch: exit 0, every table "same"; v1 and v5…v9 `tr_check` tables regenerate byte-identically from Python alone;
+  - `python3 -B -I research/g21k/tests/check_v10.py . {kernels|corpus|reject|fields}`: 4/4 pass;
+  - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **364/364 passed** (3 skipped by design), including `research.g21k.v10.{kernels,corpus,reject,fields}`.
+- **Kernels.** **3/3 verbatim, 0 errors, 0 warnings, 54 words:** shifts 19, fields 17, bits 18. **TR meaning 54/54 agree. asm21k rejects none of the listed spellings** (`R5 = R5 OR FDEP R4 BY 16:8`, `(SE)`, `BY 4:12`, the Type 9 ELSE with `R6 = ASHIFT R0 BY R7` → `090212204607`). No listing needs an amendment.
+- **Corpus.** 1625 rows, 0 relocations, **1625/1625 agree** with the TR builder and with the TR-only field decode. 1555 in-contract rows (15 ops × register form × R0–R15; 9 data8 ops and 6 field ops in Type 6 × R0–R15; data8 −128…127 for LSHIFT and BCLR; bit6:len6 edges; out-of-domain but encodable immediates; 7 conditions × every op × both forms; every op as the cop of RTS/JUMP/CALL (PC, n) with and without ELSE and (DB)) classify from bits as their op; 70 neighbours (EXP, EXP (EX), LEFTZ, LEFTO, FPACK, FUNPACK, Type 6 with DM/PM access, SV/NOT SV/SZ/NOT SZ, Type 3 compute + move) classify as unsupported.
+- **SHIFTOP = OPCODE[7:2]:** holds for all 15 ops, OPCODE[1:0] = 00 for all (`fixtures/shiftop_v10.tsv`). OBS of asm21k; the TR does not state the mapping.
+- **Negatives.** 99 rows: 55 accepted (13 as expected and TR agree, 32 the TR excludes, 10 undefined spellings), 41 rejected as expected, **3 hangs** (`R1 = FEXT R2 BY 8;`, `R1 = FDEP R2 BY 8;`, `R1 = LSHIFT R2 BY;`).
+- **DATAEX for negative data8 (the task's question):** 1111, i.e. sext(DATA[7]) — but only because asm21k writes the operand modulo 4096 into DATAEX:DATA (`asm/assemble.c:217`, `:591`, `:599`). **data8 outside −128…127 is not rejected and not warned; it wraps:** 128 → DATAEX 0000 / DATA 0x80, 256 → 0x100, 1000 → 0x3E8, −129 → 0xF7F, 4096 → 0x000 (= `BY 0`), 0xFFFFFFFF and 0x100000000 → 0xFFF (= `BY -1`).
+- **Where asm21k and the TR disagree** (no in-contract word is affected):
+  1. data8 wraps modulo 4096 into the 12-bit DATAEX:DATA (TR A-40: DATA is 8 bits; DATAEX only for the two 6-bit values). 18 such words fail the v0.10 DATAEX rule (decoder `unsupported`); 4 are silently the words of `BY 0` / `BY -1`.
+  2. Negative bit6 / len6 wrap modulo 64 (only > 63 is rejected, `asm/y_tab.c:5258-5274`).
+  3. `(EX)` on FEXT is dropped silently (Table B-6 has (EX) on EXP only).
+  4. ELSE without a condition on Type 9 / Type 11 with a shifter compute (as v0.6).
+  5. The TR A-39 example `IF GT R2=R6 LSHIFT BY 30, …` is rejected (TR typo; Table B-6 order assembles).
+  6. TR-only reading, not a disagreement: DATAEX for data8 is undefined in the TR; asm21k and DOMAIN_V10 use sext(DATA[7]).
+- **Evidence:** tables TEST; Table B-6 opcodes and Type 6 / compute field positions DOC (they agree with asm21k on every word); SHIFTOP mapping, DATAEX fill, wraps and hangs OBS/TEST of g21k (source lines cited above). Execution, flags and every HV-* item of DOMAIN_V10 §6 are **not** evidenced by this lane.
+- **Uncertainty:** the TR figures were read from pdftotext layout (U1); the signedness of data8 (−128…127) is the DOMAIN_V10 reading, the TR gives only "8-bit"; hang messages depend on a21000 printing the same first 100 bytes (deterministic in two runs).
+- **Blockers:** none.
+- **Next checks:**
+  - the decoder lane can diff its v10 cases against `asm21k_linked_v10.tsv` (in-contract sections `ok`, neighbours `unsupported`) and the accepted rows of `asm21k_reject_v10.tsv` (data8 128…255 → `unsupported` by the DATAEX rule);
+  - the lab assembler must range-check data8 (−128…127) and bit6/len6 (0…63) itself, reject `(EX)` on FEXT, and not copy asm21k's modulo-4096 fill;
+  - HV-shiftop and HV-dataex remain hardware checks.
