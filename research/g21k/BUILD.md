@@ -48,6 +48,7 @@ LAB_JOBS=4 ./build.sh "$SRC" /path/out/build-m32 m32       # route 2 (also: lega
 ./assemble_reloc.sh /path/out/build-m32 /path/out/out-reloc # G4 relocation reference, fixtures/reloc/*.s (TEST-RESULTS R17)
 ./reloc_table.sh /path/out/build-m32 SRC_DIR /path/out/out-mod [LINK_DIR]  # same tables for any directory of .s (e.g. sharc-kc --module)
 ./assemble_kmod.sh /path/out/build-m32 /path/out/out-kmod # sharc-kc --module outputs (experimental/llvm-sharc/expected/module), TEST-RESULTS R18
+./assemble_v11.sh /path/out/build-m32 /path/out/out-v11 # contract v0.11 MODE1 stores, fixtures/v11/*.s (TEST-RESULTS R19)
 ```
 
 - The images need the network once, when they are built: `docker build -f Dockerfile.{multilib,i386,gcc}`. After that every step runs with `--network none`.

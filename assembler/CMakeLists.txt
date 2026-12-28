@@ -39,3 +39,45 @@ foreach(_c IN ITEMS forms reject property)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/obj.py
                    ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> ${_c})
 endforeach()
+
+# Contract v0.11 (D-033, DOMAIN_V11 s.1): the MODE1 stores. encode/text: TR-derived words, rejections
+# and seeded properties; fixtures/obj: lab-asm in every output format against the asm21k R-register
+# store rows and lab.obj.v1 type 3 relocations.
+add_executable(assembler_v11_test tests/v11.cpp)
+target_link_libraries(assembler_v11_test PRIVATE lab_assembler)
+set_target_properties(assembler_v11_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(assembler_v11_test PRIVATE ${LAB_ASM_WARNINGS})
+foreach(_c IN ITEMS encode text)
+  add_test(NAME assembler.v11.${_c} COMMAND assembler_v11_test ${_c} 1133 20000)
+endforeach()
+foreach(_c IN ITEMS fixtures obj)
+  add_test(NAME assembler.v11.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/v11.py
+                   ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> ${_c})
+endforeach()
+# Round trip through lab::v11::decode: built only when the decoder lane's v0.11 source is in the tree
+# and listed in decoder/CMakeLists.txt; otherwise the test reports SKIP (77).
+set(_lab_asm_v11_decode FALSE)
+if(TARGET lab_decoder)
+  file(GLOB _lab_asm_dec_srcs "${PROJECT_SOURCE_DIR}/decoder/src/*.cpp")
+  file(READ "${PROJECT_SOURCE_DIR}/decoder/CMakeLists.txt" _lab_asm_dec_cmake)
+  foreach(_f IN LISTS _lab_asm_dec_srcs)
+    file(STRINGS "${_f}" _hit REGEX "namespace lab::v11")
+    get_filename_component(_n "${_f}" NAME)
+    string(FIND "${_lab_asm_dec_cmake}" "${_n}" _listed)
+    if(_hit AND NOT _listed EQUAL -1)
+      set(_lab_asm_v11_decode TRUE)
+    endif()
+  endforeach()
+endif()
+if(_lab_asm_v11_decode)
+  add_executable(assembler_v11_decode_test tests/v11.cpp)
+  target_link_libraries(assembler_v11_decode_test PRIVATE lab_assembler lab_decoder)
+  target_compile_definitions(assembler_v11_decode_test PRIVATE LAB_ASM_V11_DECODE)
+  set_target_properties(assembler_v11_decode_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(assembler_v11_decode_test PRIVATE ${LAB_ASM_WARNINGS})
+  add_test(NAME assembler.v11.decode COMMAND assembler_v11_decode_test decode 1133 20000)
+else()
+  add_test(NAME assembler.v11.decode COMMAND assembler_v11_test decode)
+endif()
+set_tests_properties(assembler.v11.decode PROPERTIES SKIP_RETURN_CODE 77)

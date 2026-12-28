@@ -110,3 +110,14 @@ add_test(NAME decoder.v10.valid COMMAND decoder_v10_test valid "${LAB_DECODER_CA
 add_test(NAME decoder.v10.invalid COMMAND decoder_v10_test invalid "${LAB_DECODER_CASES_V10}")
 add_test(NAME decoder.v10.sweep COMMAND decoder_v10_test sweep "${LAB_DECODER_CASES_V10}")
 add_test(NAME decoder.v10.v9_equiv COMMAND decoder_v10_test v9_equiv "${LAB_DECODER_CASES_V10}")
+
+# G3j: contract v0.11 decoder (lab::v11::decode, D-033).
+target_sources(lab_decoder PRIVATE src/decode_v11.cpp)
+add_executable(decoder_v11_test tests/decoder_v11_test.cpp)
+target_link_libraries(decoder_v11_test PRIVATE lab_decoder)
+target_compile_options(decoder_v11_test PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+set(LAB_DECODER_CASES_V11 "${CMAKE_CURRENT_SOURCE_DIR}/cases_v11.tsv")
+add_test(NAME decoder.v11.valid COMMAND decoder_v11_test valid "${LAB_DECODER_CASES_V11}")
+add_test(NAME decoder.v11.invalid COMMAND decoder_v11_test invalid "${LAB_DECODER_CASES_V11}")
+add_test(NAME decoder.v11.sweep COMMAND decoder_v11_test sweep "${LAB_DECODER_CASES_V11}")
+add_test(NAME decoder.v11.v10_equiv COMMAND decoder_v11_test v10_equiv "${LAB_DECODER_CASES_V11}")

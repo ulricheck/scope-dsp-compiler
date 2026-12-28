@@ -1,0 +1,34 @@
+source	index	text	word	linked	type	g	d	i	ureg	ureg_name	imm	tr_text	tr_word	tr_status	agree
+c01_mode2_abs	0	DM(0xC106)=MODE2;	117a0000c106	117a0000c106	T14	dm	write	-	7a	MODE2	0000c106	DM(0xC106)=MODE2;	117a0000c106	word	agree
+c02_astat_abs	0	DM(0xC106)=ASTAT;	117c0000c106	117c0000c106	T14	dm	write	-	7c	ASTAT	0000c106	DM(0xC106)=ASTAT;	117c0000c106	word	agree
+c03_r1_i7	0	DM(0xC106,I7)=R1;	af010000c106	af010000c106	T15	dm	write	7	01	R1	0000c106	DM(0xC106,I7)=R1;	af010000c106	word	agree
+c04_mode1_load_abs	0	MODE1=DM(0xC106);	107b0000c106	107b0000c106	T14	dm	read	-	7b	MODE1	0000c106	MODE1=DM(0xC106);	107b0000c106	word	agree
+c05_mode1_load_i7	0	MODE1=DM(0xC106,I7);	ae7b0000c106	ae7b0000c106	T15	dm	read	7	7b	MODE1	0000c106	MODE1=DM(0xC106,I7);	ae7b0000c106	word	agree
+c06_mode1_pm_abs	0	PM(0xC106)=MODE1;	137b0000c106	137b0000c106	T14	pm	write	-	7b	MODE1	0000c106	PM(0xC106)=MODE1;	137b0000c106	word	agree
+c07_mode1_pm_i8	0	PM(0xC106,I8)=MODE1;	b17b0000c106	b17b0000c106	T15	pm	write	0	7b	MODE1	0000c106	PM(0xC106,I8)=MODE1;	b17b0000c106	word	agree
+c08_mode1_type3	0	DM(I7,M7)=MODE1;	5ffebd800000	5ffebd800000	T3	dm	write	7	7b	MODE1	-	DM(I7,M7)=MODE1;	5ffebd800000	word	agree
+c09_mode1_type17	0	MODE1=0x00010000;	0f7b00010000	0f7b00010000	T17	-	-	-	7b	MODE1	00010000	MODE1=0x00010000;	0f7b00010000	word	agree
+c10_small_data	0	DM(5,I7)=MODE1;	af7b00000005	af7b00000005	T15	dm	write	7	7b	MODE1	00000005	DM(5,I7)=MODE1;	af7b00000005	word	agree
+m01_abs	0	DM(0xC106)=MODE1;	117b0000c106	117b0000c106	T14	dm	write	-	7b	MODE1	0000c106	DM(0xC106)=MODE1;	117b0000c106	word	agree
+m02_i7	0	DM(0xC106,I7)=MODE1;	af7b0000c106	af7b0000c106	T15	dm	write	7	7b	MODE1	0000c106	DM(0xC106,I7)=MODE1;	af7b0000c106	word	agree
+m03_i0_zero	0	DM(0,I0)=MODE1;	a17b00000000	a17b00000000	T15	dm	write	0	7b	MODE1	00000000	DM(0,I0)=MODE1;	a17b00000000	word	agree
+m04_i7_max	0	DM(0xFFFFFFFF,I7)=MODE1;	af7bffffffff	af7bffffffff	T15	dm	write	7	7b	MODE1	ffffffff	DM(0xFFFFFFFF,I7)=MODE1;	af7bffffffff	word	agree
+m05_ext_i7	0	DM(_out0,I7)=MODE1;	af7b00000000	af7b0000c010	T15	dm	write	7	7b	MODE1	0000c010	DM(0xC010,I7)=MODE1;	af7b0000c010	word	agree
+m06_ext_abs	0	DM(_out0)=MODE1;	117b00000000	117b0000c010	T14	dm	write	-	7b	MODE1	0000c010	DM(0xC010)=MODE1;	117b0000c010	word	agree
+m06_ext_abs	1	DM(_out0+1,I7)=MODE1;	af7b00000001	af7b0000c011	T15	dm	write	7	7b	MODE1	0000c011	DM(0xC011,I7)=MODE1;	af7b0000c011	word	agree
+m07_ireg	0	DM(0xC106,I0)=MODE1;	a17b0000c106	a17b0000c106	T15	dm	write	0	7b	MODE1	0000c106	DM(0xC106,I0)=MODE1;	a17b0000c106	word	agree
+m07_ireg	1	DM(0xC106,I1)=MODE1;	a37b0000c106	a37b0000c106	T15	dm	write	1	7b	MODE1	0000c106	DM(0xC106,I1)=MODE1;	a37b0000c106	word	agree
+m07_ireg	2	DM(0xC106,I2)=MODE1;	a57b0000c106	a57b0000c106	T15	dm	write	2	7b	MODE1	0000c106	DM(0xC106,I2)=MODE1;	a57b0000c106	word	agree
+m07_ireg	3	DM(0xC106,I3)=MODE1;	a77b0000c106	a77b0000c106	T15	dm	write	3	7b	MODE1	0000c106	DM(0xC106,I3)=MODE1;	a77b0000c106	word	agree
+m07_ireg	4	DM(0xC106,I4)=MODE1;	a97b0000c106	a97b0000c106	T15	dm	write	4	7b	MODE1	0000c106	DM(0xC106,I4)=MODE1;	a97b0000c106	word	agree
+m07_ireg	5	DM(0xC106,I5)=MODE1;	ab7b0000c106	ab7b0000c106	T15	dm	write	5	7b	MODE1	0000c106	DM(0xC106,I5)=MODE1;	ab7b0000c106	word	agree
+m07_ireg	6	DM(0xC106,I6)=MODE1;	ad7b0000c106	ad7b0000c106	T15	dm	write	6	7b	MODE1	0000c106	DM(0xC106,I6)=MODE1;	ad7b0000c106	word	agree
+m07_ireg	7	DM(0xC106,I7)=MODE1;	af7b0000c106	af7b0000c106	T15	dm	write	7	7b	MODE1	0000c106	DM(0xC106,I7)=MODE1;	af7b0000c106	word	agree
+m08_spelling	0	dm( 0xC106 ) = mode1;	117b0000c106	117b0000c106	T14	dm	write	-	7b	MODE1	0000c106	dm( 0xC106 ) = mode1;	117b0000c106	word	agree
+m08_spelling	1	dm( 0xC106 , i7 ) = mode1;	af7b0000c106	af7b0000c106	T15	dm	write	7	7b	MODE1	0000c106	dm( 0xC106 , i7 ) = mode1;	af7b0000c106	word	agree
+x07_addr33_abs	0	DM(0x100000000)=MODE1;	117bffffffff	117bffffffff	T14	dm	write	-	7b	MODE1	ffffffff	DM(0x100000000)=MODE1;	-	not-in-tr: address outside <addr32>/<addr24> (TR A-63)	-
+x08_data33_i7	0	DM(0x100000000,I7)=MODE1;	af7bffffffff	af7bffffffff	T15	dm	write	7	7b	MODE1	ffffffff	DM(0x100000000,I7)=MODE1;	-	not-in-tr: <data32> outside 32 bits (TR A-65)	-
+x09_neg_abs	0	DM(-1)=MODE1;	117bffffffff	117bffffffff	T14	dm	write	-	7b	MODE1	ffffffff	DM(-1)=MODE1;	-	uncovered: compute form not in checker: DM(-1)=MODE1	-
+x14_neg_i7	0	DM(-1,I7)=MODE1;	af7bffffffff	af7bffffffff	T15	dm	write	7	7b	MODE1	ffffffff	DM(-1,I7)=MODE1;	af7bffffffff	word	agree
+x15_wrap	0	DM(0x10000C106)=MODE1;	117bffffffff	117bffffffff	T14	dm	write	-	7b	MODE1	ffffffff	DM(0x10000C106)=MODE1;	-	not-in-tr: address outside <addr32>/<addr24> (TR A-63)	-
+x15_wrap	1	DM(0x10000C106,I7)=MODE1;	af7bffffffff	af7bffffffff	T15	dm	write	7	7b	MODE1	ffffffff	DM(0x10000C106,I7)=MODE1;	-	not-in-tr: <data32> outside 32 bits (TR A-65)	-

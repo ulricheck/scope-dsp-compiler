@@ -192,3 +192,50 @@ or SZ conditions are added to any contract.
   - TRUNC = 0 is supported only indirectly: with TRUNC = 1, op rounding would be toward zero and gain_f32
     would differ.
   - A direct check needs a module that stores MODE1 to a sync output. That needs a new authorisation.
+
+## T2b (D-033): prepared; run 2026-12-28 (results below)
+
+- **Purpose:**
+  - HV-mode1bits: read MODE1 in a sync module (lab_mode1.dsp, `DM(_out0, I7) = MODE1`), 3 loads.
+  - HV-rnd32: 136 fresh rows for the 17 T2 kernels, predicted by contract v0.11 at RND32 = 0.
+- **Expected under HYP-R1:**
+  - MODE1 bit 16 = 0, and bits 0, 1, 13 and 15 = 0; the other bits are recorded.
+  - 136/136 rows equal.
+- **Outcomes:**
+  - A required-0 bit reading 1 means contract v0.11 cannot describe the card: stop, and amend.
+  - RND32 = 1 would contradict R1 and the T2 replay.
+- **Kit:** `scripts/build_studio_kit.sh --t2b`, procedure in integration/studio_kit/README_T2B.md.
+  Operator and DSP as D-032.
+
+### T2b results (OBS), 2026-12-28 20:45-20:54, DSP 3, operator sharc-lab-verification01
+
+- **Kit:** sharc-lab-studio-kit-t2b, sha256 70085d18…. The SHA256SUMS fingerprint 297f472a… appears in
+  every step log.
+- **Results tarballs:**
+  - …-20261228-205129: preflight, t0, t2, cleanup. sha256 11ed2747….
+  - …-20261228-205428: the same plus mode1 and a second cleanup. sha256 9482b100….
+  - Both are kept in sharc-lab-external/studio/results/. The derived tables are
+    `integration/studio_kit/observed/t2b-20261228-204616.tsv` and `mode1-20261228-205414.tsv`.
+- **Preflight:** PASS. The studio tools are at 739a2a6 ("feedback_order in status"), and `pulsard.py`
+  differs from the fork pin 6a1f116; the other five pinned files match. The kit uses only the pulsard
+  socket commands, and no request got an error reply.
+- **t0:** PASS, 19/19 dry links, lab_mode1.dsp included.
+- **mode1:** PASS (HV-mode1bits).
+  - MODE1 = **0x000014FC** on all 3 loads, in both slot halves, through output slots 0xC0EC, 0xC0EE and
+    0xC0E4.
+  - Set: SRCU, SRD1H, SRD1L, SRD2H, SRD2L, SRRFH, SRRFL and IRPTEN.
+  - Clear: BR8, BR0, NESTM, ALUSAT, SSE, TRUNC and RND32.
+  - **R1 is now OBS:** the Pulsar II OS runs sync modules with RND32 = 0.
+- **t2:** PASS (HV-rnd32). 136/136 fresh rows equal, with both halves equal on every row.
+  - 72 rows on 12 kernels give different words under RND32 = 1. lab::v11 at RND32 = 1 reproduces only 64
+    of the 136.
+  - The exact float model gives M32 32/32, against M24 8/32.
+- **Cleanup:** DSP 3 and all other DSPs were back at their baseline status after both mode1 and t2, and
+  the kit files were removed from the DSP directory.
+- **Replay (TEST against OBS):** lab::v11 with the measured word 0x000014FC reproduces all 136 T2b rows
+  and all 136 T2 rows, so the carried bits are consistent with HYP-M1.
+- **Two implications (HYP):** no contract change follows from either.
+  - Sync modules run on the secondary register file, DAG registers and MR (SRRF, SRD1/SRD2, SRCU = 1).
+    In-scope code cannot switch banks; a module that wrote MODE1 would leave the OS's registers.
+  - IRPTEN = 1: interrupts are enabled while sync modules run, so the cycle estimates (HYP-C) are
+    lower bounds when an interrupt arrives.

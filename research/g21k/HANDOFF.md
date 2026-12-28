@@ -334,3 +334,30 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
   - `integration.g4.reloc.kmod` fails with "FAIL delayv: lab-asm accepted a source outside the comparable set". `delayv` is missing from the COMPARABLE list in `integration/CMakeLists.txt:308-311`, which the coordinator owns. Run by hand with that list + `delayv`, `integration/g4_reloc.py build/assembler/lab-asm experimental/llvm-sharc/expected/module research/g21k/fixtures reloc_kmod <list>,delayv` passes: "delayv: 26 words, 16 extern relocations equal; linked equal at 9000, 8a37 and ld21k", 240 extern relocations in total, and both negative controls fail all 30 sources.
   - `module.kmod.build` fails with "delayv.s: llvm --module source missing from modules.tsv" (`module/tests/test_kmod.py:141`). This belongs to the module lane: `module/kernels/modules.tsv` needs a delayv row.
   - `research.g21k.kmod.{fixture,consistency,findings}` and `research.g21k.reloc.*` all pass.
+
+## Contract v0.11 MODE1 stores (D-033, coordinator): TEST, 2026-12-28
+
+- **Base.** lab/g21k at main `8801cce` (no merge needed). Inputs: AGENTS.md, D-018, D-033, `include/lab/DOMAIN_V11.md` §1, `include/lab/contract_v11.hpp`; TR p. A-63 (Type 14), pp. A-65/A-66 (Type 15), Table A-5 (pp. A-19…A-22) and Table A-9 (p. A-25), from `pdftotext -layout` of `~/sharc-manuals/3789835185494138226006565L_book_tr.pdf`.
+- **Paths changed** (all under `research/g21k/`):
+  - new: `fixtures/v11/*.s` (33 original one-instruction-form probes: `m01…m08` contract forms, `c01…c10` neighbours, `x01…x15` TR-excluded spellings), `build/assemble_v11.sh`, `build/v11_mode1.py` (TR-only field decode, plus the `tr_check.py` word), `tests/check_v11.py`;
+  - outputs: `fixtures/v11_mode1_{status,words,relocs,symbols,linked,fields}.tsv` (the first five in the `reloc_coff.py` layout; linked against the G4 stub `fixtures/reloc/link`, seg_sync 0x9000, `_out0` = 0xC010);
+  - edited: `CMakeLists.txt` (`research.g21k.v11.{fixture,consistency,fields,findings}`), `build/run_all.sh` (runs `assemble_v11.sh` last), BUILD (1 line), REPORT ("Contract v0.11 MODE1 stores", the findings note), TEST-RESULTS (R19) and this file. No g21k code was copied.
+- **Commands:**
+  - `research/g21k/build/assemble_v11.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second fresh run reports all 6 tables "same";
+  - `python3 -B -I research/g21k/tests/check_v11.py . {fixture|consistency|fields|findings}`: 4/4 pass; `LAB_G21K_BUILD=…/build-m32 … fixture` reruns g21k and passes; hand-mutated tables (one word, one fields row) fail consistency, fields and findings;
+  - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **472/472 passed, 0 failed** (14 skipped by design: module upstream/fork/rack and studio-kit rehearsals), including `research.g21k.v11.*`.
+- **Words (OBS of asm21k; linked where relocated):**
+  - `DM(0xC106)=MODE1;` → `117b0000c106` (Type 14, G 0, D 1, UREG 0x7B, ADDR 0xC106)
+  - `DM(0xC106,I7)=MODE1;` → `af7b0000c106` (Type 15, G 0, I 7, D 1, UREG 0x7B, DATA 0xC106)
+  - `DM(0,I0)=MODE1;` → `a17b00000000`; `DM(0xFFFFFFFF,I7)=MODE1;` → `af7bffffffff`
+  - `DM(_out0,I7)=MODE1;` → object `af7b00000000`, **r_type 3 R_ADDR32, field 31:0, against C_EXT undefined `_out0`, field = addend 0**; ld21k → `af7b0000c010` (link_check agree). Also `DM(_out0)=MODE1;` → `117b00000000` / `117b0000c010`, `DM(_out0+1,I7)=MODE1;` → `af7b00000001` / `af7b0000c011`.
+  - neighbours: `DM(0xC106)=MODE2;` `117a0000c106`, `DM(0xC106)=ASTAT;` `117c0000c106`, `DM(0xC106,I7)=R1;` `af010000c106`, `MODE1=DM(0xC106);` `107b0000c106`; further `MODE1=DM(0xC106,I7);` `ae7b0000c106`, `PM(0xC106)=MODE1;` `137b0000c106`, `PM(0xC106,I8)=MODE1;` `b17b0000c106`, `DM(I7,M7)=MODE1;` `5ffebd800000` (Type 3), `MODE1=0x00010000;` `0f7b00010000`, `DM(5,I7)=MODE1;` `af7b00000005` (Type 15, not Type 4).
+  - `DM(0xC106,Ik)=MODE1;` k = 0…7: `a17b…`, `a37b…`, …, `af7b0000c106` (I = bits 43:41).
+- **TR agreement: asm21k agrees with the TR on G, D, I and UREG of every word** (33/33 decoded from TR bit positions; 28/28 words `tr_check.py` can build are equal, 0 disagree). The words match DOMAIN_V11 §1 and contract_v11.hpp. No disagreement, so there is nothing to stop on.
+- **asm21k accepts what the TR forbids** (0 warnings, links): operands above 2³²−1 saturate to 0xFFFFFFFF (`DM(0x100000000)=MODE1` and `DM(0x10000C106)=MODE1` → `117bffffffff`; Type 15 → `af7bffffffff`; `asm/lex_yy.c:134` `sscanf("%lx")` into a 32-bit long); negative operands become two's complement (`DM(-1)=MODE1` → `117bffffffff`, `DM(-1,I7)=MODE1` → `af7bffffffff`). TR A-63/A-65 give 0…2³²−1. For Type 15, −1 is the same mod-2³² modifier (DOMAIN_V9), so only Type 14 negatives and the saturations are real departures.
+- **asm21k rejects all 10 TR-excluded spellings tried** (DM with I8/I15, PM with I7, IF on Type 14/15, compute on Type 14/15, `DM(I7,<imm>)=MODE1`, M as index, `(DB)`). Among these forms it rejects nothing the TR allows.
+- **D-018:** not triggered. These are plain direct/indirect transfers, the only symbol is a declared extern, and there is no PC-relative field.
+- **Evidence:** words, relocations, rejects and saturation: OBS/TEST of g21k (route 2, two fresh runs). Field positions and Table A-9: DOC (TR, pdftotext layout, U1). The saturation cause is OBS of the g21k lexer on an ILP32 glibc build; LP64 routes were not run. Execution of a MODE1 store is **not** evidenced by this lane.
+- **Uncertainty:** the TR has no plain D entry in Table A-5; read 0 / write 1 comes from DMD/PMD (as since v0.9), and asm21k agrees. The Type 15 I-field / DAG pairing (Ia = I0…7 for DM) comes from the syntax and G text, not a table. Decimal operands above 2³¹−1 (`atol`, `lex_yy.c:146`) were not probed.
+- **Blockers:** none.
+- **Next checks:** the decoder lane can diff its v0.11 words against `v11_mode1_fields.tsv` (`m*` rows and `c10_small_data` are `ok` mode1_store(_abs), `c03_r1_i7` is the v0.9 `ok` dm_store, and the other `c*` rows are `unsupported`). The lab assembler must range-check `<addr32>` / `<data32>` itself, since asm21k saturates silently. HV of MODE1 stores is the T2b read-back module (D-033), not this lane.

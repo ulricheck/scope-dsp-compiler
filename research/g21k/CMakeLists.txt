@@ -46,3 +46,10 @@ foreach(_c IN ITEMS fixture consistency findings)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_reloc.py
                    ${PROJECT_SOURCE_DIR} kmod-${_c})
 endforeach()
+# Contract v0.11 (D-033): asm21k OBS encodings of the MODE1 stores (fixtures/v11_mode1_*.tsv over
+# fixtures/v11/*.s). `fixture` reruns g21k only with LAB_G21K_BUILD set, as research.g21k.reloc.fixture.
+foreach(_c IN ITEMS fixture consistency fields findings)
+  add_test(NAME research.g21k.v11.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_v11.py
+                   ${PROJECT_SOURCE_DIR} ${_c})
+endforeach()

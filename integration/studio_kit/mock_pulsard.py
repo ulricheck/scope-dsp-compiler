@@ -5,7 +5,7 @@ save_project, load_project, load, unload, connect/disconnect (to node "trace"), 
 are placed with the lab's own loader (module/loader/link_image.py, re-implemented loader) and an
 output slot is read by running the relocated image on lab::v10 (integration/v10probe) for two
 samples (I7 = 0, then 1) with the pad values the kit set. Heap and cycle bookkeeping follow the
-TRIAL-NOOP expectations. MOCK_CORRUPT=1 flips bit 0 of every peeked output word; MOCK_NOMOVE=1 leaves
+TRIAL-NOOP expectations. MOCK_MODE1=HEX8 (v11 probe only) sets the MODE1 modules run with. MOCK_CORRUPT=1 flips bit 0 of every peeked output word; MOCK_NOMOVE=1 leaves
 outputs at their local word after connect (negative controls).
 Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
 """
@@ -23,6 +23,7 @@ from g3v10 import Probe  # noqa: E402
 PR = Probe(probe)
 T0 = time.monotonic()
 CORRUPT = os.environ.get("MOCK_CORRUPT") == "1"
+MODE1 = os.environ.get("MOCK_MODE1")  # with the v11 probe: the MODE1 every module runs with (T2b rehearsal)
 NULL, RET, FIRSTSYNC = 0xC514, 0x8192, 0xC406
 state = {"dsps": [{"dsp": d, "modules": 0, "cycles": 0, "budget": 1020, "pm_free": 5600, "dm_free": 6900}
                   for d in range(6)],
@@ -61,7 +62,9 @@ def run_samples(n):
         dm[slot], dm[slot + 1] = v, v
     dm[NULL], dm[NULL + 1] = 0, 0
     for i7 in (0, 1):
-        t = ["pc=%x stop=%x max=100000 I7=%x L7=0 pm:%x=000000000000 region:c000:dfff:rw" % (pm, RET, i7, RET)]
+        t = ["pc=%x stop=%x max=200000 I7=%x L7=0 pm:%x=000000000000 region:c000:dfff:rw" % (pm, RET, i7, RET)]
+        if MODE1:
+            t.append("MODE1=" + MODE1)
         t += ["pm:%x=%s" % (pm + a, w) for a, w in enumerate(img["seg_sync"]["words"])]
         t += ["dm:%x=%x" % (a, v) for a, v in dm.items()]
         head, kv = PR.state("run " + " ".join(t))

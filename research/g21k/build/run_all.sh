@@ -46,4 +46,5 @@ rm -rf "$O/out-v9"; "$HERE/assemble_v9.sh" "$O/build-m32" "$O/out-v9" || { echo 
 rm -rf "$O/out-v10"; "$HERE/assemble_v10.sh" "$O/build-m32" "$O/out-v10" || { echo "DIFFERS: contract v0.10 tables (assemble_v10.sh)"; rc=1; }
 rm -rf "$O/out-reloc"; "$HERE/assemble_reloc.sh" "$O/build-m32" "$O/out-reloc" || { echo "DIFFERS: G4 relocation tables (assemble_reloc.sh)"; rc=1; }
 rm -rf "$O/out-kmod"; "$HERE/assemble_kmod.sh" "$O/build-m32" "$O/out-kmod" || { echo "DIFFERS: sharc-kc --module relocation tables (assemble_kmod.sh)"; rc=1; }
+rm -rf "$O/out-v11"; "$HERE/assemble_v11.sh" "$O/build-m32" "$O/out-v11" || { echo "DIFFERS: contract v0.11 MODE1-store tables (assemble_v11.sh)"; rc=1; }
 exit $rc

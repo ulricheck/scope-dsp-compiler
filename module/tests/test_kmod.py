@@ -6,7 +6,8 @@ source with `lab-asm --format obj` and builds the module in its own --work direc
 cases can run in parallel. Offline only. Exit 0 pass, 1 fail, 77 skip.
 
 usage: test_kmod.py CASE --asm LAB_ASM --root REPO --work DIR [--sndpulsar DIR] [--pin NAME] [--require-upstream]
-CASE: build reader inspector reimpl upstream link rack negative cycles
+       [--exec MODULE_KERNEL_EXEC_V11]
+CASE: build reader inspector reimpl upstream link rack negative cycles mode1_decode mode1_exec mode1_link3
 --pin requires that upstream pin (ff06f21, or the fork 6a1f116; empty: detect). --require-upstream:
 link skips (77) instead of falling back to the reimplementation when the checkout is absent.
 upstream and rack write one report per kernel to WORK/reports/NAME.json.
@@ -694,7 +695,80 @@ def t_cycles(a):
     check(m["sync_cycles"] == 4, "plain exit without entry margin")
 
 
-CASES = {"build": t_build, "reader": t_reader, "inspector": t_inspector, "reimpl": t_reimpl,
+# ------------------------------------------------------------------ T2b labmode1 on contract v0.11
+MODE1_FACTS = {"numIn": 0, "numSyncOut": 1, "syncCycles": 5, "syncCycles_model": 5, "size": 823}
+
+
+MODE1_WORDS = ["af7b0000c0e4", "063e04008192", "000000000000", "000000000000"]   # DSP 3 first fit 0x8200/0xC520
+
+
+def _mode1_image(a, loader="reimpl"):
+    """Build labmode1 (modules.tsv row), check its facts, link it on DSP 3 (default first fit)."""
+    k = {r["name"]: r for r in kernels()}["labmode1"]
+    dsp, facts, obj = build_one(a, k)
+    check({x: facts[x] for x in MODE1_FACTS} == MODE1_FACTS, f"labmode1 facts {facts}")
+    check(facts["layout"]["priv_size"] == 0 and facts["layout"]["outputs"] ==
+          {"_out0": {"slot": "mode1", "type": "i32", "seg_mod_word": 5}}, "labmode1 layout")
+    check(facts["sections"]["seg_sync"]["words"] == 4 and facts["sections"]["seg_mod"]["words"] == 7, "PM/DM words")
+    check(obj["externs"] == ["_out0", "ret_sync"] and [r["symbol"] for r in obj["relocs"]] == ["_out0", "ret_sync"],
+          "labmode1 relocations")
+    cmd = [sys.executable, "-I", os.path.join(MOD, "loader", "link_image.py"), dsp, "--dsp", "3", "--loader", loader,
+           "--work", a.work, "--abi", os.path.join(a.root, k["abi"]), "--sndpulsar", a.sndpulsar]
+    if a.pin:
+        cmd += ["--pin", a.pin]
+    r = run(cmd)
+    if r.returncode == 77:
+        print(r.stderr.strip())
+        return None, None
+    check(r.returncode == 0, f"labmode1 link_image: {r.stderr.strip()}")
+    img = json.loads(r.stdout)
+    check(img["loaders"] == (["reimpl", "upstream"] if loader == "both" else ["reimpl"]), f"loaders {img['loaders']}")
+    check((img["seg_sync"]["base"], img["seg_mod"]["base"]) == ("0x8200", "0xc520"), "labmode1 DSP 3 placement")
+    check(img["seg_sync"]["words"] == MODE1_WORDS, f"labmode1 linked words {img['seg_sync']['words']}")
+    check(img["seg_mod"]["words"] == ["00000000", "00000000", "00008200"] + ["00000000"] * 4, "labmode1 seg_mod")
+    check(img["inputs"] == {} and img["exit_sites"] == ["0x8201"], "labmode1 inputs / exit")
+    slot = 0xC080 + 0x20 * 3 + 4                  # DOC-3P pulsar_modules.py:45-46 (first slot on DSP 3)
+    check(img["outputs"] == {"_out0": f"0x{slot:04x}"}, f"labmode1 slot {img['outputs']}")
+    return img, slot
+
+
+def _mode1_exec(a, sub):
+    img, slot = _mode1_image(a)
+    if img is None:
+        check(False, "labmode1 link_image (reimpl) skipped")
+        return None
+    words = img["seg_sync"]["words"]
+    args = [a.exec, sub, f"{slot:x}", img["ret_sync"][2:]] + ([img["seg_sync"]["base"][2:]] if sub == "run" else [])
+    r = run(args + words)
+    print(r.stdout.strip())
+    if r.returncode == 77:
+        print(r.stderr.strip())
+        return 77 if not FAILS else None
+    check(r.returncode == 0, f"module_kernel_exec_v11 {sub}: exit {r.returncode}: {r.stderr.strip()}")
+    return None
+
+
+def t_mode1_link3(a):
+    """link_image --dsp 3 --loader both (requires the pinned checkout; skips 77 without it)."""
+    if _harness(a, ["disasm", "000000000000"]).returncode != 0:
+        print("SKIP: upstream checkout absent or not the pinned files")
+        return 77
+    img, _ = _mode1_image(a, "both")
+    if img is None:
+        return 77
+    print(json.dumps(img["outputs"]), img["seg_sync"]["words"])
+    return None
+
+
+def t_mode1_decode(a):
+    return _mode1_exec(a, "decode")
+
+
+def t_mode1_exec(a):
+    return _mode1_exec(a, "run")
+
+
+CASES = {"mode1_decode": t_mode1_decode, "mode1_link3": t_mode1_link3, "mode1_exec": t_mode1_exec, "build": t_build, "reader": t_reader, "inspector": t_inspector, "reimpl": t_reimpl,
          "upstream": t_upstream, "link": t_link, "rack": t_rack, "negative": t_negative, "cycles": t_cycles}
 
 
@@ -707,6 +781,7 @@ def main() -> int:
     ap.add_argument("--sndpulsar", default="")
     ap.add_argument("--pin", default="")
     ap.add_argument("--require-upstream", action="store_true")
+    ap.add_argument("--exec", default="", help="module_kernel_exec_v11 (mode1_* cases)")
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
     rc = CASES[a.case](a)

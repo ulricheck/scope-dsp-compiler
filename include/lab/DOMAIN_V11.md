@@ -6,7 +6,7 @@ changes it.
   HARDWARE-VALIDATION.md). v0.11 models MODE1 and the 40-bit register file so that both modes can be
   predicted.
 - **Sources:** UM rev 2.0 pp. 2-4/2-5, 2-7…2-9, 2-13…2-15, 2-27, 2-29, 2-32/2-33, 2-41, 5-40/5-41; TR
-  rev 2.0 Table A-9 (p. A-25), Type 14 (p. A-63), Type 15 (pp. A-65/A-66), Table E-6 (pp. E-18/E-19).
+  rev 2.0 Table A-9 (p. A-26), Type 14 (p. A-63), Type 15 (pp. A-65/A-66), Table E-6 (pp. E-18…E-20; bits 15/16 on E-20).
   Lanes re-read and cite pages, and report disagreements with a minimal example.
 - **Evidence classes:** DOC unless marked HYP or OBS.
 
@@ -20,7 +20,7 @@ changes it.
 | mode1_store_abs | `DM(<addr32>) = MODE1` | Type 14 (TR A-63), G = DM, D = write, UREG = MODE1 | imm = address |
 | mode1_store | `DM(<data32>, Ia) = MODE1` | Type 15 (TR A-65), G = DM, D = write, UREG = MODE1 | ireg (0-7), imm = data32 |
 
-  - UREG MODE1 = 0x7B: group 0111, register 1011 (TR Table A-9). The decoder lane takes the bit
+  - UREG MODE1 = 0x7B: group 0111, register 1011 (TR Table A-9, p. A-26). The decoder lane takes the bit
     positions of G, D, I and UREG from the TR. asm21k gives an independent OBS encoding (g21k lane).
     If the two disagree, stop and report.
   - Still `unsupported`:
@@ -34,8 +34,12 @@ changes it.
 ## 2. MODE1
 
 - `Machine::mode1` is the 32-bit MODE1 word.
-- **Default 0x00010000** (RND32 = 1): a v0.10 run is a v0.11 run with this value. The reset value 0
-  (TR p. E-17) is not the lab default.
+- **Default 0x000014FC** (`mode1_pulsar2`, D-034): the word read on the card in studio T2b (OBS,
+  `integration.studio.t2b.mode1`). It has RND32 = 0 and sets the carried bits SRCU, SRD1H/L, SRD2H/L,
+  SRRFH/L and IRPTEN.
+  - Under D-033 the default was 0x00010000 (`mode1_v10`, RND32 = 1). A v0.10 run is a v0.11 run with
+    `mode1_v10`, so v0.10 equivalence must name it explicitly.
+  - The reset value 0 (TR p. E-17) is not the lab default.
 - **Bit numbers:** from TR Table E-6 and UM Table 2-2 (p. 2-14): TRUNC = 15, RND32 = 16, ALUSAT = 13,
   BR0 = 1, BR8 = 0. UM Table 2-7 (p. 2-32) lists TRUNC/RND32 as bits 0/1; that is a documentation
   conflict, resolved by the two agreeing sources. HV-mode1bits.
@@ -51,6 +55,8 @@ changes it.
     The lab's register files are read as the currently selected ones.
   - HYP-M1: no in-scope instruction changes a select, so which bank is active is not observable.
 - No in-scope instruction writes MODE1.
+- **Note O11-2:** run() with pc == stop performs no step, so it returns ok with 0 steps whatever MODE1
+  holds. The §2 check applies to every step that runs.
 
 ## 3. Register file
 
@@ -97,6 +103,13 @@ changes it.
 - **fix_f32, fix_by_f32, trunc_f32, trunc_by_f32:**
   - The operand is F40(r, x) in N0₄₀, and v = F40 · 2ˢ.
   - The DOMAIN_V8 §4 domain and rounding apply to that v. The result is fixed-point, so x = 0.
+  - **Amendment O11-1 (machine lane):** with a 40-bit operand, rounding can reach ±2³¹ although
+    |v| < 2³¹; for example 4effffff:ff (2³¹ − ½) rounds to 2³¹ with ties to even.
+    - FIX is therefore `unsupported_number` whenever the rounded magnitude is 2³¹ or more. This is the
+      same exclusion v0.10 makes for −2³¹.
+    - TRUNC is unaffected: it rounds toward zero.
+    - The TR's AV rule (p. B-40) looks only at the exponent and does not decide this case
+      (HV-fix40edge).
 - **Flags** are the v0.10 definitions evaluated on the 40-bit result.
 - **Conditions are unchanged.** Their inputs are flags.
 
@@ -122,7 +135,8 @@ changes it.
 
 - **Runner state fields** (decode/exec/run lines):
   - `X0`…`X15` (hex2, default 00) for the extensions;
-  - `MODE1` (hex8, default 00010000).
+  - `MODE1` (hex8, default `mode1_default`, 000014FC since D-034; consumers comparing with v0.10 pass
+    `MODE1=00010000`).
   - Output lines print `MODE1=` always. They print `X<k>=` only when nonzero, so v0.10 consumers that
     ignore unknown keys keep working.
 - **Oracle ops schema lab.v11ops.v1:** lab.v10ops plus `mode1` in the inputs.
@@ -145,7 +159,8 @@ changes it.
 
 | ID | Check |
 |---|---|
-| HV-mode1bits | MODE1 read back in a sync module (T2b): RND32 = 0 and TRUNC = ALUSAT = BR0 = BR8 = 0 expected under R1; records the carried bits |
-| HV-rnd32 | Fresh T2 rows predicted under RND32 = 0 (T2b) |
+| HV-mode1bits | MODE1 read back in a sync module (T2b): RND32 = 0 and TRUNC = ALUSAT = BR0 = BR8 = 0 expected under R1; records the carried bits. **Done 2026-12-28 (OBS):** 0x000014FC on 3 loads, both halves (`integration.studio.t2b.mode1`) |
+| HV-rnd32 | Fresh T2 rows predicted under RND32 = 0 (T2b). **Done 2026-12-28 (OBS):** 136/136 equal; 72 of them separate the modes (`integration.studio.t2b.replay_v11`) |
 | HV-float40 | FLOAT of an int32 with more than 24 significant bits, then a float multiply (q31_pan's path; studio T2 OBS consistent) |
+| HV-fix40edge | FIX of 4effffff:ff and ceffffff:ff under RND32 = 0: result and AV (excluded, O11-1) |
 | HV-store40 | A 40-bit result stored to 32-bit DM is truncated, not rounded (studio T2 OBS: `integration.studio.t2.rnd32`) |

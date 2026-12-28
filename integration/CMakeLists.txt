@@ -273,6 +273,9 @@ endif()
 # G3i (contract v0.10, D-030): coordinator three-way checks through integration/v10probe.
 if(TARGET lab_assembler AND TARGET lab_machine AND EXISTS "${PROJECT_SOURCE_DIR}/machine/execute_v10.cpp"
    AND EXISTS "${PROJECT_SOURCE_DIR}/oracle/generate_v10.py" AND EXISTS "${PROJECT_SOURCE_DIR}/research/g21k/fixtures/v10_words.tsv")
+  add_executable(integration_v11probe v11probe.cpp)
+  target_link_libraries(integration_v11probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_options(integration_v11probe PRIVATE -Wall -Wextra -Werror)
   add_executable(integration_v10probe v10probe.cpp)
   target_link_libraries(integration_v10probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
   target_compile_options(integration_v10probe PRIVATE -Wall -Wextra -Werror)
@@ -358,3 +361,59 @@ endif()
 add_test(NAME integration.studio.t2.rnd32
          COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rnd32_check.py
                  ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t2-20261228-182048.tsv)
+
+# Contract v0.11 acceptance (D-033): studio T2 rows replayed through the kit modules on lab::v11.
+if(TARGET lab-asm AND TARGET integration_v11probe AND TARGET lab_module_encode)
+  add_test(NAME integration.studio.t2.replay_v11
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/replay_v11.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v11probe>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t2-20261228-182048.tsv ${CMAKE_CURRENT_BINARY_DIR}/replay_v11)
+  set_tests_properties(integration.studio.t2.replay_v11 PROPERTIES TIMEOUT 600)
+endif()
+
+# G3j (contract v0.11, D-033): three-way checks through integration/v11probe, and the oracle's blind studio check.
+if(TARGET lab-asm AND TARGET integration_v11probe)
+  foreach(_c IN ITEMS ops asm)
+    add_test(NAME integration.v11.${_c}
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v11.py ${_c}
+                     --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v11probe>)
+  endforeach()
+  add_test(NAME integration.a8v11.threeway
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/a8v11_threeway.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v11probe>)
+  set_tests_properties(integration.v11.ops integration.v11.asm integration.a8v11.threeway PROPERTIES TIMEOUT 900)
+endif()
+add_test(NAME integration.studio.t2.oracle_blind
+         COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/oracle_blind_check.py ${PROJECT_SOURCE_DIR})
+
+# T2b kit (D-033): rehearsal with the mock running modules on lab::v11 at MODE1 = 0, and the wrong-mode control.
+if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11probe AND TARGET lab_module_encode)
+  foreach(_mode IN ITEMS "" wrongmode)
+    if(_mode STREQUAL "")
+      set(_name integration.studio_kit.t2b.rehearsal)
+    else()
+      set(_name integration.studio_kit.t2b.rehearsal.${_mode})
+    endif()
+    add_test(NAME ${_name}
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
+                     $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                     "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t2b${_mode}
+                     --t2b $<TARGET_FILE:integration_v11probe> $<$<STREQUAL:${_mode},wrongmode>:--wrongmode>)
+    set_tests_properties(${_name} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  endforeach()
+endif()
+
+# Studio T2b result 2026-12-28 (OBS, D-033): MODE1 read on the card, fresh rows replayed on lab::v11 and the exact model.
+add_test(NAME integration.studio.t2b.mode1
+         COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/mode1_check.py
+                 ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/mode1-20261228-205414.tsv 000014fc)
+add_test(NAME integration.studio.t2b.rnd32
+         COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rnd32_check.py
+                 ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t2b-20261228-204616.tsv)
+if(TARGET lab-asm AND TARGET integration_v11probe AND TARGET lab_module_encode)
+  add_test(NAME integration.studio.t2b.replay_v11
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/replay_v11.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v11probe>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t2b-20261228-204616.tsv ${CMAKE_CURRENT_BINARY_DIR}/replay_v11_t2b --t2b)
+  set_tests_properties(integration.studio.t2b.replay_v11 PROPERTIES TIMEOUT 900)
+endif()

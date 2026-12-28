@@ -2,7 +2,103 @@
 
 - **Branch:** lab/assembler
 - **Worktree:** /home/ecku/projects/sharc-lab-workers/assembler
-- **Base commit:** 5d5b489 (main, MODULE-PACKAGING G4-A1 s.6), fast-forwarded from 5fe3799 via 289b9e3
+- **Base commit:** 8801cce (main, D-033 contract v0.11); earlier sections were on 5d5b489
+
+## v0.11: MODE1 stores (D-033, DOMAIN_V11 s.1, contract_v11.hpp)
+
+- **Words (TR-derived, asm21k-consistent):**
+  - `DM(0xC106)=MODE1;` -> `117b0000c106` (Type 14: 000 100, G 0, D 1, UREG 0x7B, ADDR 0000c106)
+  - `DM(0xC106,I7)=MODE1;` -> `af7b0000c106` (Type 15: 101, G 0, I 111, D 1, UREG 0x7B, DATA 0000c106)
+- **Sources:** TR rev 2.0 Type 14 p. A-63, Type 15 pp. A-65/A-66 (field layout), Table A-9 (MODE1 =
+  column 0111, row 1011 = 0x7B). Note: in the TR render, Table A-9 is on p. A-26; p. A-25 holds Tables A-7/A-8.
+  Same table, so no disagreement, only the page number.
+- **Independent references (OBS, asm21k, research/g21k/fixtures):**
+  - `DM(0xC100) = MODE1;` -> `117b0000c100` (asm21k_words_v9.tsv f16_v9.asm 814): lab-asm is bit-exact.
+  - `MODE1 = DM(0x2, I2);` -> `a47b00000002` (asm21k_words.tsv): the UREG field is 0x7B.
+  - The R-register analogues `DM(0xC104, I7) = R2` -> `af020000c104` and `DM(0xC200) = R1` -> `11010000c200`
+    differ only in UREG.
+- **Paths changed** (assembler/ only):
+  - `include/lab_assembler/encode.hpp`, `src/encode.cpp`: `encode(const lab::v11::Instruction&)` and the
+    v11 name functions. v10 ops go through the v10 encoder unchanged.
+  - `include/lab_assembler/assemble.hpp`, `src/assemble.cpp`:
+    - the parser now builds `lab::v11::Instruction`;
+    - new `Item::ins11`; `Item::ins10` and `Item::ins` are projections, op 127 / 63 for a mode1 op;
+    - the MODE1 store parse and the rejections.
+  - `src/main.cpp`: `--encode` takes the lab::v11 names.
+  - `tests/v11.cpp`, `tests/v11.py`, `tests/obj/v11_mode1.{s,json}`, `CMakeLists.txt`.
+  - `tests/check.py`: pin v9 words/linked 733 -> 734, the asm21k MODE1 row above.
+  - `ENCODING.md`, `README.md`, this file.
+- **Symbolic operands:** the same `sym [+|- k]` abs32 path as `DM(..) = Rk`. `DM(_out0, I7) = MODE1;`
+  -> word `af7b00000000` + `{"word":0,"type":3,"symbol":"_out0","addend":0}` in lab.obj.v1.
+- **Rejected with a diagnostic:**
+  - every load into MODE1 (Types 14/15/3/4/17/5, PM);
+  - `Rk = MODE1`;
+  - `PM(..) = MODE1`;
+  - MODE1 with Type 3/4 addressing, including `IF TRUE DM(<n>, Ia)`;
+  - IF on Types 14/15;
+  - DAG2 I8-I15;
+  - MODE1 with a parallel compute;
+  - a DM store of any other system register (MODE2, ASTAT, STKY, IMASK, IRPTL, USTAT1, PX, LCNTR, ...);
+  - `LCNTR = MODE1, DO ..` stays rejected.
+
+  The old diagnostics keep the phrase "not in the contract".
+- **Tests** (new, all pass):
+  - `assembler.v11.encode`:
+    - 8 hand words;
+    - 33 field rejections and the mode1-as-cop cases;
+    - names;
+    - seed 1133: 20000 random mode1 instructions, fields re-read with TR masks written out in the test,
+      plus injectivity;
+    - 20000 random v10 field sets (1103 valid): `encode(v11)` == `encode(v10)` in error, word and reason.
+  - `assembler.v11.text`: 12 forms (with symbols), the projections, 41 rejections, and 20000 random
+    spellings (seed 1133).
+  - `assembler.v11.fixtures`: 66 Type 14 (R and DAG1) + 38 Type 15 asm21k store rows rewritten to MODE1,
+    expected word = asm21k word with UREG := 0x7B. That gives 30 distinct statements, checked in words,
+    listing, tsv, relocs, `--object`, `--base`, `--keep-going`, `--format obj` and `--encode`. The 193 Type 3/4
+    rows rewritten to MODE1 are all rejected.
+  - `assembler.v11.obj`:
+    - v11_mode1.s golden object (reviewed by hand against its comments) and the `_out0` type 3 check;
+    - the link invariant x4;
+    - 200 random programs (seed 1133, 1130 relocations), with the invariant against `--format words --extern`;
+    - 16 obj rejections.
+  - `assembler.v11.decode`: SKIP (77) until the decoder lane's v0.11 source is in the tree.
+    - CMake turns it on when a `decoder/src/*.cpp` contains `namespace lab::v11` and is named in
+      decoder/CMakeLists.txt.
+    - Then it checks `decode(encode(i)) == i` for 20000 random mode1 stores, `decode(word) == Item::ins11`
+      for the text forms, and that the same word with D = 0 (a MODE1 load) is not ok.
+    - Rehearsed in scratch against a TR-derived stub decoder: it passes.
+  - Seeds 1, 2 and 99 (500 obj programs, 100000 text statements each) also pass.
+- **Mutation check** (scratch `/tmp/claude-1000/s/467824994861/scratchpad/v11/mut/mutate.py`, private copies):
+  15 mutants.
+  - 13 killed: UREG, D, I position, G, abs ireg, ireg > 7, op swap, Type 3/4 allowed, load reject, sysreg
+    reject, fixup order, cond order, `--encode` names.
+  - 1 equivalent and survived: ireg on the abs path, which `parse_dm` already leaves at 0.
+  - 1 did not compile.
+- **`--format words` and every other format are unchanged** on all 89 corpus/kernel/fixture sources x
+  9 option sets, compared against a scratch build of 8801cce:
+  - stdout differs only for `f16_v9.asm` (word 799 `DM(0xC100) = MODE1;`, now `117b0000c100`) and the new
+    v11_mode1.s;
+  - stderr differs only in the reworded MODE1/system-register diagnostics.
+- **Results:** `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 471/473 passed with no compiler
+  warnings. 15 skipped: the 14 module/studio_kit skips as on main, plus assembler.v11.decode.
+  **2 failed, both coordinator-owned:** `integration.v9.asm` and `integration.v10.asm`.
+- **Blocker / needed change (coordinator, integration/g3v9.py and g3v10.py):**
+  - These checks compare lab-asm with the v0.9/v0.10 decoders on every asm21k row. lab-asm now accepts
+    the v0.11 row, so they report a disagreement. Minimal failing example:
+    `asm21k_linked_v9.tsv: 'DM(0xC100) = MODE1;' asm21k=117b0000c100 lab-asm=117b0000c100 decode=unsupported`
+  - lab-asm equals asm21k, and the v9/v10 decoders are right to say unsupported. The row is a v0.11 form.
+  - Suggested fix: treat rows where lab-asm's `Item::ins11.op` is a v0.11-only op (mode1_store*) as
+    expected `decode=unsupported` under v9/v10, or check them with lab::v11::decode once it lands.
+  - I did not add a "v0.10 mode" switch to lab-asm to hide this. Say if you want one.
+- **Evidence:**
+  - DOC (TR fields and UREG code);
+  - OBS (asm21k: one MODE1 row bit-exact, the UREG code in a second, and the field layout through 104
+    R/DAG store rows);
+  - TEST (properties and mutation).
+- **Uncertainty:** none on the encoding. The decoder round trip is not run yet (decoder lane pending).
+- **Next check:**
+  - when lab::v11::decode lands, `assembler.v11.decode` turns on by itself. Re-run it.
+  - Compare with the g21k lane's asm21k fixtures for the two T2b lines; expected `117b0000c106` and `af7b0000c106`.
 
 ## G4-A1 follow-up (MODULE-PACKAGING.md s.6, coordinator answers)
 

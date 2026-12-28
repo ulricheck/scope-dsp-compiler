@@ -9,6 +9,7 @@
 #include "lab/contract_v8.hpp"
 #include "lab/contract_v9.hpp"
 #include "lab/contract_v10.hpp"
+#include "lab/contract_v11.hpp"
 
 namespace lab::assembler {
 
@@ -33,7 +34,7 @@ struct Encoded {
   std::string reason;                 // human-readable, empty on success
 };
 
-// Encodes every contract v0.3-v0.10 form. Any Instruction the lab decoder could never
+// Encodes every contract v0.3-v0.10 form (the v0.11 overload below adds the MODE1 stores). Any Instruction the lab decoder could never
 // produce (outside the contract domain or with a non-default unused field) is rejected.
 // v0.9 forms (DOMAIN_V9 s.1): Type 3 dm_*_post/pre, Type 4 dm_*_post6/pre6 (imm = raw 6-bit
 // field), Type 17 dag_load_imm and Type 14 dag_load_abs/dag_store_abs (dag = I/M/L/B, ireg 0-7).
@@ -43,6 +44,14 @@ struct Encoded {
 // Note: jump_pc6 / call_pc6 with cop = nop are encodable (Type 9, COMPUTE = 0), although the
 // text assembler never selects Type 9 for a branch without a compute (asm21k picks Type 8).
 Encoded encode(const lab::v10::Instruction& ins);
+
+// Contract v0.11 (DOMAIN_V11 s.1): the two MODE1 stores, plus every v0.10 form unchanged.
+//   mode1_store_abs  DM(<addr32>) = MODE1      Type 14 (TR p. A-63): 000 100, G = 0, D = 1, UREG = 0x7B
+//   mode1_store      DM(<data32>, Ia) = MODE1  Type 15 (TR p. A-66): 101, G = 0, I, D = 1, UREG = 0x7B
+// UREG MODE1 = 0x7B (TR Table A-9 p. A-26: column 0111, row 1011). Fields: imm (both), ireg 0-7
+// (mode1_store only); cond = always, cop = nop and every other field at its default. A v0.10 op is
+// encoded exactly as encode(lab::v10::Instruction); a mode1 op as a cop is bad_cop.
+Encoded encode(const lab::v11::Instruction& ins);
 
 // v0.9 compatibility (integration/v9probe.cpp and older callers): the v0.9 Instruction is copied
 // field for field into a v10 one. An op value outside lab::v9::Op is bad_op, and a cop value outside
@@ -76,5 +85,12 @@ const char* dag_name(lab::v10::Dag d);                 // "none", "i", "m", "l",
 const char* dag_name(lab::v9::Dag d);
 std::optional<lab::v10::Dag> dag_from_name_v10(const std::string& name);
 std::optional<lab::v9::Dag> dag_from_name(const std::string& name);
+// Contract v0.11 names: the v0.10 names plus "mode1_store_abs" and "mode1_store".
+const char* op_name(lab::v11::Op op);
+const char* cond_name(lab::v11::Cond c);
+const char* dag_name(lab::v11::Dag d);
+std::optional<lab::v11::Op> op_from_name_v11(const std::string& name);
+std::optional<lab::v11::Cond> cond_from_name_v11(const std::string& name);
+std::optional<lab::v11::Dag> dag_from_name_v11(const std::string& name);
 
 }  // namespace lab::assembler

@@ -1016,3 +1016,75 @@ None. No root change needed.
   - `R4 = ASHIFT R5 BY R6` → `013e00204456`;
   - `BTST R7 BY R8` → `013e002cc078`.
 - Confirm that asm21k emits Type 6 FDEP/FEXT with the length in imm[11:6] (TR A-40: "the six MSBs are the length value").
+
+# Decoder lane handoff (G3j, contract v0.11, D-033)
+
+- **Base commit:** `lab/decoder` at main `8801cce` (contract v0.11).
+- Only `decoder/` changed. The v0.1-v0.10 decoders, TSVs and tests are unchanged.
+- **Independence:** I did not read `research/g21k/`, the integration kernels, or the `assembler/` and `oracle/` sources, and I had no asm21k word for the two forms. The bit fields come from TR page renders: A-63 (Type 14), A-64, A-65/A-66 (Type 15), A-26 (Table A-9), A-20/A-21 (Table A-5 DMD, G), and A-37 (Type 5, for rejections). Citations per field are in FIELDS_V11.md.
+
+## Bit layout used
+
+- **mode1_store_abs, Type 14 (A-63):** 47-42 `000100`, 41 G = 0, 40 D = 1, 39-32 UREG = `01111011`, 31-0 ADDR → `imm`.
+- **mode1_store, Type 15 (A-66):** 47-45 `101`, 44 G = 0, 43-41 I → `ireg` (0-7), 40 D = 1, 39-32 UREG = `01111011`, 31-0 DATA → `imm`.
+- UREG MODE1 = 0x7B: Table A-9 column `0111`, row `1011`. **Table A-9 is on p. A-26 in this TR, not A-25** (A-25 is Tables A-7/A-8). The code is the same.
+- These are the positions the earlier decoders already use for Type 14 DAG registers (decode_v9 `type14`) and Type 15 R registers (decode_v2/v3 `type15`). No disagreement.
+- Hand-derived words: `DM(0xC106)=MODE1;` → `117b0000c106`; `DM(0xC106,I7)=MODE1;` → `af7b0000c106`.
+
+## Ambiguity
+
+None that blocks. Every bit of both layouts is named on the renders. The only soft point is the long-standing one: TR A-64/A-66 describe D only as "read or write". D = 1 = write comes from Table A-5 DMD (A-20) by analogy, with g21k tool evidence for Type 15 (D-018). The asm21k fixtures will confirm or refute it for these two words.
+
+## Paths changed
+
+- `decoder/src/decode_v11.cpp`: `lab::v11::decode`.
+  - `lab::v10::decode` runs first. Any result other than `unsupported` (ok, or `bad_word`) is returned converted, field by field (`from_v10`, all 17 fields).
+  - An `unsupported` word with 47-45 = `101` or 47-42 = `000100` is accepted only as a MODE1 store (G = 0, D = 1, UREG = 0x7B). Everything else stays `unsupported`.
+- `decoder/cases_v11.tsv`: 5252 rows, in the cases_v10.tsv layout.
+  - All 4651 v0.10 rows, prefixed `v0.10 regression |`. None changes status.
+  - 601 new rows: 88 ok, 473 unsupported, 40 bad_word. The rejections cover D = 0, G = 1, the neighbours 0x79 IRPTL, 0x7A MODE2 and 0x7C ASTAT in every G × D (× every I for Type 15), 25 other system/blank/DAG2 codes, MODE1 in Types 3, 5 and 17, and opcode neighbours.
+- `decoder/FIELDS_V11.md`: citations, field table, D polarity, hand examples, row inventory.
+- `decoder/tests/decoder_v11_test.cpp`: `decoder.v11.valid`, `.invalid`, `.sweep`, `.v10_equiv`.
+- `decoder/CMakeLists.txt`: the source, the test executable and 4 CTest entries.
+
+No new dependencies. TSV composer (scratch only, not committed): `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v11/gen_cases_v11.py`.
+
+## Test oracle (independent of decode_v11.cpp)
+
+The oracle re-encodes. It reads a candidate MODE1 store off the field positions, and this file's own encoder builds the canonical word (G = 0, D = 1, UREG = 0x7B). The word is a v0.11 form only if the two are equal. Every other word must equal the lifted `lab::v10::decode`, error included.
+
+## Commands and results (GCC 13.3, 2026-12-28)
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh     # 472/472 passed (14 skipped: the 11 module.* hardware/upstream tests and the 3 studio_kit.rehearsal tests, as on main)
+
+- **decoder.v11.valid:** 3648 checks, 0 failures. Each ok row against the decoder, the oracle and the v10 rule; new rows re-encode. Gates: ≥ 16 rows per new op, all I0-I7, imm 0/1/0x7fffffff/0x80000000/0xffffffff/0xC106 for both ops, both fixture texts present, ≥ 1700 v0.10 regression ok rows.
+- **decoder.v11.invalid:** 40,264 checks, 0 failures. The error rows; bits 48-63 on every ok word; 4160 explicit exclusions (MODE1 loads and PM forms for every I; neighbours 0x79/0x7A/0x7C in every G × D × I; MODE1 in Type 3 for every U/I/M/G/D × 3 COND; Type 5 with MODE1 as source or destination against all 256 other codes × 3 COND; Type 17).
+- **decoder.v11.sweep:** 3,685,568 checks, 0 failures.
+  - Single-bit flips of every ok word, against the oracle.
+  - Field sweep with explicit expectations: Type 14 every G × D × UREG, Type 15 every G × I × D × UREG, × 8 low words. Exactly 8 / 64 MODE1 stores, as predicted.
+  - Every value of bits 47-32 (2^16) × 8 low words: exactly 72 v0.11 forms (1 + 8 per low word).
+  - 3,000,000 random words, seed 0x11011, biased to Types 14/15 with UREG 0x78-0x7F: 231,828 MODE1 stores.
+- **decoder.v11.v10_equiv:** 4,398,468 checks, 0 failures. Outside the two forms v11 equals v10 exactly (errors included); inside them v10 returns `unsupported`. Inputs: all TSV rows (every v0.10 case); bits 47-32 (2^16) × 6 low words; 4,000,000 random words, seed 0x100011, half with UREG forced to 0x7B.
+- **Mutation check (manual, scratch):** 14 of 14 behavioural mutants killed (G check dropped in either type; D check dropped in either type; UREG 0x7A; I moved or narrowed; ADDR narrowed; Type 14/15 selectors loosened; v10 errors other than `unsupported` re-examined; ops swapped; `from_v10` dropping mreg or dag). One equivalent mutant survived as expected: the default branch returning `kUnsupported` instead of the v10 result, which is always `unsupported` there.
+
+## Evidence
+
+- **DOC:** TR Rev 2.0 (sha256 `2395faeb…4c69`), on renders: A-63/A-64, A-65/A-66, A-26 (Table A-9), A-20/A-21 (Table A-5), A-37.
+- **TEST:** the commands above.
+- **HYP (DOC by analogy):** D = 1 = write, from Table A-5 DMD (as FIELDS_V2/V3 U1).
+
+## Uncertainty
+
+- D polarity for these two forms, as above.
+- The citation of Table A-9 as p. A-25 in the brief and in DOMAIN_V11 §1 / its Sources line looks like an off-by-one; the table is on A-26. Coordinator-owned text, not changed.
+
+## Blockers
+
+None. No root change needed.
+
+## Next check
+
+- Coordinator: compare with the g21k lane's asm21k fixtures. Expected:
+  - `DM(0xC106)=MODE1;` → `117b0000c106` (`mode1_store_abs imm=0x0000c106`);
+  - `DM(0xC106,I7)=MODE1;` → `af7b0000c106` (`mode1_store ireg=7 imm=0x0000c106`).
+- If asm21k emits D = 0 for either, stop: the polarity reading of Table A-5 would be wrong for Types 14/15 and the v0.2-v0.10 R/DAG decoders too.

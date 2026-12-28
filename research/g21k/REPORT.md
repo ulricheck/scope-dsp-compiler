@@ -540,6 +540,91 @@ Unused `.EXTERN` names do not appear in the symbol table.
 `experimental/llvm-sharc/expected/*.s` (33 files): 33 ok, 46 relocations: 33 `JUMP ret_sync`
 type 2, 2 internal absolute JUMPs type 2 against their labels, 11 DO ends type 6.
 
+## Contract v0.11 MODE1 stores: asm21k OBS encodings (OBS/TEST/DOC, 2026-12-28)
+
+Inputs: main `8801cce` (D-033), `include/lab/DOMAIN_V11.md` §1, `include/lab/contract_v11.hpp`;
+TR p. A-63 (Type 14), pp. A-65/A-66 (Type 15), Table A-5 (pp. A-19…A-22), Table A-9 (p. A-25),
+read from `pdftotext -layout` of `~/sharc-manuals/…65L_book_tr.pdf`. Sources: 33 original
+one-probe files `fixtures/v11/*.s` (`m*` the contract forms, `c*` neighbours, `x*` TR-excluded
+spellings), assembled with `asm21k -pp` + `a21000 -adsp21060` and linked with `ld21k` against the
+G4 stub `fixtures/reloc/link/` (seg_sync 0x9000, `_out0` = 0xC010). Repro: `build/assemble_v11.sh`
+(TEST-RESULTS R19). Tables: `fixtures/v11_mode1_{status,words,relocs,symbols,linked}.tsv`
+(`reloc_coff.py` layout) and `v11_mode1_fields.tsv` (`build/v11_mode1.py`: TR-only field decode
+of every word plus the `tr_check.py` word).
+
+**Words (OBS of asm21k; the linked word where relocated).**
+
+| Text | Word | Type | G | D | I | UREG |
+|---|---|---|---|---|---|---|
+| `DM(0xC106)=MODE1;` | `117b0000c106` | 14 | 0 DM | 1 write | – | 0x7B MODE1 |
+| `DM(0xC106,I7)=MODE1;` | `af7b0000c106` | 15 | 0 DM | 1 write | 7 | 0x7B MODE1 |
+| `DM(0,I0)=MODE1;` | `a17b00000000` | 15 | 0 | 1 | 0 | 0x7B |
+| `DM(0xFFFFFFFF,I7)=MODE1;` | `af7bffffffff` | 15 | 0 | 1 | 7 | 0x7B |
+| `DM(_out0,I7)=MODE1;` | object `af7b00000000`, linked `af7b0000c010` | 15 | 0 | 1 | 7 | 0x7B |
+| `DM(_out0)=MODE1;` | object `117b00000000`, linked `117b0000c010` | 14 | 0 | 1 | – | 0x7B |
+| `DM(_out0+1,I7)=MODE1;` | object `af7b00000001`, linked `af7b0000c011` | 15 | 0 | 1 | 7 | 0x7B |
+| `DM(0xC106)=MODE2;` | `117a0000c106` | 14 | 0 | 1 | – | 0x7A MODE2 |
+| `DM(0xC106)=ASTAT;` | `117c0000c106` | 14 | 0 | 1 | – | 0x7C ASTAT |
+| `DM(0xC106,I7)=R1;` | `af010000c106` | 15 | 0 | 1 | 7 | 0x01 R1 |
+| `MODE1=DM(0xC106);` | `107b0000c106` | 14 | 0 | 0 read | – | 0x7B |
+| `MODE1=DM(0xC106,I7);` | `ae7b0000c106` | 15 | 0 | 0 read | 7 | 0x7B |
+| `PM(0xC106)=MODE1;` | `137b0000c106` | 14 | 1 PM | 1 | – | 0x7B |
+| `PM(0xC106,I8)=MODE1;` | `b17b0000c106` | 15 | 1 PM | 1 | 0 (I8) | 0x7B |
+| `DM(I7,M7)=MODE1;` | `5ffebd800000` | 3 (U 1, M 7, COND 31, G 32, D 31, UREG 30:23) | 0 | 1 | 7 | 0x7B |
+| `MODE1=0x00010000;` | `0f7b00010000` | 17 | – | – | – | 0x7B |
+| `DM(5,I7)=MODE1;` | `af7b00000005` | 15 (not Type 4: Type 4 is dreg only) | 0 | 1 | 7 | 0x7B |
+
+`DM(0xC106,Ik)=MODE1;` for k = 0…7 gives `a17b…`, `a37b…`, …, `af7b0000c106`: bits 43:41 = k.
+Lower-case and spaced spellings give the same words.
+
+**Relocation.** `DM(_out0,I7)=MODE1;` (and `DM(_out0)=MODE1;`) carry one relocation: r_type 3
+`R_ADDR32` against the C_EXT undefined `_out0`, field bits 31:0 = the addend (0; `_out0+1` → 1),
+ld21k writes `_out0` + addend there (link_check agree). This is the same rule as R17 for every
+other Type 14/15 data field; the UREG and the upper bits are not touched.
+
+**Field decode against the TR (DOC, TEST).** Type 14 (A-63): 47:45 `000`, 44:42 `100`, G 41,
+D 40, UREG 39:32, ADDR 31:0. Type 15 (A-65/A-66): 47:45 `101`, G 44, I 43:41, D 40, UREG 39:32,
+DATA 31:0. Table A-5: G 0 = DAG1 / data memory; D has no entry of its own, DMD/PMD give
+0 = read, 1 = write. Table A-9 (p. A-25): MODE1 = group 0111, register 1011 = 0x7B (MODE2 0x7A,
+ASTAT 0x7C). **asm21k agrees with the TR on every field of every word (33/33 decoded; 28/28
+words that `tr_check.py` can build are equal, 0 disagree).** The words agree with DOMAIN_V11 §1
+and `contract_v11.hpp` (Type 14/15, G = DM, write, UREG 0x7B). There is nothing to stop on.
+The TR's own Type 14 example is `DM(temp)=MODE1;` (A-63).
+
+**asm21k rejects what the TR excludes** (10 probes, no object written): `DM(…,I8)=MODE1` and
+`DM(…,I15)=MODE1` ("Illegal data memory index register"), `PM(…,I7)=MODE1` ("Illegal program
+memory index register"), `IF EQ DM(0xC106)=MODE1` and the two compute forms (syntax error),
+`IF EQ DM(5,I7)=MODE1` and `DM(I7,0xC106)=MODE1` ("Illegal data file register": Type 4 takes a
+dreg only, and the TR has no ureg postmodify-immediate form), `DM(0xC106,M7)=MODE1` and
+`… (DB)` (syntax error).
+
+**asm21k accepts what the TR excludes** (silently, 0 warnings, all link):
+1. Operands above 2³²−1 **saturate** to 0xFFFFFFFF: `DM(0x100000000)=MODE1` and
+   `DM(0x10000C106)=MODE1` → `117bffffffff`; the Type 15 forms → `af7bffffffff`. TR A-63/A-65:
+   0 … 2³²−1. Cause (OBS): the lexer reads hex with `sscanf("%lx")` into a 32-bit `long`
+   (`asm/lex_yy.c:134`), and the ILP32 glibc conversion saturates. So a wrapped address is not
+   possible, but an out-of-range one silently becomes the top word of DM.
+2. Negative operands are two's complement: `DM(-1)=MODE1` → `117bffffffff`, `DM(-1,I7)=MODE1`
+   → `af7bffffffff`. TR: addresses and modifiers 0 … 2³²−1. For Type 15 this equals the
+   mod-2³² modifier of DOMAIN_V9/V11 (premodify, address = I + data32 mod 2³²), so it is a
+   spelling extension, not a different encoding. For Type 14 a negative absolute address is
+   not TR syntax.
+3. Nothing the TR allows is rejected by asm21k among these forms (loads, PM, Type 3, Type 17
+   included).
+
+**For the lab assembler and decoder.** Emit the words above. Reject `DM(<addr>)` / `DM(<data>,
+Ia)` operands outside 0 … 2³²−1 (or, for Type 15, −2³¹ … 2³²−1 if the v0.9 two's-complement
+spelling is kept), since asm21k will not catch them. The decoder classifies `107b…`/`ae7b…`
+(MODE1 loads), `137b…`/`b17b…` (PM), `5ffebd800000` (Type 3) and `0f7b…` (Type 17) as
+`unsupported` per DOMAIN_V11 §1. MODE2/ASTAT stores (`117a…`, `117c…`) are "every other system
+register in a Type 14/15 transfer": `unsupported`.
+
+**Evidence.** Words, rejects, relocations and saturation: OBS of g21k asm21k/a21000/ld21k (route
+2), TEST (two fresh runs byte-identical, `research.g21k.v11.*`). Field positions and Table A-9:
+DOC (TR, pdftotext layout, U1). The saturation cause is OBS of the g21k lexer plus the host C
+library, so another route (LP64) could behave differently; it was not run. No execution of a
+MODE1 store is evidenced here (no simulator, no hardware).
+
 ## Remaining uncertainty
 
 - Everything rests on A-1 and A-4 (ISA-COMPATIBILITY, last section).
