@@ -26,16 +26,12 @@
 
 ## Next milestones (recommended order, 2026-12-28)
 
-1. **T3 round 2: remaining HV items as value probes.** About 30 HV items of contracts v0.3–v0.10 are not yet
-   observed:
-   - HV-zero, HV-tie (v0.3);
-   - HV-pcrel, HV-prec (v0.5);
-   - HV-call, HV-par (v0.6);
-   - HV-short, HV-lcnt, HV-dot, HV-lbr (v0.7);
-   - HV-cvtaf, HV-sub, HV-truncneg (v0.8);
-   - HV-circ, HV-imm6wrap, HV-modwrap, HV-cb7, HV-lwrite, HV-premod, HV-condmove (v0.9).
-   Most need only a probe module and rows, like T3 round 1, which makes them one studio visit.
-2. **Flag probes (T3 round 3).** HV-shsv, HV-shflags and the flag parts of HV-bitneg, HV-orsz and
+1. **T3 round 2 (D-038): kit ready, waiting for a studio visit.**
+   - **Covered:** HV-pcrel, HV-call, HV-short, HV-tie, HV-prec, HV-fixtie, HV-truncneg, the zero sign,
+     HV-circ, HV-premod, HV-lwrite and HV-imm6wrap.
+   - **Left for round 3:** HV-par, HV-modwrap, HV-condmove, HV-dot, HV-lbr, HV-lcnt, and every flag item.
+2. **Flag and form probes (T3 round 3).** HV-zero, HV-mfor, HV-cvtaf, HV-sub, HV-cb7, HV-par, HV-modwrap,
+   HV-condmove, HV-dot, HV-shsv, HV-shflags and the flag parts of HV-bitneg, HV-orsz and
    HV-fix40edge. They need the SV/SZ/AV conditions or ASTAT stores in lab-asm as a probe-only
    extension (assembler lane). HV-dataex and HV-shiftop need hand-made words.
 3. **Contract v0.12 (owner decision).** Bring the T3-observed behaviours (T3-S1, T3-B1, T3-F1, T3-X1) into the

@@ -1459,3 +1459,15 @@ Merged through `integration/g2` into main at this commit.
     refuses any kit without a pin.
 - **ROADMAP.md:** refreshed (G3j, G5 in progress, publication, next milestones).
 - **Branches:** every lane branch is merged into main, so pushing main loses nothing.
+
+## 2026-12-29 · Studio T3 round 2 kit (D-038): prepared and rehearsed
+
+- **Owner:** "go ahead with T3 round 2".
+- **Kit:** sharc-lab-studio-kit-t3r2. Six original probe modules (integration/studio_kit/t3r2/), 33 rows: 17
+  judged against lab::v11 at 0x000014FC, and 16 recorded.
+- **Evidence:** TEST (offline rehearsal on the mock pulsard). The round 1 kit still builds byte-identical
+  modules: the SHA256SUMS module lines match the copy in the round 1 results tarball.
+- **Safety:** the DAG probes save and restore I1/M1/L1/B1. lab::v11 confirms that every DAG register is
+  unchanged at exit for every row it completes.
+- **Next:** the owner runs the kit on DSP 3 as sharc-lab-verification01; then derive the observed table and
+  a round 2 observation model.

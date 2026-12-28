@@ -273,3 +273,25 @@ or SZ conditions are added to any contract.
   amendment brings them in.
 - **Not covered:** flags (SV, SZ, AV), HV-shsv, HV-shflags, HV-dataex and HV-shiftop. They need
   instructions outside lab-asm.
+
+## T3 round 2 kit (D-038): prepared, not run
+
+- **Kit:** sharc-lab-studio-kit-t3r2 (`scripts/build_studio_kit.sh --t3r2`).
+  - Six probe modules and 33 rows: 17 judged against lab::v11 at MODE1 0x000014FC, and 16 recorded.
+  - Rehearsed offline: `integration.studio_kit.t3r2.rehearsal`.
+- **Items:**
+  - HV-pcrel, HV-call and HV-short (t3_flow);
+  - HV-tie at the card's 32-bit precision (t3_fadd);
+  - HV-prec (t3_prec);
+  - HV-fixtie, HV-truncneg, and the sign of x + (−x) and x × 0 (t3_fix, the round 1 module with new
+    rows);
+  - HV-circ, HV-premod and HV-lwrite (t3_dagc);
+  - HV-imm6wrap (t3_dagi).
+- **Register use:** only I1, M1, L1 and B1, saved on entry and restored before the exit. Nothing is
+  written through I1 (reads only, within or next to the module's private buffer).
+- **Already run on the card:** counter loops and CALL/RTS ran in T2/T2b (decay_nest, shaper2).
+- **Still open after round 2:**
+  - HV-par, HV-modwrap and HV-condmove: lab-asm rejects those forms.
+  - HV-dot and HV-lbr: outside lab-asm. HV-lbr also risks a runaway loop.
+  - Flags: HV-zero, HV-mfor, HV-cvtaf, HV-sub, HV-cb7, HV-shsv and HV-shflags.
+  - HV-lcnt: CURLCNTR is not readable as a value in the contract.
