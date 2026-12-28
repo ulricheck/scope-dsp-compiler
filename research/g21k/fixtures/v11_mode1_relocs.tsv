@@ -1,0 +1,4 @@
+source	section	index	r_type	r_name	symbol	sclass	scnum	sym_value	field_bits	field	field_s	addend	word	linked_field	link_check	line	text
+m05_ext_i7	seg_sync	0	3	R_ADDR32	_out0	2	0	00000000	31:0	00000000	0	0	af7b00000000	0000c010	agree	7	DM(_out0,I7)=MODE1;
+m06_ext_abs	seg_sync	0	3	R_ADDR32	_out0	2	0	00000000	31:0	00000000	0	0	117b00000000	0000c010	agree	7	DM(_out0)=MODE1;
+m06_ext_abs	seg_sync	1	3	R_ADDR32	_out0	2	0	00000000	31:0	00000001	1	1	af7b00000001	0000c011	agree	8	DM(_out0+1,I7)=MODE1;

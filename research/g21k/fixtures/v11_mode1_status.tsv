@@ -1,0 +1,34 @@
+source	status	warnings	message	link
+c01_mode2_abs	ok	0	-	ok
+c02_astat_abs	ok	0	-	ok
+c03_r1_i7	ok	0	-	ok
+c04_mode1_load_abs	ok	0	-	ok
+c05_mode1_load_i7	ok	0	-	ok
+c06_mode1_pm_abs	ok	0	-	ok
+c07_mode1_pm_i8	ok	0	-	ok
+c08_mode1_type3	ok	0	-	ok
+c09_mode1_type17	ok	0	-	ok
+c10_small_data	ok	0	-	ok
+m01_abs	ok	0	-	ok
+m02_i7	ok	0	-	ok
+m03_i0_zero	ok	0	-	ok
+m04_i7_max	ok	0	-	ok
+m05_ext_i7	ok	0	-	ok
+m06_ext_abs	ok	0	-	ok
+m07_ireg	ok	0	-	ok
+m08_spelling	ok	0	-	ok
+x01_dm_i8	reject	1	%asm21000 - x01_dm_i8.is, line 7: User Error DM(0xC106,I8)=MODE1; Illegal data memory index register. No object code or listing file has been produced.	-
+x02_pm_i7	reject	1	%asm21000 - x02_pm_i7.is, line 7: User Error PM(0xC106,I7)=MODE1; Illegal program memory index register. No object code or listing file has been produced.	-
+x03_cond_abs	reject	1	%asm21000 - x03_cond_abs.is, line 7: Syntax Error IF EQ DM(0xC106)=MODE1; -----------------------^------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x04_cond_i7	reject	1	%asm21000 - x04_cond_i7.is, line 7: User Error IF EQ DM(5,I7)=MODE1; Illegal data file register. No object code or listing file has been produced.	-
+x05_compute_abs	reject	1	%asm21000 - x05_compute_abs.is, line 7: Syntax Error DM(0xC106)=MODE1, R0=R1+R2; ------------------------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x06_compute_i7	reject	1	%asm21000 - x06_compute_i7.is, line 7: Syntax Error DM(0xC106,I7)=MODE1, R0=R1+R2; ---------------------------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x07_addr33_abs	ok	0	-	ok
+x08_data33_i7	ok	0	-	ok
+x09_neg_abs	ok	0	-	ok
+x10_postmod_imm	reject	1	%asm21000 - x10_postmod_imm.is, line 7: User Error DM(I7,0xC106)=MODE1; Illegal data file register. No object code or listing file has been produced.	-
+x11_m_index	reject	1	%asm21000 - x11_m_index.is, line 7: Syntax Error DM(0xC106,M7)=MODE1; ------------------^--------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x12_db	reject	1	%asm21000 - x12_db.is, line 7: Syntax Error DM(0xC106,I7)=MODE1 (DB); ----------------------------^---- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x13_dm_i15	reject	1	%asm21000 - x13_dm_i15.is, line 7: User Error DM(0xC106,I15)=MODE1; Illegal data memory index register. No object code or listing file has been produced.	-
+x14_neg_i7	ok	0	-	ok
+x15_wrap	ok	0	-	ok
