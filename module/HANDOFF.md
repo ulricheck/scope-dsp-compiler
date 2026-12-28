@@ -1,5 +1,98 @@
 # HANDOFF: module lane
 
+## T2b MODE1 read-back module `labmode1` (D-033, DOMAIN_V11 §6 HV-mode1bits; prepared, not run)
+
+- Branch `lab/module`, base main `a1af824`. Paths changed (only `module/`): new `kernels/labmode1.{s,abi}`,
+  `kernels/modules.tsv` (+1 row), new `tests/kernel_exec_v11.cpp`, `tests/test_kmod.py` (cases `mode1_decode`,
+  `mode1_exec`, `mode1_link3`), `loader/upstream_harness.py` (kmod report: `placed` = ops and unload ops of the
+  requested placement/DSP, additive), `CMakeLists.txt`, WRITER.md §8, CYCLES.md §5, this file.
+- **Source** `kernels/labmode1.s` (path as asked; the other own sources are in `kernels/kmod/`):
+  `DM(_out0, I7) = MODE1; JUMP ret_sync (DB); NOP; NOP;`. lab-asm word 0 `af7b00000000` (Type 15, G = DM, I7,
+  D = write, UREG 0x7B) with a type-3 relocation against `_out0`, addend 0; exit type 2 at word 1.
+  `.abi`: `slot 0 mode1 sync_out i32 0xC104`. No inputs, params or private words.
+- **List:** a row in `modules.tsv` (pin = sha256). Chosen because rows need no oracle rows: `integration/g4_exec.py`
+  skips every source not under `experimental/` ("own test sources have no oracle"), and studio_kit's build_kit
+  only reads its own T2 list. The `.abi` kind coverage check is unchanged (sync_out is already covered).
+- **Module:** `lab_labmode1`, **823 bytes**, sha256 `ed85a348f8da3ed8f9666df1985088f9f3981f79d16bf0968054f4ebacc34ad4`
+  (pinned, deterministic). **syncCycles 5** (flow model: 4 words, all 1 cycle, + entry margin HYP-C1; no DAG write,
+  so no stall). **PM 4 words** (seg_sync), **DM 7 words** (seg_mod: header 5 + 1 output + 1 spare, nIn 0, private 0).
+  seg_desc 9 words, seg_name 87. Writer, reader (`--abi`), inspector, reimplementation: clean. The writer and the
+  reader already accept any Type 15 DM write via I7 at an `_out<j>` site (top 0xAF), so they needed no change.
+- **Loaders on DSP 3** (synthetic OS stub; first fit PM 0x8200, DM 0xC520). `link_image --dsp 3 --loader both`
+  agrees for both pins and the images are identical (after dropping `pin`/`upstream`): seg_sync
+  `af7b0000c0e4 063e04008192 000000000000 000000000000`, `_out0` → slot **0xC0E4**, exit site 0x8201. Dry-link
+  ops (harness `kmod --dsp 3`, `placed`), identical for ff06f21 and 6a1f116:
+  ```
+  DSP3 UploadData 0xC520    7 words  lab_labmode1:seg_mod
+  DSP3 UploadCode 0x8200    4 instr  lab_labmode1:seg_sync
+  DSP3 patch 0x8201 := 0x8192  lab_labmode1: chain exit -> ret_sync
+  DSP3 SetValue   0xC406 = 0x00008200  _firstsync -> lab_labmode1
+  connect: DSP3 sysmsg 0xb a=0x4 b=0xC0E0  sync block: 4 words at 0xc0e0 (sys_syncmsghead)
+           DSP3 patch 0x8200 := 0xC0E4  lab_labmode1: sync out 0 -> slot 0xc0e4
+  unload:  DSP3 SetValue   0xC406 = 0x00008192  _firstsync -> ret_sync
+  ```
+  **Rack DSP 3** (fork, `rack` mode): the same load ops; `share_sync_output(mod, 0)` gives the same sysmsg and
+  patch to 0xC0E4; unload restores `_firstsync` and both heaps (pm 0x8200+0x1600 free, dm 0xC520+0x1AE0 free),
+  `placed_syms` empty. Also covered by `module.kmod.{upstream,link,rack}{,_fork}` (labmode1 is a row).
+  As before: on the card the slot comes from pulsard's pool, not from `0xC0E0 + 4 + 2j`; read it from the ops.
+- **Execution check (lab::v11):** not run. The machine lane's v0.11 is not in the tree (no `machine/execute_v11.cpp`;
+  `lab::v11::step/run` are undefined), and the integration v11 probe does not exist. Prepared instead:
+  - `module_kernel_exec_v11 decode` (runs now, `module.kmod.mode1_decode`): `lab::v11::decode` of the linked words:
+    word 0 = `mode1_store` ireg 7, imm 0xC0E4, every other field default; `lab::v10::decode` = `unsupported` for it;
+    word 1 = `jump 0x8192` delayed, cond always; words 2-3 = `nop`. Mutations (data-register store, wrong slot, D = 0)
+    each fail it.
+  - `module_kernel_exec_v11 run` (`module.kmod.mode1_exec`, **skips 77** until `machine/execute_v11.cpp` exists; CMake
+    then links lab_machine and defines `LAB_MODULE_HAVE_V11_MACHINE`): for M ∈ {0x00000000, 0x00010000, 0x00001800,
+    0x00011C84} and I7 = 0, 1: `run(pc 0x8200, stop 0x8192)` must be ok in 4 steps, DM[0xC0E4 + I7] = M, the other
+    half keeps its sentinel, mode1 and every other field unchanged; then MODE1 with each required-0 bit (0x1, 0x2,
+    0x2000, 0x8000, and 0xA003), alone and with 0x00011C84, must give `unsupported_state`, 0 steps, machine
+    unchanged. The run code is compiled now (object library `module_kernel_exec_v11_run_obj`, -Werror) and its
+    logic was checked against a scratch stand-in for lab::v11::run (3 ops only, not committed): all 18 checks pass,
+    and a wrong slot fails 8. **Coordinator:** run `module.kmod.mode1_exec` once the machine lane merges v0.11
+    (or the same against the v11 probe).
+
+### Build and test (T2b)
+
+```
+LAB_JOBS=4 bash scripts/test.sh
+LAB_SNDPULSAR_DIR=/home/ecku/projects/sharc-lab-external/module/snd-pulsar \
+LAB_SNDPULSAR_FORK_DIR=/home/ecku/projects/sharc-lab-external/studio/fork \
+  CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-rel-mode1 -DCMAKE_BUILD_TYPE=Release
+cmake --build build-rel-mode1 --parallel 4 && ctest --test-dir build-rel-mode1 --parallel 4
+python3 -I -B module/loader/link_image.py labmode1.dsp --dsp 3 --loader both --sndpulsar $FORK --pin 6a1f116 --abi module/kernels/labmode1.abi
+python3 -I -B module/loader/upstream_harness.py --sndpulsar=$FORK --pin=6a1f116 rack labmode1.dsp WORK
+```
+
+Results (TEST, 2026-12-28, GCC 13, Python 3.12):
+- `scripts/test.sh` (Debug, no checkout): **485/485 pass**, 17 skipped (the 4 ff06f21 upstream tests, the 7 `_fork`
+  tests, `module.kmod.mode1_link3{,_fork}`, `module.kmod.mode1_exec`, the 3 studio_kit rehearsals), 0 compiler warnings.
+- Release `build-rel-mode1` with both `LAB_SNDPULSAR_DIR` and `LAB_SNDPULSAR_FORK_DIR`: **485/485 pass, 1 skipped**
+  (`module.kmod.mode1_exec`, no lab::v11 machine), 0 compiler warnings (481 at base + the 4 new names).
+- New CTest names: `module.kmod.mode1_decode`, `.mode1_exec`, `.mode1_link3`, `.mode1_link3_fork`. Every existing
+  `.dsp` is unchanged (pinned tests pass). No `__pycache__` written into either checkout (harness `-B`, checked).
+
+### Evidence and uncertainty (T2b)
+
+| item | class | if wrong |
+|---|---|---|
+| word `af7b00000000` = DM(_out0, I7) = MODE1 | TEST (lab-asm, lab::v11::decode agree); asm21k OBS agreement is the g21k lane's (f179cf8) | stop: the module stores another register |
+| packaging, relocation, DSP 3 ops | TEST, both pins, synthetic OS stub | real puls2os3.21k placement differs (T0 showed PM 0x80ff / DM 0xc576); relocation rule does not |
+| syncCycles 5 | DOC (1 cycle per word) + HYP-C1 entry margin + HYP (MODE1 read adds no stall) | at most 1 cycle more |
+| read-back = MODE1 at sync time, both halves | interface (DOMAIN_V11 §4) + test prepared, **not executed** (no lab::v11 machine) | the coordinator's run decides |
+| what the card stores | not known: HYP-R1 predicts RND32 = 0, TRUNC = ALUSAT = BR0 = BR8 = 0 | a required-0 bit read back as 1 means lab::v11 cannot model that DSP state |
+
+### Blockers
+
+- lab::v11 machine (machine lane) for the execution check. Everything else is done.
+
+### Next checks
+
+1. Coordinator: `ctest -R module.kmod.mode1_exec` after the v0.11 machine merge (must pass, not skip).
+2. Kit: take labmode1's slot from the installed ops on DSP 3; expected read-back is one word, the same in both
+   halves, with MODE1 bits 0, 1, 13, 15 = 0 and bit 16 (RND32) = 0 under HYP-R1. Running T2b needs the owner's go-ahead.
+
+---
+
 ## Fork pin: upstream harness against the studio driver (D-032; snd-pulsar fork, integration 6a1f116)
 
 - Branch `lab/module`, base main `bd5939d`. Paths changed (only `module/`): `loader/upstream_harness.py`,

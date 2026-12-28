@@ -105,6 +105,11 @@ cost 1 each (no memory stall, §1 preconditions). Unit checks: routed load into 
 (entry +1, use +1), the same with the load into a data register 8. kroute: 22 words, stalls at words 3 (after the
 I0 load), 6 and 11 (after the routed M0 and M1 loads), 25 cycles (hand-counted).
 
+**MODE1 store (v0.11, labmode1).** `DM(_out0, I7) = MODE1` is a Type 15 DM write via I7: 1 cycle, like any Type 15
+store of a register (UM p. 13-1, the §1 rule); it writes no DAG register, so no stall follows. The model has no
+separate rule for a system-register read; that a MODE1 read costs nothing extra is not re-checked against the UM
+here (HYP; if wrong, at most a stall cycle per read). labmode1: 4 words + entry margin (HYP-C1) = **syncCycles 5**.
+
 **Trip bound (HYP-C2).** The .abi carries no loop bound. `kernels/modules.tsv` gives it per kernel:
 - `pow_n` `8=65535`: the guard skips the loop for n ≤ 0 and for n − 65536 ≥ 0 (`IF LE`/`IF GE` before the DO), so
   1 ≤ n ≤ 65535; the oracle rows use counts up to 65535 (oracle/A8-KERNELS-SCHEMA.md).

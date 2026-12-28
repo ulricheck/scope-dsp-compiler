@@ -239,6 +239,7 @@ Own test sources (all slot kinds between them; `module.kmod.build` checks the co
 | karrays | sync_in, param_array 4, circ 4, state_array 3, sync_out f32 + i32 | circ via B0/L0/I0, Type 3/4 streams, loop ×4, non-delayed CALL/RTS, absolute internal `IF GE JUMP` (t2 → sync) | 1366 | 46 | `04cc872d…5fe8b8` |
 | kregloop | sync_in, param i32, sync_out | `LCNTR = R1` guarded to 1..255 (trip 7=255), Type 9 with ELSE | 1117 | 269 | `dd7d5094…89d2f843` |
 | kroute | sync_in, 2 routed params i32 (d → M0, s → M1 via scratch `_priv + 10`, `+ 11`), param f32, circ 8, state, sync_out | straight line; routed M used as circ modify (Type 3), 3 DAG stalls | 1611 | 25 | `349f3757…93ec6f0d` |
+| labmode1 (T2b, D-033; `kernels/labmode1.s`) | sync_out i32 `mode1` only | `DM(_out0, I7) = MODE1;` (contract v0.11 mode1_store, Type 15 UREG 0x7B, word `af7b00000000` + type-3 `_out0`), `JUMP ret_sync (DB); NOP; NOP;` | 823 | 5 | `ed85a348…bacc34ad4` |
 
 Validation (TEST, every listed kernel):
 - `module.kmod.reader`: `read_module.py MODULE --abi K.abi` reports no error. The reader (no writer code) checks every
@@ -260,3 +261,7 @@ Validation (TEST, every listed kernel):
 - `module.kmod.link` passes `--abi` and checks `private.slot_words` and `private.scratch` (offset, DM address) at the
   3 placements for both loaders.
 - labgain.dsp and labnoop.dsp are unchanged (`module.writer.build`, `module.noop.build`, pinned hashes).
+- labmode1 (T2b): `module.kmod.mode1_decode` links it on DSP 3 (slot 0xC0E4) and checks every linked word with
+  `lab::v11::decode` (word 0 = mode1_store I7, imm = slot; v0.10 decode `unsupported`); `module.kmod.mode1_exec` runs it
+  on `lab::v11::run` once the machine lane's v0.11 is in the tree (skips, 77, until then). The writer and reader accept
+  any Type 15 DM write via I7 at an `_out<j>` site (top 0xAF), so no writer change was needed.
