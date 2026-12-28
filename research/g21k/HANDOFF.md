@@ -308,3 +308,18 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 - **Uncertainty:** these are conventions of a 1997 21020/2106x toolchain (A-1), not of the Pulsar loader. The DM word layout (5 bytes, value in bits 39:8) and the object-wide numbering are OBS from these objects only. The listing-based `line`/`text` columns are `-` for DM `.VAR` rows.
 - **Blockers:** none. The sharc-kc `--module` outputs are not yet available, so the gate comparison itself has not been run.
 - **Next checks:** when `experimental/llvm-sharc/expected/module/*.s` lands, run `reloc_table.sh` (command above) and diff against lab-asm `lab.obj.v1` under the rule chosen for Q-G4-1/2. Add negative lab-asm cases for Q-G4-4…7.
+
+## sharc-kc `--module` tables (G4-A1/G4-A2 follow-up, coordinator): TEST, 2026-12-28
+
+- **Base.** `git merge --ff-only 0543aca` fast-forwarded lab/g21k from 76f0caf to main `0543aca`. The answers to Q-G4-1…8 are in MODULE-PACKAGING.md §6 (G4-A1) and §7 (G4-A2).
+- **Paths changed** (all under `research/g21k/`):
+  - new: `fixtures/reloc_kmod_link/{kmod_lab.ach,kmod_stub.asm}` (original stub; the R17 stub lacked _out4…_out6 and had too few _priv words), `build/assemble_kmod.sh`;
+  - outputs: `fixtures/reloc_kmod_{status,words,relocs,symbols,linked}.tsv` (same columns as reloc_g4_*);
+  - edited: `tests/check_reloc.py` (table sets g4/kmod, modes `kmod-{fixture,consistency,findings}`), `CMakeLists.txt` (`research.g21k.kmod.*`), `build/run_all.sh` (runs `assemble_kmod.sh` last), BUILD, TEST-RESULTS (R18), this file. No module source was copied into the repo.
+- **Commands:** `research/g21k/build/assemble_kmod.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, 5 tables same on rerun. `python3 -B -I research/g21k/tests/check_reloc.py . kmod-{fixture,consistency,findings}`: 3/3 pass. `LAB_G21K_BUILD=… kmod-fixture` reruns g21k and passes. `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **444/444 passed** (3 skipped by design), including `research.g21k.kmod.*` and `research.g21k.reloc.*`.
+- **Results.** **29/29 kernels: asm21k ok, 0 warnings, 0 rejects, 29/29 linked.** No source is rejected or warned on. 453 words, 237 relocations, all of them link_check agree. Extern relocations: type 3 ×195 and type 2 ×29 (`ret_sync`). Internal relocations: type 6 ×11 and type 2 ×2 (clip_knee_abs), all against local labels with addend 0. Under G4-A1 these internal rows are compared only at the linked level. Per-kernel counts are in TEST-RESULTS R18.
+- **Observations (no question):** the entry symbol is `<kernel>_sync`, not `sync`, and clip_knee and clip_knee_abs share `clip_knee_sync`. §3 allows "<global label>", but §4 names the STAT symbol `sync`; that symbol is the module writer's, so asm21k is not involved. The undefined symbols equal the `.EXTERN` names in all 29 files, and nothing is unused or undeclared.
+- **Evidence:** TEST (tables, link check); OBS of g21k as in the G4 section.
+- **Uncertainty:** the stub addresses are arbitrary. The G4-A1 rule's "two different seg_sync bases" check needs a second link, which is not done here; only base 0x9000 was used.
+- **Blockers:** none.
+- **Next check:** the coordinator can diff `reloc_kmod_relocs.tsv` extern rows (word, type, symbol, field) against lab-asm `lab.obj.v1`, and compare `reloc_kmod_linked.tsv` with lab.obj.v1 relocated against the same stub values (seg_sync 0x9000). A second base needs another `.ach` (a one-line change in a copy of `kmod_lab.ach`).

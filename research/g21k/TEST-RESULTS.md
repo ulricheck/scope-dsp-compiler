@@ -581,6 +581,17 @@ TEST: 4/4 pass (fixture both with and without `LAB_G21K_BUILD`); `CC=gcc-13 CXX=
 
 **Not checked:** the Pulsar loader itself (§1 is DOC-3P, not run here), route 3 for these tables, and the real sharc-kc `--module` outputs (not yet available).
 
+### R18. sharc-kc `--module` outputs through route 2 (main `0543aca`, G4-A1/G4-A2, 2026-12-28)
+
+**Repro:** `research/g21k/build/assemble_kmod.sh <route-2 build> <fresh out dir>` (also the last step of `run_all.sh`) = `reloc_table.sh <build> experimental/llvm-sharc/expected/module <out> fixtures/reloc_kmod_link`, then a byte comparison with `fixtures/reloc_kmod_{status,words,relocs,symbols,linked}.tsv`. The sources are read in place (copied into the out dir only). The stub `fixtures/reloc_kmod_link/` (original) puts ret_sync at 0x8192, input<i> at 0xC000 + 2i and _out<j> at 0xC010 + 2j (i, j = 0..7), _priv at 0xC020 (512 words) and seg_sync at 0x9000. The R17 stub was too small (the kernels use _out4…_out6 and _priv + 131). TEST: two fresh runs, all 5 tables byte-identical.
+
+- **29/29 `.s` assembled (asm21k -pp + a21000), 0 warnings, 0 rejects; 29/29 linked.** delayv is `.refused` (G4-A2 G4-1) and has no `.s`.
+- **453 words, 237 relocations, all 237 link_check agree.** Extern relocations: 195 type 3 (Type 14/15/17 on `_priv`, `input<i>`, `_out<j>`), 29 type 2 (`JUMP ret_sync (DB)`). Internal relocations (local labels, addend 0): 11 type 6 (DO ends in blockgain ×3, decay_nest ×2, fir8, smooth8, pow_n; `(PC, lbl)` in clip_knee, comp_knee, pow_n) and 2 type 2 (clip_knee_abs absolute JUMPs).
+- Each object has exactly one section, `seg_sync` (PM). Its one C_EXT defined symbol `<kernel>_sync` is at 0; clip_knee and clip_knee_abs both use `clip_knee_sync`. In each source the undefined symbols are exactly its `.EXTERN` names (no unused or undeclared ones). Every extern addend is inside the G4-A1 ranges (largest `_priv + 131`).
+- Per kernel (words / relocations / of them internal): attenuverter 5/4/0, biquad 23/16/0, bitcrush 19/9/0, blockgain 32/17/3, clip_knee 18/8/1, clip_knee_abs 19/9/2, comb 26/12/0, comp_knee 12/7/1, decay_nest 12/7/2, field12 20/11/0, fir8 22/9/1, flagrot 20/10/0, gain_f32 5/4/0, gain_q31 5/4/0, iclamp 28/13/0, mixer2 7/5/0, ms_width 11/7/0, muladd 7/5/0, onepole 9/6/0, phase64 15/11/0, phase_acc 10/5/0, phase_u32 6/5/0, pow_n 13/7/2, q31_pan 22/8/0, quant 33/11/0, rect_limit 16/8/0, shaper2 13/6/0, smooth8 10/7/1, xorshift 15/6/0.
+
+**Offline CTests** (`tests/check_reloc.py kmod-*`): `research.g21k.kmod.{fixture,consistency,findings}`. `fixture` and `consistency` work as in R17, over the module directory and the kmod stub; the consistency check fails if a `.s` is added or removed without regenerating. `findings` checks the bullets above: clean status, a single seg_sync, the entry at 0, undefined = `.EXTERN`, the extern types and G4-A1 addend ranges, internal type 2/6 against local labels with addend 0, and every link_check agree.
+
 ## Uncertainties
 
 - U1. TR figures were read from pdftotext layout, not rendered pages. Field positions agree with g21k and with the earlier rendered-page derivations (GAIN.md), but Type 6 DATAEX (bits 30:27) and Type 19 I (34:32) were inferred from text column alignment. Their agreement with g21k is TEST; their TR reading is HYP.
