@@ -62,6 +62,11 @@ MUTATIONS = {
     "condition_before_register": (REG, "", COND, "    if any(ins[f] > 15 for f in used_fields(op)) and v6.cond_true(ins[\"cond\"], st & v3.ALL):\n"
                                   "        raise Rejected(\"register\", BAD_REGISTER)\n" + COND),
     "false_condition_checks_domain": (COND, "    operand(op, regs[ins[\"ry\"]] if op.endswith(\"_r\") else 0, ins[\"imm\"])\n" + COND),
+    "no_dataex_rule": ("    if op.endswith(\"_i\") and kind_of(op) != \"field\" and not dataex_ok(ins[\"imm\"]):\n",
+                       "    if False:\n"),
+    "dataex_rule_on_fields": ("    if op.endswith(\"_i\") and kind_of(op) != \"field\" and not dataex_ok(ins[\"imm\"]):\n",
+                              "    if op.endswith(\"_i\") and not dataex_ok(ins[\"imm\"]):\n"),
+    "dataex_ignores_sign": ("    return imm >> 8 == (0xF if imm & 0x80 else 0)", "    return imm >> 8 in (0, 0xF)"),
     "imm_limit_256": ("ins[\"imm\"] >= 4096", "ins[\"imm\"] >= 256"),
     "register_before_imm": ("    if op.endswith(\"_i\") and ins[\"imm\"] >= 4096:\n        raise Rejected(\"imm12\", UNSUPPORTED)\n", "",
                             REG, REG + "    if op.endswith(\"_i\") and ins[\"imm\"] >= 4096:\n        raise Rejected(\"imm12\", UNSUPPORTED)\n"),

@@ -73,12 +73,13 @@ def used_fields(op):
 # ---------------------------------------------------------------- operands
 
 def data8(imm):
-    """n = s8(DATA) of a Type 6 shift/bit op. DATAEX = imm[11:8] must be the
-    sign extension of DATA[7]; other values are a decode-level rule only and
-    never drawn (oracle/V10-SCHEMA.md, Uncertainty)."""
-    if imm >> 8 != (0xF if imm & 0x80 else 0):
-        raise ValueError(f"imm {imm:#x}: DATAEX is not sext(DATA[7]) (not in the oracle rows)")
+    """n = s8(DATA) of a Type 6 shift/bit op (DATAEX checked by `execute`)."""
     return s8(imm & 0xFF)
+
+
+def dataex_ok(imm):
+    """O10-1: DATAEX = imm[11:8] is the sign extension of imm[7]."""
+    return imm >> 8 == (0xF if imm & 0x80 else 0)
 
 
 def operand(op, y, imm):
@@ -194,6 +195,9 @@ def execute(ins, regs, st):
     # 1. field checks (execute level, O9-1 precedent): imm of an _i op < 4096
     if op.endswith("_i") and ins["imm"] >= 4096:
         raise Rejected("imm12", UNSUPPORTED)
+    # ... and (O10-1) for the data8 _i ops, DATAEX = sext(imm[7])
+    if op.endswith("_i") and kind_of(op) != "field" and not dataex_ok(ins["imm"]):
+        raise Rejected("dataex", UNSUPPORTED)
     # 2. bad_register
     if any(ins[f] > 15 for f in used_fields(op)):
         raise Rejected("register", BAD_REGISTER)

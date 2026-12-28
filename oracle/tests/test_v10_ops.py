@@ -185,6 +185,17 @@ class OpsV10(unittest.TestCase):
                     hit.add(r["op"])
         self.assertEqual(hit, set(OPS))
 
+    def test_dataex_rule(self):
+        """O10-1: a data8 _i op with imm[11:8] != sext(imm[7]) is unsupported, before every other check."""
+        n = 0
+        for r in self.rows:
+            imm = int(r["imm"], 16)
+            if r["op"].endswith("_i") and r["op"] not in FIELDS and imm < 4096 \
+                    and imm >> 8 != (0xF if imm & 0x80 else 0):
+                self.assertEqual(r["status"], "unsupported", r)
+                n += 1
+        self.assertGreaterEqual(n, 8)
+
     def test_error_order(self):
         kinds = {r["status"] for r in self.rows}
         self.assertEqual(kinds, STATUSES)

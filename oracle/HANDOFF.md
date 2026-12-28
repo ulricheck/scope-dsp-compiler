@@ -1226,7 +1226,7 @@ TMPDIR=<scratch> python3 -B oracle/tests/test_v10_mutation.py      # mutated cop
 
 ## Results (TEST)
 
-- ops: 93a8b82e5d23f192ed80ad5e0d6f4cf3ec3676de916da30d33c43ad5d3e1e250
+- ops (superseded by the O10-1 follow-up below): 93a8b82e5d23f192ed80ad5e0d6f4cf3ec3676de916da30d33c43ad5d3e1e250
   (2284 rows: 68 fixed + 1192 sweep + 1024); identical under Python 3.11.15 and
   3.12.3 (`oracle.v10.repeat`).
 - kernels: 97d06a951deae7288088077e5643c19449e98a3bcb2973aeae3a0da50935ffc2
@@ -1315,3 +1315,30 @@ optional.
 2. Assemble the V10 listings, run them with I7 ∈ {0, 1} and both start
    statuses, and compare out, steps, the final status, error and
    RunResult.pc against reject_pc.
+
+## Follow-up: O10-1 (DATAEX rule at execute level)
+
+- Base: main 8b34f76 (DOMAIN_V10 §1, O10-1) merged into lab/oracle (a
+  normal merge: lab/oracle already had 21498ce, so --ff-only was not
+  possible).
+- Change: v10_exact.execute and the second method make a data8 _i op
+  (every _i op except fdep*/fext*) with imm[11:8] != sext(imm[7])
+  `unsupported`, as a field check right after imm ≥ 4096 (before
+  bad_register, the condition and the domain). 11 new fixed rows (79 in
+  all): lshift_i 0fd (unsupported) / ffd (n = −3, ok), ashift_i f7f,
+  rot_i 101, bset_i 180, btst_i 77f, or_lshift_i 0fd with rn 16 and bclr_i
+  803 with rx 20 (unsupported before bad_register; imm[7] = 1 and 0), 0fd
+  under a false IF EQ (unsupported), canonical imm with rn 16
+  (bad_register), fext_i 1c4 (field op, not affected: ok, 4:7). New test
+  `test_dataex_rule` in oracle.v10.ops; 3 new mutations (42 in all: rule
+  removed, rule applied to field ops, sign of imm[7] ignored), all caught.
+- ops: 04b9a7e3a557ff83046d901b87bb46e961bd972eb9378f473887c0d89e482c8b
+  (2295 rows: 79 fixed + 1192 sweep + 1024). Outcomes: ok 1906 (125 a
+  false condition), unsupported_number 317, bad_register 36,
+  unsupported_state 19, unsupported 17.
+- kernels unchanged: 97d06a951deae7288088077e5643c19449e98a3bcb2973aeae3a0da50935ffc2.
+- The 17 v1…v9 hashes and the A8 manifest are unchanged.
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 365 tests, 362 passed, 3 skipped (the same
+  pre-existing module.* skips), 0 failed.
+- The DATAEX uncertainty above is resolved; the three "unused fields
+  ignored" rows are confirmed by the coordinator.

@@ -105,7 +105,6 @@ def shifter2(base, form, x, y, imm, z):
     if form == "r":
         n = signed(y, 32)
     else:
-        assert imm >> 8 == (15 if imm & 128 else 0), "DATAEX outside the oracle rows"
         n = signed(imm % 256, 8)
     if base in ("bclr", "bset", "btgl", "btst"):
         if n < 0 or n > 127:
@@ -151,6 +150,10 @@ def row_outcome(row):
     bad = {"status": None, "result": None, "status_out": None}
     if form == "i" and imm >= 4096:
         return dict(bad, status="unsupported")
+    if form == "i" and "fdep" not in base and "fext" not in base:
+        ext, top = imm // 256, imm // 128 % 2                  # O10-1: DATAEX must copy DATA[7]
+        if ext != 15 * top:
+            return dict(bad, status="unsupported")
     used = [row["rx"]] + ([row["ry"]] if form == "r" else []) + ([] if base == "btst" else [row["rn"]])
     if max(used) > 15:
         return dict(bad, status="bad_register")

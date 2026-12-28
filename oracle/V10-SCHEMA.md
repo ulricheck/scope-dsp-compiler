@@ -1,6 +1,6 @@
 # Contract v0.10 oracle rows: `lab.v10ops.v1` and `lab.v10kernels.v1`
 
-Binding sources: include/lab/DOMAIN_V10.md (D-030, main 5fe3799; V9…V2
+Binding sources: include/lab/DOMAIN_V10.md (D-030, main 5fe3799, with O10-1 from 8b34f76; V9…V2
 through it), include/lab/contract_v10.hpp (field names only) and
 integration/kernels/V10-KERNELS.md. Nothing in machine/, decoder/,
 research/g21k/, assembler/ or integration/*.py was read. The v1 to v9
@@ -20,7 +20,7 @@ them.
 
 ~~~bash
 python3 -I -B oracle/generate_v10.py --seed 21065 --count 1024 --mode ops     | sha256sum
-# 93a8b82e5d23f192ed80ad5e0d6f4cf3ec3676de916da30d33c43ad5d3e1e250  (2284 rows: 68 fixed + 1192 sweep + 1024)
+# 04b9a7e3a557ff83046d901b87bb46e961bd972eb9378f473887c0d89e482c8b  (2295 rows: 79 fixed + 1192 sweep + 1024)
 python3 -I -B oracle/generate_v10.py --seed 21065 --count 1024 --mode kernels | sha256sum
 # 97d06a951deae7288088077e5643c19449e98a3bcb2973aeae3a0da50935ffc2  (1226 rows: 18 fixed + 184 sweep + 1024)
 ~~~
@@ -61,7 +61,9 @@ bit-identical.
 
 ### Semantics (DOMAIN_V10; DOC unless noted)
 
-- **Order** (DOMAIN_V8 §5): (1) `unsupported`: an _i op with imm ≥ 4096;
+- **Order** (DOMAIN_V8 §5): (1) `unsupported`: an _i op with imm ≥ 4096,
+  or (O10-1) a data8 _i op (every _i op except fdep*/fext*) whose imm[11:8]
+  is not the sign extension of imm[7];
   (2) `bad_register`: a used field > 15 (rn except btst, rx, ry for _r);
   (3) `unsupported_state`: the DOMAIN_V3 condition cases (lt/ge/le/gt with
   AZ = AN = 1, or AV = 1 with AF = 0); (4) a false condition: ok, nothing
@@ -80,7 +82,7 @@ bit-identical.
   sv = (n > 0) for lshift/ashift and their OR forms (HYP, HV-shsv); 0 for rot
   and the field ops; (p > 31) for the bit ops.
 
-### Fixed rows (68, `FIXED_OPS`, hand expectations asserted in the generator and in `oracle.v10.ops`)
+### Fixed rows (79, `FIXED_OPS`, hand expectations asserted in the generator and in `oracle.v10.ops`)
 
 HV-shsv triple (LSHIFT 1/0 BY 1, ASHIFT 1 BY 1), fills at −31 and −1,
 LSHIFT BY 31, ROT ±1 and −31, start 3fffff (only sv/sz/ss change; ss
@@ -93,7 +95,12 @@ FDEP with a zero field and Rn = 1, OR FDEP (SE) 8:8; len6 = 0, bit6 + len6
 = 33, 63:63, y[31:12] ≠ 0 (bit 12 and bit 31); false IF EQ/NE/LT/GT with an
 out-of-domain operand (ok, nothing changes), a true IF LT;
 unsupported_state before unsupported_number (AZ = AN = 1; AV with AF = 0);
-imm = 4096; unsupported before bad_register; bad_register (rn 16, ry 16,
+imm = 4096; unsupported before bad_register; O10-1: lshift_i imm 0fd
+(unsupported) and ffd (n = −3), ashift_i f7f, rot_i 101, bset_i 180, btst_i
+77f, or_lshift_i 0fd with rn 16 and bclr_i 803 with rx 20 (unsupported
+before bad_register, both imm[7] values), 0fd under a false IF EQ
+(unsupported), a canonical imm with rn 16 (bad_register), fext_i 1c4 (field
+op, rule not applied: 4:7); bad_register (rn 16, ry 16,
 rx 31) before the domain; unused ry on _i and imm on _r ignored; BCLR R5 BY
 R5.
 
@@ -151,27 +158,27 @@ are redrawn.
 | or_fdep_se_r | 45 | 5 | 0 | 1 | 1 | 12 | 64 |
 | fext_r | 48 | 5 | 0 | 1 | 0 | 14 | 68 |
 | fext_se_r | 42 | 4 | 0 | 2 | 0 | 18 | 66 |
-| lshift_i | 92 | 5 | 1 | 1 | 0 | 6 | 105 |
-| ashift_i | 88 | 5 | 0 | 2 | 1 | 8 | 104 |
-| rot_i | 84 | 6 | 2 | 0 | 3 | 10 | 105 |
-| or_lshift_i | 91 | 2 | 1 | 1 | 0 | 8 | 103 |
+| lshift_i | 93 | 5 | 3 | 1 | 0 | 6 | 108 |
+| ashift_i | 88 | 5 | 1 | 3 | 1 | 8 | 106 |
+| rot_i | 84 | 6 | 3 | 0 | 3 | 10 | 106 |
+| or_lshift_i | 91 | 2 | 2 | 1 | 0 | 8 | 104 |
 | or_ashift_i | 89 | 3 | 0 | 2 | 1 | 8 | 103 |
-| bclr_i | 42 | 6 | 2 | 0 | 0 | 4 | 54 |
-| bset_i | 44 | 2 | 0 | 0 | 0 | 7 | 53 |
+| bclr_i | 42 | 6 | 3 | 0 | 0 | 4 | 55 |
+| bset_i | 44 | 2 | 1 | 0 | 0 | 7 | 54 |
 | btgl_i | 42 | 5 | 0 | 0 | 0 | 7 | 54 |
-| btst_i | 46 | 0* | 0 | 0 | 1 | 10 | 57 |
+| btst_i | 46 | 0* | 1 | 0 | 1 | 10 | 58 |
 | fdep_i | 44 | 4 | 0 | 3 | 2 | 11 | 64 |
 | fdep_se_i | 49 | 2 | 1 | 0 | 0 | 10 | 62 |
 | or_fdep_i | 42 | 4 | 0 | 4 | 0 | 11 | 61 |
 | or_fdep_se_i | 46 | 3 | 1 | 3 | 0 | 9 | 62 |
-| fext_i | 49 | 5 | 1 | 0 | 1 | 8 | 64 |
+| fext_i | 50 | 5 | 1 | 0 | 1 | 8 | 65 |
 | fext_se_i | 46 | 6 | 0 | 1 | 0 | 9 | 62 |
-| total | 1779 | 125 | 9 | 35 | 19 | 317 | 2284 |
+| total | 1781 | 125 | 17 | 36 | 19 | 317 | 2295 |
 
 \* btst false-condition rows are counted under ok (they also have `result`
 `{}`; the false condition is visible from `cond` and `status_in`). By
-status: ok 1904, unsupported_number 317, bad_register 35,
-unsupported_state 19, unsupported 9.
+status: ok 1906, unsupported_number 317, bad_register 36,
+unsupported_state 19, unsupported 17.
 
 ## lab.v10kernels.v1 row
 
@@ -261,11 +268,9 @@ domain 1/16, one of 0/3/31/32/127 3/16, else uniform 0–127; s uniform
 
 ## Uncertainty and exclusions
 
-- **DATAEX ≠ sext(DATA[7]) at execute level.** DOMAIN_V10 §1 makes such a
-  Type 6 *word* `unsupported` (decode level, HYP, HV-dataex), while the
-  execute-level field rule names only imm ≥ 4096. What `execute()` does with
-  such an imm (e.g. 0x0fd) on a shift or bit op is not stated, so no row has
-  one (the primary raises ValueError, the second asserts). See HANDOFF.md.
+- **DATAEX ≠ sext(DATA[7]) at execute level:** settled by the coordinator
+  (O10-1, main 8b34f76): `unsupported`, as a field check, for the data8 _i
+  ops; the drawn rows still use canonical imm only, the fixed rows pin it.
 - **Unused fields:** rows with btst rn = 16, _i ry = 17 and _r imm = 0x1234
   follow "Unused register fields are ignored" (§1, O9-1).
 - **HYP flags** (sv of left shifts, sz of the OR forms) are the stated

@@ -13,7 +13,7 @@ from common_v2 import run_script
 import generate_v10 as g10
 
 SHA = {
-    "ops": "93a8b82e5d23f192ed80ad5e0d6f4cf3ec3676de916da30d33c43ad5d3e1e250",
+    "ops": "04b9a7e3a557ff83046d901b87bb46e961bd972eb9378f473887c0d89e482c8b",
     "kernels": "97d06a951deae7288088077e5643c19449e98a3bcb2973aeae3a0da50935ffc2",
 }
 PINNED_OLD = {
