@@ -167,6 +167,38 @@ Frame: the default base is 0x9000 and the default `ret_sync` is 0x8192 (external
 the asm21k object convention: base 0, externals 0, and Type 8 `(PC, label)` and Type 12 `DO label`
 fields hold the raw label value, as in the asm21k `.21k` relocation tables.
 
+### Symbolic operands and `--format obj` (lab.obj.v1, D-031, include/lab/MODULE-PACKAGING.md s.3)
+
+- `sym`, `sym + k` and `sym - k` (k a non-negative integer constant, decimal or hex) are accepted in
+  exactly these fields:
+  - the Type 8 absolute target: `[IF c] JUMP|CALL sym [+|- k] [(DB)]` (a label or an extern);
+  - Type 14 `DM(sym [+|- k])`, Type 15 `DM(sym [+|- k], Ia)`, Type 17 `Rn|Ia|Ma|La|Ba = sym [+|- k]`
+    (externs only).
+- Rejected with a diagnostic: a symbol in any other field (Type 4 DATA6, also via `IF TRUE DM(sym, Ia)`,
+  the DO count, compute and shifter operands, `Fn = sym`, Type 16), a label in a DM or data field,
+  `(PC, sym + k)`, symbol sums and differences, `k + sym`, a second constant and `sym + -k`.
+- `--format words` (and listing/tsv/relocs): a symbol needs an address, from a label or from
+  `--extern NAME=ADDR` (`ret_sync` has the D-011 default 0x8192). The field is value + k, range-checked
+  as the literal form (Type 8: 0..0xFFFFFF; Type 14: 0..0xFFFFFFFF; Type 15/17: -2^31..2^32-1).
+  k itself must fit the two's-complement field width (Type 8: 24 bits, Types 14/15/17: 32 bits). Every
+  source without such operands assembles byte-identically to the previous version (checked on 83
+  sources x 8 option sets, stdout, stderr and exit status).
+- `--format obj` writes one compact JSON line, keys in the MODULE-PACKAGING.md order:
+  `{"schema":"lab.obj.v1","section":"seg_sync","space":"pm","entry":E,"words":[...],"relocs":[...],"externs":[...]}`.
+  - The section is at offset 0. Every symbol is a label or declared `.EXTERN`; `--extern`, `--base`
+    and `--object` are usage errors with it.
+  - Type 3 relocation: a Type 14/15/17 field with an extern. Type 2: a Type 8 absolute target, with the
+    extern or, for a label, `sync` and addend = label offset + k. The field holds the addend in two's
+    complement (`ret_sync - 1` -> `ffffff`). The addend must fit the signed field width.
+  - PC-relative references to labels (Type 8/9 `(PC, label)`, Type 12 `DO label`) carry no relocation.
+    A PC-relative reference to an extern is rejected (it would need type 6, which is not emitted).
+  - `relocs` are sorted by word, at most one per word; an extern is named as first declared.
+    `externs` lists every declared `.EXTERN` (used or not) once, in ascending byte order.
+  - Section rules: at most one `.SEGMENT`, named `seg_sync` (none is also accepted); exactly one
+    `.GLOBAL`, which must be a label at offset 0 and becomes `entry`; a label `sync` must be at
+    offset 0; `.EXTERN sync` and a name that is both `.EXTERN` and a label are rejected.
+  - On any error nothing is written to stdout (also with `--keep-going`) and the exit status is 1.
+
 ### Type 4 / Type 15 overlap: `DM(<n>, Ia)` (DOMAIN_V9 s.1, s.6)
 
 The rule is the one asm21k follows, as recorded by the g21k lane (lab/g21k f70c830,

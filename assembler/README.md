@@ -10,8 +10,11 @@ Owned by lab/assembler. See DECISIONS.md D-028 and roles/assembler.md.
   - `assemble(text)` runs the text assembler: labels, PC-relative fixups, a relocation list and a
     listing.
 - `lab-asm` CLI: `lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going] [--format listing|words|tsv|relocs] FILE|-`.
+  `lab-asm --format obj FILE|-` writes the `lab.obj.v1` relocatable object of include/lab/MODULE-PACKAGING.md
+  s.3 (D-031); see ENCODING.md "Symbolic operands".
   `lab-asm --encode` reads logical fields, one instruction per line, 15 fields or 17 with the v0.9
   `mreg dag`, with lab::v10 op names (see src/main.cpp).
 - ENCODING.md gives the bit fields with TR page citations, the encoder domain, the accepted
   syntax and the cases where TR and asm21k differ. HANDOFF.md has the lane status.
-- Tests: `assembler.unit`, `assembler.roundtrip`, `assembler.corpus`, `assembler.reject`, `assembler.kernels`.
+- Tests: `assembler.unit`, `assembler.roundtrip`, `assembler.corpus`, `assembler.reject`, `assembler.kernels`,
+  `assembler.obj.forms`, `assembler.obj.reject`, `assembler.obj.property` (tests/obj.py, sources in tests/obj/).

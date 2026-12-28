@@ -2,6 +2,8 @@
 //
 //   lab-asm [--base ADDR] [--extern SYM=ADDR]... [--object] [--keep-going]
 //           [--format listing|words|tsv|relocs] FILE|-
+//   lab-asm --format obj FILE|-  (lab.obj.v1 relocatable object, include/lab/MODULE-PACKAGING.md
+//                                 s.3; --base, --extern and --object are usage errors with it)
 //   lab-asm --encode            (stdin: one logical instruction per line, runner field order
 //                                op cond rn rx ry ireg imm8 delayed ra rs rxa rya cop else count8
 //                                [mreg dag]; the two v0.9 fields are optional, default 0 none;
@@ -27,6 +29,7 @@ namespace {
 int usage() {
   std::cerr << "usage: lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going]\n"
                "               [--format listing|words|tsv|relocs] FILE|-\n"
+               "       lab-asm [--keep-going] --format obj FILE|-\n"
                "       lab-asm --encode < fields\n";
   return 2;
 }
@@ -101,13 +104,15 @@ int encode_mode() {
 int main(int argc, char** argv) {
   la::Options opt;
   std::string format = "listing", file;
+  bool frame_options = false;  // --base / --extern / --object given
   for (int k = 1; k < argc; ++k) {
     const std::string a = argv[k];
     if (a == "--encode") return encode_mode();
-    if (a == "--object") { opt.frame.object_style = true; continue; }
+    if (a == "--object") { opt.frame.object_style = true; frame_options = true; continue; }
     if (a == "--keep-going") { opt.keep_going = true; continue; }
     if ((a == "--base" || a == "--extern" || a == "--format") && k + 1 < argc) {
       const std::string v = argv[++k];
+      if (a != "--format") frame_options = true;
       if (a == "--base") {
         if (!parse_u32(v, opt.frame.base) || opt.frame.base > 0xFFFFFF) return usage();
       } else if (a == "--format") {
@@ -125,7 +130,11 @@ int main(int argc, char** argv) {
     file = a;
   }
   if (file.empty()) return usage();
-  if (format != "listing" && format != "words" && format != "tsv" && format != "relocs") return usage();
+  if (format != "listing" && format != "words" && format != "tsv" && format != "relocs" && format != "obj") return usage();
+  if (format == "obj") {
+    if (frame_options) return usage();  // the object has base 0 and unresolved externs
+    opt.frame.relocatable = true;
+  }
   std::string src;
   if (file == "-") {
     src.assign(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
@@ -137,7 +146,9 @@ int main(int argc, char** argv) {
   const la::Program p = la::assemble(src, opt);
   for (const auto& d : p.errors)
     std::cerr << file << ":" << d.line << ": error: " << d.message << (d.text.empty() ? "" : "  [" + d.text + "]") << "\n";
-  if (format == "listing") {
+  if (format == "obj") {
+    if (p.ok()) std::cout << la::object_json(p);
+  } else if (format == "listing") {
     std::cout << la::listing(p);
   } else if (format == "words") {
     for (const auto& it : p.items) std::cout << (it.ok ? la::hex12(it.word) : std::string("------------")) << "\n";
@@ -153,8 +164,7 @@ int main(int argc, char** argv) {
     std::cout << "addr\tkind\texternal\tvalue\tsymbol\n";
     for (const auto& r : p.relocs) {
       char a[64];
-      std::snprintf(a, sizeof a, "%06x\t%s\t%d\t%06x\t", static_cast<unsigned>(r.addr),
-                    r.kind == la::RelocKind::abs24 ? "abs24" : r.kind == la::RelocKind::pcrel24 ? "pcrel24" : "pcrel6",
+      std::snprintf(a, sizeof a, "%06x\t%s\t%d\t%06x\t", static_cast<unsigned>(r.addr), la::kind_name(r.kind),
                     r.external ? 1 : 0, static_cast<unsigned>(r.value));
       std::cout << a << r.symbol << "\n";
     }

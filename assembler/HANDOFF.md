@@ -2,7 +2,102 @@
 
 - **Branch:** lab/assembler
 - **Worktree:** /home/ecku/projects/sharc-lab-workers/assembler
-- **Base commit:** 5fe3799 (main, contract v0.10), fast-forwarded from 2c54f94
+- **Base commit:** 289b9e3 (main, D-031 G4 packaging interfaces), fast-forwarded from 5fe3799
+
+## G4p: `lab-asm --format obj` (lab.obj.v1, D-031, include/lab/MODULE-PACKAGING.md s.3)
+
+- **Paths changed** (assembler/ only): `include/lab_assembler/assemble.hpp`, `src/assemble.cpp`,
+  `src/main.cpp`, `CMakeLists.txt`, `ENCODING.md` (new section "Symbolic operands and `--format obj`"),
+  `README.md`, this file; new `tests/obj.py` and `tests/obj/forms_{all,case,range,plain}.{s,json}`.
+- **What it does:**
+  - Type 3 relocations: `.EXTERN` symbols, `sym`, `sym + k` or `sym - k`, in Type 14 `DM(..)`, Type 15
+    `DM(.., Ia)` and Type 17 `Rn|Ia|Ma|La|Ba = ..`.
+  - Type 2 relocations: Type 8 absolute JUMP/CALL targets. For an extern the addend is k. For a label
+    the symbol is `sync` and the addend is the label offset + k.
+  - PC-relative label references (Type 8/9 `(PC, l)`, Type 12 `DO l`) get no relocation.
+  - The field holds the addend as two's complement in the field width.
+  - JSON is one compact line, keys in the s.3 order, ending in `\n`.
+  - The full rule list is in ENCODING.md.
+- **Rejections (diagnostic, exit 1, empty stdout):**
+  - a symbol in any other field: Type 4 DATA6 (also via `IF TRUE DM(sym, Ia)`), DO count, compute and
+    shifter operands, `Fn = sym`, Type 16;
+  - a label in a DM or data field;
+  - an extern in a PC-relative field (that would need type 6, which is not emitted);
+  - symbol sums and differences, `k + sym`, two constants, `sym + -k`;
+  - undeclared names (frame externs are ignored with `--format obj`, so `ret_sync` must be `.EXTERN`);
+  - addends outside the signed field width;
+  - `--format obj` together with `--extern`, `--base` or `--object` (usage error, exit 2);
+  - in `--format words`, a symbol without an address from a label or `--extern` (`ret_sync` keeps
+    its D-011 default 0x8192).
+- **Two relocations in one word:** no contract v0.10 form has two symbolic fields, so no source can
+  reach this. assemble.cpp still checks it; the probe `LCNTR = _priv, DO ret_sync UNTIL LCE` is
+  rejected because of its fields.
+- **`--format words` unchanged (TEST):**
+  - The baseline was lab-asm built from 289b9e3 in scratch. I compared it with the new build on all 83
+    `.asm`/`.s` files under research/, experimental/, integration/, fixtures/ and assembler/, each with
+    8 option sets (words, keep-going, `--object`, listing, relocs, tsv, `--object` relocs, `--base`/`--extern`).
+  - stdout, stderr and exit status are byte-identical in every case.
+  - The new syntax is only accepted where the old version rejected the statement.
+
+### G4p results
+
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 406/406 tests passed (3 `module.*` skipped as on main), no compiler warnings (-Werror). The existing assembler.unit/roundtrip/corpus/reject/kernels and integration tests pass with unchanged pins. Commands: `python3 -B -I assembler/tests/obj.py "$PWD" build/assembler/lab-asm forms|reject|property [seed count]`, `build/assembler/lab-asm --format obj assembler/tests/obj/forms_all.s`.
+- `assembler.obj.forms`: 4 hand-written sources, 34 relocations covering every form: the Type 14
+  R/F/DAG load and store, the Type 15 load and store, the Type 17 R/I/B/L/M load, the Type 8
+  extern/internal, conditional and (DB) branches, and PC-relative branches with no relocation.
+  Also covered: case-insensitive names, an unused extern, no `.SEGMENT`, and the addend extremes
+  ±2^31 and ±2^23.
+  - Each object equals its checked-in `.json` byte for byte. I reviewed the relocations by hand
+    against the source comments.
+  - Each object has the canonical shape and gives the same output on a second run.
+  - Each object passes the link invariant with 4 seeded sets of extern values.
+- `assembler.obj.reject`: 55 probes, each with the expected exit status and diagnostic text, and no
+  stdout output.
+- `assembler.obj.property` (seed 31, 300 programs; the seed is printed):
+  - Link invariant: in the object, set each relocated field to (value + addend) mod 2^width, with
+    value(sync) = BASE. The result must equal `--format words --base BASE --extern NAME=value` for
+    random BASE and values.
+  - Random symbolic programs: 1338 type 2 and 3534 type 3 relocations. Seeds 1, 2 and 99 with 1000
+    programs each also pass.
+  - All 45 existing sources that `--format obj` accepts also satisfy it, with 2 value sets each:
+    - 41 corpus/kernel sources, among them the A8 and sharc-kc `.s` with `JUMP ret_sync (DB)`;
+    - the 4 forms sources.
+  - The remaining corpus sources are rejected, which is expected: no `.GLOBAL`, the `seg_ret` stub,
+    or `JUMP (PC, ret_sync)` (type 6).
+- **Mutation check** (scratch: `/tmp/claude-1000/s/467824994861/scratchpad/asm-obj/mutate.py`, private
+  build dir, each file restored in try/finally): 14 mutants of the new code. 13 compiled and all 13
+  were killed: addend arithmetic, addend sign, type 2/3 swap, `sync` naming, extern order, the type 6
+  check, the `sym - k` sign, the IF TRUE/Type 4 check, the undeclared check, the Type 14 range flag,
+  the extern spelling, the type 3 addend range and the entry offset check. The 14th (dropping the
+  usage check) failed to compile under -Werror; the usage probes cover that line.
+
+### G4p evidence, uncertainty, interface questions
+
+- **Evidence:**
+  - TEST (self-consistency): link invariant against `--format words`. `--format words` itself is
+    bit-exact against asm21k on the corpora for Types 8/14/15/17.
+  - DOC: field positions TR pp. A-46, A-63, A-65, A-69 (Type 8 ADDR 23:0; Type 14/15/17 31:0) and the
+    loader relocation types in MODULE-PACKAGING.md s.1.
+  - There is no asm21k COFF comparison yet. The g21k lane is producing it in parallel, and the
+    coordinator compares.
+- **Interface questions for MODULE-PACKAGING.md s.3** (my choices, all easy to change):
+  1. JSON layout: s.3 shows the object over three lines. I write it as one compact line (no spaces,
+     `\n` only at the end). Please confirm the bytes.
+  2. `externs` order: ascending byte order of the declared spelling, including declared but
+     unused externs. Declaration order, or only used names, would also fit the text.
+  3. `entry`: I require exactly one `.GLOBAL`, which must be a label at offset 0, because s.4 enters
+     at `sync` = 0. Otherwise the source is rejected. A label named `sync` must also be at 0.
+  4. Section: I reject a `.SEGMENT` name other than `seg_sync`, and a second segment. A source with
+     no `.SEGMENT` is accepted.
+  5. Addend range: signed field width (type 2: -2^23..2^23-1, type 3: -2^31..2^31-1). The `addend`
+     JSON value is the signed integer.
+  6. A label (PM address) in a Type 14/15/17 field is rejected. s.3 relocates only externs there.
+  7. `JUMP (PC, ret_sync)` (used by the existing V5-V10 kernels) is rejected in obj mode (no type 6).
+     The `--module` emission must use `JUMP ret_sync (DB)` as s.1 says.
+- **Blockers:** none.
+- **Next check:** once the g21k lane has asm21k COFF relocation fixtures for the synthetic symbolic
+  sources, compare the site, type, symbol and field of each relocation with lab.obj.v1 (G4p gate).
+  Then run `--format obj` on the A8 `--module` `.s` when the llvm lane lands them.
 
 ## v0.10 follow-up: g21k v10 tables (lab/g21k af5e9e7)
 
