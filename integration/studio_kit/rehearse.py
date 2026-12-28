@@ -1,6 +1,12 @@
 """Offline rehearsal of the studio kit (CTest integration.studio_kit.rehearsal[.negative]).
 
-Usage: rehearse.py ROOT LAB_ASM LAB_MODULE_ENCODE V10PROBE FORK_TOOLS WORK [--corrupt]
+Usage: rehearse.py ROOT LAB_ASM LAB_MODULE_ENCODE V10PROBE FORK_TOOLS WORK [--corrupt|--nomove]
+       rehearse.py ROOT LAB_ASM LAB_MODULE_ENCODE V10PROBE FORK_TOOLS WORK --t2b V11PROBE [--wrongmode]
+
+--t2b rehearses the T2b kit: the mock runs modules on lab::v11 with MODE1 = 0 (finding R1), and preflight,
+t0, mode1, t2, cleanup and collect must pass. --wrongmode runs the mock with MODE1 = 0x00010000 instead:
+mode1 must fail on exactly the RND32 bit, and t2 must fail on every kernel that has rows where the modes
+differ.
 
 Builds the kit, unpacks it into WORK/run, writes the lab's synthetic OS stub as DSPDIR/puls2os3.21k,
 starts mock_pulsard.py on a private socket and runs preflight, t0, t1, t2, cleanup and collect exactly
@@ -20,6 +26,8 @@ import time
 root, labasm, encode, probe, fork, work = sys.argv[1:7]
 corrupt = "--corrupt" in sys.argv
 nomove = "--nomove" in sys.argv
+t2b = sys.argv[sys.argv.index("--t2b") + 1] if "--t2b" in sys.argv else None
+wrongmode = "--wrongmode" in sys.argv
 if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
     print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
     sys.exit(77)
@@ -29,11 +37,12 @@ if os.path.exists(os.path.join(fork, "__pycache__")):
 shutil.rmtree(work, ignore_errors=True)
 os.makedirs(os.path.join(work, "dspdir"))
 here = os.path.dirname(os.path.abspath(__file__))
+kitname = "sharc-lab-studio-kit-t2b" if t2b else "sharc-lab-studio-kit"
 subprocess.run([sys.executable, "-B", os.path.join(here, "build_kit.py"), root, labasm, encode, probe, fork,
-                os.path.join(work, "build")], check=True)
-with tarfile.open(os.path.join(work, "build", "sharc-lab-studio-kit.tar.gz")) as t:
+                os.path.join(work, "build")] + (["--t2b", t2b] if t2b else []), check=True)
+with tarfile.open(os.path.join(work, "build", kitname + ".tar.gz")) as t:
     t.extractall(os.path.join(work, "run"), filter="data")
-kit = os.path.join(work, "run", "sharc-lab-studio-kit")
+kit = os.path.join(work, "run", kitname)
 sys.path.insert(0, os.path.join(root, "module/loader"))
 import upstream_harness  # noqa: E402  (writes the lab's own synthetic OS stub, no upstream code)
 dspdir = os.path.join(work, "dspdir")
@@ -43,16 +52,20 @@ sockdir = tempfile.mkdtemp(prefix="labkit")  # AF_UNIX paths are limited to 108 
 sock = os.path.join(sockdir, "pulsard.sock")
 env = dict(os.environ, PULSARD_SOCKET=sock, SHARC_KIT_REHEARSAL="1", SHARC_KIT_CONFIRM="sharc-lab-verification01 DSP3",
            MOCK_CORRUPT="1" if corrupt else "0", MOCK_NOMOVE="1" if nomove else "0")
-mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.py"), root, probe, sock, dspdir,
+if t2b:
+    env["MOCK_MODE1"] = "00010000" if wrongmode else "00000000"
+mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.py"), root, t2b or probe, sock, dspdir,
                          os.path.join(work, "mock")], env=env, stdout=subprocess.PIPE, text=True)
 try:
     assert mock.stdout.readline().startswith("mock pulsard ready")
     rc = {}
     outs = {}
-    for step, extra in (("preflight", []), ("t0", []), ("t1", ["--wait", "0.2"]), ("t2", ["--settle", "0"]),
-                        ("cleanup", []), ("collect", [])):
+    steps = (("preflight", []), ("t0", []), ("t1", ["--wait", "0.2"]), ("t2", ["--settle", "0"]), ("cleanup", []), ("collect", []))
+    if t2b:
+        steps = (("preflight", []), ("t0", []), ("mode1", ["--settle", "0"]), ("t2", ["--settle", "0"]), ("cleanup", []), ("collect", []))
+    for step, extra in steps:
         a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir]
-        if step in ("preflight", "t0", "t1", "t2"):
+        if step in ("preflight", "t0", "t1", "t2", "mode1"):
             a += ["--tools", fork]
         if step == "collect":
             a = a[:4]
@@ -70,6 +83,16 @@ left = [f for f in os.listdir(dspdir) if f.endswith(".dsp")]
 if left:
     print("FAIL cleanup left", left)
     sys.exit(1)
+if t2b and wrongmode:
+    flagged = re.findall(r"^FAIL +(\w+) \(bit (\d+)\)", outs["mode1"], re.M)
+    bad = set(re.findall(r"^FAIL (lab_\w+\.dsp) ", outs["t2"], re.M))
+    import json as _j
+    ex = _j.load(open(os.path.join(kit, "expected.json")))
+    need = {m for m, rows in ex["t2"].items() if any("modes differ" in r["source"] for r in rows)}
+    ok = rc["mode1"] != 0 and flagged == [("RND32", "16")] and rc["t2"] != 0 and need <= bad and rc["t0"] == 0
+    print("wrong-mode control: mode1 flagged %s; t2 failed %d kernels, %d have mode-separating rows (all caught: %s)"
+          % (flagged, len(bad), len(need), need <= bad))
+    sys.exit(0 if ok else 1)
 if nomove:
     bad = set(re.findall(r"^FAIL (lab_\w+\.dsp): outputs not moved", outs["t2"], re.M))
     judged = re.findall(r"^lab_\w+\.dsp: \d+/\d+ rows", outs["t2"], re.M)
@@ -84,7 +107,7 @@ if corrupt:
     sys.exit(0 if ok else 1)
 # preflight fails by design offline only on facts a mock cannot supply; everything else must pass
 pre_fail = [l for l in outs["preflight"].splitlines() if l.startswith("FAIL")]
-if any(rc[s] for s in ("t0", "t1", "t2", "cleanup", "collect")) or pre_fail:
+if any(rc[s] for s in rc if s != "preflight") or pre_fail:
     print("FAIL rehearsal", rc, pre_fail)
     sys.exit(1)
-print("PASS rehearsal: preflight, t0, t1, t2 (17 kernels), cleanup, collect")
+print("PASS rehearsal: %s (17 kernels), cleanup, collect" % ("preflight, t0, mode1, t2" if t2b else "preflight, t0, t1, t2"))

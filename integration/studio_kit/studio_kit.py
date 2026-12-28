@@ -557,8 +557,10 @@ def cmd_mode1(a):
             run.say("MODE1 differs between loads: %s" % [["%08x" % x for x in w] for w in words], fail=True)
         for b, want in sorted(spec["expect"].items(), key=lambda t: int(t[0])):
             got = (v >> int(b)) & 1
-            run.say("  %s (bit %s) = %d, R1/D-033 expects %d%s" % (MODE1_BITS[int(b)], b, got, want,
-                    "" if got == want else "  <-- differs"), fail=got != want)
+            if got == want:
+                run.say("  %s (bit %s) = %d, as R1/D-033 expects" % (MODE1_BITS[int(b)], b, got))
+            else:
+                run.say(" %s (bit %s) = %d, R1/D-033 expects %d" % (MODE1_BITS[int(b)], b, got, want), fail=True)
         run.save("mode1.json", {"words": words, "mode1": v})
     run.save("final-status.json", d.req(cmd="status"))
     return run.close()

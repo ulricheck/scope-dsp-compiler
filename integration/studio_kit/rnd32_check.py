@@ -58,39 +58,44 @@ def model(k, ins, p, store):
     return enc(quant(t, 24, store))
 
 
-rows = []
-for line in open(sys.argv[1]):
-    if line.startswith("#"):
-        continue
-    m, tag, src, ins, want, got, ok = line.rstrip("\n").split("\t")
-    rows.append((m, tag, [int(x, 16) for x in ins.split(",")], [int(x, 16) for x in want.split(",")],
-                 [[int(y, 16) for y in g.split("/")] for g in got.split(";")], ok == "1"))
-fail = []
-if len(rows) != 136:
-    fail.append("expected 136 rows, got %d" % len(rows))
-if not all(g[0] == g[1] for r in rows for g in r[4]):
-    fail.append("an output slot read different words in its two halves")
-for k in ("lab_bitcrush.dsp", "lab_field12.dsp", "lab_flagrot.dsp", "lab_iclamp.dsp", "lab_gain_q31.dsp"):
-    rs = [r for r in rows if r[0] == k]
-    if len(rs) != 8 or not all(r[5] for r in rs):
-        fail.append("%s: integer kernel not exact on hardware" % k)
-fl = [r for r in rows if r[0] in ("lab_gain_f32.dsp", "lab_attenuverter.dsp", "lab_muladd.dsp", "lab_mixer2.dsp")]
-hit = {"M24": 0, "M32": 0, "M32rn": 0}
-for m, tag, ins, want, got, ok in fl:
-    x = [dec(v) for v in ins]
-    hit["M24"] += model(m, x, 24, "rn") == got[0][0]
-    hit["M32"] += model(m, x, 32, "tz") == got[0][0]
-    hit["M32rn"] += model(m, x, 32, "rn") == got[0][0]
-    if model(m, x, 32, "tz") != got[0][0]:
-        fail.append("M32 misses %s %s" % (m, tag))
-print("float rows %d: M24 (RND32=1) %d, M32 (RND32=0, truncating store) %d, control M32 rounding store %d"
-      % (len(fl), hit["M24"], hit["M32"], hit["M32rn"]))
-if len(fl) != 32 or hit["M32"] != 32:
-    fail.append("M32 does not reproduce all 32 float rows")
-if hit["M24"] == len(fl):
-    fail.append("M24 reproduces every row: the finding would not hold")
-if hit["M32rn"] == len(fl):
-    fail.append("negative control: the store rule is not discriminated")
-for f in fail:
-    print("FAIL", f)
-sys.exit(1 if fail else 0)
+def main():
+    rows = []
+    for line in open(sys.argv[1]):
+        if line.startswith("#"):
+            continue
+        m, tag, src, ins, want, got, ok = line.rstrip("\n").split("\t")
+        rows.append((m, tag, [int(x, 16) for x in ins.split(",")], [int(x, 16) for x in want.split(",")],
+                     [[int(y, 16) for y in g.split("/")] for g in got.split(";")], ok == "1"))
+    fail = []
+    if len(rows) != 136:
+        fail.append("expected 136 rows, got %d" % len(rows))
+    if not all(g[0] == g[1] for r in rows for g in r[4]):
+        fail.append("an output slot read different words in its two halves")
+    for k in ("lab_bitcrush.dsp", "lab_field12.dsp", "lab_flagrot.dsp", "lab_iclamp.dsp", "lab_gain_q31.dsp"):
+        rs = [r for r in rows if r[0] == k]
+        if len(rs) != 8 or not all(r[5] for r in rs):
+            fail.append("%s: integer kernel not exact on hardware" % k)
+    fl = [r for r in rows if r[0] in ("lab_gain_f32.dsp", "lab_attenuverter.dsp", "lab_muladd.dsp", "lab_mixer2.dsp")]
+    hit = {"M24": 0, "M32": 0, "M32rn": 0}
+    for m, tag, ins, want, got, ok in fl:
+        x = [dec(v) for v in ins]
+        hit["M24"] += model(m, x, 24, "rn") == got[0][0]
+        hit["M32"] += model(m, x, 32, "tz") == got[0][0]
+        hit["M32rn"] += model(m, x, 32, "rn") == got[0][0]
+        if model(m, x, 32, "tz") != got[0][0]:
+            fail.append("M32 misses %s %s" % (m, tag))
+    print("float rows %d: M24 (RND32=1) %d, M32 (RND32=0, truncating store) %d, control M32 rounding store %d"
+          % (len(fl), hit["M24"], hit["M32"], hit["M32rn"]))
+    if len(fl) != 32 or hit["M32"] != 32:
+        fail.append("M32 does not reproduce all 32 float rows")
+    if hit["M24"] == len(fl):
+        fail.append("M24 reproduces every row: the finding would not hold")
+    if hit["M32rn"] == len(fl):
+        fail.append("negative control: the store rule is not discriminated")
+    for f in fail:
+        print("FAIL", f)
+    return 1 if fail else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

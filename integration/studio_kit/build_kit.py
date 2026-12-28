@@ -1,6 +1,13 @@
 """Build the SHARC Lab studio kit (D-032: T0, T1, T2 on DSP 3).
 
-Usage: build_kit.py ROOT LAB_ASM LAB_MODULE_ENCODE V10PROBE FORK_TOOLS OUT_DIR
+Usage: build_kit.py ROOT LAB_ASM LAB_MODULE_ENCODE V10PROBE FORK_TOOLS OUT_DIR [--t2b V11PROBE]
+
+--t2b builds the T2b kit (D-033) instead: sharc-lab-studio-kit-t2b with the MODE1 read-back module
+(module/kernels modules.tsv row "labmode1") and FRESH rows for the same 17 kernels (none of the T2
+inputs). Their expected words are lab::v11 predictions under MODE1 = 0 (finding R1), computed through the
+packaged module (v11run.ModuleRunner). They must equal the oracle's lab.a8v11.v1 rows where the oracle has
+the kernel, and the independent exact model of rnd32_check.py for the four pure-float kernels. Rows are
+chosen where RND32 = 0 and RND32 = 1 give different words wherever such rows exist.
 
 OUT_DIR/sharc-lab-studio-kit/ gets:
   modules/labnoop.dsp           (pinned 62fa5159…, the TRIAL-NOOP file)
@@ -29,10 +36,12 @@ import tarfile
 from pathlib import Path
 
 root, labasm, encode, probe, fork_tools, out = (Path(p) for p in sys.argv[1:7])
+T2B = len(sys.argv) > 8 and sys.argv[7] == "--t2b"
+V11PROBE = Path(sys.argv[8]) if T2B else None
 sys.path.insert(0, str(root / "integration"))
 from g3v10 import Probe  # noqa: E402
 
-KIT = out / "sharc-lab-studio-kit"
+KIT = out / ("sharc-lab-studio-kit-t2b" if T2B else "sharc-lab-studio-kit")
 NOOP_SHA = "62fa515901b1f130625b2f0fdfd29d13a79d46840c388eb360fe9dc47bd85b38"
 # stateless kernels (sync_in/param/sync_out only); pow_n excluded (over budget, G4-A3)
 T2 = ["gain_q31", "gain_f32", "attenuverter", "mixer2", "muladd", "clip_knee", "clip_knee_abs", "comp_knee",
@@ -118,6 +127,63 @@ def predicted_rows(k, slots, pr, rng):
     return rows
 
 
+def t2b_rows(k, dsp, slots, pads, outs, mr, used):
+    """Fresh rows for kernel k (see the module docstring). Returns [(tag, {slot: hex}, {slot: hex}, source)]."""
+    import random as _r
+    sys.path.insert(0, str(root / "integration/studio_kit"))
+    import rnd32_check as M
+    pad_names = [p["slot"] for p in pads]
+    out_names = [v["slot"] for _, v in outs]
+    o11 = [r for r in json.loads((root / "oracle/a8v11/rows.json").read_text())["rows"] if r["kernel"] == k]
+    cands = []
+    if o11:
+        twin = {(r["chain"], r["seq"], r["i7"]): r for r in o11 if r["mode1"] == "00010000"}
+        for r in o11:
+            if r["mode1"] != "00000000" or r["outcome"] != "ok":
+                continue
+            ins = [int(r["inputs"][n], 16) for n in pad_names]
+            if tuple(ins) in used:
+                continue
+            t1 = twin.get((r["chain"], r["seq"], r["i7"]))
+            cands.append((r["tag"], ins, [int(r["out"][n], 16) for n in out_names],
+                          t1 is not None and t1["out"] != r["out"], "oracle lab.a8v11.v1 + lab::v11"))
+    else:
+        rng = _r.Random("t2b:" + k)
+        for n in range(400):
+            ins = []
+            for s_ in slots:
+                if s_["kind"] == "sync_out":
+                    continue
+                if s_["type"] == "f32":
+                    ins.append(struct.unpack("<I", struct.pack("<f", rng.uniform(-1, 1)))[0])
+                else:
+                    ins.append(rng.getrandbits(32))
+            if tuple(ins) in used:
+                continue
+            cands.append(("fresh%d" % n, ins, None, None, "lab::v11 (module image)"))
+    rows = []
+    for tag, ins, want, differ, src in cands:
+        st0, o0 = mr.run(str(dsp), ins, 0x00000000)
+        st1, o1 = mr.run(str(dsp), ins, 0x00010000)
+        if st0 != "ok" or any(h[0] != h[1] for h in o0):
+            continue
+        w0 = [h[0] for h in o0]
+        if want is not None and w0 != want:
+            raise SystemExit("t2b %s %s: lab::v11 %s != oracle %s" % (k, tag, w0, want))
+        if k in ("gain_f32", "attenuverter", "muladd", "mixer2"):
+            x = [M.dec(v) for v in ins]
+            if [M.model("lab_%s.dsp" % k, x, 32, "tz")] != w0:
+                raise SystemExit("t2b %s %s: lab::v11 differs from the exact model" % (k, tag))
+            src = "lab::v11 + exact model (rnd32_check)"
+        d = st1 == "ok" and [h[0] for h in o1] != w0
+        rows.append((d, tag, ins, w0, src))
+    rows.sort(key=lambda r: not r[0])
+    pick = [r for r in rows if r[0]][:6] + [r for r in rows if not r[0]][:2]
+    pick = pick if len(pick) >= 8 else rows[:8]
+    return [(t, dict(zip(pad_names, ["%08x" % v for v in ins])), dict(zip(out_names, ["%08x" % v for v in w])),
+             src + ("; modes differ" if d else "")) for d, t, ins, w, src in pick[:8]]
+
+
 def main():
     if KIT.exists():
         shutil.rmtree(KIT)
@@ -125,7 +191,7 @@ def main():
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
     mt = modules_tsv()
-    ex = {"schema": "lab.studio_kit.v1", "decision": "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
+    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
           "fork_pin": {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}}}
     # T1: the pinned no-op module
@@ -138,6 +204,33 @@ def main():
                                     "dm_words": 6, "exit_sites": [0], "title": "LabNoop"}
     pr = Probe(str(probe))
     rng = random.Random(21065)
+    if T2B:
+        sys.path.insert(0, str(root / "integration/studio_kit"))
+        from v11run import ModuleRunner
+        mr = ModuleRunner(str(root), str(V11PROBE), str(work / "v11"))
+        used = set()
+        for line in (root / "integration/studio_kit/observed/t2-20261228-182048.tsv").read_text().splitlines():
+            if not line.startswith("#"):
+                used.add(tuple(int(x, 16) for x in line.split("\t")[3].split(",")))
+        f = mt["labmode1"]
+        (work / "labmode1.json").write_text(sh(labasm, "--format", "obj", root / f[1]))
+        sh(py, "-B", root / "module/writer/write_kernel_module.py", work / "labmode1.json", root / f[2],
+           KIT / "modules/lab_mode1.dsp", "--json", work / "labmode1.facts.json")
+        facts = json.loads((work / "labmode1.facts.json").read_text())
+        obj = json.loads((work / "labmode1.json").read_text())
+        for m1 in (0x00000000, 0x00010000, 0x00001800, 0x00011C84):
+            st_, o_ = mr.run(str(KIT / "modules/lab_mode1.dsp"), [], m1)
+            if st_ != "ok" or o_ != [[m1, m1]]:
+                raise SystemExit("lab_mode1.dsp does not read back MODE1 %08x on lab::v11: %s %s" % (m1, st_, o_))
+        if mr.run(str(KIT / "modules/lab_mode1.dsp"), [], 0x00018000)[0] != "unsupported_state":
+            raise SystemExit("lab_mode1.dsp: TRUNC=1 not rejected")
+        ex["modules"]["lab_mode1.dsp"] = {"sha256": sha(KIT / "modules/lab_mode1.dsp"), "kernel": "labmode1", "numIn": 0,
+                                          "numSyncOut": 1, "syncCycles": facts["syncCycles"], "pm_words": len(obj["words"]),
+                                          "dm_words": facts["sections"]["seg_mod"]["words"],
+                                          "exit_sites": [r["word"] for r in obj["relocs"] if r["symbol"] == "ret_sync"],
+                                          "title": "Lab MODE1", "pads": [], "outputs": ["mode1"]}
+        ex["mode1"] = {"module": "lab_mode1.dsp", "repeat": 3,
+                       "expect": {"0": 0, "1": 0, "13": 0, "15": 0, "16": 0}}
     for k in T2:
         f = mt[k]
         src, abip, trips = f[1], f[2], f[3]
@@ -151,8 +244,11 @@ def main():
         slots = abi(root / abip)
         pads = sorted(facts["layout"]["inputs"].values(), key=lambda v: v["pad"])
         outs = sorted(facts["layout"]["outputs"].items(), key=lambda x: int(x[0][4:]))
-        rows = oracle_rows(k, slots) or predicted_rows(k, slots, pr, rng)
-        rows = rows[:4] + rows[4:][:: max(1, (len(rows) - 4) // (ROWS_PER - 4))][: ROWS_PER - 4]
+        if T2B:
+            rows = t2b_rows(k, KIT / "modules" / name, slots, pads, outs, mr, used)
+        else:
+            rows = oracle_rows(k, slots) or predicted_rows(k, slots, pr, rng)
+            rows = rows[:4] + rows[4:][:: max(1, (len(rows) - 4) // (ROWS_PER - 4))][: ROWS_PER - 4]
         ex["t2"][name] = [{"tag": t, "in": [int(ins[p["slot"]], 16) for p in pads],
                            "out": [int(o[v["slot"]], 16) for _, v in outs], "source": srcn} for t, ins, o, srcn in rows]
         ex["modules"][name] = {"sha256": sha(KIT / "modules" / name), "kernel": k, "numIn": len(pads), "numSyncOut": len(outs),
@@ -162,14 +258,14 @@ def main():
                                "title": f"Lab {k}", "pads": [p["slot"] for p in pads], "outputs": [v["slot"] for _, v in outs]}
     (KIT / "expected.json").write_text(json.dumps(ex, indent=1, sort_keys=True) + "\n")
     shutil.copyfile(root / "integration/studio_kit/studio_kit.py", KIT / "studio_kit.py")
-    shutil.copyfile(root / "integration/studio_kit/README.md", KIT / "README.md")
+    shutil.copyfile(root / ("integration/studio_kit/README_T2B.md" if T2B else "integration/studio_kit/README.md"), KIT / "README.md")
     names = sorted(str(p.relative_to(KIT)) for p in KIT.rglob("*") if p.is_file())
     (KIT / "SHA256SUMS").write_text("".join(f"{sha(KIT / n)}  {n}\n" for n in names))
-    tgz = out / "sharc-lab-studio-kit.tar.gz"
+    tgz = out / (KIT.name + ".tar.gz")
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as t:
         for n in sorted(names + ["SHA256SUMS"]):
-            ti = t.gettarinfo(str(KIT / n), arcname=f"sharc-lab-studio-kit/{n}")
+            ti = t.gettarinfo(str(KIT / n), arcname=f"{KIT.name}/{n}")
             ti.mtime, ti.uid, ti.gid, ti.uname, ti.gname = 0, 0, 0, "", ""
             ti.mode = 0o755 if n.endswith(".py") else 0o644
             with open(KIT / n, "rb") as fh:
