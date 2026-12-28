@@ -269,3 +269,24 @@ if(TARGET lab_assembler AND TARGET lab_machine AND EXISTS "${PROJECT_SOURCE_DIR}
                      --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v9probe>)
   endforeach()
 endif()
+
+# G3i (contract v0.10, D-030): coordinator three-way checks through integration/v10probe.
+if(TARGET lab_assembler AND TARGET lab_machine AND EXISTS "${PROJECT_SOURCE_DIR}/machine/execute_v10.cpp"
+   AND EXISTS "${PROJECT_SOURCE_DIR}/oracle/generate_v10.py" AND EXISTS "${PROJECT_SOURCE_DIR}/research/g21k/fixtures/v10_words.tsv")
+  add_executable(integration_v10probe v10probe.cpp)
+  target_link_libraries(integration_v10probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_options(integration_v10probe PRIVATE -Wall -Wextra -Werror)
+  foreach(_c IN ITEMS asm ops kernels)
+    add_test(NAME integration.v10.${_c}
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v10.py ${_c}
+                     --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v10probe>)
+  endforeach()
+endif()
+
+# A8 v0.9 three-way check (coordinator): lab-asm words = asm21k words, lab::v9::run = oracle lab.a8v9.v1.
+if(TARGET lab-asm AND TARGET integration_v9probe AND EXISTS "${PROJECT_SOURCE_DIR}/oracle/a8v9/rows.json"
+   AND EXISTS "${PROJECT_SOURCE_DIR}/experimental/llvm-sharc/expected/asm21k_words_v9.tsv")
+  add_test(NAME integration.a8v9.threeway
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/a8v9_threeway.py
+                   ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v9probe>)
+endif()
