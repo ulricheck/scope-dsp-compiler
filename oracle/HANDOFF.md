@@ -1414,3 +1414,75 @@ DOMAIN_V3/V9 rules; no listing, hardware or lane output is used.
 
 None. The stated domains and ABIs were enough; nothing in the lane's
 executor was needed.
+
+# Oracle handoff (A8 v0.10 shifter kernels, lab.a8v10.v1)
+
+- Base: 68a30c3 (lab/oracle fast-forwarded; includes the A8 v0.10 kernels).
+- Sources read: experimental/llvm-sharc/kernels/{xorshift,bitcrush,field12,flagrot}.c,
+  abi/<k>.abi, HANDOFF.md (v0.10 kernel table: domains), IR-SUBSET-V10.md
+  (§1 shift counts, §2 rotates), IR-SUBSET-V8.md §4 (__sharc_float_q31),
+  include/lab/DOMAIN_V10.md (only the rejection class). Not read or used:
+  the IR interpreter (src/), tests/host_kernels10.cpp, expected/*.s and
+  *.v10.tsv, the .ll files, the lane executor, lab-asm, decoder, machine.
+- Paths changed (oracle/ only): a8v10_exact.py, generate_a8v10.py,
+  a8v10/rows.json, A8V10-SCHEMA.md, tests/a8v10_second.py,
+  tests/common_a8v10.py, tests/test_a8v10_{rows,repeat,second,mutation}.py,
+  CMakeLists.txt (4 CTests), HANDOFF.md.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_a8v10.py --seed 21065 --count 160 | sha256sum
+python3 -I -B oracle/generate_a8v10.py --seed 21065 --count 160 --check oracle/a8v10/rows.json
+CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+~~~
+
+## Results (TEST)
+
+- oracle/a8v10/rows.json sha256
+  5589cdfcfb2e9d77ad4a4af560d04889ef64fd979f2b30b6ea2aaefcbe1c7fef
+  (1197 rows: 557 fixed + 160 drawn per kernel), identical under Python
+  3.11 and 3.12.3 (oracle.a8v10.repeat).
+- Rows: xorshift 237 (all ok; 41 chains, 11 longer than one, longest 40);
+  bitcrush 443 (ok 392, unsupported_number 51); field12 191 (all ok);
+  flagrot 326 (all ok). reject_pc is `any` for every rejected row.
+- Coverage (oracle.a8v10.rows): every bitcrush s ∈ 0..31 ok (≥ 8 x each),
+  all 24 stated out-of-domain s rejected, ok exactly when 0 ≤ s32(s) ≤ 31;
+  every flagrot class k mod 32 as small, negative and ≥ 32 k; field sign
+  edges; xorshift chains carry the state, 0 stays 0, the known first values
+  from 1 (270369, 67634689); I7 0 and 1.
+- oracle.a8v10.second: every committed row and seed 5 agree with the
+  bit-string second method.
+- oracle.a8v10.mutation: 30 mutations, all caught. One candidate
+  (q = (x >>ₗ s) << s instead of >>ₐ) is equivalent and was replaced.
+- oracle.a8v10.repeat: committed file = generator, hash pinned, the 19
+  v1…v10 hashes, the A8 manifest and the a8v9 rows (e7b77a8a…50b9) unchanged.
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` (Debug, ./build): 402 tests, 399 passed, 3 skipped (the pre-existing module.* skips), 0 failed, including oracle.a8v10.{rows,repeat,second,mutation}.
+
+## Evidence
+
+TEST: two methods (int ops; bit strings) agree on every row. The semantics
+are the C text with LLVM i32 semantics and the stated domains; no listing,
+hardware or lane output is used.
+
+## Uncertainty
+
+- **reject_pc `any`:** the stopping instruction (BCLR count check or the
+  shift) needs the listing.
+- **Implementation-defined C:** `x >> s` on a negative int32 (bitcrush,
+  xorshift noise24, field12 sb) and the uint32 → int32 / int16 / int8
+  conversions (field12) are taken as arithmetic shifts and modular
+  conversions, as the kernel comments state (GCC / clang, LLVM ashr / trunc
+  + sext). No disagreement found between the C and the stated domains.
+- **float_q31** is taken from IR-SUBSET-V8 §4 (RZ32(x · 2⁻³¹)); the row
+  0x7FFFFFFF → 0x3F7FFFFF would differ under round to nearest.
+
+## Blockers
+
+None.
+
+## Next check
+
+Coordinator three-way (integration/): run each row on lab-asm words and the
+lab machine; compare out/state words, and the error class only for the 51
+bitcrush rejections. Verify the sha256 above first.
