@@ -15,7 +15,7 @@ confirmed or refuted, update this file, STATUS.md and the affected lanes.
 | A-6 | SSFR MV width follows UM Table 2-10, 17 bits (D-014) | Internal consistency | DOMAIN_V2 status rule, oracle and machine MV/MOS logic, plus a regression row |
 | A-7 | Type 15 D = 0 is load, D = 1 is store | TR Table A-5 DMD analogy, MAME and upstream notes | Decoder `type15()` op swap and cases_v2.tsv. The kernel words would be relabelled |
 | A-8 | DM data words are 32 bits, RND32 = 1, BR0 = 0 | Sync-module conventions (GAIN.md) | Machine memory model; the A8 and g21k ABI notes |
-|  | **2026-12-28 (OBS, studio T2):** RND32 = 1 is contradicted for float results on the Pulsar II OS; HYP-R1 says RND32 = 0 (HARDWARE-VALIDATION.md, `integration.studio.t2.rnd32`). Contract v0.11 (D-033) models MODE1 and RND32 = 0; studio T2 replays 136/136 under it. | | |
+|  | **2026-12-28 (OBS, studio T2):** RND32 = 1 is contradicted for float results on the Pulsar II OS; HYP-R1 says RND32 = 0 (HARDWARE-VALIDATION.md, `integration.studio.t2.rnd32`). Contract v0.11 (D-033) models MODE1 and RND32 = 0; studio T2 replays 136/136 under it. **2026-12-28 (OBS, studio T2b):** MODE1 read on the card = 0x000014FC (RND32 = 0); 136/136 fresh rows predicted at RND32 = 0 equal. A-8's RND32 = 1 is contradicted for the Pulsar II OS. | | |
 
 Things that do **not** depend on the photos: all offline ISA work, the
 decoder, machine and oracle lanes, g21k, A8 code generation, and the MM-001

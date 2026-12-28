@@ -1,0 +1,139 @@
+# lab.studio.t2.v1 OBS: studio T2b run 2026-12-28 20:46, DSP 3, Pulsar II (pulsard board pulsar2, 44100 Hz),
+# operator sharc-lab-verification01, kit expected.json sha256 2fd1a427..., results tarball sha256 9482b100...
+# columns: module tag source inputs(pad order) want got(slot word I7=0 / I7=1 per output, ';' between outputs) ok
+lab_attenuverter.dsp	fresh0	lab::v11 + exact model (rnd32_check); modes differ	3f159152,3dea7388	3d88fa54	3d88fa54/3d88fa54	1
+lab_attenuverter.dsp	fresh2	lab::v11 + exact model (rnd32_check); modes differ	3eec4c3b,3f600b90	3ececd5f	3ececd5f/3ececd5f	1
+lab_attenuverter.dsp	fresh8	lab::v11 + exact model (rnd32_check); modes differ	3e588d6f,bf16e9c9	bdff5143	bdff5143/bdff5143	1
+lab_attenuverter.dsp	fresh9	lab::v11 + exact model (rnd32_check); modes differ	be71cec2,3eaf58b3	bda5a01e	bda5a01e/bda5a01e	1
+lab_attenuverter.dsp	fresh11	lab::v11 + exact model (rnd32_check); modes differ	bf1ef7ba,bf237021	3ecafab8	3ecafab8/3ecafab8	1
+lab_attenuverter.dsp	fresh13	lab::v11 + exact model (rnd32_check); modes differ	3f00df09,befd6b44	be7f24d6	be7f24d6/be7f24d6	1
+lab_attenuverter.dsp	fresh1	lab::v11 + exact model (rnd32_check)	bcee5b97,3f35f5a2	bca96b76	bca96b76/bca96b76	1
+lab_attenuverter.dsp	fresh3	lab::v11 + exact model (rnd32_check)	bf637b17,bebd4a66	3ea833fc	3ea833fc/3ea833fc	1
+lab_bitcrush.dsp	edge:s0_x12345678	oracle lab.a8v11.v1 + lab::v11	12345678,00000000	12345678,12345678,12345678,12345678,02468acf,3e11a2b3	12345678/12345678;12345678/12345678;12345678/12345678;12345678/12345678;02468acf/02468acf;3e11a2b3/3e11a2b3	1
+lab_bitcrush.dsp	edge:s0_xfedcba98	oracle lab.a8v11.v1 + lab::v11	fedcba98,00000000	fedcba98,fedcba98,fedcba98,fedcba98,ffdb9753,bc11a2b4	fedcba98/fedcba98;fedcba98/fedcba98;fedcba98/fedcba98;fedcba98/fedcba98;ffdb9753/ffdb9753;bc11a2b4/bc11a2b4	1
+lab_bitcrush.dsp	edge:s0_x00ffffff	oracle lab.a8v11.v1 + lab::v11	00ffffff,00000000	00ffffff,00ffffff,00ffffff,00ffffff,001fffff,3bffffff	00ffffff/00ffffff;00ffffff/00ffffff;00ffffff/00ffffff;00ffffff/00ffffff;001fffff/001fffff;3bffffff/3bffffff	1
+lab_bitcrush.dsp	edge:s1_x80000000	oracle lab.a8v11.v1 + lab::v11	80000000,00000001	80000000,c0000000,40000000,00000000,f0000000,bf800000	80000000/80000000;c0000000/c0000000;40000000/40000000;00000000/00000000;f0000000/f0000000;bf800000/bf800000	1
+lab_bitcrush.dsp	edge:s1_xffffffff	oracle lab.a8v11.v1 + lab::v11	ffffffff,00000001	fffffffe,ffffffff,7fffffff,fffffffe,ffffffff,b0800000	fffffffe/fffffffe;ffffffff/ffffffff;7fffffff/7fffffff;fffffffe/fffffffe;ffffffff/ffffffff;b0800000/b0800000	1
+lab_bitcrush.dsp	edge:s1_x7fffffff	oracle lab.a8v11.v1 + lab::v11	7fffffff,00000001	7ffffffe,3fffffff,3fffffff,fffffffe,0fffffff,3f7fffff	7ffffffe/7ffffffe;3fffffff/3fffffff;3fffffff/3fffffff;fffffffe/fffffffe;0fffffff/0fffffff;3f7fffff/3f7fffff	1
+lab_bitcrush.dsp	edge:s1_x01000001	oracle lab.a8v11.v1 + lab::v11	01000001,00000001	01000000,00800000,00800000,02000002,00200000,3c000000	01000000/01000000;00800000/00800000;00800000/00800000;02000002/02000002;00200000/00200000;3c000000/3c000000	1
+lab_bitcrush.dsp	edge:s1_xff000000	oracle lab.a8v11.v1 + lab::v11	ff000000,00000001	ff000000,ff800000,7f800000,fe000000,ffe00000,bc000000	ff000000/ff000000;ff800000/ff800000;7f800000/7f800000;fe000000/fe000000;ffe00000/ffe00000;bc000000/bc000000	1
+lab_clip_knee.dsp	t_ulp	oracle lab.a8v11.v1 + lab::v11; modes differ	3cc18a65,00000000,bde13a15,3c997796,c19a7d0b	3d4d8337	3d4d8337/3d4d8337	1
+lab_clip_knee.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	3ea924e8,42896bc3,3e55d5c7,41f73efd,bef2e7d2	44750ee5	44750ee5/44750ee5	1
+lab_clip_knee.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	c0c52c45,c1f20fe5,3f0f0c6f,3ea7e0c7,41935bea	c39aaa34	c39aaa34/c39aaa34	1
+lab_clip_knee.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	3deb3e17,3ecad159,3f4ab69b,c03774da,c1e694e7	c20bf08e	c20bf08e/c20bf08e	1
+lab_clip_knee.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	c0800876,c257f1aa,c2b2b129,bf549a90,bd554d30	436b60ed	436b60ed/436b60ed	1
+lab_clip_knee.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	bd8a25fe,3fa5357d,4254f1e6,3cd3ccd1,40c7d96c	40fadeff	40fadeff/40fadeff	1
+lab_clip_knee.dsp	edge:in_zero	oracle lab.a8v11.v1 + lab::v11	00000000,3f800000,3f000000,3fc00000,3fc00000	bf400000	bf400000/bf400000	1
+lab_clip_knee.dsp	edge:thr_zero	oracle lab.a8v11.v1 + lab::v11	3f800000,00000000,3f000000,3fc00000,3fc00000	3f400000	3f400000/3f400000	1
+lab_clip_knee_abs.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	3f928993,bdb9491f,40b0e4f0,c12a3f84,42fbffda	44544080	44544080/44544080	1
+lab_clip_knee_abs.dsp	t_ulp	oracle lab.a8v11.v1 + lab::v11; modes differ	bcadb1d5,bcadb1d4,bfc093d6,c10ef408,c25f6830	3fafd41e	3fafd41e/3fafd41e	1
+lab_clip_knee_abs.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	bcd39e65,c21002ce,42f2e1f4,3d92c2f0,bcbe8235	c2c98911	c2c98911/c2c98911	1
+lab_clip_knee_abs.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	429454ad,be7c654e,419f98a0,3cca5b8b,3e6b0ec2	43aa5a17	43aa5a17/43aa5a17	1
+lab_clip_knee_abs.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	3cf781c4,428d73e5,3d9c64dc,c2bec007,bf908df4	c5f08b8d	c5f08b8d/c5f08b8d	1
+lab_clip_knee_abs.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	c0844742,3dc468d7,c1b3e64b,4090600c,4269ed3b	c48d2121	c48d2121/c48d2121	1
+lab_clip_knee_abs.dsp	edge:in_zero	oracle lab.a8v11.v1 + lab::v11	00000000,3f800000,3f000000,3fc00000,3fc00000	bf400000	bf400000/bf400000	1
+lab_clip_knee_abs.dsp	edge:thr_zero	oracle lab.a8v11.v1 + lab::v11	3f800000,00000000,3f000000,3fc00000,3fc00000	3f400000	3f400000/3f400000	1
+lab_comp_knee.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	bce6e620,00000000,4104d8b9,c06e8555	3dd72233	3dd72233/3dd72233	1
+lab_comp_knee.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	c1981eeb,3d907070,42219644,3ce45ab5	bf07b16f	bf07b16f/bf07b16f	1
+lab_comp_knee.dsp	t_ulp	oracle lab.a8v11.v1 + lab::v11; modes differ	bfa7e40d,bfa7e40c,bfc50a22,bcbe80e2	3cf9df8f	3cf9df8f/3cf9df8f	1
+lab_comp_knee.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	411cf919,42ee527b,bef73232,3e683a9c	400e65ae	400e65ae/400e65ae	1
+lab_comp_knee.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	3db9e9a4,c0d01b08,40205e46,beee8283	c0955d44	c0955d44/c0955d44	1
+lab_comp_knee.dsp	t_ulp	oracle lab.a8v11.v1 + lab::v11; modes differ	bef9b1d6,bef9b1d5,3f480977,bf84e1c3	3f019be5	3f019be5/3f019be5	1
+lab_comp_knee.dsp	edge:in_zero	oracle lab.a8v11.v1 + lab::v11	00000000,3f800000,3f000000,3fc00000	00000000	00000000/00000000	1
+lab_comp_knee.dsp	edge:thr_zero	oracle lab.a8v11.v1 + lab::v11	3f800000,00000000,3f000000,3fc00000	3f400000	3f400000/3f400000	1
+lab_decay_nest.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	4298fb50,bd7ff7e5,417f1e7a	417f0e8a	417f0e8a/417f0e8a	1
+lab_decay_nest.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	c11f9904,bb82087d,3d7ea3a3	3d7ea3a1	3d7ea3a1/3d7ea3a1	1
+lab_decay_nest.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	bfca24da,3b754aaf,c150a415	c150a415	c150a415/c150a415	1
+lab_decay_nest.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	bdb10251,3e808ea1,bc9793e0	bc9a0406	bc9a0406/bc9a0406	1
+lab_decay_nest.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	3fa8721a,bce301f5,bca9f443	bca9f355	bca9f355/bca9f355	1
+lab_decay_nest.dsp	coarse	oracle lab.a8v11.v1 + lab::v11; modes differ	bf000000,bec00000,3e200000	3e17fae2	3e17fae2/3e17fae2	1
+lab_decay_nest.dsp	rand	oracle lab.a8v11.v1 + lab::v11	416d2cbf,b99f383e,bd5e53d0	bd5e53d0	bd5e53d0/bd5e53d0	1
+lab_decay_nest.dsp	a_unit	oracle lab.a8v11.v1 + lab::v11	420cd9b8,bf800000,bf46334d	420cd9b8	420cd9b8/420cd9b8	1
+lab_field12.dsp	edge:w55555555	oracle lab.a8v11.v1 + lab::v11	55555555,000007ff,00000fff,ffffffff	00000555,00000555,00005555,00000055,7fffff04,ffff5555	00000555/00000555;00000555/00000555;00005555/00005555;00000055/00000055;7fffff04/7fffff04;ffff5555/ffff5555	1
+lab_field12.dsp	edge:waaaaaaaa	oracle lab.a8v11.v1 + lab::v11	aaaaaaaa,80000000,0000ffff,00010000	00000aaa,fffffaaa,ffffaaaa,ffffffaa,000fff04,0000aaaa	00000aaa/00000aaa;fffffaaa/fffffaaa;ffffaaaa/ffffaaaa;ffffffaa/ffffffaa;000fff04/000fff04;0000aaaa/0000aaaa	1
+lab_field12.dsp	edge:w0000fff0	oracle lab.a8v11.v1 + lab::v11	0000fff0,0000ffff,00000000,00001000	00000fff,0000000f,00000fff,fffffff0,fff00004,1000fff0	00000fff/00000fff;0000000f/0000000f;00000fff/00000fff;fffffff0/fffffff0;fff00004/fff00004;1000fff0/1000fff0	1
+lab_field12.dsp	edge:w00000010	oracle lab.a8v11.v1 + lab::v11	00000010,00010000,000007ff,aaaaaaaa	00000001,00000000,00000001,00000010,0007ff04,aaaa0010	00000001/00000001;00000000/00000000;00000001/00000001;00000010/00000010;0007ff04/0007ff04;aaaa0010/aaaa0010	1
+lab_field12.dsp	edge:w0000000f	oracle lab.a8v11.v1 + lab::v11	0000000f,00000001,aaaaaaaa,000007ff	00000000,00000000,00000000,0000000f,001aaa04,07ff000f	00000000/00000000;00000000/00000000;00000000/00000000;0000000f/0000000f;001aaa04/001aaa04;07ff000f/07ff000f	1
+lab_field12.dsp	edge:w0000ffff	oracle lab.a8v11.v1 + lab::v11	0000ffff,aaaaaaaa,00001000,00000000	00000fff,0000000f,00000fff,ffffffff,aaa00004,0000ffff	00000fff/00000fff;0000000f/0000000f;00000fff/00000fff;ffffffff/ffffffff;aaa00004/aaa00004;0000ffff/0000ffff	1
+lab_field12.dsp	edge:w00010000	oracle lab.a8v11.v1 + lab::v11	00010000,55555555,00010000,0000ffff	00000000,00000010,00001000,00000000,55500004,ffff0000	00000000/00000000;00000010/00000010;00001000/00001000;00000000/00000000;55500004/55500004;ffff0000/ffff0000	1
+lab_field12.dsp	edge:w00800000	oracle lab.a8v11.v1 + lab::v11	00800000,00000000,ffffffff,00000fff	00000000,fffff800,00000000,00000000,000fff04,0fff0000	00000000/00000000;fffff800/fffff800;00000000/00000000;00000000/00000000;000fff04/000fff04;0fff0000/0fff0000	1
+lab_flagrot.dsp	edge:k_00000001	oracle lab.a8v11.v1 + lab::v11	12345678,00000001	12345678,12345678,92345678,1a2b3c09,2468acf0,091a2b3c,923d5e7b	12345678/12345678;12345678/12345678;92345678/92345678;1a2b3c09/1a2b3c09;2468acf0/2468acf0;091a2b3c/091a2b3c;923d5e7b/923d5e7b	1
+lab_flagrot.dsp	edge:k_plus32_00000021	oracle lab.a8v11.v1 + lab::v11	12345678,00000021	12345678,12345678,92345678,1a2b3c09,2468acf0,091a2b3c,923d5e7b	12345678/12345678;12345678/12345678;92345678/92345678;1a2b3c09/1a2b3c09;2468acf0/2468acf0;091a2b3c/091a2b3c;923d5e7b/923d5e7b	1
+lab_flagrot.dsp	edge:k_neg_ffffffe1	oracle lab.a8v11.v1 + lab::v11	00000100,ffffffe1	00000108,00000100,80000100,00008000,00000200,00000080,80000100	00000108/00000108;00000100/00000100;80000100/80000100;00008000/00008000;00000200/00000200;00000080/00000080;80000100/80000100	1
+lab_flagrot.dsp	edge:k_sign_80000001	oracle lab.a8v11.v1 + lab::v11	00000008,80000001	00000008,00000008,80000008,00000400,00000010,00000004,80000008	00000008/00000008;00000008/00000008;80000008/80000008;00000400/00000400;00000010/00000010;00000004/00000004;80000008/80000008	1
+lab_flagrot.dsp	edge:k_huge_7fffffe1	oracle lab.a8v11.v1 + lab::v11	80000001,7fffffe1	80000009,80000001,00000001,000000c0,00000003,c0000000,00400001	80000009/80000009;80000001/80000001;00000001/00000001;000000c0/000000c0;00000003/00000003;c0000000/c0000000;00400001/00400001	1
+lab_flagrot.dsp	edge:k_00000002	oracle lab.a8v11.v1 + lab::v11	7fffffff,00000002	7fffffff,7ffdffff,ffffffff,ffffffbf,fffffffd,dfffffff,ffffffff	7fffffff/7fffffff;7ffdffff/7ffdffff;ffffffff/ffffffff;ffffffbf/ffffffbf;fffffffd/fffffffd;dfffffff/dfffffff;ffffffff/ffffffff	1
+lab_flagrot.dsp	edge:k_plus32_00000022	oracle lab.a8v11.v1 + lab::v11	fedcba98,00000022	fedcba98,fedcba98,7edcba98,6e5d4c7f,fb72ea63,3fb72ea6,7efffedd	fedcba98/fedcba98;fedcba98/fedcba98;7edcba98/7edcba98;6e5d4c7f/6e5d4c7f;fb72ea63/fb72ea63;3fb72ea6/3fb72ea6;7efffedd/7efffedd	1
+lab_flagrot.dsp	edge:k_neg_ffffffe2	oracle lab.a8v11.v1 + lab::v11	00800000,ffffffe2	00800008,00800000,80800000,40000000,02000000,00200000,80804000	00800008/00800008;00800000/00800000;80800000/80800000;40000000/40000000;02000000/02000000;00200000/00200000;80804000/80804000	1
+lab_gain_f32.dsp	fresh4	lab::v11 + exact model (rnd32_check); modes differ	3f2578c8,3f1b9009	3ec91a75	3ec91a75/3ec91a75	1
+lab_gain_f32.dsp	fresh5	lab::v11 + exact model (rnd32_check); modes differ	bf298fb2,bf260545	3edbed55	3edbed55/3edbed55	1
+lab_gain_f32.dsp	fresh6	lab::v11 + exact model (rnd32_check); modes differ	bea392a6,3f1b437a	be4669cf	be4669cf/be4669cf	1
+lab_gain_f32.dsp	fresh7	lab::v11 + exact model (rnd32_check); modes differ	bcdaba45,3e388a1e	bb9dabe3	bb9dabe3/bb9dabe3	1
+lab_gain_f32.dsp	fresh8	lab::v11 + exact model (rnd32_check); modes differ	bed46a68,be70aef6	3dc7b4ed	3dc7b4ed/3dc7b4ed	1
+lab_gain_f32.dsp	fresh10	lab::v11 + exact model (rnd32_check); modes differ	bf5d7c47,bf6ce68f	3f4cf60a	3f4cf60a/3f4cf60a	1
+lab_gain_f32.dsp	fresh0	lab::v11 + exact model (rnd32_check)	3f223867,3f0f361b	3eb57f95	3eb57f95/3eb57f95	1
+lab_gain_f32.dsp	fresh1	lab::v11 + exact model (rnd32_check)	3d61560a,3f22a1e3	3d0f26f1	3d0f26f1/3d0f26f1	1
+lab_gain_q31.dsp	fresh0	lab::v11 (module image)	fa1c41e8,91d08077	0511e6db	0511e6db/0511e6db	1
+lab_gain_q31.dsp	fresh1	lab::v11 (module image)	4df269aa,70f8c34f	44cb9911	44cb9911/44cb9911	1
+lab_gain_q31.dsp	fresh2	lab::v11 (module image)	3e6886ff,8b767d2e	c72e3a00	c72e3a00/c72e3a00	1
+lab_gain_q31.dsp	fresh3	lab::v11 (module image)	6e638174,9c74dd69	aa270bfd	aa270bfd/aa270bfd	1
+lab_gain_q31.dsp	fresh4	lab::v11 (module image)	37601268,04dbc509	021a1430	021a1430/021a1430	1
+lab_gain_q31.dsp	fresh5	lab::v11 (module image)	1b167bae,9f60a2ba	eb8d6993	eb8d6993/eb8d6993	1
+lab_gain_q31.dsp	fresh6	lab::v11 (module image)	2ad89300,4666f27a	1790e623	1790e623/1790e623	1
+lab_gain_q31.dsp	fresh7	lab::v11 (module image)	1c681767,4764def6	0fd81fc9	0fd81fc9/0fd81fc9	1
+lab_iclamp.dsp	edge:hi_eq_in	oracle lab.a8v11.v1 + lab::v11	00000009,00000007,00000009,ffffffff,fffffff7	00000009,00000000,00000000,ffffffff,00000009,ffffffff	00000009/00000009;00000000/00000000;00000000/00000000;ffffffff/ffffffff;00000009/00000009;ffffffff/ffffffff	1
+lab_iclamp.dsp	edge:lo_gt_hi	oracle lab.a8v11.v1 + lab::v11	00000005,00000009,00000007,f0f0f0f0,00000000	00000005,fffffffe,00000002,f0f0f0f2,00000000,f0f0f0f0	00000005/00000005;fffffffe/fffffffe;00000002/00000002;f0f0f0f2/f0f0f0f2;00000000/00000000;f0f0f0f0/f0f0f0f0	1
+lab_iclamp.dsp	edge:full_range	oracle lab.a8v11.v1 + lab::v11	12345678,80000000,7fffffff,ff00ff00,7fffffff	12345678,00000000,00000000,ff00ff00,12345678,00000000	12345678/12345678;00000000/00000000;00000000/00000000;ff00ff00/ff00ff00;12345678/12345678;00000000/00000000	1
+lab_iclamp.dsp	edge:lim_zero_in_zero	oracle lab.a8v11.v1 + lab::v11	00000000,00000000,00000000,00000000,00000000	00000000,00000000,00000000,00000000,00000000,00000000	00000000/00000000;00000000/00000000;00000000/00000000;00000000/00000000;00000000/00000000;00000000/00000000	1
+lab_iclamp.dsp	edge:lim_minus_in	oracle lab.a8v11.v1 + lab::v11	000003e8,00000000,0000000a,00000001,fffffc18	000003e8,000003de,000003de,000003e3,000003e8,00000001	000003e8/000003e8;000003de/000003de;000003de/000003de;000003e3/000003e3;000003e8/000003e8;00000001/00000001	1
+lab_iclamp.dsp	edge:over_max	oracle lab.a8v11.v1 + lab::v11	7fffffff,00000000,00000000,00000000,00000001	7fffffff,7fffffff,7fffffff,7fffffff,00000001,00000000	7fffffff/7fffffff;7fffffff/7fffffff;7fffffff/7fffffff;7fffffff/7fffffff;00000001/00000001;00000000/00000000	1
+lab_iclamp.dsp	in_word	oracle lab.a8v11.v1 + lab::v11	d0557787,c467aa01,7032f682,caef1e86,fffff965	d0557787,00000000,00000000,caef1e86,fffff965,00000000	d0557787/d0557787;00000000/00000000;00000000/00000000;caef1e86/caef1e86;fffff965/fffff965;00000000/00000000	1
+lab_iclamp.dsp	in_edge	oracle lab.a8v11.v1 + lab::v11	00000000,f0e5c978,5e02c0fb,ffffffff,e7ee320c	00000000,00000000,00000000,ffffffff,00000000,ffffffff	00000000/00000000;00000000/00000000;00000000/00000000;ffffffff/ffffffff;00000000/00000000;ffffffff/ffffffff	1
+lab_mixer2.dsp	fresh0	lab::v11 + exact model (rnd32_check); modes differ	3f1d120b,3f1650bb,3d9a01dd	3db8eba7	3db8eba7/3db8eba7	1
+lab_mixer2.dsp	fresh3	lab::v11 + exact model (rnd32_check); modes differ	be82be87,3f0e2f5d,3eb2f547	3dd6c928	3dd6c928/3dd6c928	1
+lab_mixer2.dsp	fresh5	lab::v11 + exact model (rnd32_check); modes differ	3f55a1a5,3f4cde81,bf302f5d	bf9002c3	bf9002c3/bf9002c3	1
+lab_mixer2.dsp	fresh6	lab::v11 + exact model (rnd32_check); modes differ	be854b8c,3eedc087,3d9b15d6	3c7d1ef3	3c7d1ef3/3c7d1ef3	1
+lab_mixer2.dsp	fresh7	lab::v11 + exact model (rnd32_check); modes differ	be60cb8f,3ee9e307,becff61e	bdc56225	bdc56225/bdc56225	1
+lab_mixer2.dsp	fresh8	lab::v11 + exact model (rnd32_check); modes differ	bf42337f,be39130c,3f1db70a	bf1425af	bf1425af/bf1425af	1
+lab_mixer2.dsp	fresh1	lab::v11 + exact model (rnd32_check)	bf72d097,3e9acfc5,bf050097	3eabdf8e	3eabdf8e/3eabdf8e	1
+lab_mixer2.dsp	fresh2	lab::v11 + exact model (rnd32_check)	3e8417bd,3f07a4c4,3e556b71	3e28249d	3e28249d/3e28249d	1
+lab_ms_width.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	3f8ffaf3,bd14807b,40eb4e4f,c056b9d2	c1a52063,421299e8	c1a52063/c1a52063;421299e8/421299e8	1
+lab_ms_width.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	c28dab9f,41d9a984,c1273c7f,40f99c5c	46040646,c5eb8c75	46040646/46040646;c5eb8c75/c5eb8c75	1
+lab_ms_width.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	3cc6790e,bf054bf7,41f388c5,c1ab671c	c3b942e9,43aa25ee	c3b942e9/c3b942e9;43aa25ee/43aa25ee	1
+lab_ms_width.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	403a2809,4020d5d2,3fbf6969,3f3eda68	4108c7d1,40f554ea	4108c7d1/4108c7d1;40f554ea/40f554ea	1
+lab_ms_width.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	c15e104c,c026c714,3fbf666f,41e3ae94	c3fc32fb,43e38c90	c3fc32fb/c3fc32fb;43e38c90/43e38c90	1
+lab_ms_width.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	bea21685,41fa47e9,be6212eb,3fc02a15	4068c794,c18a7da8	4068c794/4068c794;c18a7da8/c18a7da8	1
+lab_ms_width.dsp	rand	oracle lab.a8v11.v1 + lab::v11	c0ccbcc6,c099df23,407f47cb,c1e31a59	430749f2,c360b06a	430749f2/430749f2;c360b06a/c360b06a	1
+lab_ms_width.dsp	rand	oracle lab.a8v11.v1 + lab::v11	c0080356,3e65dc80,be12bf23,41c35a47	4107eb35,c0fe679a	4107eb35/4107eb35;c0fe679a/c0fe679a	1
+lab_muladd.dsp	fresh0	lab::v11 + exact model (rnd32_check); modes differ	bd1602bb,3dabf516,bf300058	bf30c9de	bf30c9de/bf30c9de	1
+lab_muladd.dsp	fresh1	lab::v11 + exact model (rnd32_check); modes differ	bf6f25b4,3f226a44,be27336a	bf4185fb	bf4185fb/bf4185fb	1
+lab_muladd.dsp	fresh2	lab::v11 + exact model (rnd32_check); modes differ	3f245f11,bf651720,3eac8936	be734d21	be734d21/be734d21	1
+lab_muladd.dsp	fresh4	lab::v11 + exact model (rnd32_check); modes differ	bed279c7,3f524e53,bec030b0	bf368c7d	bf368c7d/bf368c7d	1
+lab_muladd.dsp	fresh5	lab::v11 + exact model (rnd32_check); modes differ	3e6685f3,3f07ebb2,bf5a3ccd	bf3ba394	bf3ba394/bf3ba394	1
+lab_muladd.dsp	fresh6	lab::v11 + exact model (rnd32_check); modes differ	3eed8e80,be73aafd,3e7f37ff	3e0e2987	3e0e2987/3e0e2987	1
+lab_muladd.dsp	fresh3	lab::v11 + exact model (rnd32_check)	bc95a804,bebda831,be84a952	be813257	be813257/be813257	1
+lab_muladd.dsp	fresh8	lab::v11 + exact model (rnd32_check)	3f1a8d3b,be33f925,3e0b127d	3cf35a98	3cf35a98/3cf35a98	1
+lab_q31_pan.dsp	edge:in=01000001	oracle lab.a8v11.v1 + lab::v11; modes differ	01000001,3e800000,00012345,00000000	00c00001,00400000,000048d1	00c00001/00c00001;00400000/00400000;000048d1/000048d1	1
+lab_q31_pan.dsp	edge:in=01000003	oracle lab.a8v11.v1 + lab::v11; modes differ	01000003,3e800000,00012345,00000000	00c00002,00400001,000048d1	00c00002/00c00002;00400001/00400001;000048d1/000048d1	1
+lab_q31_pan.dsp	in_rand	oracle lab.a8v11.v1 + lab::v11; modes differ	15da55ed,38e415e5,ffe2c9e2,fffffff8	15d9ba2a,00009bc3,ffffff30	15d9ba2a/15d9ba2a;00009bc3/00009bc3;ffffff30/ffffff30	1
+lab_q31_pan.dsp	in_rand	oracle lab.a8v11.v1 + lab::v11; modes differ	e75174f8,3ba52e96,fffda7d8,ffffffee	e7714ef3,ffe02605,fffffcfa	e7714ef3/e7714ef3;ffe02605/ffe02605;fffffcfa/fffffcfa	1
+lab_q31_pan.dsp	in_rand	oracle lab.a8v11.v1 + lab::v11; modes differ	15d18dd4,33b698ba,00030228,fffffff1	15d18db5,0000001f,00000000	15d18db5/15d18db5;0000001f/0000001f;00000000/00000000	1
+lab_q31_pan.dsp	in_rand+pan_max	oracle lab.a8v11.v1 + lab::v11; modes differ	0000002f,3f7fffff,a5b35234,ffffffe6	00000000,0000002f,a5b3528e	00000000/00000000;0000002f/0000002f;a5b3528e/a5b3528e	1
+lab_q31_pan.dsp	edge:in=40000000	oracle lab.a8v11.v1 + lab::v11	40000000,3e800000,00012345,00000000	30000000,10000000,000048d1	30000000/30000000;10000000/10000000;000048d1/000048d1	1
+lab_q31_pan.dsp	edge:in=c0000000	oracle lab.a8v11.v1 + lab::v11	c0000000,3e800000,00012345,00000000	d0000000,f0000000,000048d1	d0000000/d0000000;f0000000/f0000000;000048d1/000048d1	1
+lab_quant.dsp	big	oracle lab.a8v11.v1 + lab::v11; modes differ	477b9140,460506f7,3e8270c8,00000000,00000000	20ae5398,20ae5398,0000fb91,4a230cfa	20ae5398/20ae5398;20ae5398/20ae5398;0000fb91/0000fb91;4a230cfa/4a230cfa	1
+lab_quant.dsp	steps_neg+knee_near_c	oracle lab.a8v11.v1 + lab::v11; modes differ	c0295a5e,c524dede,3bccceb5,00001b45,00000000	00001b44,00001b44,fffffffe,422e819f	00001b44/00001b44;00001b44/00001b44;fffffffe/fffffffe;422e819f/422e819f	1
+lab_quant.dsp	steps_neg	oracle lab.a8v11.v1 + lab::v11; modes differ	3e80ce28,c512d094,3d411dcf,fffc2a7b,00000000	fffffdb2,fffffdb1,00000000,405fab06	fffffdb2/fffffdb2;fffffdb1/fffffdb1;00000000/00000000;405fab06/405fab06	1
+lab_quant.dsp	tie_list+knee_near_c	oracle lab.a8v11.v1 + lab::v11; modes differ	c0600000,3f800000,3c7168c1,fffffffe,00000000	fffffffd,fffffffc,fffffffd,bd350e90	fffffffd/fffffffd;fffffffc/fffffffc;fffffffd/fffffffd;bd350e90/bd350e90	1
+lab_quant.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	3f4def85,445682b4,3b526c4c,fff5e32f,0000000d	000002b2,000002b2,000019bd,3fb163eb	000002b2/000002b2;000002b2/000002b2;000019bd/000019bd;3fb163eb/3fb163eb	1
+lab_quant.dsp	big	oracle lab.a8v11.v1 + lab::v11; modes differ	c6851d1a,475b293a,3bbb7e86,fffc1847,fffffff5	c7055578,c7055578,fffffff8,c7bb7e86	c7055578/c7055578;c7055578/c7055578;fffffff8/fffffff8;c7bb7e86/c7bb7e86	1
+lab_quant.dsp	edge:tie_in=40600000	oracle lab.a8v11.v1 + lab::v11	40600000,3f800000,3f000000,01000000,00000000	00000003,00000004,00000003,3fc00000	00000003/00000003;00000004/00000004;00000003/00000003;3fc00000/3fc00000	1
+lab_quant.dsp	edge:tie_in=c0600000	oracle lab.a8v11.v1 + lab::v11	c0600000,3f800000,3f000000,01000000,00000000	fffffffd,fffffffc,fffffffd,bfc00000	fffffffd/fffffffd;fffffffc/fffffffc;fffffffd/fffffffd;bfc00000/bfc00000	1
+lab_shaper2.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	4136d908,be824a66,41974159	458669f2,c2bf8e88	458669f2/458669f2;c2bf8e88/c2bf8e88	1
+lab_shaper2.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	bef317da,c2487e3d,3de9d890	bd776937,c0cc0de5	bd776937/bd776937;c0cc0de5/c0cc0de5	1
+lab_shaper2.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	404d7b73,bcc6bc59,3dea3713	3ed17efe,bb4a9e27	3ed17efe/3ed17efe;bb4a9e27/bb4a9e27	1
+lab_shaper2.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	3d75430d,bd1407fa,40ea9fc0	406a1c6e,c00d4d08	406a1c6e/406a1c6e;c00d4d08/c00d4d08	1
+lab_shaper2.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	c27888e2,c1c83041,c2fe5e8f	c9737306,c8c417a3	c9737306/c9737306;c8c417a3/c8c417a3	1
+lab_shaper2.dsp	rand	oracle lab.a8v11.v1 + lab::v11; modes differ	c252300c,c1424ee8,bdcb37f9	40964ba1,3f8af0d6	40964ba1/40964ba1;3f8af0d6/3f8af0d6	1
+lab_shaper2.dsp	coarse	oracle lab.a8v11.v1 + lab::v11	c0600000,3f900000,bf500000	3f088000,be2f8000	3f088000/3f088000;be2f8000/be2f8000	1
+lab_shaper2.dsp	coarse	oracle lab.a8v11.v1 + lab::v11	3fc00000,40700000,c1700000	439d8000,4444e000	439d8000/439d8000;4444e000/4444e000	1

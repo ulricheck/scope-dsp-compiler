@@ -1,0 +1,6 @@
+# lab.studio.mode1.v1 OBS: studio T2b mode1 step 2026-12-28 20:54, DSP 3, Pulsar II, operator sharc-lab-verification01,
+# lab_mode1.dsp sha256 ed85a348..., results tarball sha256 9482b100...; DSP 3 and the other DSPs back at baseline afterwards
+# columns: cycle slot mode1(I7=0 sample) mode1(I7=1 sample)
+0	0xc0ec	000014fc	000014fc
+1	0xc0ee	000014fc	000014fc
+2	0xc0e4	000014fc	000014fc

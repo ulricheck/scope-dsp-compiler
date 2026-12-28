@@ -1384,3 +1384,26 @@ Merged through `integration/g2` into main at this commit.
   - 12 kernels have rows that separate the modes.
   - Rehearsals: `integration.studio_kit.t2b.rehearsal` passes. The `.wrongmode` control (RND32 = 1)
     flags exactly bit 16 and fails all 12 mode-separating kernels.
+
+## 2026-12-28 · Studio T2b (D-033): PASS. R1 confirmed by OBS
+
+- **Runs:** owner-run on DSP 3, operator sharc-lab-verification01, kit sha256 70085d18….
+  - preflight, t0 (19/19), t2 and cleanup at 20:45-20:51.
+  - mode1 and cleanup at 20:54, after I pointed out that mode1 had not been run.
+- **mode1:** MODE1 = 0x000014FC, the same on 3 loads and in both halves. RND32, TRUNC, ALUSAT, BR0 and
+  BR8 are all 0.
+- **t2:** 136/136 fresh rows equal. 72 of them, on 12 kernels, would differ under RND32 = 1.
+- **Card state:** DSP 3 and the other DSPs were back at baseline after every step.
+- **Tests (TEST against OBS):**
+  - `integration.studio.t2b.mode1` pins the word.
+  - `integration.studio.t2b.rnd32`: the exact model gives M32 32/32 and M24 8/32.
+  - `integration.studio.t2b.replay_v11`: lab::v11 reproduces 136/136 at MODE1 = 0 and at the measured
+    word; RND32 = 1 misses exactly the 72 mode-separating rows.
+  - The T2 replay now also passes with the measured word.
+- **Preflight note:** studio tools at 739a2a6. `pulsard.py` differs from the fork pin 6a1f116; the
+  socket protocol was unaffected.
+- **Implications (HYP, recorded in HARDWARE-VALIDATION.md):**
+  - Modules run on the secondary register banks.
+  - IRPTEN = 1, so cycle estimates are lower bounds.
+- **Open:** the lab machine's default MODE1 is still 0x00010000 (A-8). Changing the default to the measured
+  word for Pulsar II would be a contract change and needs an owner decision.

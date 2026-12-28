@@ -154,8 +154,8 @@ changes it.
 
 | ID | Check |
 |---|---|
-| HV-mode1bits | MODE1 read back in a sync module (T2b): RND32 = 0 and TRUNC = ALUSAT = BR0 = BR8 = 0 expected under R1; records the carried bits |
-| HV-rnd32 | Fresh T2 rows predicted under RND32 = 0 (T2b) |
+| HV-mode1bits | MODE1 read back in a sync module (T2b): RND32 = 0 and TRUNC = ALUSAT = BR0 = BR8 = 0 expected under R1; records the carried bits. **Done 2026-12-28 (OBS):** 0x000014FC on 3 loads, both halves (`integration.studio.t2b.mode1`) |
+| HV-rnd32 | Fresh T2 rows predicted under RND32 = 0 (T2b). **Done 2026-12-28 (OBS):** 136/136 equal; 72 of them separate the modes (`integration.studio.t2b.replay_v11`) |
 | HV-float40 | FLOAT of an int32 with more than 24 significant bits, then a float multiply (q31_pan's path; studio T2 OBS consistent) |
 | HV-fix40edge | FIX of 4effffff:ff and ceffffff:ff under RND32 = 0: result and AV (excluded, O11-1) |
 | HV-store40 | A 40-bit result stored to 32-bit DM is truncated, not rounded (studio T2 OBS: `integration.studio.t2.rnd32`) |
