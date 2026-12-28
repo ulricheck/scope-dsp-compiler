@@ -301,6 +301,11 @@ endif()
 
 # G4p (D-031, MODULE-PACKAGING §5/§6): lab.obj.v1 against asm21k COFF relocation tables (research/g21k).
 if(TARGET lab-asm AND EXISTS "${PROJECT_SOURCE_DIR}/research/g21k/fixtures/reloc_kmod_relocs.tsv")
+  file(GLOB _g4_kmod_s RELATIVE ${PROJECT_SOURCE_DIR}/experimental/llvm-sharc/expected/module
+       CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/experimental/llvm-sharc/expected/module/*.s)
+  list(SORT _g4_kmod_s)
+  list(TRANSFORM _g4_kmod_s REPLACE "\\.s$" "")
+  list(JOIN _g4_kmod_s "," _g4_kmod)
   add_test(NAME integration.g4.reloc.synthetic
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g4_reloc.py $<TARGET_FILE:lab-asm>
                    ${PROJECT_SOURCE_DIR}/research/g21k/fixtures/reloc ${PROJECT_SOURCE_DIR}/research/g21k/fixtures reloc_g4
@@ -308,7 +313,7 @@ if(TARGET lab-asm AND EXISTS "${PROJECT_SOURCE_DIR}/research/g21k/fixtures/reloc
   add_test(NAME integration.g4.reloc.kmod
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g4_reloc.py $<TARGET_FILE:lab-asm>
                    ${PROJECT_SOURCE_DIR}/experimental/llvm-sharc/expected/module ${PROJECT_SOURCE_DIR}/research/g21k/fixtures reloc_kmod
-                   attenuverter,biquad,bitcrush,blockgain,clip_knee_abs,clip_knee,comb,comp_knee,decay_nest,field12,fir8,flagrot,gain_f32,gain_q31,iclamp,mixer2,ms_width,muladd,onepole,phase64,phase_acc,phase_u32,pow_n,q31_pan,quant,rect_limit,shaper2,smooth8,xorshift)
+                   ${_g4_kmod})
 endif()
 
 # G4p (D-031, MODULE-PACKAGING §5): relocated kernel modules on lab::v10 against the oracle rows.
