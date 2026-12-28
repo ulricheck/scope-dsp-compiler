@@ -75,3 +75,10 @@ foreach(t IN ITEMS ops kernels repeat second mutation)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v10_${t}.py)
   set_tests_properties(oracle.v10.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
 endforeach()
+
+# A8 (LLVM sharc-kc) contract v0.9 kernels: rows lab.a8v9.v1 for delayv, fir8, comb, blockgain (oracle/A8V9-SCHEMA.md).
+foreach(t IN ITEMS rows repeat second mutation)
+  add_test(NAME oracle.a8v9.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_a8v9_${t}.py)
+  set_tests_properties(oracle.a8v9.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
+endforeach()

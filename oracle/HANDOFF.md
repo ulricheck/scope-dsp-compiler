@@ -1342,3 +1342,75 @@ optional.
   pre-existing module.* skips), 0 failed.
 - The DATAEX uncertainty above is resolved; the three "unused fields
   ignored" rows are confirmed by the coordinator.
+
+# Oracle handoff (A8 v0.9 kernels, lab.a8v9.v1)
+
+- Base: main 6ca812e merged into lab/oracle (normal merge 03be255; the
+  branch had the v0.10 commits).
+- Sources read: experimental/llvm-sharc/kernels/{delayv,fir8,comb,blockgain}.c,
+  abi/<k>.abi, HANDOFF.md (v0.9 kernel table: domains), IR-SUBSET-V9.md
+  (§1 slots, §3 builtins), include/lab/DOMAIN_V9.md §3, DOMAIN_V3.md. Not
+  read or used: the IR interpreter (src/), tests/host_kernels9.cpp,
+  expected/*.s and *.v9.tsv, the lane executor, lab-asm, decoder, machine.
+- Paths changed (oracle/ only): a8v9_exact.py, generate_a8v9.py,
+  a8v9/rows.json, A8V9-SCHEMA.md, tests/a8v9_second.py, tests/common_a8v9.py,
+  tests/test_a8v9_{rows,repeat,second,mutation}.py, CMakeLists.txt (4
+  CTests), HANDOFF.md.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_a8v9.py --seed 21065 --count 160 | sha256sum
+python3 -I -B oracle/generate_a8v9.py --seed 21065 --count 160 --check oracle/a8v9/rows.json
+CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+~~~
+
+## Results (TEST)
+
+- oracle/a8v9/rows.json sha256
+  e7b77a8a9244785ba0b3bed41d95bc9c813b163acf7aaef64e268128791b50b9
+  (726 rows: 86 fixed + 160 drawn per kernel), identical under Python
+  3.11.15 and 3.12.3.
+- Rows: delayv 199 (ok 176, unsupported_state 18, unsupported_number 5);
+  fir8 178 (162, 10, 6); comb 183 (171, 8, 4); blockgain 166 (149, 0, 17).
+  reject_pc is `any` for every rejected row.
+- Coverage (oracle.a8v9.rows): every pointer position ok; wraps in both
+  directions (delayv d and step up/down, fir8 end, comb backward from B and
+  the +5 tap across the top); chains carry state (longest 33 / 17 / 23 / 4,
+  each circ kernel walks the whole buffer); I7 0 and 1; bad pointers on
+  both sides and bad d / step (±16, 17, INT32_MAX, INT32_MIN) →
+  unsupported_state.
+- oracle.a8v9.second: every committed row and seed 5 agree with the second
+  method (abi-driven DM map, I7 0 and 1, mod-L wrap, integer binary32).
+- oracle.a8v9.mutation: 19 mutations, all caught (pointer check removed or
+  inclusive, |M| ≤ L, wrong error class, no wrap, pointer not saved, delayv
+  write after advance, unsigned d, fir8 missing first advance, newest
+  first, acc without +0, comb tap 4, forward walk, reassociated y,
+  blockgain w forward, x not stored, edge from the old mat[99], stride 31,
+  −0 products accepted).
+- oracle.a8v9.repeat: the committed file equals the generator, hash pinned,
+  the 19 v1…v10 hashes and the A8 manifest unchanged.
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 375 tests, 372 passed, 3 skipped (the pre-existing
+  module.* skips), 0 failed, including oracle.a8v9.{rows,repeat,second,mutation}.
+
+## Evidence
+
+TEST: two methods agree on every row. The semantics are the C text with the
+DOMAIN_V3/V9 rules; no listing, hardware or lane output is used.
+
+## Uncertainty
+
+- **reject_pc `any`:** the first rejecting PC needs the listing.
+- **delayv bad step with an out-of-domain product** has two possible error
+  classes depending on the schedule; such inputs are not drawn.
+- **fir8 `acc = 0.0f`:** the first add is +0 ⊕ c[0]·snap[0], as in the C
+  text (and the v9 fir4 precedent). A zero first product is therefore a
+  rejected zero sum. If the emitted code started from the first product
+  instead, the edge:zero_first_product row would differ.
+- Words that C only moves (delayv x, blockgain buf[0] input, the unused mat
+  words, fir8 snap inputs) may hold any bits, including NaN.
+
+## Blockers
+
+None. The stated domains and ABIs were enough; nothing in the lane's
+executor was needed.
