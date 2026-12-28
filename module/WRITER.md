@@ -208,11 +208,9 @@ param routing through scratch words).
 Pipeline: `lab-asm --format obj K.s > K.obj.json`, then
 `write_kernel_module.py K.obj.json K.abi K.dsp [--json facts.json] [--trip WORD=N]`.
 The kernel list is `kernels/modules.tsv` (name, source, abi, trips, pin, note). Adding a kernel is one row.
-It holds the 4 own test sources (`kernels/kmod/*.s`, `*.abi`, sha256 pinned) and the 29 llvm `--module` sources
-(`experimental/llvm-sharc/expected/module/*.s`; determinism checked, hashes not pinned). delayv is still refused in
-this tree (`delayv.refused`); once the llvm lane's routed `delayv.s` is merged it is one row
-(`delayv	experimental/llvm-sharc/expected/module/delayv.s	experimental/llvm-sharc/abi/delayv.abi	-	-	llvm lane --module`)
-and `module.kmod.build` fails until that row is there.
+It holds the 4 own test sources (`kernels/kmod/*.s`, `*.abi`, sha256 pinned) and the 30 llvm `--module` sources
+(`experimental/llvm-sharc/expected/module/*.s`; determinism checked, hashes not pinned), delayv included (G4-A4:
+params d, step routed through scratch words `_priv + 17`, `+ 18`; 1730 bytes, syncCycles 29).
 `clip_knee_abs` uses `clip_knee.abi`.
 
 | item | value | evidence |
@@ -253,8 +251,8 @@ Validation (TEST, every listed kernel):
   the scratch words, Type 17 site, never read, non-zero); 9 link_image refusals (2 scratch: non-zero scratch word,
   `.abi` layout larger than the region) and `private.scratch` = null without `--abi`.
 - `module.kmod.build` also checks the `.s` header `scratch <param> <off>` lines against `layout.scratch` and that the
-  routed params are scalar params in `.abi` slot order; the header's `private words` may name either the whole region
-  or the §2 layout.
+  routed params are scalar params in `.abi` slot order; the header's `private words N` must equal the whole region,
+  scratch words included (coordinator rule; delayv 19).
 - `module.kmod.link` passes `--abi` and checks `private.slot_words` and `private.scratch` (offset, DM address) at the
   3 placements for both loaders.
 - labgain.dsp and labnoop.dsp are unchanged (`module.writer.build`, `module.noop.build`, pinned hashes).

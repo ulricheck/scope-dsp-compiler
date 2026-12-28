@@ -27,11 +27,21 @@
   offset past the layout leaving a gap, scratch only in Type 17, never read, never written; reader: unreferenced word
   after the scratch words, Type 17 site, never read, non-zero; link_image: non-zero scratch word, `.abi` layout
   larger than the region.
-- **delayv**: `experimental/llvm-sharc/expected/module/delayv.s` is not in this tree (`delayv.refused` still is), so no
-  row was added. After the llvm merge it is exactly one row (WRITER.md §8 gives it); `module.kmod.build` fails until
-  it is added (`.s` not listed) and also checks the `.s` header `scratch <param> <off>` lines against the writer.
-  Dry run (scratchpad only, not committed): a hand-routed delayv (d → `_priv + 17`, step → `+ 18`) packaged,
-  read and linked with `--loader both`: 19 private words, scratch [17, 18], syncCycles 29.
+- **delayv** (follow-up commit): fast-forwarded to integration `fbf4153` (llvm 83ac948 delayv.s merged with
+  928f284) and added the one `modules.tsv` row. delayv: **1730 bytes, syncCycles 29** (model 29, 26 words, DAG stalls
+  at words 6, 11, 18), private region 19 words = 17 slot words + **scratch `_priv + 17` (d), `_priv + 18` (step)**
+  (seg_mod words 28, 29), sha256 `16649b8a…bc09ac6f1b` (not pinned, like the other llvm rows). Header check
+  tightened: `Module: … private words N` must equal the whole region including scratch (coordinator).
+  Results at this follow-up (TEST, base `fbf4153`): every `module.kmod.*` passes in `scripts/test.sh` (Debug: 7
+  pass and `.upstream` skipped) and in a clean Release `build-rel-g4a4` with `LAB_SNDPULSAR_DIR` (all 8 pass, 0 skipped),
+  0 compiler warnings. Overall 450/456 in both builds. The 6 failures are outside `module/`:
+  - `research.g21k.kmod.{fixture,consistency,findings}` ("status sources != fixtures/reloc/*.s") and
+    `integration.g4.reloc.kmod` ("delayv: lab-asm accepted a source outside the comparable set") fail on
+    `fbf4153` without any module change (checked with this change stashed): the g21k lane has no asm21k fixture for delayv
+    and the reloc list does not name it.
+  - `integration.g4.exec` and `.exec.negative` run delayv because of the new row. Every output equals the oracle; the
+    only failure is `stray DM` at the two scratch addresses (e.g. `c53c`, `c53d` at the 0x8200 placement). This is the
+    §9 rule "scratch words may change", which g4_exec does not yet apply (coordinator-owned; Next checks 1).
 - Every existing `.dsp` is byte-identical: kscalar/karrays/kregloop pins, labgain `60ea5a23…`, labnoop `62fa5159…`
   (pinned tests pass); the 29 llvm modules have no scratch, so writer output is unchanged.
 
@@ -58,13 +68,13 @@ Results (TEST, 2026-12-28, GCC 13, Python 3.12):
 | scratch sizing, contiguity, value 0 | interface (§9) + TEST (writer, reader, both loaders agree) | — |
 | scratch form rule (Type 14 only, ≥ 1 store and ≥ 1 load) | my reading of §9 ("routed param" pattern); not stated as a rule | a legitimate routing that reads the scratch word by another form would be refused; say so and I relax it |
 | not checked: load targets a DAG register; store precedes load on every path | — | a read-before-write reads 0 (initial value), not the param; the coordinator's lab::v10 run catches it |
-| `.s` header `private words` = region or §2 layout | §9 does not say; both accepted | tighten once the llvm delayv header exists |
+| `.s` header `private words` = whole region incl. scratch | coordinator rule (delayv 19) | — |
 | routed-load stall | DOC (UM p. 13-4), existing rule | — |
 
 ### Next checks (G4-A4)
 
-1. Coordinator: merge the llvm delayv, add its single `modules.tsv` row, pass `--abi` (or use `layout.scratch`) in
-   g4_exec and exclude the scratch words from the "no other DM word changes" check.
+1. Coordinator: pass `--abi` (or use `layout.scratch`) in g4_exec and exclude the scratch words from the
+   "no other DM word changes" check; run delayv against its oracle rows.
 2. Settle the scratch form rule (table above) if the llvm delayv uses another form.
 
 ---
