@@ -272,27 +272,24 @@ def main(corrupt: bool = False) -> int:
         kfail = 0
         corrupted = False
         ci = -1
-        ins_abs = None
         for ri, (tag, ins, outcome, err, o, stt, i7s, mode) in enumerate(rows):
             if corrupt and not corrupted and outcome == "ok" and o:
                 corrupted = True
                 o = dict(o)
                 key = next(iter(o))
                 o[key] = f"{int(o[key], 16) ^ 1:08x}"
-            if corrupt and mode == "differential" and not corrupted:
-                corrupted = True
-                ci = ri
-                ins = dict(ins)
-                key = next(iter(ins))
-                words_abs_save, ins_abs = ins, dict(ins)
-                ins_abs[key] = f"{int(ins[key], 16) ^ 0x00400000:08x}"
             for img in images:
                 for i7 in i7s:
                     st = rng.choice([0, 0x3FFFFF, rng.getrandbits(22)])
                     e, go, gs, n, msg = run(pr, k, slots, facts, img, ins, i7, rng, st)
                     total += 1
                     if mode == "differential":
-                        ea, ao, ast = absolute(pr, k, slots, words_abs, ins_abs if corrupt and ri == ci else ins, i7, rng)
+                        ea, ao, ast = absolute(pr, k, slots, words_abs, ins, i7, rng)
+                        if corrupt and ea == "ok" and ao and (not corrupted or ri == ci):
+                            corrupted, ci = True, ri  # first ok row: corrupt the reference output
+                            key = next(iter(ao))
+                            ao = dict(ao)
+                            ao[key] = f"{int(ao[key], 16) ^ 1:08x}"
                         ok = e == ea and go == ao and (gs or {}) == (ast or {}) and not msg
                     elif outcome == "rejected":
                         ok = e == err
