@@ -2,7 +2,7 @@
 
 - **Branch:** lab/llvm. **Base commit:** 289b9e3 (main: D-031,
   include/lab/MODULE-PACKAGING.md), then `git merge --ff-only main` to
-  e4498d4, amendment G4-A1 (§6, documents only). The final commit is in the
+  5d5b489: amendment G4-A1 (§6, e4498d4 and 5d5b489, documents only). The final commit is in the
   coordinator report.
 - **Written paths:** only `experimental/llvm-sharc/`:
   - `src/codegen.cpp`, `src/sharc_kc.hpp`, `src/main.cpp`: `--module`;
@@ -278,11 +278,9 @@ Final runs [TEST, base 289b9e3 plus this commit, 2026-12-28, GCC 13, LLVM
   - With no preset words (HYP-P2) nothing can set them.
   - Should param_array get a default syntax, or become pads? The current
     emission follows §2 as written.
-- **G4-3 (entry symbol).** The `.s` keeps `.GLOBAL <k>_sync;` and the label
-  `<k>_sync:` at word 0, as in the absolute emission (lab.obj.v1 `"entry"`).
-  §4 defines `sync` as STAT at 0 in the module. Please confirm that the
-  module writer maps the entry, and that sharc-kc should not rename the
-  label to `sync`.
+- **G4-3 (entry symbol): resolved by G4-A1 (5d5b489).** `entry` is the
+  single `.GLOBAL` label at offset 0. Every `.s` has one `.GLOBAL <k>_sync;`
+  with the label at word 0, so nothing changes here.
 - **G4-4 (circ pointer word).** The pointer word (`_priv + off + L`) holds
   an absolute DM address (B ≤ p < B + L). Its initial value "buffer start"
   (§4) therefore needs a type-4 relocation in seg_mod (→ `_priv + off`),
