@@ -1405,5 +1405,24 @@ Merged through `integration/g2` into main at this commit.
 - **Implications (HYP, recorded in HARDWARE-VALIDATION.md):**
   - Modules run on the secondary register banks.
   - IRPTEN = 1, so cycle estimates are lower bounds.
-- **Open:** the lab machine's default MODE1 is still 0x00010000 (A-8). Changing the default to the measured
-  word for Pulsar II would be a contract change and needs an owner decision.
+- **Default MODE1:** changed to the measured word by D-034 (next entry).
+
+## 2026-12-28 · D-034: default MODE1 = 0x000014FC (Pulsar II, OBS). ACCEPTED
+
+- **Owner go-ahead:** "yes, go ahead with D-034".
+- **Contract (1383164):**
+  - `lab::v11::mode1_default` = `mode1_pulsar2` = 0x000014FC. `Machine{}` and the v11 runner default
+    follow it.
+  - `mode1_v10` = 0x00010000 names the v0.10-equivalent word.
+  - No semantics change. DOMAIN_V11 §2 and §5 are updated, and tests/contract_v11.cpp pins the new
+    values.
+- **Machine lane (101ca4d, merged 448c0b5):**
+  - The v0.10-equivalence tests name `mode1_v10`.
+  - New case `default_mode1_d034` in machine.v11.rnd32: the default machine equals an explicit MODE1 = 0
+    on a float row where RND32 matters.
+- **Unaffected:** the oracle, module lane and integration scripts, which pass MODE1 explicitly per row.
+  The frozen contracts v0.1-v0.10 keep A-8.
+- **Gate:** `scripts/g4p.sh` 512/512 in Debug and Release, including the three T2b result tests.
+- **Follow-up (non-blocking):** oracle docs (V11-SCHEMA.md, A8V11-SCHEMA.md) still call 0x00010000 "the
+  default" in their own sense of the earlier-contract word. The oracle lane can reword them on its next
+  task.
