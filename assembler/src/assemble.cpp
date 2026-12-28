@@ -20,10 +20,12 @@
 namespace lab::assembler {
 namespace {
 
-using lab::v10::Cond;
-using lab::v10::Dag;
-using lab::v10::Instruction;
-using lab::v10::Op;
+// The parser works on contract v0.11 instructions (v0.10 plus the MODE1 stores, D-033); Item::ins10
+// and Item::ins are projections.
+using lab::v11::Cond;
+using lab::v11::Dag;
+using lab::v11::Instruction;
+using lab::v11::Op;
 
 bool is_shift_imm(Op op) {
   return static_cast<int>(op) >= static_cast<int>(Op::lshift_i) && static_cast<int>(op) <= static_cast<int>(Op::fext_se_i);
@@ -476,7 +478,9 @@ Term parse_term(const std::vector<Tok>& toks) {
     if (w == "COMP") fail("COMP writes no register: write COMP(x, y) without a destination");
     if (unsupported_compute_words().count(w)) fail(w + " is outside the contract (DOMAIN_V8 s.1)");
     if (w == "DM" || w == "PM") fail("internal: memory access parsed as compute");
-    if (other_uregs().count(w)) fail("register move from " + k.raw + " is not in the contract");
+    if (other_uregs().count(w))
+      fail("register move from " + k.raw + " is not in the contract" +
+           (w == "MODE1" ? std::string(" (v0.11 reads MODE1 only with DM(<addr32>) = MODE1 or DM(<data32>, Ia) = MODE1)") : std::string()));
     if (w == "CI") fail("expressions starting with CI are not a TR form (TR Table B-1)");
     fail("unrecognised expression '" + k.raw + "'");
   }
@@ -1153,6 +1157,23 @@ bool set_dag_dm(Instruction& i, const DmAddr& a, bool store, const Tok& t) {
   return true;
 }
 
+// MODE1 as the source of a DM store (contract v0.11, DOMAIN_V11 s.1): Type 14 mode1_store_abs or
+// Type 15 mode1_store only. Returns false if `t` is not MODE1.
+bool set_mode1_dm(Instruction& i, const DmAddr& a, const Tok& t) {
+  if (t.up != "MODE1") return false;
+  if (a.kind != DmKind::abs && a.kind != DmKind::t15)
+    fail(std::string(dm_type_name(a.kind)) + " store of MODE1 is not in the contract: v0.11 stores MODE1 only with "
+         "DM(<addr32>) = MODE1 (Type 14) or DM(<data32>, Ia) = MODE1 (Type 15), DOMAIN_V11 s.1");
+  i.op = (a.kind == DmKind::abs) ? Op::mode1_store_abs : Op::mode1_store;
+  i.ireg = (a.kind == DmKind::abs) ? 0 : a.ireg;
+  i.imm = a.value;
+  return true;
+}
+
+const char* const kMode1LoadNote =
+    "is not in the contract: loads into MODE1 (any type) are outside contract v0.11, which only stores MODE1 "
+    "with DM(<addr32>) = MODE1 and DM(<data32>, Ia) = MODE1 (DOMAIN_V11 s.1)";
+
 Reg data_register(const Tok& t, const char* role) {
   if (auto r = dreg_of(t)) return *r;
   if (other_uregs().count(t.up)) fail(std::string(role) + " " + t.raw + " is not in the contract (only R0-R15)");
@@ -1222,12 +1243,17 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
       c.expect_end("after the store source register");
       move_cond(a);
       dm_fix(a);
+      if (set_mode1_dm(i, a, src)) return r;
       if (set_dag_dm(i, a, true, src)) return r;
+      if (other_uregs().count(src.up))
+        fail("store of " + src.raw + " is not in the contract: a v0.11 DM store moves R0-R15, MODE1 (Type 14/15) or "
+             "DAG1 I/M/L/B0-7 (Type 14); every other system register is unsupported (DOMAIN_V11 s.1)");
       Reg reg = data_register(src, "store source");
       set_dm(i, a, true, reg.n);
       return r;
     }
     // Rn = DM(...) / Rn = <literal>
+    if (c0.size() >= 2 && c0[0].up == "MODE1" && c0[1].up == "=") fail(c0[0].raw + " = ... " + kMode1LoadNote);
     if (c0.size() >= 3 && c0[1].up == "=") {
       const Tok& rhs = c0[2];
       if (rhs.up == "DM" || rhs.up == "PM") {
@@ -1426,7 +1452,26 @@ struct Pending {
   std::optional<Fixup> fix;
 };
 
-// Item::ins: the v0.9 view of a v0.10 instruction. v0.10-only op or cop values become 63, which lies in
+// Item::ins10: the v0.10 view of a v0.11 instruction. The MODE1 stores become op 127, which names no
+// lab::v10::Op enumerator, so the projection never equals a decoded v0.10 word.
+lab::v10::Instruction v10_projection(const Instruction& i) {
+  constexpr int kV10Ops = static_cast<int>(lab::v10::Op::fext_se_i) + 1;
+  auto op10 = [](Op o) {
+    const int v = static_cast<int>(o);
+    return static_cast<lab::v10::Op>(v < kV10Ops ? v : 127);
+  };
+  lab::v10::Instruction r{};
+  r.op = op10(i.op);
+  r.cond = static_cast<lab::v10::Cond>(static_cast<int>(i.cond));
+  r.rn = i.rn; r.rx = i.rx; r.ry = i.ry; r.ireg = i.ireg; r.imm = i.imm; r.delayed = i.delayed;
+  r.ra = i.ra; r.rs = i.rs; r.rxa = i.rxa; r.rya = i.rya;
+  r.cop = op10(i.cop);
+  r.else_compute = i.else_compute; r.count = i.count; r.mreg = i.mreg;
+  r.dag = static_cast<lab::v10::Dag>(static_cast<int>(i.dag));
+  return r;
+}
+
+// Item::ins: the v0.9 view of a v0.11 instruction. v0.10-only op or cop values become 63, which lies in
 // the range of lab::v9::Op but names no enumerator, so the projection never equals a decoded v0.9 word.
 lab::v9::Instruction v9_projection(const Instruction& i) {
   constexpr int kV9Ops = static_cast<int>(lab::v9::Op::dag_store_abs) + 1;
@@ -1470,14 +1515,14 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
           // Relocated against the extern (value 0) or against `sync` (value = label offset).
           const std::int64_t a = static_cast<std::int64_t>(value) + k;
           if (a < -0x800000 || a > 0x7FFFFF) fail("relocation addend of " + expr + " = " + hexs(a) + " outside the 24-bit two's-complement range");
-          it.ins10.imm = static_cast<std::uint32_t>(a) & 0xFFFFFFu;
+          it.ins11.imm = static_cast<std::uint32_t>(a) & 0xFFFFFFu;
         } else if (k == 0) {
           if (value > 0xFFFFFF) fail("branch target " + fix->symbol + " = " + hexs(value) + " outside 24 bits");
-          it.ins10.imm = value;
+          it.ins11.imm = value;
         } else {
           const std::int64_t t = static_cast<std::int64_t>(value) + k;
           if (t < 0 || t > 0xFFFFFF) fail("branch target " + expr + " = " + hexs(t) + " outside 0..0xFFFFFF (TR p. A-46)");
-          it.ins10.imm = static_cast<std::uint32_t>(t);
+          it.ins11.imm = static_cast<std::uint32_t>(t);
         }
         break;
       case RelocKind::abs32: {
@@ -1487,12 +1532,12 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
                "(type 3, MODULE-PACKAGING.md s.3)");
         if (k < -0x80000000LL || k > 0x7FFFFFFFLL) fail("addend of " + expr + " outside the 32-bit two's-complement range");
         if (frame.relocatable) {
-          it.ins10.imm = static_cast<std::uint32_t>(k);
+          it.ins11.imm = static_cast<std::uint32_t>(k);
         } else {
           const std::int64_t t = static_cast<std::int64_t>(value) + k;
           if (fix->unsigned_field ? (t < 0 || t > 0xFFFFFFFFLL) : (t < -0x80000000LL || t > 0xFFFFFFFFLL))
             fail("value of " + expr + " = " + hexs(t) + (fix->unsigned_field ? " outside 0..0xFFFFFFFF (TR p. A-63)" : " does not fit in 32 bits"));
-          it.ins10.imm = static_cast<std::uint32_t>(t);
+          it.ins11.imm = static_cast<std::uint32_t>(t);
         }
         break;
       }
@@ -1502,25 +1547,26 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
                " would need a type 6 relocation, which lab.obj.v1 does not emit (MODULE-PACKAGING.md s.3)");
         if (frame.object_style) {
           if (value > 0xFFFFFF) fail("symbol " + fix->symbol + " outside 24 bits");
-          it.ins10.imm = value;  // asm21k object field: raw symbol value, linker subtracts P
+          it.ins11.imm = value;  // asm21k object field: raw symbol value, linker subtracts P
         } else {
           if (rel < -0x800000 || rel > 0x7FFFFF) fail("PC-relative distance to " + fix->symbol + " outside the 24-bit range");
-          it.ins10.imm = static_cast<std::uint32_t>(rel) & 0xFFFFFFu;
+          it.ins11.imm = static_cast<std::uint32_t>(rel) & 0xFFFFFFu;
         }
         break;
       case RelocKind::pcrel6:
         if (external) fail("6-bit PC-relative branch to external symbol " + fix->symbol + " is not supported");
         if (rel < -32 || rel > 31) fail("6-bit PC-relative distance to " + fix->symbol + " = " + std::to_string(rel) + " outside -32..31 (TR p. A-51)");
-        it.ins10.imm = static_cast<std::uint32_t>(rel) & 0x3Fu;
+        it.ins11.imm = static_cast<std::uint32_t>(rel) & 0x3Fu;
         break;
     }
     if (relocs) relocs->push_back(Reloc{it.addr, index, fix->symbol, fix->kind, external, value, k});
   }
-  Encoded e = encode(it.ins10);
+  Encoded e = encode(it.ins11);
   if (e.error != EncodeError::ok) fail(std::string("internal encoder rejection (") + to_string(e.error) + "): " + e.reason);
   it.word = *e.word;
   it.ok = true;
-  it.ins = v9_projection(it.ins10);
+  it.ins10 = v10_projection(it.ins11);
+  it.ins = v9_projection(it.ins11);
 }
 
 }  // namespace
@@ -1541,7 +1587,7 @@ Item assemble_statement(std::string_view statement, std::uint32_t addr, const st
   try {
     const auto toks = lex(s, 1);
     Parsed p = parse_instruction(toks);
-    it.ins10 = p.ins;
+    it.ins11 = p.ins;
     Lookup lookup = [&](const std::string& sym) -> std::optional<std::pair<std::uint32_t, bool>> {
       for (const auto& [k, v] : labels)
         if (upper(k) == upper(sym)) return std::make_pair(v, false);
@@ -1679,7 +1725,7 @@ Program assemble(std::string_view source, const Options& opt) {
     p.item.text = text;
     try {
       Parsed parsed = parse_instruction(body);
-      p.item.ins10 = parsed.ins;
+      p.item.ins11 = parsed.ins;
       p.fix = parsed.fix;
     } catch (const AsmError& e) {
       p.item.error = e.what();

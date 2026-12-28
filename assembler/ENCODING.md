@@ -28,12 +28,17 @@ Word = 48 bits. Bit 47 is the MSB. Fields not listed are 0.
 | `dag_load_imm` (v0.9) | Type 17, p. A-69 | as `load_imm`, UREG = DAG1 I/M/L/B register |
 | `dag_load_abs` / `dag_store_abs` (v0.9) | Type 14, p. A-63 | as `dm_load_abs` / `dm_store_abs`, UREG = DAG1 I/M/L/B register |
 | shifter `*_i` ops (v0.10) | Type 6 without data access, p. A-40 (syntax A-39) | 47-40 = `000 00010`, 39-38 blank, COND 37-33, 32-31 blank, DATAEX 30-27, 26-23 blank, bit 22 = 0, SHIFTOP 21-16, DATA 15-8, RN 7-4, RX 3-0 |
+| `mode1_store_abs` (v0.11) | Type 14, p. A-63 | 47-42 = `000 100`, G 41 = 0, D 40 = 1, UREG 39-32 = 0x7B (MODE1), ADDR 31-0 |
+| `mode1_store` (v0.11) | Type 15, p. A-66 (syntax A-65) | 47-45 = `101`, G 44 = 0, I 43-41, D 40 = 1, UREG 39-32 = 0x7B (MODE1), DATA 31-0 |
 | `nop` | Type 21, p. A-77 | all 0 |
 
 D and G come from TR Table A-5 (pp. A-20/A-21: DMD/D 0 = read, 1 = write; G 0 = DAG1 / data memory). U comes
 from Table A-5 p. A-22 (0 = premodify, no update; 1 = postmodify with update). The UREG codes come from
 TR Table A-9 (p. A-26): R0-R15 = 0x00-0x0F, I0-I7 = 0x10-0x17, M0-M7 = 0x20-0x27, L0-L7 = 0x30-0x37,
-B0-B7 = 0x40-0x47 (bits 7-4 select the column, bits 3-0 the row). Logical `dag` i/m/l/b = column 1/2/3/4.
+B0-B7 = 0x40-0x47, MODE1 = 0x7B (column 0111, row 1011) (bits 7-4 select the column, bits 3-0 the row).
+The brief cites Table A-9 as p. A-25; in the TR render the table title and body are on p. A-26 (A-25 holds
+Tables A-7/A-8). The asm21k rows `DM(0xC100) = MODE1;` -> `117b0000c100` and `MODE1 = DM(0x2, I2);` ->
+`a47b00000002` (research/g21k/fixtures) give the same UREG code (OBS). Logical `dag` i/m/l/b = column 1/2/3/4.
 F and R name the same universal register, so `F1 = DM(...)` and `R1 = DM(...)` give the same word.
 
 COND (UM Table 3-4, pp. 3-13 to 3-15; the TR condition names are on pp. A-13/A-14): EQ 0, LT 1, LE 2, NE 16, GE 17, GT 18,
@@ -134,6 +139,15 @@ Table B-9 p. B-101, Table B-11 p. B-105). The encoder rejects registers outside 
 - `jump_pc6` and `call_pc6` with `cop = nop` are encodable as Type 9 with COMPUTE 0. The text
   assembler never selects them, because `JUMP (PC, n)` without a compute is Type 8.
 
+- v0.11 (DOMAIN_V11 s.1, D-033): `encode(const lab::v11::Instruction&)` adds `mode1_store_abs` (imm)
+  and `mode1_store` (ireg 0-7, imm). Both take `cond = always` (`bad_cond`), no cop (`bad_cop`), no ELSE
+  (`bad_else`), and every other field at its default (`bad_field`; for `mode1_store_abs` that includes
+  `ireg`). `ireg` > 7 is `bad_register`. A v0.10 op goes through the v0.10 encoder unchanged (same error,
+  word and reason; assembler.v11.encode checks this on random field sets). A mode1 op as the cop of
+  `rts`/`jump_pc6`/`call_pc6` is `bad_cop`. `op_from_name_v11` etc. add the two names. lab-asm assembles
+  into `lab::v11::Instruction` (`Item::ins11`); `Item::ins10` and `Item::ins` are the v0.10 / v0.9
+  projections, with op values 127 / 63 for a v0.11-only op, so they never equal a v0.10 / v0.9 decode.
+
 ## Text assembler (`lab-asm`, `lab_assembler::assemble`)
 
 Accepted syntax, case-insensitive, with optional spaces:
@@ -158,6 +172,15 @@ Accepted syntax, case-insensitive, with optional spaces:
   the compute of `JUMP|CALL (PC, n)` and `RTS` (with ELSE as before). An immediate operand selects
   Type 6 without data access, with `[IF c]`. `<data8>` is -128..127 (decimal or hex); bit6 and len6 are
   0..63 each.
+- v0.11 (DOMAIN_V11 s.1): `DM(<addr32>) = MODE1` (Type 14, `mode1_store_abs`) and `DM(<data32>, Ia) = MODE1`
+  (Type 15, `mode1_store`, a = 0-7). The address or modifier takes the same literals and the same symbolic
+  `sym [+|- k]` forms (abs32 fixup, lab.obj.v1 type 3 relocation) as `DM(...) = Rk`, e.g.
+  `DM(_out0, I7) = MODE1`. No condition (Types 14/15 have no COND field). Rejected with a diagnostic:
+  every load into MODE1 (`MODE1 = DM(...)`, `MODE1 = PM(...)`, `MODE1 = <data|sym>`, `MODE1 = Rk`);
+  `Rk = MODE1`; `PM(...) = MODE1`; MODE1 in Type 3/4 (`DM(Ia, Mb)`, `DM(Mb, Ia)`, `DM(Ia, <data6>)`,
+  `IF TRUE DM(<n>, Ia)`); MODE1 with a parallel compute; and a DM store of any other system register
+  (MODE2, ASTAT, STKY, IMASK, IRPTL, USTAT1/2, PX, LCNTR, ...). `LCNTR = MODE1, DO ...` stays rejected
+  (DOMAIN_V7 s.1).
 - `LCNTR = <1..0xFFFF>, DO <label> UNTIL LCE`, `LCNTR = <n>, DO (PC, <n|label>) UNTIL LCE`
   and `LCNTR = Rk, DO ... UNTIL LCE`. `DO label` and `DO (PC, label)` both encode label minus the DO address.
 

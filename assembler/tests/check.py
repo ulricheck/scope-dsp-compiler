@@ -111,7 +111,9 @@ PINNED: dict[str, tuple[int, int]] = {
     "v8 words": (695, 651), "v8 linked": (695, 651),
     # v9 (g21k lane f70c830, applied only when the tables are present): the 67 rejected rows are PM/DAG2,
     # COND != TRUE, MODIFY, compute + move and non-DAG1 uregs (DOMAIN_V9 s.1), reviewed row by row.
-    "v9 words": (800, 733), "v9 linked": (800, 733),
+    # v0.11 (D-033) accepts one more: f16_v9.asm 814 `DM(0xC100) = MODE1;` -> 117b0000c100, bit-exact
+    # against asm21k (mode1_store_abs, Type 14 UREG 0x7B). `MODE1 = DM(I0, M0)` (809) stays rejected.
+    "v9 words": (800, 734), "v9 linked": (800, 734),
     # v10 (g21k lane af5e9e7, applied only when present): the 100 rejected rows are conditional branch +
     # parallel compute without ELSE (30, HV-par), shifter + data access (16), EXP/LEFTZ/LEFTO/FPACK/FUNPACK
     # (29) and the SV/SZ/NOT SV/NOT SZ conditions (25), DOMAIN_V10 s.1, reviewed by diagnostic class.
