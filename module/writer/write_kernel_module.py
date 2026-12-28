@@ -2,7 +2,7 @@
 """Build a G4 kernel module (.dsp, plain 0x521c COFF) from a lab.obj.v1 object and a kernel .abi.
 
 Binding interface: include/lab/MODULE-PACKAGING.md s.4 with amendments G4-A1 (s.6)
-and G4-A2 (s.7), D-031. Field evidence: module/WRITER.md s.8.
+G4-A2 (s.7), G4-A3 (s.8) and G4-A4 (s.9), D-031. Field evidence: module/WRITER.md s.8.
 
 - seg_sync: the object words and relocations. Imports (EXT, scnum 0): input0..
   input<nIn-1> and ret_sync. Defined (STAT): sync = seg_sync word 0, _out<j> =
@@ -14,7 +14,9 @@ and G4-A2 (s.7), D-031. Field evidence: module/WRITER.md s.8.
   region in .abi slot order (state 1, state_array/param_array N, circ L + 1),
   no preset words (HYP-P2). Initial values: 0, except the circ pointer = buffer
   start as a type-4 relocation against _priv (G4-A2, G4-4). param_array words
-  are 0 (HYP-P4).
+  are 0 (HYP-P4). G4-A4: the region is sized max(s.2 layout, highest referenced
+  _priv offset + 1); words past the s.2 layout are scratch words of routed
+  params (0, Type 14 only, written and read, contiguous after the layout).
 - seg_desc: nIn, 0, nS, syncCycles, 0, flags 0, then type/min/max per pad:
   0x8001 i32 full range, 0x8002 f32 -1.0f..1.0f (HYP-P3); inputs, then outputs.
 - seg_name: module short/long name, then short/long name per pad (from the .abi).
@@ -165,7 +167,7 @@ def name_words(strings: list[str]) -> list[int]:
 
 
 def check_site(r: dict, w: int, lay: dict, n: int) -> None:
-    """Allowed symbol/form pairs (MODULE-PACKAGING.md s.2, s.3)."""
+    """Allowed symbol/form pairs (MODULE-PACKAGING.md s.2, s.3; scratch words G4-A4 s.9)."""
     sym, t, k, top = r["symbol"], r["type"], r["addend"], w >> 40
     where = f"seg_sync[{r['word']}] {sym}"
     m_in, m_out = re.fullmatch(r"input(\d+)", sym), re.fullmatch(r"_out(\d+)", sym)
@@ -180,7 +182,10 @@ def check_site(r: dict, w: int, lay: dict, n: int) -> None:
         ok = t == 3 and top in (0xAE, 0xAF) and k == 0 and int(m_out.group(1)) < lay["nS"] \
             and m_out.group(1) == str(int(m_out.group(1)))
     elif sym == "_priv":
-        ok = t == 3 and top in (0x0F, 0x10, 0x11) and 0 <= k < lay["priv_size"]
+        ok = t == 3 and top in (0x0F, 0x10, 0x11) and k >= 0
+        if ok and k >= lay["priv_size"] and top == 0x0F:
+            raise KmodError(f"{where}: scratch word _priv + {k} (past the s.2 layout of {lay['priv_size']} words) "
+                            "is referenced by Type 17; scratch words are only Type 14 DM(_priv + k) (G4-A4)")
         if ok and top == 0x0F:
             ok = ((w >> 32) & 0xFF) >> 4 in (1, 4)     # Type 17 into an I or B register (TR Table A-9)
     else:
@@ -189,15 +194,39 @@ def check_site(r: dict, w: int, lay: dict, n: int) -> None:
         raise KmodError(f"{where}: type {t}, addend {k} or instruction form (top byte 0x{top:02x}) not allowed")
 
 
+def scratch_words(obj: dict, lay: dict) -> list[int]:
+    """G4-A4 (s.9): _priv offsets past the s.2 layout. They must follow the layout contiguously
+    (no gap, no unreferenced word) and each must be written (Type 14 store) and read (Type 14 load)."""
+    uses: dict[int, set[int]] = {}
+    for r in obj["relocs"]:
+        if r["symbol"] == "_priv" and r["addend"] >= lay["priv_size"]:
+            uses.setdefault(r["addend"], set()).add(obj["words"][r["word"]] >> 40)
+    offs = sorted(uses)
+    want = list(range(lay["priv_size"], lay["priv_size"] + len(offs)))
+    if offs != want:
+        gap = sorted(set(range(lay["priv_size"], offs[-1] + 1)) - set(offs))
+        raise KmodError(f"_priv offsets {offs} past the s.2 layout ({lay['priv_size']} words) leave a gap at {gap}: "
+                        "scratch words must follow the layout contiguously (G4-A4)")
+    for k in offs:
+        if 0x11 not in uses[k] or 0x10 not in uses[k]:
+            raise KmodError(f"scratch word _priv + {k} is {'never written' if 0x11 not in uses[k] else 'never read'}"
+                            " by Type 14: a routed param is stored and loaded through it (G4-A4)")
+    return offs
+
+
 def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[bytes, dict]:
     lay = layout(abi)
     n_in, n_s, pb = lay["nIn"], lay["nS"], lay["priv_base"]
     words, n = list(obj["words"]), len(obj["words"])
+    for r in obj["relocs"]:
+        check_site(r, words[r["word"]], lay, n)
+    scratch = scratch_words(obj, lay)
+    slot_words = lay["priv_size"]
+    priv_size = slot_words + len(scratch)
     value = {"sync": 0, "_priv": pb}
     value.update({f"_out{j}": 5 + j for j in range(n_s)})
     sync_relocs = []
     for r in obj["relocs"]:
-        check_site(r, words[r["word"]], lay, n)
         if r["symbol"] in value:                      # defined: field = sym.value + addend
             mask, width = FIELD[r["type"]]
             v = value[r["symbol"]] + r["addend"]
@@ -210,7 +239,7 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
     cyc = flow_model.model_words(obj["words"], obj["relocs"], trips)
     sync_cycles = max(cyc["sync_cycles"], n)
     # seg_mod
-    mod = [0] * (pb + lay["priv_size"])
+    mod = [0] * (pb + priv_size)                     # scratch words: 0 (G4-A4)
     mod_relocs = [C.Reloc(2, "sync", 4)] + [C.Reloc(6 + n_s + i, f"input{i}", 4) for i in range(n_in)]
     for p in lay["priv"]:
         if p["kind"] == "circ":
@@ -232,10 +261,8 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
     symbols = [C.Symbol(f"input{i}") for i in range(n_in)] + [C.Symbol("ret_sync")]
     symbols.append(C.Symbol("sync", 0, "seg_sync", C.C_STAT))
     symbols += [C.Symbol(f"_out{j}", 5 + j, "seg_mod", C.C_STAT) for j in range(n_s)]
-    if lay["priv_size"]:
+    if priv_size:
         symbols.append(C.Symbol("_priv", pb, "seg_mod", C.C_STAT))
-    elif any(r["symbol"] == "_priv" for r in obj["relocs"]):
-        raise KmodError("_priv referenced but the .abi has no private slot")
     data = C.build(sections, symbols, flags=0, timdat=0)
     facts = {
         "schema": "lab.module.kfacts.v1",
@@ -251,7 +278,8 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
                                      "seg_mod_word": 6 + n_s + i} for i, s in enumerate(lay["pads"])},
             "outputs": {f"_out{j}": {"slot": s["name"], "type": s["type"], "seg_mod_word": 5 + j}
                         for j, s in enumerate(lay["outs"])},
-            "priv_base": pb, "priv_size": lay["priv_size"],
+            "priv_base": pb, "priv_size": priv_size, "slot_words": slot_words,
+            "scratch": [{"off": k, "seg_mod_word": pb + k} for k in scratch],
             "private": [{"slot": p["name"], "kind": p["kind"], "type": p["type"], "off": p["off"], "size": p["size"]}
                         for p in lay["priv"]],
         },

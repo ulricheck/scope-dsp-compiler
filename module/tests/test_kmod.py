@@ -147,6 +147,8 @@ def t_build(a):
             kinds |= {s["kind"] for s in W.parse_abi(os.path.join(a.root, k["abi"]))["slots"]}
     check(kinds == ALL_KINDS, f"own test sources cover {sorted(kinds)}, need {sorted(ALL_KINDS)}")
     first = build_all(a)
+    check(any(f["layout"]["scratch"] for k, _, f, _ in first if k["pin"] != "-"),
+          "no own test source routes a param through a scratch word (G4-A4)")
     os.environ["TZ"] = "Pacific/Kiritimati"
     os.environ["SOURCE_DATE_EPOCH"] = "1234567890"
     second = {k["name"]: d for k, d, _, _ in build_all(a, ".again")}
@@ -160,10 +162,22 @@ def t_build(a):
         check(facts["sections"]["seg_sync"]["words"] == len(obj["words"]), f"{k['name']}: seg_sync length")
         # cross-check against the layout the llvm lane writes into the .s header, when present
         with open(os.path.join(a.root, k["source"]), encoding="utf-8") as fh:
-            m = re.search(r"Module: pads (\d+), outputs (\d+), private words (\d+)", fh.read())
-        if m:
-            got = (facts["numIn"], facts["numSyncOut"], facts["layout"]["priv_size"])
-            check(got == tuple(map(int, m.groups())), f"{k['name']}: layout {got} != .s header {m.groups()}")
+            text = fh.read()
+        lay = facts["layout"]
+        m = re.search(r"Module: pads (\d+), outputs (\d+), private words (\d+)", text)
+        if m:   # the header count may name the whole region or the s.2 layout alone (G4-A4 leaves it open)
+            got = (facts["numIn"], facts["numSyncOut"])
+            check(got == tuple(map(int, m.groups()[:2])) and int(m.group(3)) in (lay["priv_size"], lay["slot_words"]),
+                  f"{k['name']}: layout {got}, private {lay['priv_size']}/{lay['slot_words']} != .s header {m.groups()}")
+        # G4-A4: `scratch <param> <off>` header lines = the writer's scratch words, params in .abi slot order
+        hdr = [(p, int(o, 0)) for p, o in re.findall(r"^\s*\*?\s*scratch\s+(\w+)\s+(0x[0-9a-fA-F]+|\d+)\b", text, re.M)]
+        check([o for _, o in hdr] == [x["off"] for x in lay["scratch"]],
+              f"{k['name']}: scratch words {lay['scratch']} != .s header {hdr}")
+        params = [x["name"] for x in W.parse_abi(os.path.join(a.root, k["abi"]))["slots"] if x["kind"] == "param"]
+        names = [p for p, _ in hdr]
+        check(all(p in params for p in names) and names == sorted(names, key=params.index),
+              f"{k['name']}: scratch params {names} are not scalar params in .abi slot order")
+        check(lay["priv_size"] == lay["slot_words"] + len(lay["scratch"]), f"{k['name']}: private size")
         print(f"{k['name']}\t{facts['size']} bytes\tsyncCycles {facts['syncCycles']}\t"
               f"(model {facts['syncCycles_model']}, {len(obj['words'])} words)\t{h}")
 
@@ -177,6 +191,9 @@ def t_reader(a):
               (facts["numIn"], facts["numSyncOut"], facts["syncCycles"]), f"{k['name']}: descriptor")
         check(f.get("names") == facts["names"], f"{k['name']}: names")
         check(f.get("private", {}).get("words") == facts["layout"]["priv_size"], f"{k['name']}: private size")
+        check(f.get("private", {}).get("slot_words") == facts["layout"]["slot_words"]
+              and f["private"].get("scratch") == [x["off"] for x in facts["layout"]["scratch"]],
+              f"{k['name']}: scratch words (reader {f.get('private')})")
         check(f.get("imports") == facts["imports"], f"{k['name']}: imports")
 
 
@@ -204,6 +221,8 @@ def t_reimpl(a):
         code, mod = expect_image(obj, facts, pmb, dmb, {}, None)
         check(rep["seg_sync_relocated"] == code, f"{k['name']}: relocated seg_sync differs from the link invariant")
         check(rep["seg_mod_relocated"] == mod, f"{k['name']}: relocated seg_mod (pads, private region)")
+        for x in facts["layout"]["scratch"]:
+            check(rep["seg_mod_relocated"][x["seg_mod_word"]] == "00000000", f"{k['name']}: scratch {x} not 0")
         exits = [f"0x{pmb + r['word']:04x}" for r in obj["relocs"] if r["symbol"] == "ret_sync"]
         check(rep["activation_ops"] == [["patch", exits, f"0x{RET_SYNC:x}"], ["set", f"0x{FIRSTSYNC:x}",
                                                                               f"0x{pmb:x}"]], f"{k['name']}: activation")
@@ -250,7 +269,7 @@ def t_link(a):
             with open(mp, "w", encoding="utf-8") as fh:
                 json.dump({f"input{i}": f"0x{v:x}" for i, v in inputs.items()}, fh)
             cmd = [sys.executable, "-I", tool, dsp, "--map", mp, "--dsp", str(dsp_no), "--loader", loader,
-                   "--sndpulsar", a.sndpulsar, "--work", a.work]
+                   "--sndpulsar", a.sndpulsar, "--work", a.work, "--abi", os.path.join(a.root, k["abi"])]
             if pmb is not None:
                 cmd += ["--pm-base", hex(pmb), "--dm-base", hex(dmb)]
             r = run(cmd)
@@ -272,9 +291,13 @@ def t_link(a):
             check(img["outputs"] == {f"_out{j}": f"0x{s:04x}" for j, s in enumerate(slots)}, f"{k['name']}: slots")
             check(img["inputs"] == {f"input{i}": f"0x{inputs.get(i, NULL):04x}" for i in range(facts["numIn"])},
                   f"{k['name']}: inputs")
-            pb = facts["layout"]["priv_base"]
-            check(img["private"] == ({"base": f"0x{dm_b + pb:04x}", "words": facts["layout"]["priv_size"]}
-                                     if facts["layout"]["priv_size"] else {"base": None, "words": 0}), "private")
+            lay = facts["layout"]
+            pb = lay["priv_base"]
+            want = ({"base": f"0x{dm_b + pb:04x}", "words": lay["priv_size"]} if lay["priv_size"]
+                    else {"base": None, "words": 0})
+            want.update(slot_words=lay["slot_words"],
+                        scratch=[{"off": x["off"], "addr": f"0x{dm_b + x['seg_mod_word']:04x}"} for x in lay["scratch"]])
+            check(img["private"] == want, f"{k['name']} dsp{dsp_no}: private {img['private']} != {want}")
             check(img["entry"] == f"0x{pm_b:04x}" and img["ret_sync"] == f"0x{RET_SYNC:04x}", "entry/ret_sync")
     print(f"link_image loaders: {loader}")
 
@@ -423,8 +446,89 @@ def t_negative(a):
     reader_rejects("syncCycles below the code length", lambda s, y: s[2].words.__setitem__(3, 3))
     other = os.path.join(a.root, rows["kscalar"]["abi"])
     reader_rejects("--abi of another kernel", abi_path=other)
-    # link_image: bad placements and maps
+    # G4-A4 scratch words (kroute: s.2 layout 10 words, scratch d = 10, s = 11)
+    kr = rows["kroute"]
+    krp = assemble(a, os.path.join(a.root, kr["source"]), os.path.join(a.work, "kroute.obj.json"))
+    kra = W.parse_abi(os.path.join(a.root, kr["abi"]))
+    with open(krp, encoding="utf-8") as fh:
+        kr_obj = json.load(fh)
+
+    def kr_rejects(what, mutate, needle):
+        o = copy.deepcopy(kr_obj)
+        mutate(o)
+        p = os.path.join(a.work, "bad_kroute.obj.json")
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(o, separators=(",", ":")) + "\n")
+        try:
+            W.build(W.read_obj(p), kra)
+            check(False, f"writer accepted: {what}")
+        except (W.KmodError, flow_model.FlowError, C.WriterError) as e:
+            check(needle in str(e), f"writer refuses {what} for another reason: {e}")
+            print(f"writer refuses {what}: {e}")
+
+    def priv_at(o, word, k):
+        next(r for r in o["relocs"] if r["word"] == word).update(addend=k)
+        o["words"][word] = f"{(int(o['words'][word], 16) & ~0xFFFFFFFF) | k:012x}"
+
+    kr_rejects("scratch gap (s at 12, 11 unused)", lambda o: (priv_at(o, 9, 12), priv_at(o, 10, 12)), "gap")
+    kr_rejects("scratch past the layout leaving a gap (d at 11 only)",
+               lambda o: (priv_at(o, 4, 11), priv_at(o, 5, 11), priv_at(o, 9, 13), priv_at(o, 10, 13)), "gap")
+    kr_rejects("scratch referenced only by Type 17", lambda o: priv_at(o, 0, 12), "Type 17")
+    kr_rejects("scratch word never read (M1 loads d)", lambda o: priv_at(o, 10, 10), "never read")
+    kr_rejects("scratch word never written (s stored to d)", lambda o: priv_at(o, 9, 10), "never written")
+    data_kr, facts_kr = W.build(W.read_obj(krp), kra)
+    check(facts_kr["layout"]["scratch"] == [{"off": 10, "seg_mod_word": 21}, {"off": 11, "seg_mod_word": 22}]
+          and facts_kr["layout"]["slot_words"] == 10 and facts_kr["layout"]["priv_size"] == 12, "kroute scratch facts")
+    good_kr = os.path.join(a.work, "good_kroute.dsp")
+    with open(good_kr, "wb") as fh:
+        fh.write(data_kr)
+    krabi = os.path.join(a.root, kr["abi"])
+    check(read_module.read(good_kr, krabi)[1] == [], "baseline kroute module not reader-clean")
+
+    def kr_reader_rejects(what, mut, needle):
+        o = W.read_obj(krp)
+        d, _ = W.build(o, kra)
+        r = read_module.Reader(d)
+        r.parse()
+        secs = []
+        for sx in r.secs:
+            space = "PM" if sx["flags"] == 1 else "DM"
+            ws = 6 if space == "PM" else 5
+            words = [int.from_bytes(sx["data"][ws * i:ws * i + (6 if space == "PM" else 4)], "big")
+                     for i in range(sx["size"] // ws)]
+            secs.append(C.Section(sx["name"], space, words,
+                                  [C.Reloc(v, r.byidx[x]["name"], t) for v, x, t in sx["relocs"]]))
+        names = [x.name for x in secs]
+        syms = [C.Symbol(sy["name"], sy["value"], None if sy["scnum"] == 0 else names[sy["scnum"] - 1], sy["sclass"])
+                for sy in r.syms]
+        mut(secs)
+        p = os.path.join(a.work, "mut_kroute.dsp")
+        with open(p, "wb") as fh:
+            fh.write(C.build(secs, syms))
+        _, errs = read_module.read(p, krabi)
+        check(any(needle in e for e in errs), f"reader accepted or other reason: {what}: {errs}")
+        print(f"reader rejects {what}: {errs[:2]}")
+        return p
+
+    kpb = facts_kr["layout"]["priv_base"]
+    kr_reader_rejects("unreferenced private word after the scratch words", lambda x: x[1].words.append(0),
+                      "not referenced")
+    kr_reader_rejects("scratch word referenced by Type 17", lambda x: x[0].words.__setitem__(
+        0, (x[0].words[0] & ~0xFFFFFFFF) | (kpb + 11)), "other than Type 14")
+    kr_reader_rejects("scratch word never read", lambda x: x[0].words.__setitem__(
+        10, (x[0].words[10] & ~0xFFFFFFFF) | (kpb + 10)), "never read")
+    nz = kr_reader_rejects("scratch word not 0", lambda x: x[1].words.__setitem__(kpb + 11, 7), "initial values")
     tool = os.path.join(MOD, "loader", "link_image.py")
+    r = run([sys.executable, "-I", tool, nz, "--abi", krabi])
+    check(r.returncode == 1 and "not 0" in r.stderr, f"link_image accepted a non-zero scratch word: {r.stderr}")
+    big = os.path.join(a.work, "big.abi")
+    with open(big, "w", encoding="utf-8") as fh:
+        fh.write("kernel kroute\nslot 0 buf circ f32 0xC240 16 0xC210\n")
+    r = run([sys.executable, "-I", tool, good_kr, "--abi", big])
+    check(r.returncode == 1 and r.stdout == "", f"link_image accepted an .abi layout larger than the region: {r.stderr}")
+    r = run([sys.executable, "-I", tool, good_kr])
+    check(r.returncode == 0 and json.loads(r.stdout)["private"]["scratch"] is None, "link_image without --abi")
+    # link_image: bad placements and maps
     for args, rc, what in ((["--pm-base", "0x8100"], 1, "PM placement in the OS reservation"),
                            (["--pm-base", "0x97F0"], 1, "seg_sync past the PM heap"),
                            (["--dm-base", "0xDFF0"], 1, "seg_mod past the DM heap"),
@@ -461,13 +565,18 @@ FLOW_CASES = [  # (name, body, trips, expected cycles or None for a refusal); al
      "F3 = F3 + F3;\ne: F4 = F4 + F4;\nX", {}, None),
     ("recursion", "CALL (PC, s);\nX\ns: CALL (PC, s);\nRTS;", {}, None),
     ("conditional exit", "IF EQ JUMP ret_sync (DB);\nNOP;\nNOP;\nX", {}, None),
+    # G4-A4 routed param: pad read (+1 entry), store, Type 14 load into M0, then the DAG access (+1)
+    ("routed param: scratch load into M0 then DAG use", "R2 = DM(input0, I7);\nDM(_priv + 0) = R2;\n"
+     "M0 = DM(_priv + 0);\nR1 = DM(I0, M0);\nX", {}, 9),
+    ("same, scratch load into a data register (no stall)", "R2 = DM(input0, I7);\nDM(_priv + 0) = R2;\n"
+     "R3 = DM(_priv + 0);\nR1 = DM(I0, M0);\nX", {}, 8),
 ]
 EXIT = "JUMP ret_sync (DB);\nNOP;\nNOP;"
 
 
 def t_cycles(a):
     for name, body, trips, want in FLOW_CASES:
-        src = (".SEGMENT /PM seg_sync;\n.EXTERN ret_sync, input0, _out0;\n.GLOBAL t_sync;\nt_sync:\n"
+        src = (".SEGMENT /PM seg_sync;\n.EXTERN ret_sync, input0, _out0, _priv;\n.GLOBAL t_sync;\nt_sync:\n"
                + body.replace("X", EXIT) + "\n.ENDSEG;\n")
         p = os.path.join(a.work, "flow.s")
         with open(p, "w", encoding="utf-8") as fh:

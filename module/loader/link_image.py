@@ -4,6 +4,7 @@
     link_image.py MODULE.dsp [--pm-base ADDR] [--dm-base ADDR] [--dsp N]
                   [--input inputN=ADDR ...] [--map MAP.json]
                   [--loader reimpl|upstream|both] [--sndpulsar DIR] [--work DIR]
+                  [--abi KERNEL.abi]
 
 MAP.json is {"input0": "0xC100", ...} (inputN -> DM address of the source sync slot);
 --input adds or overrides entries. An unlinked input reads `_null` (DOC-3P). Every
@@ -18,7 +19,13 @@ allocated slot per _out<j>, the private-region base, the entry and the exit site
 --loader reimpl (default) uses loader/reimpl_check.py (no upstream code). upstream
 runs the pinned snd-pulsar host-only loader through loader/upstream_harness.py
 (LAB_SNDPULSAR_DIR or --sndpulsar; exit 77 if absent). both runs the two and
-exits 1 unless the images are identical. The OS image is the synthetic stub of
+exits 1 unless the images are identical.
+
+--abi (G4-A4, MODULE-PACKAGING.md s.9): the kernel .abi is re-read here (slot layout
+only) and the private words past it are reported as `private.scratch` (offset and DM
+address per scratch word; they may change during a run and are not state). Without
+--abi `private.scratch` is null (unknown). Exit 1 if the module has fewer private words
+than the layout or a scratch word is not 0 in the linked image. The OS image is the synthetic stub of
 loader/os_stub.py, so the PM/DM placement is synthetic (real OS images reserve more).
 Exit: 0 ok, 1 rejected or mismatch, 2 usage, 77 upstream checkout absent.
 """
@@ -56,6 +63,43 @@ def parse_map(a) -> dict[int, int]:
     return out
 
 
+def slot_words(path: str) -> int:
+    """Private words of the s.2 slot layout (state 1, arrays N, circ L + 1), from the .abi alone."""
+    n = 0
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            t = line.split("#", 1)[0].split()
+            if not t or t[0] != "slot":
+                continue
+            if t[3] == "state":
+                n += 1
+            elif t[3] in ("state_array", "param_array"):
+                n += int(t[6], 0)
+            elif t[3] == "circ":
+                n += int(t[6], 0) + 1
+            elif t[3] not in ("sync_in", "param", "sync_out"):
+                raise ValueError(f"{path}: unknown slot kind {t[3]!r}")
+    return n
+
+
+def add_scratch(img: dict, abi: str | None) -> None:
+    pv = img["private"]
+    if abi is None:
+        pv["scratch"] = None
+        return
+    n = slot_words(abi)
+    if pv["words"] < n:
+        raise reimpl_check.LoaderReject(f"module has {pv['words']} private words, the .abi layout needs {n}")
+    base, modb = (int(pv["base"], 16) if pv["base"] else 0), int(img["seg_mod"]["base"], 16)
+    pv["slot_words"] = n
+    pv["scratch"] = []
+    for k in range(n, pv["words"]):
+        a = base + k
+        if int(img["seg_mod"]["words"][a - modb], 16) != 0:
+            raise reimpl_check.LoaderReject(f"scratch word _priv + {k} is not 0 in the linked image (G4-A4)")
+        pv["scratch"].append({"off": k, "addr": f"0x{a:04x}"})
+
+
 def run_upstream(root: str, module: str, kw: dict, work: str | None) -> dict:
     import upstream_harness as H
     why = H.verify_checkout(root)
@@ -83,6 +127,7 @@ def main(argv=None) -> int:
     ap.add_argument("--loader", choices=("reimpl", "upstream", "both"), default="reimpl")
     ap.add_argument("--sndpulsar", default=os.environ.get("LAB_SNDPULSAR_DIR", ""))
     ap.add_argument("--work")
+    ap.add_argument("--abi")
     a = ap.parse_args(argv)
     try:
         kw = {"pm_base": a.pm_base, "dm_base": a.dm_base, "inputs": parse_map(a), "dsp": a.dsp}
@@ -110,6 +155,11 @@ def main(argv=None) -> int:
         print(f"link_image: loaders disagree in {diff}", file=sys.stderr)
         return 1
     out = dict(vals[0])
+    try:
+        add_scratch(out, a.abi)
+    except (reimpl_check.LoaderReject, OSError, ValueError, IndexError) as e:
+        print(f"link_image: {e}", file=sys.stderr)
+        return 1
     out["loaders"] = sorted(images)
     json.dump(out, sys.stdout, indent=1)
     sys.stdout.write("\n")
