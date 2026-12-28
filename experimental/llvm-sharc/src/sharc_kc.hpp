@@ -24,7 +24,11 @@ namespace sharc {
 // ---------------------------------------------------------------- kernel ABI
 // Layer 2 of MEMORY-MODEL.md: each slot is one 32-bit SHARC word (or a
 // double-buffered pair of words for sync slots), bound to one pointer argument.
-enum class SlotKind { sync_in, sync_out, state, param };
+// Contract v0.9 (IR-SUBSET-V9.md §1) adds array slots (N words at a fixed DM
+// address, indexed through getelementptr) and circular state buffers (L words
+// at base B plus one state word holding the saved index pointer, accessed only
+// through the __sharc_circ_* builtins).
+enum class SlotKind { sync_in, sync_out, state, param, param_array, state_array, circ };
 enum class Scalar { f32, i32 };
 
 struct Slot {
@@ -32,8 +36,11 @@ struct Slot {
   std::string name;
   SlotKind kind{};
   Scalar type{};
-  std::uint32_t addr = 0;  // DM word address (sync: first word of the pair)
+  std::uint32_t addr = 0;  // DM word address (sync: first word of the pair; array/circ: element 0 = B)
+  std::uint32_t len = 1;   // array: N words; circ: L words; otherwise 1
+  std::uint32_t ptr = 0;   // circ: DM address of the saved index pointer word
 };
+bool is_array(SlotKind k);  // param_array, state_array
 
 struct Abi {
   std::string kernel;
@@ -41,6 +48,12 @@ struct Abi {
   std::uint32_t ret_sync = 0x8192;   // PM address of the OS ret_sync label (synthetic)
   unsigned max_regs = 16;            // R0..R(max_regs-1) usable
   std::vector<Slot> slots;           // indexed by argument number
+  // Flat word layout of the host-side slot vector used by the interpreter,
+  // the executors and the tests: slots in argument order; a scalar or sync
+  // slot is one word, an array N words, a circular buffer L words followed by
+  // its pointer word. For kernels without array/circ slots flat(arg) == arg.
+  std::size_t flat(unsigned arg) const;
+  std::size_t flat_size() const;
 };
 
 // Parses the line-based manifest (MEMORY-MODEL.md §4). Returns false and sets
@@ -65,6 +78,42 @@ struct CountedLoop {
   std::uint32_t const_count = 0;          // 1..0xFFFF when count is a constant, else 0
   int parent = -1;                        // index of the enclosing loop, -1 if outermost
   unsigned depth = 1;
+  // Contract v0.9 (IR-SUBSET-V9.md §2): the induction variable may index
+  // array slots. iv runs from `init` (a constant; 0 for a register count)
+  // through init + passes - 1, passes <= max_count.
+  const llvm::Value* iv = nullptr;
+  const llvm::Value* next = nullptr;      // iv + 1
+  std::uint32_t init = 0;
+  std::uint32_t max_count = 0;
+};
+
+// Contract v0.9 lowering plan of one memory instruction (IR-SUBSET-V9.md §2-§4).
+enum class Acc {
+  abs,      // array element at a constant address: Rn = DM(addr) / DM(addr) = Rn         (Type 14)
+  pre,      // a stream access that is not the last of its iteration: DM(0x0, Ik)         (Type 15)
+  post,     // the last stream access: DM(Ik, step) (Type 4, mreg < 0) or DM(Ik, Mm)      (Type 3)
+  circ,     // circ read(0) / write: DM(Ia, Mm); Mm = 0, or the fused constant step       (Type 3)
+  advance,  // standalone circ advance: a dummy read Rn = DM(Ia, Mm)                        (Type 3)
+  cursor,   // circ read at offset k: [DM(ptr) = Ia;] Ic = DM(ptr); Rn = DM(Ic, Mk); Rn = DM(0x0, Ic)
+  mload     // an i32 param load used only as a circ offset or step: Mm = DM(addr)       (Type 14)
+};
+struct MemAccess {
+  Acc kind = Acc::abs;
+  std::uint32_t addr = 0;  // abs, mload: DM address; cursor: the pointer word
+  int ireg = -1;           // I register (cursor: the buffer's own I register)
+  int creg = -1;           // cursor: the cursor I register
+  int mreg = -1;           // M register (post: -1 means the Type 4 immediate `step`)
+  std::int32_t step = 0;   // post with mreg < 0: Type 4 modify
+  bool sync_ptr = false;   // cursor: store Ia to the pointer word first
+  std::string what;        // comment
+};
+// One DAG1 register setup instruction (prologue, loop entry or epilogue).
+struct DagOp {
+  char reg = 'I';          // I, M, L or B
+  int index = 0;           // 0..7
+  enum How { imm, load, store } how = imm;  // Type 17, Type 14 load, Type 14 store
+  std::uint32_t value = 0; // imm: the value; load/store: the DM address
+  std::string comment;
 };
 
 // An integer range test on an i32 value X lowered with add_i32 flags
@@ -87,6 +136,11 @@ struct CheckedFunction {
   std::vector<const llvm::Instruction*> absorbed_list; // lowered implicitly (iv, exit tests, guards, branch fcmps)
   bool absorbed(const llvm::Instruction* i) const;
   std::vector<int> callees;                            // indices into CheckedKernel::funcs
+  // Contract v0.9 (kernel only): memory plan, DAG1 prologue (after entry),
+  // per-loop stream setup (before the DO) and epilogue (before the exit).
+  std::map<const llvm::Instruction*, MemAccess> mem;
+  std::vector<DagOp> prologue, epilogue;
+  std::map<int, std::vector<DagOp>> loop_setup;
 };
 
 struct CheckedKernel {
@@ -95,6 +149,7 @@ struct CheckedKernel {
   std::vector<CheckedFunction> funcs;    // [0] = kernel, then internal helpers
   bool uses_s2 = false;                  // compare/select extension used
   bool uses_cfg = false;                 // branches, loops or calls (subset S3/S4/S5)
+  bool uses_dag = false;                 // contract v0.9 DAG1 addressing (array streams, circ buffers)
   int func_index(const llvm::Function* f) const;
 };
 
@@ -129,6 +184,12 @@ std::optional<std::int32_t> v8_clip(std::int32_t x, std::int32_t y);
 // Builtins of kernels/sharc_kernel.h (IR-SUBSET-V8.md §4).
 enum class Builtin { none, mul_ssfr, float_q31, fix_q31, float_, float_by, fix, fix_by, trunc_by, clip };
 Builtin builtin_of(const std::string& name);
+// Contract v0.9 circular-buffer builtins (kernels/sharc_kernel.h, IR-SUBSET-V9.md §3).
+enum class Circ { none, read, write, advance };
+Circ circ_builtin_of(const std::string& name);
+// The index rule of the builtins: B + ((p - B + k) mod L) with a non-negative
+// mod (UM 4-10 for |k| < L). nullopt if p is outside [B, B + L) or |k| >= L.
+std::optional<std::uint32_t> circ_step(std::uint32_t p, std::uint32_t base, std::uint32_t len, std::int32_t k);
 
 // -------------------------------------------------------------- machine IR
 enum class MOp {
@@ -175,10 +236,22 @@ enum class MOp {
   fmin, fmax,     // Fd = MIN/MAX(Fa, Fb)
   fix, fix_by,    // Rd = FIX Fa [BY Rb]
   trunc, trunc_by,// Rd = TRUNC Fa [BY Rb]
-  ffloat, ffloat_by // Fd = FLOAT Ra [BY Rb]
+  ffloat, ffloat_by,// Fd = FLOAT Ra [BY Rb]
+  // contract v0.9 DAG1 moves (ireg = I index, mreg = M index, dag = 'I'/'M'/'L'/'B')
+  load_pre,       // Rd = DM(imm, Ii)                  Type 15 premodify (ii != 7)
+  store_pre,      // DM(imm, Ii) = Ra                  Type 15
+  load_post,      // Rd = DM(Ii, Mm)                   Type 3 postmodify
+  store_post,     // DM(Ii, Mm) = Ra                   Type 3
+  load_post6,     // Rd = DM(Ii, <imm6>)               Type 4 postmodify (L = 0)
+  store_post6,    // DM(Ii, <imm6>) = Ra               Type 4
+  dag_imm,        // <dag><ireg> = imm                 Type 17
+  dag_load,       // <dag><ireg> = DM(imm)             Type 14
+  dag_store       // DM(imm) = <dag><ireg>             Type 14
 };
 // True for the contract v0.8 compute ops above.
 bool is_v8_op(MOp op);
+// True for the contract v0.9 moves above.
+bool is_v9_op(MOp op);
 
 enum class Cond { eq, ne, lt, ge, le, gt, always };
 const char* cond_name(Cond c);
@@ -199,6 +272,8 @@ struct MInst {
   bool count_reg = false;      // do_loop: count in register a
   std::vector<MInst> cop;      // jump/call/rts: folded compute (0 or 1 element)
   bool else_compute = false;
+  int ireg = -1, mreg = -1;    // contract v0.9 moves: DAG1 I and M index
+  char dag = 0;                // dag_*: register class 'I', 'M', 'L' or 'B'
 };
 
 struct MachineFunction {
@@ -259,6 +334,8 @@ struct LogicalInst7 {
   unsigned rn = 0, rx = 0, ry = 0, ireg = 0, ra = 0, rs = 0, rxa = 0, rya = 0;
   std::uint32_t imm = 0, count = 0;
   bool delayed = false, else_compute = false;
+  unsigned mreg = 0;           // contract v0.9 (Type 3)
+  std::string dag = "none";    // contract v0.9 dag_* ops: i, m, l, b
   std::uint32_t pm = 0;
   std::string source;
 };
@@ -268,6 +345,9 @@ struct LogicalInst7 {
 std::vector<LogicalInst7> logical_listing7(const CheckedKernel& k, const MachineKernel& mk);
 bool uses_v8(const MachineKernel& mk);
 std::string listing7_tsv(const std::vector<LogicalInst7>& l);
+// Contract v0.9 listing: the v0.7 columns plus mreg and dag, lab::v9::Op names.
+bool uses_v9(const MachineKernel& mk);
+std::string listing9_tsv(const std::vector<LogicalInst7>& l);
 
 // Helpers used by tools/tests.
 std::unique_ptr<llvm::Module> load_ir_file(const std::string& path, llvm::LLVMContext& ctx, std::string& err);

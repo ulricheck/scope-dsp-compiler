@@ -1,0 +1,5 @@
+# contract v0.9 negative case v9_store_param
+kernel t
+slot 0 x sync_in f32 0xC100
+slot 1 a param_array f32 0xC300 8
+slot 2 o sync_out f32 0xC104

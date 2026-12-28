@@ -13,6 +13,8 @@
 //   DO UNTIL LCE:  DOMAIN_V7 architectural model (body runs n times)
 //   v0.8 ALU:      DOMAIN_V8 §2-§4 (fixed-point flags with AC/AV, CI from AC,
 //                  COMP(Rx, Ry), CLIP, ABS/NEG/MIN/MAX, FIX/TRUNC/FLOAT [BY])
+//   v0.9 DAG1:     DOMAIN_V9 §2-§3 (B write sets I, premodify ignores L,
+//                  postmodify linear for L = 0, UM 4-10 wrap, no I7 update)
 #include <bit>
 #include <functional>
 #include <map>
@@ -31,8 +33,19 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
   for (std::size_t i = 0; i < k.abi.slots.size(); ++i) {
     const Slot& s = k.abi.slots[i];
     const bool pair = s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out;
-    if (s.kind != SlotKind::sync_out) dm[s.addr + (pair ? i7 : 0u)] = slot_words[i];
+    const std::size_t fo = k.abi.flat(static_cast<unsigned>(i));
+    if (is_array(s.kind) || s.kind == SlotKind::circ) {  // contract v0.9 (IR-SUBSET-V9.md §1)
+      for (std::uint32_t e = 0; e < s.len; ++e) dm[s.addr + e] = slot_words[fo + e];
+      if (s.kind == SlotKind::circ) dm[s.ptr] = slot_words[fo + s.len];
+      continue;
+    }
+    if (s.kind != SlotKind::sync_out) dm[s.addr + (pair ? i7 : 0u)] = slot_words[fo];
   }
+  // Contract v0.9 DAG1 registers (DOMAIN_V9 §2): no reset values, so every
+  // register is undefined until written, except the sync ABI's I7 and L7.
+  std::uint32_t I[8] = {}, M[8] = {}, L[8] = {}, B[8] = {};  // DAG1
+  bool vI[8] = {}, vM[8] = {}, vL[8] = {}, vB[8] = {};
+  I[7] = i7; vI[7] = true; L[7] = 0; vL[7] = true;
   std::map<std::uint32_t, const MInst*> at;
   std::map<int, std::uint32_t> label_pm, end_pm;
   for (std::size_t i = 0; i < mk.code.size(); ++i) {
@@ -274,6 +287,78 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
         break;
       case MOp::load_imm: r[m.d] = m.imm; valid[m.d] = true; break;
       case MOp::nop: break;
+      // ---- contract v0.9 DAG1 moves (DOMAIN_V9 §2-§3)
+      case MOp::dag_imm: case MOp::dag_load: case MOp::dag_store: {
+        const int x = m.ireg;
+        if (x < 0 || x > 7) { bad("bad DAG register"); break; }
+        std::uint32_t* reg = m.dag == 'I' ? I : m.dag == 'M' ? M : m.dag == 'L' ? L : B;
+        bool* v = m.dag == 'I' ? vI : m.dag == 'M' ? vM : m.dag == 'L' ? vL : vB;
+        if (m.op == MOp::dag_store) {
+          if (!v[x]) { bad("store of an undefined DAG register"); break; }
+          dm[m.imm] = reg[x];
+          break;
+        }
+        std::uint32_t val = m.imm;
+        if (m.op == MOp::dag_load) {
+          auto d = dm.find(m.imm);
+          if (d == dm.end()) { bad("read of unwritten DM word"); break; }
+          val = d->second;
+        }
+        reg[x] = val;
+        v[x] = true;
+        if (m.dag == 'B') { I[x] = val; vI[x] = true; }  // a B write also writes I (UM 4-11)
+        break;
+      }
+      case MOp::load_pre: case MOp::store_pre: case MOp::load_post: case MOp::store_post:
+      case MOp::load_post6: case MOp::store_post6: {
+        const int a = m.ireg;
+        if (a < 0 || a > 7 || !vI[a]) { bad("undefined I register"); break; }
+        const bool pre = m.op == MOp::load_pre || m.op == MOp::store_pre;
+        const bool six = m.op == MOp::load_post6 || m.op == MOp::store_post6;
+        const bool store = m.op == MOp::store_pre || m.op == MOp::store_post || m.op == MOp::store_post6;
+        std::int64_t mod = 0;
+        if (pre) mod = static_cast<std::int32_t>(m.imm);
+        else if (six) {
+          const std::uint32_t f6 = m.imm & 0x3fu;
+          mod = f6 >= 32 ? static_cast<std::int64_t>(f6) - 64 : f6;
+          if (static_cast<std::int32_t>(m.imm) != mod) { bad("Type 4 modify outside -32..31"); break; }
+        } else {
+          if (m.mreg < 0 || m.mreg > 7 || !vM[m.mreg]) { bad("undefined M register"); break; }
+          mod = static_cast<std::int32_t>(M[m.mreg]);
+        }
+        std::uint32_t addr = I[a], upd = I[a];
+        if (pre) {
+          addr = I[a] + static_cast<std::uint32_t>(mod);  // premodify ignores L (UM 4-6)
+        } else {
+          if (a == 7) { bad("postmodify through I7"); break; }
+          if (!vL[a]) { bad("undefined L register"); break; }
+          if (L[a] == 0) {
+            upd = I[a] + static_cast<std::uint32_t>(mod);
+          } else {
+            if (six) { bad("Type 4 postmodify with L != 0"); break; }
+            if (!vB[a]) { bad("undefined B register"); break; }
+            const std::int64_t i = I[a], b = B[a], l = L[a];
+            if (l > 0x7fffffff || b + l > 0x100000000ll || i < b || i >= b + l || mod <= -l || mod >= l) {
+              bad("circular postmodify outside DOMAIN_V9 §3");
+              break;
+            }
+            std::int64_t n = i + mod;  // UM 4-10
+            if (mod >= 0 && n >= b + l) n -= l;
+            if (mod < 0 && n < b) n += l;
+            upd = static_cast<std::uint32_t>(n);
+          }
+        }
+        if (store) {
+          dm[addr] = rd(m.a);
+        } else {
+          auto d = dm.find(addr);
+          if (d == dm.end()) { bad("read of unwritten DM word"); break; }
+          r[m.d] = d->second;
+          valid[m.d] = true;
+        }
+        I[a] = upd;
+        break;
+      }
       case MOp::jump_db:
         if (in_slot || slots_left == 0) { bad("jump in delay slot"); break; }
         if (!loops.empty()) { bad("branch while a loop is active"); break; }
@@ -335,9 +420,14 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
   if (res.in_domain && (!pcs.empty() || !loops.empty())) bad("PC or loop stack not empty at exit");
   for (std::size_t i = 0; i < k.abi.slots.size(); ++i) {
     const Slot& s = k.abi.slots[i];
+    const std::size_t fo = k.abi.flat(static_cast<unsigned>(i));
+    if (s.kind == SlotKind::state_array || s.kind == SlotKind::circ) {
+      for (std::uint32_t e = 0; e < s.len; ++e) slot_words[fo + e] = dm.at(s.addr + e);
+      if (s.kind == SlotKind::circ) slot_words[fo + s.len] = dm.at(s.ptr);
+    }
     if (s.kind == SlotKind::sync_out || s.kind == SlotKind::state) {
       auto it = dm.find(s.addr + (s.kind == SlotKind::sync_out ? i7 : 0u));
-      if (it != dm.end()) slot_words[i] = it->second;
+      if (it != dm.end()) slot_words[fo] = it->second;
       else if (s.kind == SlotKind::sync_out) bad("sync_out not written");
     }
   }
