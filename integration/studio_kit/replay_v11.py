@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.join(root, "integration"))
 shutil.rmtree(work, ignore_errors=True)
 os.makedirs(work)
 subprocess.run([sys.executable, "-B", os.path.join(root, "integration/studio_kit/build_kit.py"), root, labasm, encode, probe,
-                os.path.join(root, "../sharc-lab-external/studio/fork/tools"), os.path.join(work, "kit")]
+                os.path.join(os.environ.get("LAB_SNDPULSAR_FORK_DIR") or os.path.join(root, "../sharc-lab-external/studio/fork-739a2a6"), "tools"), os.path.join(work, "kit")]
                + (["--t2b", probe] if T2B else []),
                check=True, stdout=subprocess.DEVNULL)
 kit = os.path.join(work, "kit", "sharc-lab-studio-kit-t2b" if T2B else "sharc-lab-studio-kit")

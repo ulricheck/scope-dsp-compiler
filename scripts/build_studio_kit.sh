@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Build the studio kit (D-032: T0/T1/T2 on DSP 3) into build-studio-kit/ and rehearse it offline.
 # Needs the read-only clone of the owner's snd-pulsar fork for the pin and the T0 rehearsal:
-#   LAB_SNDPULSAR_FORK_DIR=<clone>  (default: ../sharc-lab-external/studio/fork)
+#   LAB_SNDPULSAR_FORK_DIR=<clone>  (default: ../sharc-lab-external/studio/fork-739a2a6, the kit pin)
 # With --t2b it builds the T2b kit (D-033) instead: build-studio-kit/kit/sharc-lab-studio-kit-t2b.tar.gz.
 # Never contacts the studio PC; the operator copies the tarball by hand.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
-export LAB_SNDPULSAR_FORK_DIR="${LAB_SNDPULSAR_FORK_DIR:-$ROOT/../sharc-lab-external/studio/fork}"
+export LAB_SNDPULSAR_FORK_DIR="${LAB_SNDPULSAR_FORK_DIR:-$ROOT/../sharc-lab-external/studio/fork-739a2a6}"
 test -f "$LAB_SNDPULSAR_FORK_DIR/tools/pulsar_modules.py" || { echo "fork clone not found: $LAB_SNDPULSAR_FORK_DIR" >&2; exit 1; }
 T2B=""
 [[ ${1:-} == --t2b ]] && T2B=1

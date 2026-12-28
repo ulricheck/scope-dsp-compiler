@@ -47,7 +47,7 @@ NOOP_SHA = "62fa515901b1f130625b2f0fdfd29d13a79d46840c388eb360fe9dc47bd85b38"
 T2 = ["gain_q31", "gain_f32", "attenuverter", "mixer2", "muladd", "clip_knee", "clip_knee_abs", "comp_knee",
       "decay_nest", "shaper2", "ms_width", "q31_pan", "iclamp", "quant", "bitcrush", "field12", "flagrot"]
 ROWS_PER = 8
-FORK_COMMIT = "6a1f116"
+FORK_COMMIT = "739a2a6"  # studio PC tools (T2b preflight, 2026-12-28); was 6a1f116 under D-032
 PIN_FILES = ("pulsar_modules.py", "sc_decode.py", "pulsar_boards.py", "pulsard.py", "pulsarctl.py", "sharc_dis.py")
 py = sys.executable
 
@@ -184,7 +184,16 @@ def t2b_rows(k, dsp, slots, pads, outs, mr, used):
              src + ("; modes differ" if d else "")) for d, t, ins, w, src in pick[:8]]
 
 
+def check_fork_commit():
+    """The fork checkout must be at FORK_COMMIT (read-only git query; the pinned file hashes come from it)."""
+    head = subprocess.run(["git", "-C", str(fork_tools.parent), "rev-parse", "HEAD"], capture_output=True, text=True)
+    if head.returncode != 0 or not head.stdout.startswith(FORK_COMMIT):
+        raise SystemExit("fork checkout %s is not at the kit pin %s (HEAD %s)" % (fork_tools.parent, FORK_COMMIT,
+                         head.stdout.strip() or head.stderr.strip()))
+
+
 def main():
+    check_fork_commit()
     if KIT.exists():
         shutil.rmtree(KIT)
     (KIT / "modules").mkdir(parents=True)
