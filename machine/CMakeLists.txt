@@ -279,3 +279,51 @@ add_test(NAME machine.v10.random COMMAND machine_v10_random_test 21065 200000)
 add_test(NAME machine.v10.cop COMMAND machine_v10_cop_test)
 add_test(NAME machine.v10.v9same COMMAND machine_v10_v9same_test 21065 200000)
 add_test(NAME machine.v10.fields COMMAND machine_v10_fields_test)
+
+# ---- G3j: contract v0.11 (lab::v11::execute/step/run, D-033) -----------------
+# execute_v11.cpp references lab::v11::decode as an external symbol (decoder lane).
+target_sources(lab_machine PRIVATE execute_v11.cpp)
+
+# TEST-ONLY v11 stub decoder (table of logical instructions behind made-up words,
+# tag 0xDE). Never linked into lab_machine; integration links lab_decoder.
+add_library(machine_stub_decoder_v11 STATIC tests/stub_decoder_v11.cpp)
+target_link_libraries(machine_stub_decoder_v11 PUBLIC lab_contract)
+set_target_properties(machine_stub_decoder_v11 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder_v11 PRIVATE ${LAB_MACHINE_WARNINGS})
+
+foreach(t IN ITEMS rnd32 mode1 v10same random)
+  add_executable(machine_v11_${t}_test tests/${t}_v11.cpp)
+  target_link_libraries(machine_v11_${t}_test PRIVATE lab_machine machine_stub_decoder_v11)
+  set_target_properties(machine_v11_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v11_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v11_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+# v10same also runs lab::v10 (and, through gen10 / ref10, v9 / v8 / v7) code
+# paths whose objects reference lab::v10::decode / v9 / v8 / v7.
+foreach(t IN ITEMS v10same random)
+  target_link_libraries(machine_v11_${t}_test PRIVATE machine_stub_decoder_v10 machine_stub_decoder_v9
+                        machine_stub_decoder_v8 machine_stub_decoder_v7)
+endforeach()
+
+add_test(NAME machine.v11.rnd32 COMMAND machine_v11_rnd32_test)
+add_test(NAME machine.v11.mode1 COMMAND machine_v11_mode1_test)
+add_test(NAME machine.v11.v10same COMMAND machine_v11_v10same_test 21065 200000)
+add_test(NAME machine.v11.random COMMAND machine_v11_random_test 21065 200000)
+
+# machine.v11.v10vec.*: the machine.v10.* sources (hand-derived v0.10 vectors
+# and the ref10 random sweep) linked against tests/v10vec_adapter_v11.cpp,
+# which defines lab::v10::execute/step/run on top of lab::v11 (MODE1 =
+# 0x00010000, x = 0) and checks x = 0 after every call except FLOAT. The
+# adapter object comes first, so the archive's execute_v10.o is never pulled in.
+foreach(t IN ITEMS shift cop fields random)
+  add_executable(machine_v11_v10vec_${t}_test tests/v10vec_adapter_v11.cpp tests/${t}_v10.cpp)
+  target_link_libraries(machine_v11_v10vec_${t}_test PRIVATE lab_machine machine_stub_decoder_v10
+                        machine_stub_decoder_v9 machine_stub_decoder_v8 machine_stub_decoder_v7)
+  set_target_properties(machine_v11_v10vec_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v11_v10vec_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v11_v10vec_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+add_test(NAME machine.v11.v10vec.shift COMMAND machine_v11_v10vec_shift_test)
+add_test(NAME machine.v11.v10vec.cop COMMAND machine_v11_v10vec_cop_test)
+add_test(NAME machine.v11.v10vec.fields COMMAND machine_v11_v10vec_fields_test)
+add_test(NAME machine.v11.v10vec.random COMMAND machine_v11_v10vec_random_test 21065 200000)
