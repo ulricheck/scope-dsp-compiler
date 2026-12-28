@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
   std::uint64_t outcome[9] = {}, floats = 0, float_x = 0, seq_steps = 0, seq_float_used = 0;
   for (std::uint64_t n = 0; n < count && failures < 10; ++n) {
     lab::v10::Machine m10 = gen10::machine();
-    const std::uint32_t mode1 = pick(2) == 0 ? lab::v11::mode1_default : carried();
+    const std::uint32_t mode1 = pick(2) == 0 ? lab::v11::mode1_v10 : carried();
     if (pick(4) == 0) {
       // Sequence: up to six instructions, state kept (x included on the v11 side).
       // Edge operands for a FLOAT-then-float-consumer chain: R0..R3 hold ints.

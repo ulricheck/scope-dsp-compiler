@@ -72,8 +72,8 @@ inline lab::v10::Status to10(const Status& s) {
   t.sv = s.sv; t.sz = s.sz; t.ss = s.ss;
   return t;
 }
-// mode1 = given (default 0x00010000), x = 0.
-inline Machine from10(const lab::v10::Machine& t, std::uint32_t mode1 = lab::v11::mode1_default) {
+// mode1 = given (default mode1_v10 = 0x00010000, the v0.10 word; D-034), x = 0.
+inline Machine from10(const lab::v10::Machine& t, std::uint32_t mode1 = lab::v11::mode1_v10) {
   Machine m;
   m.r = t.r; m.i = t.i; m.l = t.l; m.m = t.m; m.b = t.b;
   m.mode1 = mode1;
@@ -119,7 +119,7 @@ inline bool all_x_zero(const Machine& m) {
 inline bool may_float(const Instruction& i) { return is_float_conv(i.op) || is_float_conv(i.cop); }
 
 inline constexpr std::uint32_t rnd32_0 = 0x00000000u;     // RND32 = 0, nothing else
-inline constexpr std::uint32_t rnd32_1 = lab::v11::mode1_default;
+inline constexpr std::uint32_t rnd32_1 = lab::v11::mode1_v10;   // RND32 = 1, nothing else
 
 inline Machine sentinel_machine(std::uint32_t mode1 = rnd32_0) {
   Machine m = from10(mt10::sentinel_machine(), mode1);

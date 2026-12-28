@@ -1597,3 +1597,59 @@ Observations only, each with a minimal example in NOTES_V7.md:
 - Integration: replay the 17 T2 kernels on lab::v11 with MODE1=00000000
   (expect 136/136 per D-033), and three-way with the decoder (Type 14/15
   UREG 0x7B) and oracle lab.v11ops.v1 rows, including the O11-1 rows.
+
+# Machine lane handoff (contract v0.11 amended, D-034)
+
+- Branch: lab/machine. Base: 898c9e3 plus the merge of 1383164
+  (integration/g2, D-034) as 50a0910.
+- D-034 makes `lab::v11::mode1_default` = `mode1_pulsar2` = 0x000014FC
+  (RND32 = 0), so `Machine{}` no longer has RND32 = 1. The D-033 word is
+  `mode1_v10` = 0x00010000. execute_v11.cpp is unchanged; no semantics change
+  is needed (0x14FC passes the §2 check, and its extra bits are carried).
+- Paths changed (machine/ only): tests/check_v11.hpp (from10 default
+  parameter and `rnd32_1` now `mode1_v10`), tests/v10same_v11.cpp:53,
+  tests/v10vec_adapter_v11.cpp (mode1 check and comment), tests/rnd32_v11.cpp
+  (new case), NOTES_V11.md (API default, runner text default, T2b and v0.10
+  replay notes, tests table), HANDOFF.md.
+- Swept machine/ for other uses of the default as "RND32 = 1".
+  random_v11.cpp default-constructs a Machine but sets mode1 explicitly.
+  mode1_v11.cpp and rnd32_v11.cpp use sentinel_machine(mode1), which is
+  explicit. No other v11 test relies on Machine{}. The v0.1-v0.10 notes keep
+  A-8 (RND32 = 1); they are frozen and still correct for those contracts.
+- New case, in machine.v11.rnd32 as `default_mode1_d034`:
+  - `Machine{}.mode1 == 0x000014FC`.
+  - A default machine runs the pinned row mul_f32 3e29667c · be277555 and
+    gets bcdd9efd:f3, the same as MODE1 = 0.
+  - After resetting mode1, the whole machine equals the MODE1 = 0 machine,
+    and mode1 is unchanged.
+  - `mode1_v10` gives bcdd9efe:00.
+
+## Commands
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+
+## Results (TEST, 2026-12-28, GCC 13.3.0, Debug)
+
+- scripts/test.sh: 512/512 passed, 0 failed, no compiler warnings.
+- All machine.v11.* pass (rnd32, mode1, v10same, random,
+  v10vec.{shift,cop,fields,random}). Before this change rnd32, v10same and
+  v10vec.random failed after the merge.
+- 18 skipped, all for environment reasons (upstream checkout or
+  LAB_SNDPULSAR_FORK_DIR absent):
+  - the 14 module tests skipped before;
+  - 4 newer tests that came with the merged main, not from machine/:
+    module.kmod.mode1_link3(_fork) and
+    integration.studio_kit.t2b.rehearsal(.wrongmode).
+  - No machine test is skipped.
+
+## Uncertainty
+
+- None new. HYP-M1 (carried bits change nothing) is the contract's statement,
+  and the machine implements it as before. The rnd32 case checks it only for
+  0x14FC on one float row; the random carried-bit sweeps in v10same and
+  machine.v11.random cover it more broadly.
+
+## Next check
+
+- integration.studio.t2b.replay_v11 passes on this merge. Next: the
+  coordinator's three-way check with the default MODE1.

@@ -16,7 +16,8 @@ TSV named in the task. The tests use a test-only stub decoder (tag 0xDE).
 ## API
 
 - Unchanged signatures (contract_v11.hpp). New state: `Machine::mode1`
-  (default 0x00010000) and `Machine::x[16]` (bits 7:0 of R0-R15).
+  (default `mode1_default` = `mode1_pulsar2` = 0x000014FC since D-034, RND32 = 0
+  with carried bits only; the D-033 default 0x00010000 is now `mode1_v10`) and `Machine::x[16]` (bits 7:0 of R0-R15).
 - `execute()` and `step()` return `unsupported_state` first, with the Machine
   unchanged, when `mode1 & 0x0000A003` is nonzero. `run()` calls `step()`, so a
   run with such a mode1 stops at once with `{unsupported_state, 0, pc}` — unless
@@ -133,15 +134,17 @@ Coordinator-owned integration/ code; the machine API maps 1:1:
 
 | Text key | Format | Default | Machine field |
 |---|---|---|---|
-| `MODE1` | hex8 | `00010000` | `Machine::mode1` |
+| `MODE1` | hex8 | `000014FC` (D-034; was `00010000`) | `Machine::mode1` |
 | `X0` … `X15` | hex2 | `00` | `Machine::x[0..15]` |
 
-- Input (decode/exec/run lines): both optional; absent = default. A v0.10
-  line is therefore a v0.11 line with RND32 = 1.
+- Input (decode/exec/run lines): both optional; absent = default. Since D-034
+  an absent MODE1 means 000014FC (RND32 = 0); a v0.10 line is a v0.11 line
+  with `MODE1=00010000` (`mode1_v10`, RND32 = 1), which must be passed explicitly.
 - Output: print `MODE1=<hex8>` always; print `X<k>=<hex2>` only when
   x[k] ≠ 0. A float result is `R<k>` (bits 39:8) plus `X<k>` (bits 7:0).
 - For the T2b replay under HYP-R1 use `MODE1=00000000` (RND32 = 0,
-  TRUNC = ALUSAT = BR0 = BR8 = 0); for v0.10 rows use the default.
+  TRUNC = ALUSAT = BR0 = BR8 = 0) or the default 000014FC (same results:
+  its extra bits are carried); for v0.10 rows pass `MODE1=00010000`.
 - HV-mode1bits probe: the module's `DM(<addr>) = MODE1` output word is the
   raw MODE1. Record all 32 bits. Under R1 expect bit 16 = 0 and
   bits 0, 1, 13, 15 = 0. If any of bits 0, 1, 13, 15 reads 1, v0.11 rejects
@@ -155,9 +158,9 @@ Coordinator-owned integration/ code; the machine API maps 1:1:
 
 | Test | What |
 |---|---|
-| machine.v11.rnd32 | hand-derived vectors, both modes: 24 vs 32-bit mul (1.5 · (1 + 2⁻²³)), the pinned studio row, ties at the 32-bit boundary (add, mul, one-bit cancellation), x ≠ 0 operands, N0₄₀ edges (r = 0 x ≠ 0, −0 with x), F40 overflow / tiny, comp/min/max of equal r different x, FIX near halves and O11-1, FLOAT → mul → FIX (q31_pan), multifunction and addsub with rn = ra, fixed-point ops / loads / stores with x ≠ 0, a step/run kernel |
+| machine.v11.rnd32 | hand-derived vectors, both modes: 24 vs 32-bit mul (1.5 · (1 + 2⁻²³)), the pinned studio row, ties at the 32-bit boundary (add, mul, one-bit cancellation), x ≠ 0 operands, N0₄₀ edges (r = 0 x ≠ 0, −0 with x), F40 overflow / tiny, comp/min/max of equal r different x, FIX near halves and O11-1, FLOAT → mul → FIX (q31_pan), multifunction and addsub with rn = ra, fixed-point ops / loads / stores with x ≠ 0, a step/run kernel; D-034: `Machine{}.mode1 == 0x000014FC` and a default machine computes the pinned row exactly as MODE1 = 0 (mode1_v10 gives the v0.10 value) |
 | machine.v11.mode1 | each required-0 bit (execute, step before every other check, run), every carried bit alone and all together, mode1_store(_abs) addressing, errors, unused fields, delay slot and loop end, no instruction writes mode1 |
-| machine.v11.v10same | 200000 seeded cases: v11 (mode1 = 0x00010000, or with random carried bits; x = 0) vs v10 through execute and step on gen10 instructions; projections equal, mode1 unchanged, x = 0 except a FLOAT's rn; a quarter are 6-op float sequences with x kept, so FLOAT's x reaches RND32 = 1 consumers |
+| machine.v11.v10same | 200000 seeded cases: v11 (mode1 = `mode1_v10` = 0x00010000, or with random carried bits; x = 0) vs v10 through execute and step on gen10 instructions; projections equal, mode1 unchanged, x = 0 except a FLOAT's rn; a quarter are 6-op float sequences with x kept, so FLOAT's x reaches RND32 = 1 consumers |
 | machine.v11.v10vec.{shift,cop,fields,random} | the machine.v10.* sources (every hand-derived v0.10 vector and the ref10 sweep) linked against tests/v10vec_adapter_v11.cpp, which implements lab::v10 on lab::v11 and checks x = 0 and mode1 after every call |
 | machine.v11.random | 200000 seeded float computes, both modes, against the exact 768-bit reference ref_v11.hpp (whole machines), edge-aimed operands; coverage guard per op |
 

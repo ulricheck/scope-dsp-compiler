@@ -4,7 +4,7 @@
 // lab::v11 with MODE1 = 0x00010000 and all x = 0.
 //
 // It defines lab::v10::execute / step / run by converting the v0.10 Machine
-// to v0.11 (mode1 = default, x = 0), calling lab::v11, and projecting back
+// to v0.11 (mode1 = mode1_v10 = 0x00010000, not mode1_default since D-034; x = 0), calling lab::v11, and projecting back
 // (r, status, memory, every other field; x and mode1 dropped). It also checks
 // that mode1 is unchanged and every x is 0 afterwards, except a register that
 // a FLOAT may have written. lab::v11::decode is the v0.10 stub decoder
@@ -18,7 +18,7 @@
 
 namespace {
 void check_x(const mt11::Machine& m, bool floated, const char* what) {
-  if (m.mode1 != lab::v11::mode1_default) {
+  if (m.mode1 != lab::v11::mode1_v10) {
     std::fprintf(stderr, "FAIL v10vec %s: mode1 changed to %08x\n", what, m.mode1);
     ++::mt10::failures;
   }
