@@ -188,3 +188,24 @@ endif()
 add_test(NAME llvm_sharc.partition
   COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/partition.py --self-test)
 set_tests_properties(llvm_sharc.refmodel llvm_sharc.partition PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+# (h) sharc-kc --module (include/lab/MODULE-PACKAGING.md section 2, D-031):
+# symbolic module text per kernel (structural rules, expected/module/<k>.s or
+# <k>.refused), and the relocated images on the real lab::v10 machine.
+set(LS_KERNELS_MODULE gain_f32 attenuverter mixer2 muladd onepole phase_acc phase_u32 gain_q31
+    clip_knee clip_knee_abs biquad ms_width pow_n smooth8 decay_nest shaper2 comp_knee
+    q31_pan iclamp phase64 rect_limit quant delayv fir8 comb blockgain xorshift bitcrush field12 flagrot)
+foreach(k IN LISTS LS_KERNELS_MODULE)
+  add_test(NAME llvm_sharc.module.asm.${k}
+    COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_module.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k})
+endforeach()
+if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
+  add_executable(llvm_sharc_module_test tests/module.cpp)
+  target_include_directories(llvm_sharc_module_test PRIVATE tests)
+  target_link_libraries(llvm_sharc_module_test PRIVATE llvm_sharc_core llvm_sharc_hostkernels llvm_sharc_hostkernels9 llvm_sharc_hostkernels10
+                        lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_options(llvm_sharc_module_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+  target_compile_definitions(llvm_sharc_module_test PRIVATE LS_DIR="${LS_DIR}")
+  add_test(NAME llvm_sharc.module.emulator COMMAND llvm_sharc_module_test 21065 512)
+else()
+  message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.module.emulator not built")
+endif()

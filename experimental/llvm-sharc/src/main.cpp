@@ -1,11 +1,16 @@
 // sharc-kc: experimental restricted LLVM IR -> SHARC assembly translator.
 // Usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv]
 //                 [--listing7 out.tsv] [--listing8 out.tsv] [--listing9 out.tsv] [--listing10 out.tsv] [--stats]
-//                 [--abs-branches] [--no-multifunction]
+//                 [--abs-branches] [--no-multifunction] [--module]
 //                 [--no-short-branches] [--interpret --set name=value ... --samples N]
 // Exit status: 0 ok, 1 usage or I/O error, 2 rejected by the subset checker or
 // register allocator, 3 logical listing requested but not expressible in v0.2
-// or v0.7 (the other listings, if requested, are still written). The v0.8
+// or v0.7 (the other listings, if requested, are still written), 4 --module
+// requested but the kernel has an access with no relocatable operand form
+// (include/lab/MODULE-PACKAGING.md §2).
+// --module writes the relocatable text (symbolic slot operands, D-031) instead
+// of the absolute one; it cannot be combined with a listing option (the
+// listings describe the absolute words). The v0.8
 // listing (--listing8) has the v0.7 format with lab::v8::Op names; the v0.9
 // listing (--listing9) adds the mreg and dag columns (IR-SUBSET-V9.md §6); the
 // v0.10 listing (--listing10) has the v0.9 columns with lab::v10::Op names
@@ -29,7 +34,7 @@ using namespace sharc;
 static int usage() {
   std::cerr << "usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv] [--listing7 out.tsv]\n"
                "                [--listing8 out.tsv] [--listing9 out.tsv] [--listing10 out.tsv]\n"
-               "                [--stats] [--abs-branches] [--no-multifunction] [--no-short-branches]\n"
+               "                [--stats] [--abs-branches] [--no-multifunction] [--no-short-branches] [--module]\n"
                "                [--interpret [--set name=value]... [--samples N]]\n";
   return 1;
 }
@@ -43,7 +48,7 @@ static bool write_file(const std::string& path, const std::string& text) {
 
 int main(int argc, char** argv) {
   std::string in, abi_path, out_path, listing_path, listing7_path, listing8_path, listing9_path, listing10_path;
-  bool stats = false, interp = false;
+  bool stats = false, interp = false, module = false;
   CompileOptions opt;
   unsigned samples = 1;
   std::vector<std::pair<std::string, std::string>> sets;
@@ -61,6 +66,7 @@ int main(int argc, char** argv) {
     else if (a == "--no-multifunction") opt.multifunction = false;
     else if (a == "--no-short-branches") opt.short_branches = false;
     else if (a == "--stats") stats = true;
+    else if (a == "--module") module = true;
     else if (a == "--interpret") interp = true;
     else if (a == "--samples") samples = static_cast<unsigned>(std::strtoul(next().c_str(), nullptr, 10));
     else if (a == "--set") {
@@ -73,6 +79,9 @@ int main(int argc, char** argv) {
     else return usage();
   }
   if (in.empty() || abi_path.empty()) return usage();
+  if (module && (interp || !listing_path.empty() || !listing7_path.empty() || !listing8_path.empty() ||
+                 !listing9_path.empty() || !listing10_path.empty()))
+    return usage();
   std::string abi_text, err;
   if (!read_text_file(abi_path, abi_text)) { std::cerr << "sharc-kc: cannot read " << abi_path << "\n"; return 1; }
   Abi abi;
@@ -158,7 +167,18 @@ int main(int argc, char** argv) {
     for (auto& d : diags) std::cerr << in << ": " << d.message << "\n";
     return 2;
   }
-  const std::string text = emit_asm(*ck, *mk);
+  std::string text;
+  if (module) {
+    std::string why;
+    auto t = emit_module_asm(*ck, *mk, why);
+    if (!t) {
+      std::cerr << in << ": error: --module: " << why << "\n";
+      return 4;
+    }
+    text = *t;
+  } else {
+    text = emit_asm(*ck, *mk);
+  }
   if (!out_path.empty() && !write_file(out_path, text)) { std::cerr << "sharc-kc: cannot write " << out_path << "\n"; return 1; }
   if (out_path.empty() && listing_path.empty() && listing7_path.empty() && listing8_path.empty() && listing9_path.empty() &&
       listing10_path.empty() && !stats)
