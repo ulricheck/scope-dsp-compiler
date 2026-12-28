@@ -91,7 +91,11 @@ Final runs [TEST, base 2a39be4 plus this commit, 2026-12-28, GCC 13, LLVM 18.1.3
   research.g21k.kmod.fixture, **research.g21k.kmod.consistency** (expected until the g21k lane
   regenerates its tables), research.g21k.kmod.findings, and integration.g4.reloc.kmod. The 4
   skips are the upstream-loader tests, because LAB_SNDPULSAR_DIR is unset in test.sh.
-- `scripts/g4p.sh`: G4P_PLACEHOLDER
+- `scripts/g4p.sh`: clean Debug tree with the upstream loader: 456 tests listed (every expected name present),
+  **451 passed, the same 5 failed, 0 skipped**. The script stops after the failing Debug config.
+  So the Release tree (`build-g4p-release`, clean, the same CC/CXX and LAB_SNDPULSAR_DIR) was
+  then built and run with the script's ctest command: **451/456, the same 5 failed, 0 skipped**
+  (module.emulator 6.6 s). Every upstream-loader test passed in both.
 - Logs: `/tmp/claude-1000/s/467824994861/scratchpad/g4a4/` (`test_debug.log`, `g4p.log`).
 
 ## Evidence
