@@ -239,3 +239,37 @@ or SZ conditions are added to any contract.
     In-scope code cannot switch banks; a module that wrote MODE1 would leave the OS's registers.
   - IRPTEN = 1: interrupts are enabled while sync modules run, so the cycle estimates (HYP-C) are
     lower bounds when an interrupt arrives.
+
+## T3 round 1 (D-036): value probes, run 2026-12-28 22:41 (OBS)
+
+- **Kit:** sharc-lab-studio-kit-t3, sha256 33f26b69…. The SHA256SUMS fingerprint ec9912bf… appears in
+  every step log.
+- **Results:** tarball …-20261228-224141, sha256 597f39ab…, kept in
+  sharc-lab-external/studio/results/. Derived table: `integration/studio_kit/observed/t3-20261228-224105.tsv`.
+- **Run:** studio tools at 739a2a6, and preflight found all pinned files equal. 17/17 control rows were
+  equal to lab::v11 at MODE1 0x000014FC, and all 30 HV rows were recorded with both halves equal. No
+  request got an error reply, and the DSPs were back at baseline.
+- **Observation model (TEST against OBS, `integration.studio.t3.model`):** it reproduces 47/47 rows. Five
+  alternative readings each miss 2-11 rows.
+  - **T3-S1 (HV-shcount, HV-shfill, HV-rot, HV-orsz):**
+    - Register counts are the whole signed 32-bit Ry, not the 8-bit field.
+    - LSHIFT with |n| ≥ 32 gives 0. ASHIFT with n ≥ 32 gives 0, and with n ≤ −32 the sign fill.
+    - ROT rotates by n mod 32. The OR forms are Rn OR result, also when the result is 0.
+  - **T3-B1 (HV-bitneg, value part):** BSET, BCLR and BTGL at positions outside 0..31 (−1, −32, 0x100,
+    0x101) leave Rx unchanged.
+  - **T3-F1 (HV-fd):**
+    - y[31:12] is ignored.
+    - The field is clipped to bits 0..31: len6 > 32 acts as 32, bits at or above 32 are dropped,
+      bit6 ≥ 32 and len6 = 0 give an empty field.
+    - SE extends from bit len6−1 of the clipped field.
+  - **T3-X1 (HV-fix40edge):**
+    - FIX(2³¹ − ½) rounds to 2³¹ and returns 0xFFFFFFFF, as do FIX and TRUNC of 2³¹.
+    - FIX(−(2³¹ − ½)) = FIX(−2³¹) = 0x80000000.
+    - The two tie controls confirm ties-to-even (HV-fixtie).
+    - The returned overflow value is not in the contract notes (DOMAIN_V8 cites TR p. B-40 for AV only).
+      Check it against the TR when the manuals are available.
+  - **HV-float40:** consistent with the model. FLOAT is exact in 40 bits and the DM store truncates.
+- **Contract:** unchanged. These behaviours stay excluded (`unsupported_number`) until a contract
+  amendment brings them in.
+- **Not covered:** flags (SV, SZ, AV), HV-shsv, HV-shflags, HV-dataex and HV-shiftop. They need
+  instructions outside lab-asm.

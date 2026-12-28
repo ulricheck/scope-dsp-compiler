@@ -85,7 +85,7 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           module.kmod.mode1_decode module.kmod.mode1_exec module.kmod.mode1_link3 module.kmod.mode1_link3_fork
           integration.studio_kit.t2b.rehearsal integration.studio_kit.t2b.rehearsal.wrongmode
           integration.studio.t2b.mode1 integration.studio.t2b.rnd32 integration.studio.t2b.replay_v11
-          integration.studio_kit.t3.rehearsal)
+          integration.studio_kit.t3.rehearsal integration.studio.t3.model)
 for f in experimental/llvm-sharc/expected/module/*.s; do expected+=("llvm_sharc.module.asm.$(basename "$f" .s)"); done
 for cfg in Debug Release; do
   dir=build-g4p-${cfg,,}

@@ -1426,3 +1426,25 @@ Merged through `integration/g2` into main at this commit.
 - **Follow-up (non-blocking):** oracle docs (V11-SCHEMA.md, A8V11-SCHEMA.md) still call 0x00010000 "the
   default" in their own sense of the earlier-contract word. The oracle lane can reword them on its next
   task.
+
+## 2026-12-28 · Kit re-pin 739a2a6, licence D-035, studio T3 round 1 (D-036), publication audit
+
+- **Re-pin (D-032 amendment):**
+  - The kit pins the studio tools at 739a2a6, and build_kit refuses any other fork HEAD.
+  - The re-pinned T2b kit (aa78ee9b…) was offered but not run. T3's preflight confirmed the pin
+    instead.
+- **Licence (D-035):** GPL-2.0-or-later (`COPYING`, `NOTICE.md`, README). Publication itself is not
+  decided.
+- **T3 round 1 (D-036), OBS:**
+  - 17/17 controls equal and 30 HV rows recorded, with the DSPs back at baseline.
+  - `integration.studio.t3.model` reproduces 47/47 rows, and five alternative readings are ruled out.
+  - Findings T3-S1, T3-B1, T3-F1 and T3-X1 are in HARDWARE-VALIDATION.md. Notable: FIX overflow
+    returns 0xFFFFFFFF. Check it against the TR, which is not available on this host.
+  - The contract is unchanged; bringing these cases in would be a v0.12 decision.
+- **Publication audit:** `PUBLICATION-AUDIT.md`.
+  - Clean: no secrets, no vendor or private files in history, no copied code from snd-pulsar, g21k, MAME
+    or VCV.
+  - Decisions F1 (vcvref follows VCV Fundamental: recommend GPL-3.0-or-later for `reference-models/`)
+    and F4 (identity in history: keep).
+  - Fixes F2, F3 and F6, optional F7 and F8.
+- **Gate:** `scripts/g4p.sh` 513/513 in Debug and Release on e0c74d0. With the model test, 514.

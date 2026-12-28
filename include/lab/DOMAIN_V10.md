@@ -134,12 +134,12 @@ forms "z" is the old R[rn].
 | ID | Check |
 |---|---|
 | HV-shsv | SV after LSHIFT 1 BY 1, LSHIFT 0 BY 1, ASHIFT 1 BY 1 |
-| HV-shcount | counts and positions from Ry = 0x100, 0xFFFFFF00, 256, −1 |
-| HV-shfill | ASHIFT 0x80000000 BY −1/−32/−40, LSHIFT BY ±32/±40 |
-| HV-rot | ROT BY 32, 33, −40 |
-| HV-orsz | OR LSHIFT with a zero shifted value and Rn ≠ 0 |
-| HV-bitneg | BSET/BTST BY −1: SV, SZ |
-| HV-fd | FDEP/FEXT with len6 = 0, len6 > 32, bit6 + len6 > 32, and y[31:12] ≠ 0 |
+| HV-shcount | counts and positions from Ry = 0x100, 0xFFFFFF00, 256, −1. **OBS 2026-12-28 (T3):** the whole signed 32-bit Ry (T3-S1, T3-B1) |
+| HV-shfill | ASHIFT 0x80000000 BY −1/−32/−40, LSHIFT BY ±32/±40. **OBS (T3):** LSHIFT 0; ASHIFT left 0, right sign fill (T3-S1) |
+| HV-rot | ROT BY 32, 33, −40. **OBS (T3):** n mod 32 (T3-S1) |
+| HV-orsz | OR LSHIFT with a zero shifted value and Rn ≠ 0. **OBS (T3):** value Rn; flag part open |
+| HV-bitneg | BSET/BTST BY −1: SV, SZ. **OBS (T3), values only:** Rx unchanged outside 0..31 (T3-B1); flags open |
+| HV-fd | FDEP/FEXT with len6 = 0, len6 > 32, bit6 + len6 > 32, and y[31:12] ≠ 0. **OBS (T3):** T3-F1 |
 | HV-dataex | Type 6 data8 with DATAEX ≠ sext(DATA[7]) |
 | HV-shiftop | Type 6 SHIFTOP = OPCODE[7:2] |
 | HV-shflags | ALU and multiplier flags preserved across shifter ops |
