@@ -1034,3 +1034,67 @@ Merged through `integration/g2` into main at this commit.
   - oracle rows for the 4 v0.9 kernels and a v9 three-way check;
   - G3i (v0.10 shifter) lanes: decoder 5145f08, oracle 5cf6365, g21k
     af5e9e7 and assembler c396e52 are done; the machine lane is running.
+
+## 2026-12-28 · G3i (contract v0.10, shifter) accepted; A8 v0.9 three-way check passed
+
+- **Lanes** (scope checked: each touched only its own folder):
+  - decoder 5145f08;
+  - machine 399e59e;
+  - oracle 5cf6365 (v10 rows, including O10-1) and f896853 (a8v9 rows);
+  - g21k af5e9e7;
+  - assembler c396e52 and c9cb00a.
+- **Contract:** DOMAIN_V10 (5fe3799), plus amendment O10-1 (8b34f76). O10-1
+  makes a data8 _i op whose imm[11:8] ≠ sext(imm[7]) `unsupported` at execute
+  level, matching the decoder. It came from an oracle-lane question.
+- **Lane evidence (TEST):**
+  - Decoder: 4651 case rows and about 118 M sweep/equivalence checks;
+    mutation check 96/96.
+  - Machine: every count in −31…31, the bit and field edges, a full field
+    sweep of 1.83 M cases, and 200 k random cases against an independent
+    reference; mutation check 38/38.
+  - Oracle: 2295 op rows and 1226 kernel rows, cross-checked by a second
+    method; mutation check 42/42.
+  - g21k: all 3 kernels assemble verbatim (54 words); a 1625-row corpus.
+    SHIFTOP = OPCODE[7:2] holds for all 15 ops (OBS, asm21k only).
+  - Assembler: bit-exact on every accepted corpus word; mutation check 28/28.
+- **asm21k findings** (g21k R16; the lab assembler does not copy them):
+  - data8 wraps modulo 4096, with no message. 4 such words alias a different
+    valid operand, e.g. `BY 4096` assembles as `BY 0`.
+  - Negative bit6/len6 values wrap modulo 64.
+  - `(EX)` on FEXT is dropped silently.
+  - The TR p. A-39 example spelling is a syntax error.
+- **Coordinator integration** (integration/v10probe.cpp, g3v10.py):
+  - **asm:** 1465 v10 corpus words plus the older corpora and 49 kernel words
+    agree three ways. Two Type 6 sub-checks were added after the coordinator
+    mutation check:
+    - the 22 wrapped asm21k data8 words decode exactly per the DATAEX rule;
+    - 9945 words with a blank bit set (including bit 22) are rejected.
+  - **ops:** all 2295 rows pass.
+  - **kernels:** all 1226 rows pass, × I7 {0,1} × start status {000000,
+    3fffff}. No DM writes outside the declared slots.
+  - **Coordinator mutation check: 28/28 caught at run time**
+    (scratchpad/mutc10).
+    - M3 and M4 needed the machine's constexpr static_asserts disabled, since
+      those already reject them at compile time.
+    - D2 (DATAEX rule) and D6 (bit 22) survived the first run, which led to
+      the two Type 6 sub-checks.
+- **Gate fix:** with the g21k tables present, assembler.reject failed on two
+  asm21k-evaluated spellings (`BY +3`, `BY 0x08:010`) that have no TR word.
+  The lane changed the rule: such rows must equal the asm21k word (c9cb00a).
+- **A8 v0.9 three-way** (integration.a8v9.threeway):
+  - lab-asm words equal the asm21k words for delayv, fir8, comb and
+    blockgain;
+  - lab::v9::run, with junk DAG1 registers, reproduces all 726 independent
+    oracle rows: outputs, state and pointer words, no stray DM, L is 0 or
+    unchanged at exit;
+  - error classes match on the 68 rejected rows;
+  - this includes fir8's zero-first-product row, the oracle's one open point.
+- **Gate:** `scripts/g3v10.sh` 392/392 in Debug and Release.
+- **Open, owner-gated:** the 10 v0.10 HV checks (HARDWARE-VALIDATION.md).
+  HV-shsv, HV-orsz and HV-shiftop must be settled before the SV/SZ conditions
+  enter a contract.
+- **Next candidates:**
+  - A8 shifter emission (shl/lshr/ashr/and-mask patterns to LSHIFT, ASHIFT
+    and FEXT/FDEP);
+  - G4 packaging of lab-asm output;
+  - EXP/LEFTZ in a later contract.
