@@ -1342,3 +1342,45 @@ Merged through `integration/g2` into main at this commit.
   - The next contract step would add an RND32 = 0 mode (40-bit significand, store truncation) and
     re-check the remaining 7 float kernels' 33 rows offline.
   - This is an owner decision.
+
+## 2026-12-28 · Contract v0.11 (D-033): ACCEPTED; T2b kit prepared
+
+- **Scope:**
+  - MODE1 as machine state: RND32 is modelled; BR8, BR0, ALUSAT and TRUNC must be 0; other bits are
+    carried.
+  - The 40-bit register file and RND32-dependent float precision.
+  - Two new ops: `DM(<addr32>) = MODE1` (Type 14) and `DM(<data32>, Ia) = MODE1` (Type 15).
+  - Documents: DOMAIN_V11.md and contract_v11.hpp. Amendment O11-1: FIX rounding to ±2³¹ is
+    unsupported_number. Note O11-2 on run().
+- **Lanes merged:**
+  - decoder a4f0e78: lab::v11::decode; cases_v11 5252 rows; v10 equivalence over 4.4 M checks.
+  - g21k f179cf8: asm21k OBS. `117b0000c106` and `af7b0000c106` agree with the TR; out-of-range
+    operands saturate silently.
+  - assembler eabc907: lab-asm MODE1 stores with a type-3 relocation.
+  - machine 898c9e3: lab::v11 with exact 40-bit arithmetic. v10 equivalence covers 200 k cases plus all
+    v10 vectors; the independent 768-bit reference covers 200 k ops.
+  - oracle 132af66: lab.v11ops.v1 (3914 rows), lab.a8v11.v1 (9954 rows) and the blind studio
+    prediction.
+  - module e58b384: labmode1.dsp (823 B, sha256 ed85a348…, syncCycles 5).
+- **Coordinator (TEST, against OBS):**
+  - `integration.v11.ops`: 3914/3914 rows.
+  - `integration.v11.asm`: lab-asm = asm21k = lab::v11::decode on the corpora and the MODE1 fixtures.
+    The 5 out-of-range asm21k departures are rejected by lab-asm.
+  - `integration.a8v11.threeway`: 9954/9954 kernel rows, with junk R and X on entry. This confirms the
+    oracle's HYP that pointer slots are reloaded from DM.
+  - `integration.studio.t2.replay_v11`: the 17 kit modules on lab::v11 reproduce all 136 measured T2 rows
+    with RND32 = 0. With RND32 = 1 they reproduce exactly the 103 rows the kit judged equal; TRUNC = 1
+    gives unsupported_state.
+  - `integration.studio.t2.oracle_blind`: the oracle's blind prediction (input columns only) equals the
+    hardware on 136/136 rows. This is a second, independent implementation of v0.11 matching the card.
+- **Gate:** `scripts/g4p.sh` 509/509 in Debug and Release. That is every prior gate test plus the 46
+  v0.11 tests and the T2b rehearsals, with no required test skipped.
+- **Finding R1:** now explained by a binding model. It stays HYP-R1 until T2b reads MODE1 directly.
+- **T2b kit (prepared; running it needs the owner's go-ahead):**
+  - `scripts/build_studio_kit.sh --t2b` builds lab_mode1.dsp plus the 17 T2 modules (unchanged) and
+    136 fresh rows.
+  - The rows are predicted by lab::v11 at RND32 = 0. Where the oracle has the kernel, they equal its
+    a8v11 rows; for the 4 pure-float kernels, they equal the exact model.
+  - 12 kernels have rows that separate the modes.
+  - Rehearsals: `integration.studio_kit.t2b.rehearsal` passes. The `.wrongmode` control (RND32 = 1)
+    flags exactly bit 16 and fails all 12 mode-separating kernels.

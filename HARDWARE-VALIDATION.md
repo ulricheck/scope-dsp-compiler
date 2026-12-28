@@ -192,3 +192,17 @@ or SZ conditions are added to any contract.
   - TRUNC = 0 is supported only indirectly: with TRUNC = 1, op rounding would be toward zero and gain_f32
     would differ.
   - A direct check needs a module that stores MODE1 to a sync output. That needs a new authorisation.
+
+## T2b (D-033): prepared, not authorised to run
+
+- **Purpose:**
+  - HV-mode1bits: read MODE1 in a sync module (lab_mode1.dsp, `DM(_out0, I7) = MODE1`), 3 loads.
+  - HV-rnd32: 136 fresh rows for the 17 T2 kernels, predicted by contract v0.11 at RND32 = 0.
+- **Expected under HYP-R1:**
+  - MODE1 bit 16 = 0, and bits 0, 1, 13 and 15 = 0; the other bits are recorded.
+  - 136/136 rows equal.
+- **Outcomes:**
+  - A required-0 bit reading 1 means contract v0.11 cannot describe the card: stop, and amend.
+  - RND32 = 1 would contradict R1 and the T2 replay.
+- **Kit:** `scripts/build_studio_kit.sh --t2b`, procedure in integration/studio_kit/README_T2B.md.
+  Operator and DSP as D-032.
