@@ -81,7 +81,9 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           assembler.v11.encode assembler.v11.text assembler.v11.fixtures assembler.v11.obj assembler.v11.decode
           research.g21k.v11.fixture research.g21k.v11.consistency research.g21k.v11.fields research.g21k.v11.findings
           integration.v11.ops integration.v11.asm integration.a8v11.threeway
-          integration.studio.t2.rnd32 integration.studio.t2.replay_v11 integration.studio.t2.oracle_blind)
+          integration.studio.t2.rnd32 integration.studio.t2.replay_v11 integration.studio.t2.oracle_blind
+          module.kmod.mode1_decode module.kmod.mode1_exec module.kmod.mode1_link3 module.kmod.mode1_link3_fork
+          integration.studio_kit.t2b.rehearsal integration.studio_kit.t2b.rehearsal.wrongmode)
 for f in experimental/llvm-sharc/expected/module/*.s; do expected+=("llvm_sharc.module.asm.$(basename "$f" .s)"); done
 for cfg in Debug Release; do
   dir=build-g4p-${cfg,,}
@@ -100,7 +102,9 @@ for cfg in Debug Release; do
   for t in module.kmod.upstream module.loader.upstream module.noop.upstream module.loader.upstream_fork \
            module.noop.upstream_fork module.loader.rack_fork module.noop.rack_fork module.kmod.upstream_fork \
            module.kmod.link_fork module.kmod.rack_fork integration.studio_kit.rehearsal \
-           integration.studio_kit.rehearsal.corrupt integration.studio_kit.rehearsal.nomove; do
+           integration.studio_kit.rehearsal.corrupt integration.studio_kit.rehearsal.nomove module.kmod.mode1_exec \
+           module.kmod.mode1_link3 module.kmod.mode1_link3_fork integration.studio_kit.t2b.rehearsal \
+           integration.studio_kit.t2b.rehearsal.wrongmode; do
     if echo "$out" | grep -qE "[0-9]+ - $t \(Skipped\)"; then echo "SKIPPED required test $t in $cfg"; exit 1; fi
   done
 done

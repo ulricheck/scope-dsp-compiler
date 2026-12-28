@@ -385,3 +385,20 @@ if(TARGET lab-asm AND TARGET integration_v11probe)
 endif()
 add_test(NAME integration.studio.t2.oracle_blind
          COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/oracle_blind_check.py ${PROJECT_SOURCE_DIR})
+
+# T2b kit (D-033): rehearsal with the mock running modules on lab::v11 at MODE1 = 0, and the wrong-mode control.
+if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11probe AND TARGET lab_module_encode)
+  foreach(_mode IN ITEMS "" wrongmode)
+    if(_mode STREQUAL "")
+      set(_name integration.studio_kit.t2b.rehearsal)
+    else()
+      set(_name integration.studio_kit.t2b.rehearsal.${_mode})
+    endif()
+    add_test(NAME ${_name}
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
+                     $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                     "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t2b${_mode}
+                     --t2b $<TARGET_FILE:integration_v11probe> $<$<STREQUAL:${_mode},wrongmode>:--wrongmode>)
+    set_tests_properties(${_name} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  endforeach()
+endif()
