@@ -15,6 +15,8 @@
 //                  COMP(Rx, Ry), CLIP, ABS/NEG/MIN/MAX, FIX/TRUNC/FLOAT [BY])
 //   v0.9 DAG1:     DOMAIN_V9 §2-§3 (B write sets I, premodify ignores L,
 //                  postmodify linear for L = 0, UM 4-10 wrap, no I7 update)
+//   v0.10 shifter: DOMAIN_V10 §3-§4 (operand domains; ALU flags untouched;
+//                  SV/SZ are not modelled: sharc-kc never reads them)
 #include <bit>
 #include <functional>
 #include <map>
@@ -22,6 +24,45 @@
 #include "sharc_kc.hpp"
 
 namespace sharc {
+
+std::optional<std::uint32_t> v10_shift(MOp op, std::uint32_t x, std::int32_t n, std::uint32_t z) {
+  const bool bitop = op == MOp::sh_bset || op == MOp::sh_bclr || op == MOp::sh_btgl;
+  if (bitop) {
+    if (n < 0 || n > 127) return std::nullopt;
+    if (n > 31) return x;  // TR B-70..B-72: no bit is changed
+    const std::uint32_t b = 1u << n;
+    return op == MOp::sh_bset ? (x | b) : op == MOp::sh_bclr ? (x & ~b) : (x ^ b);
+  }
+  if (n < -31 || n > 31) return std::nullopt;
+  std::uint32_t v;
+  if (op == MOp::sh_rot) {
+    const unsigned r = static_cast<unsigned>(n + 32) % 32u;  // rotate left by n mod 32
+    return r == 0 ? x : (x << r) | (x >> (32u - r));
+  }
+  if (n >= 0) {
+    v = x << n;
+  } else if (op == MOp::sh_lshift || op == MOp::sh_or_lshift) {
+    v = x >> -n;
+  } else {
+    // arithmetic: the vacated bits are copies of x[31]
+    const std::uint32_t fill = (x >> 31) ? ~(0xffffffffu >> -n) : 0u;
+    v = (x >> -n) | fill;
+  }
+  if (op == MOp::sh_or_lshift || op == MOp::sh_or_ashift) v |= z;
+  return v;
+}
+
+std::optional<std::uint32_t> v10_field(MOp op, std::uint32_t x, unsigned bit6, unsigned len6, std::uint32_t z) {
+  if (len6 < 1 || bit6 + len6 > 32) return std::nullopt;
+  const std::uint32_t mask = len6 == 32 ? 0xffffffffu : (1u << len6) - 1u;
+  if (op == MOp::sh_fext || op == MOp::sh_fext_se) {
+    std::uint32_t f = (x >> bit6) & mask;
+    if (op == MOp::sh_fext_se && (f >> (len6 - 1) & 1u)) f |= ~mask;
+    return f;
+  }
+  const std::uint32_t d = (x & mask) << bit6;
+  return op == MOp::sh_or_fdep ? (z | d) : d;
+}
 
 ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std::vector<std::uint32_t>& slot_words,
                            unsigned i7) {
@@ -239,6 +280,34 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
         break;
       }
       default:
+        if (is_v10_op(m.op)) {
+          // Contract v0.10 shifter: no ALU flag changes (DOMAIN_V10 §4).
+          if (m.cond != Cond::always) { bad("conditional shifter op (not emitted)"); break; }
+          const std::uint32_t x = rd(m.a);
+          std::uint32_t z = 0;
+          if (is_v10_or(m.op)) {
+            if (m.d != m.tie_src) { bad("tied register mismatch"); break; }
+            z = rd(m.d);
+          }
+          const bool field = m.op == MOp::sh_fext || m.op == MOp::sh_fext_se || m.op == MOp::sh_fdep || m.op == MOp::sh_or_fdep;
+          std::optional<std::uint32_t> v;
+          if (m.b >= 0) {
+            if (field) { bad("register-form field op (not emitted)"); break; }
+            v = v10_shift(m.op, x, static_cast<std::int32_t>(rd(m.b)), z);
+          } else if (m.imm >= 4096u) {
+            bad("Type 6 immediate wider than 12 bits");
+            break;
+          } else if (field) {
+            v = v10_field(m.op, x, m.imm & 0x3fu, m.imm >> 6, z);
+          } else {
+            const std::int32_t n = static_cast<std::int8_t>(m.imm & 0xffu);
+            if ((m.imm >> 8) != (n < 0 ? 0xfu : 0u)) { bad("Type 6 DATAEX is not the sign extension of DATA (O10-1)"); break; }
+            v = v10_shift(m.op, x, n, z);
+          }
+          if (!v) { bad("shifter operand outside DOMAIN_V10 §3 (unsupported_number)"); break; }
+          w.push_back({m.d, *v});
+          break;
+        }
         if (!is_v8_op(m.op)) return false;
         if (m.cond != Cond::always) {
           // IF cond v0.8 compute, tied to the register holding the false value.

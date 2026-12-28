@@ -62,6 +62,13 @@ foreach(k IN LISTS LS_KERNELS_V9)
   add_test(NAME llvm_sharc.v9.asm.${k}
     COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_asm.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k} --v9)
 endforeach()
+# Contract v0.10 kernels (the shifter, D-030): assembly and v0.10 listing
+# (IR-SUBSET-V10.md).
+set(LS_KERNELS_V10 xorshift bitcrush field12 flagrot)
+foreach(k IN LISTS LS_KERNELS_V10)
+  add_test(NAME llvm_sharc.v10.asm.${k}
+    COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_asm.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k} --v10)
+endforeach()
 # Rejections: every negative case must fail with exit 2 and its diagnostic.
 add_test(NAME llvm_sharc.reject
   COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_reject.py $<TARGET_FILE:sharc-kc> ${LS_DIR})
@@ -137,6 +144,26 @@ if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
   add_test(NAME llvm_sharc.v9.emulator COMMAND llvm_sharc_v9_test emulator 21065 1024)
 else()
   message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v9.emulator not built")
+endif()
+# (g) contract v0.10 (the shifter): golden (IR interpreter == native C ==
+# lane-local executor) and, with the lanes' libraries, the asm21k words of the
+# v0.10 kernels (expected/asm21k_words_v10.tsv) == lab-asm words, decoded by the
+# real lab::v10 decoder and run on the real lab::v10 machine.
+add_library(llvm_sharc_hostkernels10 STATIC tests/host_kernels10.cpp)
+target_include_directories(llvm_sharc_hostkernels10 PRIVATE kernels)
+target_compile_options(llvm_sharc_hostkernels10 PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_features(llvm_sharc_hostkernels10 PRIVATE cxx_std_20)
+add_executable(llvm_sharc_v10_test tests/v10.cpp)
+target_link_libraries(llvm_sharc_v10_test PRIVATE llvm_sharc_core llvm_sharc_hostkernels10)
+target_compile_options(llvm_sharc_v10_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_definitions(llvm_sharc_v10_test PRIVATE LS_DIR="${LS_DIR}")
+add_test(NAME llvm_sharc.v10.golden COMMAND llvm_sharc_v10_test golden 21065 1024)
+if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
+  target_link_libraries(llvm_sharc_v10_test PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_definitions(llvm_sharc_v10_test PRIVATE LS_V10_EMULATOR=1)
+  add_test(NAME llvm_sharc.v10.emulator COMMAND llvm_sharc_v10_test emulator 21065 1024)
+else()
+  message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v10.emulator not built")
 endif()
 # Cross-lane: compiled gain_q31 listing == decoded words of integration/kernels/gain.tsv.
 if(TARGET lab_decoder AND EXISTS ${PROJECT_SOURCE_DIR}/integration/kernels/gain.tsv)

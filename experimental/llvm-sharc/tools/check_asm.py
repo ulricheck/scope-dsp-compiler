@@ -7,10 +7,12 @@ expected/<k>.tsv / expected/<k>.nolisting. With --v8 (contract v0.8
 kernels) the v0.8 listing is compared with expected/<k>.v8.tsv, and the v0.7
 listing must be refused (exit 3, no file). With --v9 (contract v0.9 kernels,
 DAG1 addressing) the v0.9 listing is compared with expected/<k>.v9.tsv and
-both the v0.7 and the v0.8 listing must be refused. Also checks structural
-properties independent of the expected text.
+both the v0.7 and the v0.8 listing must be refused. With --v10 (contract
+v0.10 kernels, the shifter) the v0.10 listing is compared with
+expected/<k>.v10.tsv and the v0.7, v0.8 and v0.9 listings must be refused.
+Also checks structural properties independent of the expected text.
 Variants compile an existing kernel with extra sharc-kc options (VARIANTS).
-Usage: check_asm.py <sharc-kc> <llvm-sharc dir> <kernel> [--v7 | --v8 | --v9] [--update]"""
+Usage: check_asm.py <sharc-kc> <llvm-sharc dir> <kernel> [--v7 | --v8 | --v9 | --v10] [--update]"""
 import os
 import re
 import subprocess
@@ -23,7 +25,47 @@ VARIANTS = {
 }
 
 
-def structural(asm, k, v9=False):
+SHIFTER = re.compile(r"(?:(R\d+) = )?(?:(R\d+) OR )?(LSHIFT|ASHIFT|ROT|BSET|BCLR|BTGL|BTST|FEXT|FDEP) (R\d+) BY (\S+?)( \(SE\))?;$")
+
+
+def shifter_rules(body):
+    """IR-SUBSET-V10.md section 6: immediates inside the emitted ranges (so the
+    data8 field is its own sign extension, O10-1), fields inside DOMAIN_V10,
+    OR forms tied, no BTST, and no shifter op between a flag setter and its
+    conditional reader (the reader directly follows the setter)."""
+    errors = []
+    prev_shifter = False
+    for l in body:
+        m = SHIFTER.search(l)
+        if l.startswith("IF ") and prev_shifter:
+            errors.append(f"a shifter op directly before a conditional instruction: {l}")
+        prev_shifter = bool(m)
+        if not m:
+            continue
+        rn, rz, op, _, by, _ = m.groups()
+        if op == "BTST":
+            errors.append(f"BTST emitted: {l}")
+        if rz is not None and rz != rn:
+            errors.append(f"OR form whose Rn is not its OR operand: {l}")
+        if re.fullmatch(r"R\d+", by):
+            continue
+        if op in ("FEXT", "FDEP"):
+            f = re.fullmatch(r"(\d+):(\d+)", by)
+            if not f or int(f.group(2)) < 1 or int(f.group(1)) + int(f.group(2)) > 32:
+                errors.append(f"field outside DOMAIN_V10 section 3: {l}")
+            continue
+        try:
+            n = int(by)
+        except ValueError:
+            errors.append(f"shifter operand not a number: {l}")
+            continue
+        lo, hi = (0, 31) if op in ("BSET", "BCLR", "BTGL", "BTST") else (-31, 31)
+        if not lo <= n <= hi or (op in ("LSHIFT", "ASHIFT", "ROT") and n == 0):
+            errors.append(f"shifter immediate outside the emitted range: {l}")
+    return errors
+
+
+def structural(asm, k, v9=False, v10=False):
     """Returns (errors, instruction count)."""
     raw = asm.splitlines()
     try:
@@ -72,6 +114,8 @@ def structural(asm, k, v9=False):
         for r in sorted(set(re.findall(r"\b([IB]\d)\b", " ".join(body)))):
             if r[0] == "I" and r != "I7" and not any(re.match(rf"(I|B){r[1]} = ", l) for l in body):
                 errors.append(f"{r} is used but never set explicitly")
+    if v10:
+        errors += shifter_rules(body)
     return errors, len(body)
 
 
@@ -81,16 +125,25 @@ def main():
         return 1
     kc, root, k = sys.argv[1:4]
     update = "--update" in sys.argv[4:]
+    v10 = "--v10" in sys.argv[4:]
     v9 = "--v9" in sys.argv[4:]
     v8 = "--v8" in sys.argv[4:]
-    v7 = "--v7" in sys.argv[4:] or v8 or v9
+    v7 = "--v7" in sys.argv[4:] or v8 or v9 or v10
     src, extra = VARIANTS.get(k, (k, []))
     exp = os.path.join(root, "expected")
     with tempfile.TemporaryDirectory() as td:
         s_path, l_path, l7_path, l8_path = (os.path.join(td, k + x) for x in (".s", ".tsv", ".v7.tsv", ".v8.tsv"))
         cmd = [kc, os.path.join(root, "kernels", src + ".ll"), "--abi", os.path.join(root, "abi", src + ".abi"),
                "-o", s_path, "--listing7", l7_path] + extra
-        if v9:
+        if v10:
+            l9_path, l10_path = (os.path.join(td, k + x) for x in (".v9.tsv", ".v10.tsv"))
+            cmd = cmd[:-2] + ["--listing10", l10_path]
+            for flag, path in (("--listing7", l7_path), ("--listing8", l8_path), ("--listing9", l9_path)):
+                q = subprocess.run(cmd[:-2] + [flag, path], capture_output=True, text=True)
+                if q.returncode != 3 or os.path.exists(path) or "uses contract v0.10 forms" not in q.stderr:
+                    print(f"FAIL: a v0.10 kernel must refuse {flag} (exit {q.returncode})\n{q.stderr}")
+                    return 1
+        elif v9:
             l9_path = os.path.join(td, k + ".v9.tsv")
             cmd = cmd[:-2] + ["--listing9", l9_path]
             for flag, path, want in (("--listing7", l7_path, "uses contract v0.9 forms"),
@@ -111,14 +164,14 @@ def main():
             print(f"FAIL: a v0.8 kernel must refuse the v0.7 listing (exit {p.returncode})\n{p.stderr}")
             return 1
         asm = open(s_path).read()
-        listing7 = open(l9_path if v9 else l8_path if v8 else l7_path).read()
+        listing7 = open(l10_path if v10 else l9_path if v9 else l8_path if v8 else l7_path).read()
         listing = open(l_path).read() if (p.returncode == 0 and not v7) else None
         note = p.stderr.strip().split("note: ", 1)[-1] + "\n" if p.returncode == 3 else None
-    errors, n = structural(asm, src, v9)  # a variant keeps the source kernel's entry label
+    errors, n = structural(asm, src, v9, v10)  # a variant keeps the source kernel's entry label
     if errors:
         print("FAIL structural:\n  " + "\n  ".join(errors))
         return 1
-    targets = [(os.path.join(exp, k + ".s"), asm), (os.path.join(exp, k + (".v9.tsv" if v9 else ".v8.tsv" if v8 else ".v7.tsv")), listing7)]
+    targets = [(os.path.join(exp, k + ".s"), asm), (os.path.join(exp, k + (".v10.tsv" if v10 else ".v9.tsv" if v9 else ".v8.tsv" if v8 else ".v7.tsv")), listing7)]
     if not v7:
         if listing is not None:
             targets.append((os.path.join(exp, k + ".tsv"), listing))
@@ -136,7 +189,9 @@ def main():
         if want != text:
             print(f"FAIL: {os.path.basename(path)} differs\n--- expected\n{want}--- got\n{text}")
             return 1
-    if v9:
+    if v10:
+        print(f"OK {k}: {n} instructions, contract v0.10 listing")
+    elif v9:
         print(f"OK {k}: {n} instructions, contract v0.9 listing")
     elif v8:
         print(f"OK {k}: {n} instructions, contract v0.8 listing")

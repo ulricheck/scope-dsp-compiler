@@ -167,9 +167,12 @@ struct Interp {
             ptrs[I] = b;
             break;
           }
-          case llvm::Instruction::SExt:
-            val[I] = static_cast<std::uint64_t>(sext_of(I->getOperand(0)));
+          case llvm::Instruction::SExt: {
+            const unsigned w = I->getType()->getIntegerBitWidth();
+            const std::uint64_t mask = w >= 64 ? ~0ull : (1ull << w) - 1;
+            val[I] = static_cast<std::uint64_t>(sext_of(I->getOperand(0))) & mask;
             break;
+          }
           case llvm::Instruction::Mul: {  // index arithmetic only (checked)
             const std::uint64_t mask = I->getType()->getIntegerBitWidth() >= 64 ? ~0ull : (1ull << I->getType()->getIntegerBitWidth()) - 1;
             val[I] = (get64(I->getOperand(0)) * get64(I->getOperand(1))) & mask;
@@ -217,10 +220,33 @@ struct Interp {
             val[I] = r & mask;
             break;
           }
+          case llvm::Instruction::AShr:
           case llvm::Instruction::Shl:
-          case llvm::Instruction::LShr: {  // i64 by 32 (checked), or v0.9 index arithmetic
+          case llvm::Instruction::LShr: {  // i64 by 32 (checked), v0.9 index arithmetic, or v0.10 i32 shifts
             const std::uint64_t a = get64(I->getOperand(0));
             const std::uint64_t amt = get64(I->getOperand(1));
+            if (I->getType()->isIntegerTy(32)) {
+              // LLVM LangRef: an amount >= 32 is poison; nuw/nsw/exact add
+              // poison cases. Each is outside the kernel's input domain.
+              const std::uint32_t x = static_cast<std::uint32_t>(a), n = static_cast<std::uint32_t>(amt);
+              if (n >= 32u) { out_of_domain(I, "shift amount >= 32 is poison (kernel input domain)"); val[I] = 0; break; }
+              std::uint32_t r = 0;
+              if (I->getOpcode() == llvm::Instruction::Shl) {
+                r = x << n;
+                auto* ob = llvm::cast<llvm::OverflowingBinaryOperator>(I);
+                if (ob->hasNoUnsignedWrap() && (r >> n) != x) out_of_domain(I, "shl nuw shifts out a 1 (poison)");
+                if (ob->hasNoSignedWrap() && (static_cast<std::int32_t>(r) >> n) != static_cast<std::int32_t>(x))
+                  out_of_domain(I, "shl nsw changes the sign bits (poison)");
+              } else {
+                r = I->getOpcode() == llvm::Instruction::LShr
+                        ? x >> n
+                        : static_cast<std::uint32_t>(static_cast<std::int32_t>(x) >> n);  // C++20: arithmetic
+                if (llvm::cast<llvm::PossiblyExactOperator>(I)->isExact() && n > 0 && (x << (32u - n)) != 0u)
+                  out_of_domain(I, "exact right shift drops a 1 (poison)");
+              }
+              val[I] = r;
+              break;
+            }
             if (I->getOpcode() == llvm::Instruction::Shl && !(I->getType()->isIntegerTy(64) && amt == 32)) {
               const unsigned w = I->getType()->getIntegerBitWidth();
               const std::uint64_t mask = w >= 64 ? ~0ull : (1ull << w) - 1;
@@ -243,9 +269,11 @@ struct Interp {
           case llvm::Instruction::ZExt:
             val[I] = get(I->getOperand(0));
             break;
-          case llvm::Instruction::Trunc:
-            val[I] = get64(I->getOperand(0)) & 0xffffffffull;
+          case llvm::Instruction::Trunc: {  // i64 to i32, or (v0.10) i32 to iN
+            const unsigned w = I->getType()->getIntegerBitWidth();
+            val[I] = get64(I->getOperand(0)) & (w >= 64 ? ~0ull : (1ull << w) - 1);
             break;
+          }
           case llvm::Instruction::FNeg: {
             // -x is exact; x = +0 would give -0, outside N0 (DOMAIN_V8 §3:
             // neg_f32 of +0 is unsupported_number).
@@ -305,6 +333,17 @@ struct Interp {
                 if (!f32_value_in_domain(a.back())) out_of_domain(I, "argument outside domain");
               }
               val[I] = run(callee, a);
+              break;
+            }
+            if (callee && callee->isIntrinsic() &&
+                (callee->getIntrinsicID() == llvm::Intrinsic::fshl || callee->getIntrinsicID() == llvm::Intrinsic::fshr)) {
+              // LangRef: fshl(a, b, c) = high word of (a:b) << (c mod 32);
+              // fshr(a, b, c) = low word of (a:b) >> (c mod 32). Never poison.
+              const std::uint64_t hi = get(C->getArgOperand(0)), lo = get(C->getArgOperand(1));
+              const std::uint64_t ab = hi << 32 | lo;
+              const unsigned c = get(C->getArgOperand(2)) % 32u;
+              val[I] = callee->getIntrinsicID() == llvm::Intrinsic::fshl ? static_cast<std::uint32_t>((ab << c) >> 32)
+                                                                         : static_cast<std::uint32_t>(ab >> c);
               break;
             }
             if (callee && callee->isIntrinsic()) {

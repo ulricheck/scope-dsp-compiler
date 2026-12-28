@@ -102,6 +102,8 @@ static std::pair<std::int64_t, std::int64_t> i32_range(const llvm::Value* v, int
   return full;
 }
 
+std::pair<std::int64_t, std::int64_t> i32_value_range(const llvm::Value* v) { return i32_range(v, 0); }
+
 bool CheckedFunction::absorbed(const llvm::Instruction* i) const {
   return std::find(absorbed_list.begin(), absorbed_list.end(), i) != absorbed_list.end();
 }
@@ -1198,20 +1200,73 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
           check_operand(I, I.getOperand(1));
           break;
         case llvm::Instruction::Shl:
-        case llvm::Instruction::LShr: {
+        case llvm::Instruction::LShr:
+        case llvm::Instruction::AShr: {
           auto* amt = as_cint(I.getOperand(1));
-          if (!I.getType()->isIntegerTy(64) || !amt || amt->getZExtValue() != 32) {
+          if (I.getType()->isIntegerTy(64) && I.getOpcode() != llvm::Instruction::AShr && amt && amt->getZExtValue() == 32) {
+            check_operand(I, I.getOperand(0));
+            break;
+          }
+          if (!I.getType()->isIntegerTy(32)) {
             fail(fname + ": " + it + ": shifts are supported only as i64 shl/lshr by exactly 32, which move a 32-bit "
-                 "half (the shifter is outside contract v0.8, IR-SUBSET-V8.md §2)");
+                 "half (IR-SUBSET-V8.md §2), or as i32 shl/lshr/ashr on the contract v0.10 shifter (IR-SUBSET-V10.md §1)");
+            break;
+          }
+          // Contract v0.10 (IR-SUBSET-V10.md §1-§2). nuw/nsw/exact only add
+          // poison cases, which the interpreter marks out of domain.
+          if (amt && llvm::isa<llvm::ConstantInt>(I.getOperand(0))) {
+            fail(fname + ": " + it + ": constant expression should have been folded");
+            break;
+          }
+          if (amt && amt->getZExtValue() >= 32) {
+            fail(fname + ": " + it + ": shift amount " + std::to_string(amt->getZExtValue()) +
+                 " is >= 32, which is poison in LLVM IR (IR-SUBSET-V10.md §1)");
             break;
           }
           check_operand(I, I.getOperand(0));
+          check_operand(I, I.getOperand(1));
           break;
         }
         case llvm::Instruction::ZExt:
+        case llvm::Instruction::SExt:
         case llvm::Instruction::Trunc: {
           const bool z = I.getOpcode() == llvm::Instruction::ZExt;
           llvm::Type* from = I.getOperand(0)->getType();
+          // Contract v0.10 bit fields (IR-SUBSET-V10.md §3): trunc i32 to iN
+          // (1 <= N <= 31) feeding only sext/zext back to i32. The trunc
+          // emits nothing; each extension becomes FEXT x BY 0:N [(SE)].
+          const unsigned fw = from->isIntegerTy() ? from->getIntegerBitWidth() : 0;
+          if (I.getOpcode() == llvm::Instruction::Trunc && from->isIntegerTy(32) && I.getType()->getIntegerBitWidth() < 32) {
+            bool ok = true;
+            for (const llvm::User* u : I.users()) {
+              auto* e = llvm::dyn_cast<llvm::CastInst>(u);
+              if (!e || !(e->getOpcode() == llvm::Instruction::SExt || e->getOpcode() == llvm::Instruction::ZExt) ||
+                  !e->getType()->isIntegerTy(32))
+                ok = false;
+            }
+            if (!ok) {
+              fail(fname + ": " + it + ": a trunc of an i32 to i" + std::to_string(I.getType()->getIntegerBitWidth()) +
+                   " may only feed sext/zext back to i32 (a bit field, FEXT, IR-SUBSET-V10.md §3)");
+              break;
+            }
+            check_operand(I, I.getOperand(0));
+            cf.absorbed_list.push_back(&I);
+            break;
+          }
+          if (I.getOpcode() != llvm::Instruction::Trunc && I.getType()->isIntegerTy(32) && fw >= 1 && fw < 32) {
+            auto* t = llvm::dyn_cast<llvm::TruncInst>(I.getOperand(0));
+            if (!t || !t->getOperand(0)->getType()->isIntegerTy(32)) {
+              fail(fname + ": " + it + ": sext/zext to i32 is supported only of a trunc of an i32 value (FEXT, "
+                   "IR-SUBSET-V10.md §3)");
+              break;
+            }
+            break;
+          }
+          if (I.getOpcode() == llvm::Instruction::SExt) {
+            fail(fname + ": " + it + ": opcode 'sext' is outside the supported IR subset (IR-SUBSET.md §4; contract "
+                 "v0.10 accepts only sext of a trunc i32 to iN back to i32, IR-SUBSET-V10.md §3)");
+            break;
+          }
           if (!(z ? (from->isIntegerTy(32) && I.getType()->isIntegerTy(64))
                   : (from->isIntegerTy(64) && I.getType()->isIntegerTy(32)))) {
             fail(fname + ": " + it + (z ? ": only zext i32 to i64 is supported (IR-SUBSET-V8.md §2)"
@@ -1269,8 +1324,27 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
             break;
           }
           if (callee && callee->isIntrinsic()) {
-            // Contract v0.8 intrinsics (IR-SUBSET-V8.md §1).
             const auto id = callee->getIntrinsicID();
+            if (id == llvm::Intrinsic::fshl || id == llvm::Intrinsic::fshr) {
+              // Contract v0.10 rotates: fsh(x, x, c) = ROT (IR-SUBSET-V10.md §2).
+              if (!C.getType()->isIntegerTy(32)) {
+                fail(fname + ": " + it + ": only i32 funnel shifts (rotates) are supported (IR-SUBSET-V10.md §2)");
+                break;
+              }
+              if (C.getArgOperand(0) != C.getArgOperand(1)) {
+                fail(fname + ": " + it + ": a funnel shift of two different values; only rotates @llvm.fshl/fshr.i32(x, "
+                     "x, c) map to ROT (IR-SUBSET-V10.md §2)");
+                break;
+              }
+              if (llvm::isa<llvm::ConstantInt>(C.getArgOperand(0)) && llvm::isa<llvm::ConstantInt>(C.getArgOperand(2))) {
+                fail(fname + ": " + it + ": constant expression should have been folded");
+                break;
+              }
+              check_operand(I, C.getArgOperand(0));
+              check_operand(I, C.getArgOperand(2));
+              break;
+            }
+            // Contract v0.8 intrinsics (IR-SUBSET-V8.md §1).
             const bool f = id == llvm::Intrinsic::fabs || id == llvm::Intrinsic::minnum || id == llvm::Intrinsic::maxnum;
             const bool i = id == llvm::Intrinsic::smin || id == llvm::Intrinsic::smax || id == llvm::Intrinsic::abs;
             if ((f && C.getType()->isFloatTy()) || (i && C.getType()->isIntegerTy(32))) {

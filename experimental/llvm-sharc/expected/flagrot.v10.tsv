@@ -1,0 +1,21 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	mreg	dag	source
+009000	dm_load	always	0	0	0	7	0000c100	0	0	0	0	0	nop	0	00000000	0	none	R0 = DM(0xC100, I7);
+009001	dm_load_abs	always	1	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	0	none	R1 = DM(0xC300);
+009002	bset_i	always	2	0	0	0	00000003	0	0	0	0	0	nop	0	00000000	0	none	R2 = BSET R0 BY 3;
+009003	dm_store	always	2	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC104, I7) = R2;
+009004	bclr_i	always	2	0	0	0	00000011	0	0	0	0	0	nop	0	00000000	0	none	R2 = BCLR R0 BY 17;
+009005	dm_store	always	2	0	0	7	0000c106	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC106, I7) = R2;
+009006	btgl_i	always	2	0	0	0	0000001f	0	0	0	0	0	nop	0	00000000	0	none	R2 = BTGL R0 BY 31;
+009007	dm_store	always	2	0	0	7	0000c108	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC108, I7) = R2;
+009008	rot_i	always	3	0	0	0	00000007	0	0	0	0	0	nop	0	00000000	0	none	R3 = ROT R0 BY 7;
+009009	dm_store	always	3	0	0	7	0000c10a	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC10A, I7) = R3;
+00900a	fext_i	always	3	1	0	0	00000140	0	0	0	0	0	nop	0	00000000	0	none	R3 = FEXT R1 BY 0:5;
+00900b	rot_r	always	1	0	3	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	R1 = ROT R0 BY R3;
+00900c	dm_store	always	1	0	0	7	0000c10c	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC10C, I7) = R1;
+00900d	load_imm	always	1	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	R1 = 0x00000000;
+00900e	sub_i32	always	4	1	3	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	R4 = R1 - R3;
+00900f	rot_r	always	1	0	4	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	R1 = ROT R0 BY R4;
+009010	dm_store	always	1	0	0	7	0000c10e	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC10E, I7) = R1;
+009011	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	0	none	JUMP ret_sync (DB);
+009012	or_lshift_i	always	2	0	0	0	00000ff7	0	0	0	0	0	nop	0	00000000	0	none	R2 = R2 OR LSHIFT R0 BY -9;
+009013	dm_store	always	2	0	0	7	0000c110	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC110, I7) = R2;

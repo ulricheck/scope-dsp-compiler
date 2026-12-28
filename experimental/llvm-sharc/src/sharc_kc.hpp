@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace llvm {
@@ -246,12 +247,40 @@ enum class MOp {
   store_post6,    // DM(Ii, <imm6>) = Ra               Type 4
   dag_imm,        // <dag><ireg> = imm                 Type 17
   dag_load,       // <dag><ireg> = DM(imm)             Type 14
-  dag_store       // DM(imm) = <dag><ireg>             Type 14
+  dag_store,      // DM(imm) = <dag><ireg>             Type 14
+  // contract v0.10 shifter (DOMAIN_V10, IR-SUBSET-V10.md). Register form
+  // (Type 2, CU = 10) when b >= 0 (b = the Ry vreg); otherwise the Type 6
+  // immediate form, imm = the raw 12-bit {DATAEX, DATA} field: data8 =
+  // sext(n) for shifts and bit ops, bit6 | len6 << 6 for FDEP/FEXT. The OR
+  // forms read their destination: d is tied to tie_src (the old Rn value).
+  // Shifter ops write only SV/SZ/SS; every ALU flag is unchanged (DOMAIN_V10 §4).
+  sh_lshift,      // Rd = LSHIFT Ra BY Rb|<data8>
+  sh_ashift,      // Rd = ASHIFT Ra BY Rb|<data8>
+  sh_rot,         // Rd = ROT Ra BY Rb|<data8>
+  sh_or_lshift,   // Rd = Rd OR LSHIFT Ra BY Rb|<data8>
+  sh_or_ashift,   // Rd = Rd OR ASHIFT Ra BY Rb|<data8>
+  sh_bset,        // Rd = BSET Ra BY Rb|<data8>
+  sh_bclr,        // Rd = BCLR Ra BY Rb|<data8>
+  sh_btgl,        // Rd = BTGL Ra BY Rb|<data8>
+  sh_fext,        // Rd = FEXT Ra BY <bit6>:<len6>
+  sh_fext_se,     // Rd = FEXT Ra BY <bit6>:<len6> (SE)
+  sh_fdep,        // Rd = FDEP Ra BY <bit6>:<len6>
+  sh_or_fdep      // Rd = Rd OR FDEP Ra BY <bit6>:<len6>
 };
 // True for the contract v0.8 compute ops above.
 bool is_v8_op(MOp op);
 // True for the contract v0.9 moves above.
 bool is_v9_op(MOp op);
+// True for the contract v0.10 shifter ops above; is_v10_or: the OR forms (tied destination).
+bool is_v10_op(MOp op);
+bool is_v10_or(MOp op);
+// Type 6 field of a data8 operand n (-128 <= n <= 127): DATAEX = sext(DATA[7]) (DOMAIN_V10 §1, O10-1).
+std::uint32_t v10_data8(std::int32_t n);
+// Contract v0.10 shifter semantics (DOMAIN_V10 §3-§4), shared by the lane-local
+// executor's immediate and register forms. nullopt: outside the operand domain
+// (`unsupported_number`). z is the old Rn of the OR forms.
+std::optional<std::uint32_t> v10_shift(MOp op, std::uint32_t x, std::int32_t n, std::uint32_t z);
+std::optional<std::uint32_t> v10_field(MOp op, std::uint32_t x, unsigned bit6, unsigned len6, std::uint32_t z);
 
 enum class Cond { eq, ne, lt, ge, le, gt, always };
 const char* cond_name(Cond c);
@@ -346,8 +375,16 @@ std::vector<LogicalInst7> logical_listing7(const CheckedKernel& k, const Machine
 bool uses_v8(const MachineKernel& mk);
 std::string listing7_tsv(const std::vector<LogicalInst7>& l);
 // Contract v0.9 listing: the v0.7 columns plus mreg and dag, lab::v9::Op names.
+// The contract v0.10 listing has the same columns, with the lab::v10::Op names
+// of the shifter ops (IR-SUBSET-V10.md §6).
 bool uses_v9(const MachineKernel& mk);
+bool uses_v10(const MachineKernel& mk);
 std::string listing9_tsv(const std::vector<LogicalInst7>& l);
+
+// Signed range of an i32 value (constants, smin/smax, and with a mask,
+// select); conservative. Used by the sitofp proof (IR-SUBSET-V8.md §3) and
+// the shift-count proof (IR-SUBSET-V10.md §2).
+std::pair<std::int64_t, std::int64_t> i32_value_range(const llvm::Value* v);
 
 // Helpers used by tools/tests.
 std::unique_ptr<llvm::Module> load_ir_file(const std::string& path, llvm::LLVMContext& ctx, std::string& err);

@@ -1,4 +1,227 @@
-# A8 LLVM lane: sharc-kc contract v0.9 emission (DAG1 addressing)
+# A8 LLVM lane: sharc-kc contract v0.10 emission (the shifter)
+
+- **Branch:** lab/llvm. **Base commit:** b026b86 (main, reached with
+  `git merge --ff-only main` from 2e889c8). It contains G3i: lab::v10 decode
+  and run, and lab-asm v0.10. The final commit is in the coordinator report.
+- **Written paths:** only `experimental/llvm-sharc/`. The new subset rules
+  are in `experimental/llvm-sharc/IR-SUBSET-V10.md`.
+- **Toolchain:** unchanged (LLVM/Clang 18.1.3, GCC 13, CMake, Python 3.11).
+  No new dependency, no network and no fast-math.
+
+## Summary
+
+sharc-kc now emits the contract v0.10 shifter (DOMAIN_V10, D-030;
+IR-SUBSET-V10.md):
+- **Shifts:** `shl/lshr/ashr i32` by a constant 1..31 become Type 6
+  `LSHIFT/ASHIFT Rx BY ±C`. A count of 0 folds away, and ≥ 32 is rejected.
+  A register count becomes Type 2 `LSHIFT/ASHIFT Rx BY Ry`; right shifts use
+  `0 − y`, computed once per block.
+  - Input domain 0 ≤ y ≤ 31. Unless the count is proven in 0..31, one
+    `Rd = BCLR Ry BY Ry` per count and block makes the machine stop with
+    `unsupported_number` exactly when y lies outside 0..31 (BCLR: y outside
+    0..127; the shift: |±y| > 31).
+- **Rotates:** `fshl/fshr(x, x, c)` become ROT BY ±(c mod 32), or ROT BY Rt
+  with `Rt = FEXT Rc BY 0:5` (left out if c is proven in 0..31), negated for
+  fshr. Exact for every c, so there is no domain restriction.
+- **Fields and bits:** FEXT, FEXT (SE), FDEP, OR FDEP, BSET, BCLR and BTGL,
+  each matched exactly (the IR-SUBSET-V10.md §3 table), and OR
+  LSHIFT/ASHIFT/FDEP with the OR operand tied (§4). `trunc i32 → iN` is
+  accepted only when it feeds sext/zext back to i32 (FEXT 0:N [(SE)]).
+- **Never emitted:** BTST, SV/SZ conditions, EXP/LEFTZ/LEFTO/FPACK/FUNPACK,
+  Type 6 with memory access, conditional shifter ops, FDEP (SE). Every data8
+  immediate is in −31..31, so DATAEX = sext(DATA[7]) (O10-1). Shifter ops
+  are pairing barriers (no Type 9/11 fold, never a branch cop).
+- **Flags:** not relied on. Every flag setter directly precedes its
+  conditional reader, as before. The emitted code reads no SV/SZ/SS.
+  `check_asm.py --v10` and the emulator test check that no shifter op
+  directly precedes a conditional instruction, and the emulator starts each
+  run with SV = SZ = AZ = AN = 1.
+- **Listings:** `--listing10` (lab::v10::Op names, `_i` imm = the raw 12-bit
+  field). v0.10 kernels refuse `--listing7/8/9` (exit 3, "uses contract
+  v0.10 forms").
+- The former v0.8 negative case `ashr` (`ashr i32 %a, 3`) is now accepted.
+  It was removed from `negative/` and became the positive IR case `ashr3`.
+
+Older outputs are byte-identical:
+- every committed `expected/` file of the older programs: `git diff b026b86
+  -- experimental/llvm-sharc/expected` shows only new files, and all old
+  `llvm_sharc.*asm*` checks pass;
+- `asm21k_words.tsv`, `asm21k_words_v8.tsv` and `asm21k_words_v9.tsv`
+  regenerated `same` [OBS, 2026-12-28];
+- the 4 new `.ll` files regenerate identically with the pinned clang 18 and
+  `tools/build_kernels.sh` flags. No old `.ll` was regenerated or touched.
+
+## New kernels (original C, committed `.ll`, `.abi`, `expected/<k>.s` and `<k>.v10.tsv`)
+
+Sync slots are at 0xC100…, params at 0xC300…, code at 0x9000 and ret_sync
+at 0x8192. All four are straight-line: words = steps on lab::v10::run.
+
+| kernel | shifter forms used | words / steps | ABI slots | exact input domain |
+|---|---|---|---|---|
+| `xorshift`: xorshift32 13/17/5, raw word, noise24 = x >> 8 (signed), x as float | LSHIFT BY 13, −17, 5 (T6); ASHIFT BY −8 (T6); FLOAT BY −31 | 15 / 15 | state i32 0xC200, raw/noise24 sync_out i32 0xC104/0xC106, noisef sync_out f32 0xC108 | **every** 32-bit state word. Tested: 20 edge words then random, 8 chained samples per vector (0 is a fixed point) |
+| `bitcrush`: q = (x >> s) << s, a = x >> s, u = (unsigned)x >> s, h = x << s, g = x >> 3, qf = float(q) | BCLR Ry BY Ry (count check); ASHIFT/LSHIFT by Ry and by 0 − Ry (T2); ASHIFT BY −3 (T6) | 19 / 19 | in sync_in i32 0xC100, drop param i32 0xC300, q/a/u/h/g sync_out i32 0xC104…0xC10C, qf sync_out f32 0xC10E | **any x; 0 ≤ s ≤ 31.** Tested: every s ∈ 0..31 against 24 x edges and random x. Out of domain (unsupported_number on the machine): s ∈ {32, 33, 63, 64, 100, 127, 128, 255, 256, 0x1000, −1, −2, −16, −31, −32, −33, −127, −128, −129, INT32_MIN, INT32_MAX, 0x80000005, 0xFFFFFF00, 0x120} |
+| `field12`: unpack u12 at bit 4, s12 at bit 12, s16 at bit 4, s8; pack a<<20 \| (b & 0xFFF)<<8 \| 4; c<<16 \| (w & 0xFFFF) | FEXT 4:12; FEXT 12:12 (SE), 4:16 (SE), 0:8 (SE); LSHIFT BY 20; OR FDEP 8:12; BSET 2; FEXT 0:16; OR LSHIFT BY 16 | 20 / 20 | word sync_in i32 0xC100, a/b/c param i32 0xC300…0xC302, ua/sb/s16/s8/packed/pk2 sync_out i32 0xC104…0xC10E | **any** word, a, b and c. Tested: 24 edge words (0, ±1, sign bit, 0x55…, field boundaries 0x800, 0xFFF, 0x8000, 0xFFFF, …) in all slots |
+| `flagrot`: set bit 3, clear bit 17, toggle bit 31, rotl 7, rotl/rotr by k, toggled \| x >> 9 | BSET 3, BCLR 17, BTGL 31; ROT BY 7 (T6); FEXT 0:5 + ROT BY Rt; 0 − t + ROT BY Ru; OR LSHIFT BY −9 | 20 / 20 | in sync_in i32 0xC100, k param i32 0xC300, set/clr/tgl/r7/rl/rr/mix sync_out i32 0xC104…0xC110 | **any** x and k (the rotate uses k mod 32). Tested: every k ∈ 0..31 and k ∈ {32, 33, 63, 64, 2³²−1, 2³¹, 2³¹−1, 0xFFFFFFE0, 0xFFFFFFE1, 0x80000020} against 24 x edges |
+
+Hand-written IR cases (golden, and the real machine from lab-asm words):
+- `ashr3`: the former negative case;
+- `alias_rot`: shl 0 and fshl 32 aliases, an `or` whose operand has an
+  alias user (no tie), fshr 5 (ROT BY −5), fshl 37 (ROT BY 5), lshr 0 then
+  ashr 31;
+- `vshift`: shl/lshr/ashr by one register y (one check, one negation), a
+  count proven by `and x, 31` (no check), fshr by a proven count (shares the
+  negation);
+- `fields`: lshr(and), shl(and), lshr(shl), and(lshr 28) (len clamped to
+  4), ashr(shl), shl(and 15) into a non-tied or, OR ASHIFT, `or h, shl h`,
+  sext/zext of one trunc i8, sext(trunc(lshr 4)) to i12, and(ashr 20)
+  read-through, and a zext i5 count (no check);
+- `or_live`: an OR whose z stays live (no tie), and a value used both by a
+  field and by an OR form;
+- `loop_shift`: ashr by a param count and BSET inside a DO loop over a
+  state_array (the check runs in every pass);
+- `shift_select`: shifter results feeding compares and selects;
+- `poison_flags`: shl nuw/nsw, lshr/ashr exact (poison inputs out of the
+  interpreter's domain).
+
+## Tests (all unique CTest names)
+
+- `llvm_sharc.v10.asm.<k>` (4): expected `.s` and `.v10.tsv`; `--listing7`,
+  `--listing8` and `--listing9` must be refused. Structural checks
+  (`shifter_rules`): data8 immediates in the emitted range (O10-1), fields
+  inside DOMAIN_V10 §3, OR forms tied, no BTST, no shifter op directly
+  before a conditional instruction.
+- `llvm_sharc.v10.golden` (seed 21065, 1024 vectors; IR cases 512):
+  - **IR interpreter == native C (GCC 13, `tests/host_kernels10.cpp`) ==
+    lane-local executor** (I7 = 0/1 and the 4 option sets) on every count,
+    bit and field edge above.
+  - Out-of-domain counts must be out of the interpreter's domain and stop
+    the executor (96 per kernel or IR case with a register count).
+  - The executor's shifter semantics (`v10_shift`, `v10_field`) are checked
+    against a bit-by-bit definition from DOMAIN_V10 §4: every n ∈ −40..140
+    for the 8 shift/bit ops and every (bit6, len6) ∈ 0..63² for the 4 field
+    ops, on 64 words, 179904 cases, including the domain boundaries.
+- `llvm_sharc.v10.emulator` (seed 21065, 1024 vectors; IR cases 256):
+  - **Words.** `expected/asm21k_words_v10.tsv` (74 rows) == the lab-asm
+    words of `expected/<k>.s`, and `expected/<k>.s` == the current emission.
+  - **Decode.** Each word goes through the **real lab::v10::decode** and
+    equals the v0.10 listing field by field.
+  - **Run.** Each kernel runs on the **real lab::v10::run** with I7 = 0/1,
+    bit-exact against the interpreter and native C, with junk in every R,
+    I0–6, M, L0–6, B and in SV/SZ/AZ/AN; steps equal the lane-local
+    executor's; empty stacks and no pending delay slots; no DM change
+    outside the output and state words; unnamed registers and I7/L7/B7/M7
+    unchanged; PM unchanged.
+  - **Out of domain.** The 24 counts above give `unsupported_number` on the
+    machine (bitcrush 48 runs, IR vshift 48, IR loop_shift 48).
+  - **IR cases** run on the machine from lab-asm words.
+  - **Coverage.** Required: lshift_i/_r, ashift_i/_r, rot_i/_r, or_lshift_i,
+    or_ashift_i, bset_i, bclr_i/_r, btgl_i, fext_i, fext_se_i, fdep_i and
+    or_fdep_i.
+- `llvm_sharc.reject`: 69 cases (60 old, minus `ashr`, plus 10 new):
+  v10_shl_32 (count ≥ 32), v10_fsh_two (not a rotate), v10_fsh_i64,
+  v10_fsh_const, v10_shift_const (unfolded constants), v10_trunc_use (a
+  trunc i8 used by an add), v10_ext_notrunc (sext of a non-trunc i16),
+  v10_shl_i16, v10_ashr_i64 (non-i32 shifts), v10_ctlz (LEFTZ is out of
+  scope). The older `sext` (i32 → i64) and `shl_31` (i64) cases stay
+  rejected with their message substrings.
+
+Commands:
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/g3v10.sh
+    ctest --test-dir build -R llvm_sharc --output-on-failure
+    bash experimental/llvm-sharc/tools/asm21k_words.sh <route-2 build> <fresh dir outside the checkout>
+
+Final runs [TEST, base b026b86 plus this commit, 2026-12-28, GCC 13, LLVM
+18.1.3]:
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh` (Debug): **100%
+  tests passed, 0 failed out of 398**.
+- `bash scripts/g3v10.sh`: clean Debug and Release trees, **398/398 passed
+  in each**.
+- In both runs the 3 `module.*` tests were skipped by design.
+- 44 tests are `llvm_sharc.*`: the 38 from before, plus 4 `v10.asm`,
+  `v10.golden` and `v10.emulator`.
+- Times (Debug, parallel full run): v10.golden 3.6 s, v10.emulator 3.2 s,
+  llvm_sharc.golden 57 s.
+- Logs are in the scratch directory
+  `/tmp/claude-1000/s/467824994861/scratchpad/llvm-v10/`.
+
+## asm21k fixture (self-generated)
+
+- `tools/asm21k_words.sh` now also writes `asm21k_words_v10.tsv` (kernels
+  with a `.v10.tsv`: 4 kernels, 74 rows) and excludes them from the base
+  table.
+- Route-2 build at `sharc-lab-external/g21k/build-m32`, read-only, in
+  `sharc-lab-g21k-multilib:1` with `--network none`, into a fresh scratch
+  directory outside the checkout.
+- [OBS, 2026-12-28] asm21k/a21000/ld21k accepted all 4 kernels without
+  warnings (the known rc 134 "double free" of `asm21k -pp` is tolerated as
+  before). The three older tables regenerated `same`.
+
+## Evidence
+
+- [TEST, `llvm_sharc.v10.emulator 21065 1024`] All 74 asm21k words equal
+  lab-asm's words and decode with lab::v10::decode to sharc-kc's v0.10
+  listing. Runs on lab::v10::run, bit-exact against the IR interpreter and
+  native C: xorshift 16384, bitcrush 2048, field12 2048, flagrot 2048; IR
+  cases 328–2048 each. Every out-of-domain count gave `unsupported_number`.
+- [TEST, `llvm_sharc.v10.golden 21065 1024`] Native == interpreter ==
+  executor on the 4 kernels; interpreter == executor on the 8 IR cases; no
+  in-domain kernel vector was rejected.
+- [OBS] The asm21k route-2 build accepted every emitted v0.10 text form.
+- [DOC] Shifter semantics and domains: DOMAIN_V10 §3–§5 (count domain
+  −31..31, bit domain 0..127, field domain, SV/SZ/SS only, O10-1).
+- [HYP] The hardware behaviour of these forms has not been measured. The
+  machine lane's model is the only executable reference.
+
+## Mutation check
+
+Two mutants of `src/codegen.cpp` were run by hand. Each was applied with
+sed, rebuilt and run, and the file was then restored from a scratch copy and
+rebuilt:
+- count check always skipped: killed by v10.emulator (bitcrush `.s` stale,
+  IR vshift y = −1 runs without `unsupported_number`) and v10.golden (the
+  executor does not stop for drop = −1);
+- `ashr (shl)` emitted as FEXT without (SE): killed by v10.golden (field12,
+  executor != interpreter).
+
+## Uncertainty and limits
+
+- **Count check cost.** A register shift count that is not proven in 0..31
+  costs one extra instruction and a dead scratch register per block. BTST
+  would avoid the register but is out of scope (Q10-1 below).
+- **Patterns are local.** Fields are matched only within a block and only
+  in the exact forms of IR-SUBSET-V10.md §3. Other spellings fall back to
+  shifts and ALU logic, which are still exact.
+- **Read-through.** A field or OR form reads through a shift operand. The
+  operand's own instruction is dropped only when no remaining instruction
+  reads it. In field12 both users of `lshr w, 4` read through it (FEXT 4:12
+  and FEXT 4:16 (SE)), so it is dropped. An operand that is also used by an
+  ordinary op keeps its own instruction.
+- Not supported: BTST/SV/SZ, EXP/LEFTZ/LEFTO/FPACK/FUNPACK, conditional
+  shifter ops, i8/i16 arithmetic, funnel shifts of two values.
+
+## Contract questions (coordinator)
+
+- **Q10-1.** May a later step emit `BTST Ry BY Ry`-style checks, or another
+  op that faults outside 0..31 without writing a register, for the count
+  check? This is not needed now. The current BCLR check is exact
+  (DOMAIN_V10 §4) and only costs a scratch register.
+
+## Blockers
+
+None. No root contract change is needed.
+
+## Next check
+
+- Hardware (coordinator HV items): bitcrush with s = 0 and 31, field12 with
+  sign-bit fields, flagrot with k = 32 and k = 2³²−1. Out-of-domain s is not
+  for hardware (unsupported_number by contract).
+- The g21k lane can independently assemble
+  `expected/{xorshift,bitcrush,field12,flagrot}.s` and compare with
+  `expected/asm21k_words_v10.tsv`.
+
+## Previous step: contract v0.9 emission (2e889c8)
 
 - **Branch:** lab/llvm. **Base commit:** 6c0eef0 (main, reached with
   `git merge --ff-only main` from 3614037). It contains G3h: lab::v9 decode
@@ -10,7 +233,7 @@
   No new dependency, no network and no fast-math. The new test also links
   the in-tree `lab_assembler` library.
 
-## Summary
+### Summary
 
 sharc-kc now emits the contract v0.9 DAG1 forms (IR-SUBSET-V9.md):
 - **ABI:**
@@ -56,7 +279,7 @@ Older outputs are byte-identical:
   `source_filename` (they had been generated from another cwd). They were
   restored unchanged.
 
-## New kernels (original C, committed `.ll`, `.abi`, `expected/<k>.s` and `<k>.v9.tsv`)
+### New kernels (original C, committed `.ll`, `.abi`, `expected/<k>.s` and `<k>.v9.tsv`)
 
 Sync slots are at 0xC100…, params at 0xC300…, code at 0x9000 and ret_sync
 at 0x8192. The word count includes the exit jump and its two delay slots.
@@ -80,7 +303,7 @@ Hand-written IR cases (golden and the real machine with lab-asm words):
 - `stride3`: Type 4 with +3 and −5;
 - `stride40`: Type 3 with M = −40 and repeated loads of one element.
 
-## Tests (all unique CTest names)
+### Tests (all unique CTest names)
 
 - `llvm_sharc.v9.asm.<k>` (4): expected `.s` and `.v9.tsv`. `--listing7`
   and `--listing8` must be refused. Structural checks:
@@ -150,7 +373,7 @@ tests passed, 0 failed out of 365**.
 - Times: llvm_sharc.v9.golden 30 s, llvm_sharc.v9.emulator 19 s and
   llvm_sharc.golden 54 s.
 
-## asm21k fixture (self-generated)
+### asm21k fixture (self-generated)
 
 - `tools/asm21k_words.sh` now writes three tables:
   - `asm21k_words.tsv`, without the v8/v9 kernels;
@@ -163,7 +386,7 @@ tests passed, 0 failed out of 365**.
   warnings. The two older tables were regenerated `same`.
 - Every asm21k word equals the lab-asm word (llvm_sharc.v9.emulator).
 
-## Evidence
+### Evidence
 
 - [TEST, `llvm_sharc.v9.emulator 21065 1024`] All 102 asm21k words equal
   lab-asm's words and decode with lab::v9::decode to sharc-kc's v0.9
@@ -185,7 +408,7 @@ tests passed, 0 failed out of 365**.
   effect used for linear streams is a DOMAIN_V9 statement, not a lab
   measurement.
 
-## Mutation check (scratch: `/tmp/claude-1000/s/467824994861/scratchpad/llvm-v9/mutate.py`)
+### Mutation check (scratch: `/tmp/claude-1000/s/467824994861/scratchpad/llvm-v9/mutate.py`)
 
 Each mutant edits one line of `src/`. The script rebuilds `sharc-kc` and
 `llvm_sharc_v9_test`, then runs:
@@ -209,7 +432,7 @@ The file is restored in try/finally.
 `no_save` was first written as a line deletion that did not compile; it was
 rerun as "save to ptr + 1".
 
-## Uncertainty and limits
+### Uncertainty and limits
 
 - The B write for linear streams. With L = 0, B is not read (DOMAIN_V9).
   sharc-kc still writes `Bk = start` instead of `Ik = start`, so no DAG1
@@ -240,11 +463,11 @@ rerun as "save to ptr + 1".
 - llvm_sharc.v9.golden takes about 30 s and llvm_sharc.v9.emulator about
   19 s (Debug, in the parallel full run).
 
-## Blockers
+### Blockers
 
 None. No root contract change is needed.
 
-## Next check
+### Next check
 
 - Hardware (coordinator HV items):
   - delayv on hardware with p at B + L − 1 and d = ±15 checks the wrap;

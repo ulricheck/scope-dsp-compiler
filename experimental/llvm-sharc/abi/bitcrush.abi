@@ -1,0 +1,12 @@
+# sharc-kc kernel ABI manifest v1 (contract v0.10 shifter: bit crusher, register shift count).
+kernel bitcrush
+code_base 0x9000
+ret_sync 0x8192
+slot 0 in   sync_in  i32 0xC100
+slot 1 drop param    i32 0xC300
+slot 2 q    sync_out i32 0xC104
+slot 3 a    sync_out i32 0xC106
+slot 4 u    sync_out i32 0xC108
+slot 5 h    sync_out i32 0xC10A
+slot 6 g    sync_out i32 0xC10C
+slot 7 qf   sync_out f32 0xC10E
