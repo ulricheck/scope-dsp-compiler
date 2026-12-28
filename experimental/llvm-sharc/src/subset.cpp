@@ -3,8 +3,10 @@
 // Original code. Every rule here has a matching section in those files; anything not
 // explicitly accepted is rejected with a diagnostic naming the instruction.
 #include <algorithm>
+#include <cstdio>
 #include <functional>
 #include <set>
+#include <tuple>
 
 #include <llvm/ADT/PostOrderIterator.h>
 #include <llvm/Analysis/LoopInfo.h>
@@ -193,18 +195,558 @@ bool match_guard(const llvm::BranchInst* br, RangeGuard& g, std::vector<const ll
   return true;
 }
 
+// Contract v0.9: an affine function s * iv + o of a loop's induction variable
+// (s = 0 for loop-invariant constants), in elements or words.
+struct Aff { std::int64_t s = 0, o = 0; };
+
+// A contract v0.9 memory operation found by the scan, planned afterwards
+// (IR-SUBSET-V9.md §2-§4).
+struct Pending {
+  const llvm::Instruction* I = nullptr;
+  enum What { arr, circ_read, circ_write, circ_advance } what = arr;
+  unsigned arg = 0;
+  int loop = -1;                 // innermost loop of the block, -1 if none
+  Aff a;                         // arr: element index
+  bool is_store = false;
+  bool kconst = false;           // circ read/advance: constant offset/step
+  std::int64_t k = 0;
+  const llvm::LoadInst* kload = nullptr;  // circ read/advance: i32 param load
+  const llvm::BasicBlock* bb = nullptr;
+};
+
 struct FunctionChecker {
   const Abi& abi;
   std::vector<Diagnostic>& diags;
   bool& uses_s2;
   bool& uses_cfg;
+  bool is_kernel_fn = false;
+  const CheckedFunction* curf = nullptr;
+  std::vector<Pending> pending;
   FunctionChecker(const Abi& a, std::vector<Diagnostic>& d, bool& s2, bool& cfg)
       : abi(a), diags(d), uses_s2(s2), uses_cfg(cfg) {}
 
   void fail(const std::string& msg) { diags.push_back({"error: " + msg}); }
 
   std::optional<CheckedFunction> run(llvm::Function* fn, bool is_kernel, std::vector<llvm::Function*>& callees);
+
+  // ---- contract v0.9 (IR-SUBSET-V9.md)
+  const Slot* arg_slot(const llvm::Value* p) const {
+    auto* a = llvm::dyn_cast<llvm::Argument>(p);
+    if (!is_kernel_fn || !a || a->getArgNo() >= abi.slots.size()) return nullptr;
+    return &abi.slots[a->getArgNo()];
+  }
+  // The array slot a pointer is derived from through GEPs, or nullptr.
+  const Slot* array_base(const llvm::Value* p) const {
+    while (auto* g = llvm::dyn_cast<llvm::GetElementPtrInst>(p)) p = g->getPointerOperand();
+    const Slot* s = arg_slot(p);
+    return s && is_array(s->kind) ? s : nullptr;
+  }
+  bool iv_index_only(const llvm::PHINode* iv, const llvm::Instruction* next, const llvm::ICmpInst* ic,
+                     std::vector<const llvm::Instruction*>& absorbed);
+  bool value_affine(const llvm::Value* v, int loop, Aff& r, std::string& why, int depth);
+  bool ptr_affine(const llvm::Value* p, int loop, Aff& r, std::string& why, int depth);
+  bool v9_access(const llvm::Instruction& I, const llvm::Value* ptr, bool is_store, const std::string& fname,
+                 const std::string& it, int loop);
+  void v9_circ_call(const llvm::CallInst& C, Circ co, const std::string& fname, const std::string& it, int loop);
+  void plan_dag(CheckedFunction& cf, const std::string& fname);
 };
+
+// The loop's induction variable (and iv + 1) may feed only index arithmetic
+// (zext, sext, add, sub, mul, and, or, xor, shl) that ends in GEP indices of
+// array slots; value_affine then requires each index to be affine. The arithmetic is absorbed (never lowered);
+// the GEPs are checked with the instructions.
+bool FunctionChecker::iv_index_only(const llvm::PHINode* iv, const llvm::Instruction* next, const llvm::ICmpInst* ic,
+                                    std::vector<const llvm::Instruction*>& absorbed) {
+  std::vector<const llvm::Instruction*> chain;
+  std::set<const llvm::Value*> seen;
+  std::function<bool(const llvm::Value*)> users_ok = [&](const llvm::Value* v) -> bool {
+    for (const llvm::User* u : v->users()) {
+      if (v == iv && u == next) continue;
+      if (v == next && (u == iv || u == ic)) continue;
+      auto* ui = llvm::dyn_cast<llvm::Instruction>(u);
+      if (!ui) return false;
+      if (auto* g = llvm::dyn_cast<llvm::GetElementPtrInst>(ui)) {
+        if (g->getPointerOperand() == v || !array_base(g)) return false;
+        continue;
+      }
+      switch (ui->getOpcode()) {
+        case llvm::Instruction::ZExt: case llvm::Instruction::SExt: break;
+        case llvm::Instruction::Add: case llvm::Instruction::Sub: case llvm::Instruction::Mul:
+        case llvm::Instruction::And: case llvm::Instruction::Or: case llvm::Instruction::Xor:
+        case llvm::Instruction::Shl:
+          // Any operands: whether the index is affine (and in bounds) is
+          // decided per access by value_affine, with a precise diagnostic.
+          break;
+        default: return false;
+      }
+      if (!seen.insert(ui).second) continue;
+      chain.push_back(ui);
+      if (!users_ok(ui)) return false;
+    }
+    return true;
+  };
+  if (!users_ok(iv) || !users_ok(next)) return false;
+  absorbed.insert(absorbed.end(), chain.begin(), chain.end());
+  return true;
+}
+
+// v as s * iv + o of loop `loop` (exact over the loop's iv range); every
+// intermediate value must stay inside its type's signed range, and a zext
+// operand must be nonnegative, so the IR value equals the affine value.
+bool FunctionChecker::value_affine(const llvm::Value* v, int loop, Aff& r, std::string& why, int depth) {
+  constexpr std::int64_t kCap = std::int64_t{1} << 40;
+  auto txt = [&]() { return "`" + text_of(v) + "`"; };
+  if (depth > 16) { why = "index expression too deep"; return false; }
+  if (auto* c = as_cint(v)) {
+    if (c->getBitWidth() > 64) { why = "index wider than 64 bits"; return false; }
+    r = {0, c->getSExtValue()};
+    return true;
+  }
+  const CountedLoop* L = loop >= 0 ? &curf->loops[static_cast<std::size_t>(loop)] : nullptr;
+  if (L && v == L->iv) { r = {1, 0}; return true; }
+  if (L && v == L->next) { r = {1, 1}; return true; }
+  for (const CountedLoop& o : curf->loops)
+    if (v == o.iv || v == o.next) {
+      why = "the index uses the induction variable of an enclosing or another loop; only the innermost loop's "
+            "induction variable can drive an address stream";
+      return false;
+    }
+  auto* I = llvm::dyn_cast<llvm::Instruction>(v);
+  if (!I || !(I->getType()->isIntegerTy(32) || I->getType()->isIntegerTy(64))) { why = "index " + txt() + " is not an affine function of the loop's induction variable"; return false; }
+  const std::int64_t xl = L ? L->init : 0, xh = L ? std::int64_t{L->init} + L->max_count - 1 : 0;
+  auto lo = [&](const Aff& a) { return std::min(a.s * xl, a.s * xh) + a.o; };
+  auto hi = [&](const Aff& a) { return std::max(a.s * xl, a.s * xh) + a.o; };
+  Aff a, b;
+  switch (I->getOpcode()) {
+    case llvm::Instruction::ZExt:
+      if (!value_affine(I->getOperand(0), loop, a, why, depth + 1)) return false;
+      if (lo(a) < 0) { why = "zext of an index that may be negative (" + txt() + ")"; return false; }
+      r = a;
+      break;
+    case llvm::Instruction::SExt:
+      if (!value_affine(I->getOperand(0), loop, a, why, depth + 1)) return false;
+      r = a;
+      break;
+    case llvm::Instruction::Add: case llvm::Instruction::Sub:
+      if (!value_affine(I->getOperand(0), loop, a, why, depth + 1) || !value_affine(I->getOperand(1), loop, b, why, depth + 1))
+        return false;
+      r = I->getOpcode() == llvm::Instruction::Add ? Aff{a.s + b.s, a.o + b.o} : Aff{a.s - b.s, a.o - b.o};
+      break;
+    case llvm::Instruction::Mul:
+      if (!value_affine(I->getOperand(0), loop, a, why, depth + 1) || !value_affine(I->getOperand(1), loop, b, why, depth + 1))
+        return false;
+      if (a.s != 0 && b.s != 0) { why = "index " + txt() + " multiplies two induction-variable terms (not affine)"; return false; }
+      r = a.s != 0 ? Aff{a.s * b.o, a.o * b.o} : Aff{b.s * a.o, b.o * a.o};
+      break;
+    case llvm::Instruction::Shl: {
+      auto* c = as_cint(I->getOperand(1));
+      if (!c || c->getZExtValue() > 30) { why = "index " + txt() + " shifts by a non-constant or large amount"; return false; }
+      if (!value_affine(I->getOperand(0), loop, a, why, depth + 1)) return false;
+      r = {a.s << c->getZExtValue(), a.o * (std::int64_t{1} << c->getZExtValue())};
+      break;
+    }
+    case llvm::Instruction::And: case llvm::Instruction::Or: case llvm::Instruction::Xor: {
+      // Bit operations with a constant that are provably affine on the
+      // operand's range (clang canonicalises 15 - k to k ^ 15, 32 r + 3 to
+      // (r << 5) | 3, and masks widened indices with 0xFFFFFFFF):
+      //   x & C = x      if 0 <= x <= C and C = 2^n - 1
+      //   x ^ C = C - x  if 0 <= x <= C and C = 2^n - 1
+      //   x | C = x + C  if 0 <= C < 2^m and x = s iv + o with s, o multiples of 2^m, x >= 0
+      const int ci = as_cint(I->getOperand(1)) ? 1 : as_cint(I->getOperand(0)) ? 0 : -1;
+      if (ci < 0) { why = "index " + txt() + " is a bit operation of two variables (not affine)"; return false; }
+      const std::int64_t C = as_cint(I->getOperand(static_cast<unsigned>(ci)))->getSExtValue();
+      if (!value_affine(I->getOperand(static_cast<unsigned>(1 - ci)), loop, a, why, depth + 1)) return false;
+      const bool ones = C >= 0 && ((C + 1) & C) == 0;
+      if (I->getOpcode() == llvm::Instruction::Or) {
+        std::int64_t m = 1;
+        while (m <= C) m <<= 1;
+        if (C < 0 || a.s % m != 0 || a.o % m != 0 || lo(a) < 0) {
+          why = "index " + txt() + ": cannot prove the or is an add (operand bits may overlap the constant)";
+          return false;
+        }
+        r = {a.s, a.o + C};
+      } else {
+        if (!ones || lo(a) < 0 || hi(a) > C) {
+          why = "index " + txt() + ": the bit operation is not provably affine on the operand range [" +
+                std::to_string(lo(a)) + ", " + std::to_string(hi(a)) + "]";
+          return false;
+        }
+        r = I->getOpcode() == llvm::Instruction::And ? a : Aff{-a.s, C - a.o};
+      }
+      break;
+    }
+    default:
+      why = "index " + txt() + " is not an affine function of the loop's induction variable (only constants, the "
+            "induction variable, zext/sext, add/sub, mul and shl by constants, and provably affine and/or/xor)";
+      return false;
+  }
+  if (r.s > kCap || r.s < -kCap || r.o > kCap || r.o < -kCap) { why = "index arithmetic too large (" + txt() + ")"; return false; }
+  const unsigned w = I->getType()->getIntegerBitWidth();
+  const std::int64_t tmin = w >= 64 ? INT64_MIN : -(std::int64_t{1} << (w - 1)), tmax = w >= 64 ? INT64_MAX : (std::int64_t{1} << (w - 1)) - 1;
+  if (lo(r) < tmin || hi(r) > tmax) { why = "index arithmetic " + txt() + " may wrap around its type"; return false; }
+  return true;
+}
+
+// p as array element (in words) relative to its array slot.
+bool FunctionChecker::ptr_affine(const llvm::Value* p, int loop, Aff& r, std::string& why, int depth) {
+  if (arg_slot(p)) { r = {0, 0}; return true; }
+  auto* g = llvm::dyn_cast<llvm::GetElementPtrInst>(p);
+  if (!g || depth > 8) { why = "the address is not an element of an array slot"; return false; }
+  if (g->getNumIndices() != 1) { why = "only single-index getelementptr is supported for array slots"; return false; }
+  const std::uint64_t size = g->getModule()->getDataLayout().getTypeAllocSize(g->getSourceElementType()).getFixedValue();
+  if (size != 4 && size != 1) { why = "getelementptr over a " + std::to_string(size) + "-byte element type (only 4-byte words or i8 byte offsets)"; return false; }
+  Aff idx, base;
+  if (!value_affine(g->getOperand(1), loop, idx, why, 0)) return false;
+  if (size == 1) {
+    if (idx.s % 4 != 0 || idx.o % 4 != 0) {
+      why = "byte offset " + std::to_string(idx.o) + (idx.s ? " + " + std::to_string(idx.s) + " * iv" : std::string()) +
+            " is not a multiple of 4: SHARC DM is word addressed (MEMORY-MODEL.md §3.1)";
+      return false;
+    }
+    idx = {idx.s / 4, idx.o / 4};
+  }
+  if (!ptr_affine(g->getPointerOperand(), loop, base, why, depth + 1)) return false;
+  r = {base.s + idx.s, base.o + idx.o};
+  return true;
+}
+
+// Loads and stores through array or circular slots. Returns false if the
+// pointer is not derived from such a slot (the scalar rules then apply).
+bool FunctionChecker::v9_access(const llvm::Instruction& I, const llvm::Value* ptr, bool is_store, const std::string& fname,
+                                const std::string& it, int loop) {
+  const llvm::Value* base = ptr;
+  while (auto* g = llvm::dyn_cast<llvm::GetElementPtrInst>(base)) base = g->getPointerOperand();
+  const Slot* s = arg_slot(base);
+  if (!s) return false;
+  if (s->kind == SlotKind::circ) {
+    fail(fname + ": " + it + ": slot '" + s->name + "' is a circular buffer; access it only through the __sharc_circ_* "
+         "builtins (IR-SUBSET-V9.md §3)");
+    return true;
+  }
+  if (!is_array(s->kind)) return false;
+  llvm::Type* t = is_store ? llvm::cast<llvm::StoreInst>(I).getValueOperand()->getType() : I.getType();
+  if (!((s->type == Scalar::f32 && t->isFloatTy()) || (s->type == Scalar::i32 && t->isIntegerTy(32)))) {
+    fail(fname + ": " + it + ": slot '" + s->name + "' is declared " + scalar_name(s->type));
+    return true;
+  }
+  if (is_store && s->kind == SlotKind::param_array) {
+    fail(fname + ": " + it + ": slot '" + s->name + "' is param_array (read-only)");
+    return true;
+  }
+  if (is_store && llvm::isa<llvm::Constant>(llvm::cast<llvm::StoreInst>(I).getValueOperand())) {
+    fail(fname + ": " + it + ": storing a constant is not supported in this prototype (materialise it via arithmetic)");
+    return true;
+  }
+  Aff a;
+  std::string why;
+  if (!ptr_affine(ptr, loop, a, why, 0)) {
+    fail(fname + ": " + it + ": array slot '" + s->name + "': " + why + " (IR-SUBSET-V9.md §2)");
+    return true;
+  }
+  const CountedLoop* L = loop >= 0 && a.s != 0 ? &curf->loops[static_cast<std::size_t>(loop)] : nullptr;
+  const std::int64_t xl = L ? L->init : 0, xh = L ? std::int64_t{L->init} + L->max_count - 1 : 0;
+  const std::int64_t emin = std::min(a.s * xl, a.s * xh) + a.o, emax = std::max(a.s * xl, a.s * xh) + a.o;
+  if (emin < 0 || emax >= static_cast<std::int64_t>(s->len)) {
+    fail(fname + ": " + it + ": array slot '" + s->name + "': element index " +
+         (a.s ? std::to_string(a.s) + " * iv + " + std::to_string(a.o) + " for iv in [" + std::to_string(xl) + ", " +
+                    std::to_string(xh) + "] spans [" + std::to_string(emin) + ", " + std::to_string(emax) + "]"
+              : std::to_string(a.o)) +
+         ", which is not provably inside [0, " + std::to_string(s->len) + ") (IR-SUBSET-V9.md §2)");
+    return true;
+  }
+  Pending p;
+  p.I = &I;
+  p.what = Pending::arr;
+  p.arg = s->arg;
+  p.loop = a.s != 0 ? loop : -1;
+  p.a = a;
+  p.is_store = is_store;
+  p.bb = I.getParent();
+  pending.push_back(p);
+  return true;
+}
+
+void FunctionChecker::v9_circ_call(const llvm::CallInst& C, Circ co, const std::string& fname, const std::string& it,
+                                   int loop) {
+  const llvm::Function* callee = C.getCalledFunction();
+  auto* ft = callee->getFunctionType();
+  llvm::LLVMContext& cx = C.getContext();
+  llvm::Type* ret = co == Circ::read ? llvm::Type::getFloatTy(cx) : llvm::Type::getVoidTy(cx);
+  llvm::Type* a1 = co == Circ::write ? llvm::Type::getFloatTy(cx) : llvm::Type::getInt32Ty(cx);
+  if (ft->getReturnType() != ret || ft->isVarArg() || ft->getNumParams() != 2 || !ft->getParamType(0)->isPointerTy() ||
+      ft->getParamType(1) != a1) {
+    const char* want = co == Circ::read ? "float(ptr, i32)" : co == Circ::write ? "void(ptr, float)" : "void(ptr, i32)";
+    fail(fname + ": " + it + ": @" + callee->getName().str() + " must be declared " + want +
+         " (kernels/sharc_kernel.h, IR-SUBSET-V9.md §3)");
+    return;
+  }
+  const Slot* s = arg_slot(C.getArgOperand(0));
+  if (!s || s->kind != SlotKind::circ) {
+    fail(fname + ": " + it + ": the first argument of @" + callee->getName().str() +
+         " must be a circular buffer slot (kind circ) itself (IR-SUBSET-V9.md §3)");
+    return;
+  }
+  Pending p;
+  p.I = &C;
+  p.what = co == Circ::read ? Pending::circ_read : co == Circ::write ? Pending::circ_write : Pending::circ_advance;
+  p.arg = s->arg;
+  p.loop = loop;
+  p.bb = C.getParent();
+  const llvm::Value* v = C.getArgOperand(1);
+  if (co == Circ::write) {
+    if (llvm::isa<llvm::Constant>(v)) {
+      fail(fname + ": " + it + ": storing a constant is not supported in this prototype (materialise it via arithmetic)");
+      return;
+    }
+    if (!llvm::isa<llvm::Instruction>(v)) {
+      fail(fname + ": " + it + ": unsupported operand `" + text_of(v) + "`");
+      return;
+    }
+  } else if (auto* c = as_cint(v)) {
+    p.kconst = true;
+    p.k = c->getSExtValue();
+  } else if (auto* L = llvm::dyn_cast<llvm::LoadInst>(v); L && arg_slot(L->getPointerOperand()) &&
+                                                         arg_slot(L->getPointerOperand())->kind == SlotKind::param &&
+                                                         arg_slot(L->getPointerOperand())->type == Scalar::i32) {
+    p.kload = L;
+  } else {
+    fail(fname + ": " + it + ": the " + (co == Circ::read ? "offset" : "step") + " of @" + callee->getName().str() +
+         " must be a constant or a load of an i32 param slot: an M register is loaded only with Type 17 (constant) "
+         "or Type 14 (from DM); R-to-M register moves are outside contract v0.9 (IR-SUBSET-V9.md §3)");
+    return;
+  }
+  pending.push_back(p);
+}
+
+// Assigns DAG1 registers (I0-I6, M0-M7; I7 stays the sync double-buffer
+// select) and the lowering form of every v0.9 memory operation.
+void FunctionChecker::plan_dag(CheckedFunction& cf, const std::string& fname) {
+  const std::size_t diag0 = diags.size();
+  auto slot = [&](unsigned a) -> const Slot& { return abi.slots[a]; };
+  // ---- I registers: circular buffers (and their cursors) first.
+  std::map<unsigned, int> ireg, creg;
+  std::map<unsigned, bool> cursor, advances;
+  for (const Pending& p : pending) {
+    if (p.what == Pending::arr) continue;
+    ireg[p.arg] = -1;
+    if (p.what == Pending::circ_read && !(p.kconst && p.k == 0)) cursor[p.arg] = true;
+    if (p.what == Pending::circ_advance) advances[p.arg] = true;
+  }
+  int next_i = 0;
+  auto take_i = [&](const std::string& what) {
+    if (next_i >= 7) {
+      fail(fname + ": " + what + " needs an eighth DAG1 index register; I7 is reserved for the sync double-buffer "
+           "select (I7 = wclk & 1) and is never postmodified (DOMAIN_V9 §3, IR-SUBSET-V9.md §4)");
+      return -1;
+    }
+    return next_i++;
+  };
+  for (auto& [a, r] : ireg) {
+    r = take_i("circular buffer '" + slot(a).name + "'");
+    if (cursor.count(a)) creg[a] = take_i("the read cursor of circular buffer '" + slot(a).name + "'");
+  }
+  // ---- M registers: constants (deduplicated) and param loads, in scan order.
+  std::map<std::int64_t, int> mconst;
+  std::vector<std::pair<int, std::int64_t>> mval;  // (M index, constant)
+  std::map<const llvm::LoadInst*, int> mload;
+  int next_m = 0;
+  auto take_m = [&](const std::string& what) {
+    if (next_m >= 8) {
+      fail(fname + ": " + what + " needs a ninth DAG1 modify register (M0-M7, IR-SUBSET-V9.md §4)");
+      return -1;
+    }
+    return next_m++;
+  };
+  auto mc = [&](std::int64_t v) {
+    auto f = mconst.find(v);
+    if (f != mconst.end()) return f->second;
+    const int m = take_m("the modify value " + std::to_string(v));
+    mconst[v] = m;
+    if (m >= 0) mval.push_back({m, v});
+    return m;
+  };
+  auto ml = [&](const llvm::LoadInst* L) {
+    auto f = mload.find(L);
+    if (f != mload.end()) return f->second;
+    const int m = take_m("the param modify `" + text_of(L) + "`");
+    mload[L] = m;
+    return m;
+  };
+  // ---- circular operations
+  std::set<std::size_t> fused;
+  for (std::size_t i = 0; i < pending.size(); ++i) {
+    const Pending& p = pending[i];
+    if (p.what == Pending::arr || fused.count(i)) continue;
+    const Slot& s = slot(p.arg);
+    const std::string it = "`" + text_of(p.I) + "`";
+    const std::int64_t L = s.len;
+    auto in_range = [&](std::int64_t k, const char* what) {
+      if (k <= -L || k >= L) {
+        fail(fname + ": " + it + ": constant " + what + " " + std::to_string(k) + " on circular buffer '" + s.name +
+             "' must satisfy |" + what + "| < L = " + std::to_string(L) + " (UM 4-11, DOMAIN_V9 §3)");
+        return false;
+      }
+      return true;
+    };
+    MemAccess m;
+    m.ireg = ireg[p.arg];
+    if ((p.what == Pending::circ_read && p.kconst && p.k == 0) || p.what == Pending::circ_write) {
+      std::size_t j = i + 1;
+      while (j < pending.size() && (pending[j].what == Pending::arr || pending[j].arg != p.arg)) ++j;
+      if (j < pending.size() && pending[j].what == Pending::circ_advance && pending[j].bb == p.bb && pending[j].kconst) {
+        if (!in_range(pending[j].k, "step")) continue;
+        m.mreg = mc(pending[j].k);
+        fused.insert(j);
+        cf.absorbed_list.push_back(pending[j].I);
+        m.what = (p.what == Pending::circ_write ? "circ write + advance " : "circ read + advance ") + std::to_string(pending[j].k);
+      } else {
+        m.mreg = mc(0);
+        m.what = p.what == Pending::circ_write ? "circ write (M = 0 checks B <= I < B + L)" : "circ read (M = 0 checks B <= I < B + L)";
+      }
+      m.kind = Acc::circ;
+    } else if (p.what == Pending::circ_read) {
+      if (p.kconst && !in_range(p.k, "offset")) continue;
+      m.kind = Acc::cursor;
+      m.creg = creg[p.arg];
+      m.mreg = p.kconst ? mc(p.k) : ml(p.kload);
+      m.addr = s.ptr;
+      m.sync_ptr = advances.count(p.arg) != 0;
+      m.what = "circ read at offset " + (p.kconst ? std::to_string(p.k) : std::string("from a param"));
+    } else {
+      if (p.kconst && !in_range(p.k, "step")) continue;
+      m.kind = Acc::advance;
+      m.mreg = p.kconst ? mc(p.k) : ml(p.kload);
+      m.what = "circ advance " + (p.kconst ? std::to_string(p.k) : std::string("by a param")) + " (dummy read)";
+    }
+    cf.mem[p.I] = m;
+  }
+  for (auto& [L, m] : mload) {
+    for (const llvm::User* u : L->users()) {
+      auto* c = llvm::dyn_cast<llvm::CallInst>(u);
+      const Circ co = c && c->getCalledFunction() ? circ_builtin_of(c->getCalledFunction()->getName().str()) : Circ::none;
+      if (co == Circ::none || co == Circ::write || c->getArgOperand(1) != L || c->getArgOperand(0) == L) {
+        fail(fname + ": `" + text_of(L) + "`: a param used as a circular offset or step is loaded into an M register "
+             "(Type 14), so it may have no other use (a second load of an asynchronous param could differ, "
+             "IR-SUBSET-V9.md §3)");
+        break;
+      }
+    }
+    MemAccess a;
+    a.kind = Acc::mload;
+    a.mreg = m;
+    a.addr = arg_slot(L->getPointerOperand())->addr;
+    a.what = "param " + arg_slot(L->getPointerOperand())->name + " into an M register";
+    cf.mem[L] = a;
+  }
+  // ---- linear array streams
+  struct Key { int loop; unsigned arg; std::int64_t s, o; bool operator<(const Key& k) const { return std::tie(loop, arg, s, o) < std::tie(k.loop, k.arg, k.s, k.o); } };
+  std::vector<Key> keys;
+  std::map<Key, std::vector<std::size_t>> acc;
+  for (std::size_t i = 0; i < pending.size(); ++i) {
+    const Pending& p = pending[i];
+    if (p.what != Pending::arr) continue;
+    const Slot& s = slot(p.arg);
+    if (p.a.s == 0) {
+      MemAccess m;
+      m.kind = Acc::abs;
+      m.addr = s.addr + static_cast<std::uint32_t>(p.a.o);
+      m.what = s.name + "[" + std::to_string(p.a.o) + "]";
+      cf.mem[p.I] = m;
+      continue;
+    }
+    const Key k{p.loop, p.arg, p.a.s, p.a.o};
+    if (!acc.count(k)) keys.push_back(k);
+    acc[k].push_back(i);
+  }
+  std::map<int, int> count, base;
+  for (const Key& k : keys) ++count[k.loop];
+  const int circ_end = next_i;
+  for (std::size_t l = 0; l < cf.loops.size(); ++l) {
+    const int par = cf.loops[l].parent;
+    base[static_cast<int>(l)] = par >= 0 ? base[par] + count[par] : circ_end;
+  }
+  std::map<int, int> used;
+  std::set<int> linear;
+  std::optional<llvm::DominatorTree> dt;
+  if (!keys.empty()) dt.emplace(const_cast<llvm::Function&>(*pending[0].I->getFunction()));
+  for (const Key& k : keys) {
+    const Slot& s = slot(k.arg);
+    const CountedLoop& L = cf.loops[static_cast<std::size_t>(k.loop)];
+    // A stream register moves once per pass, at its last access: every access
+    // of the stream must run exactly once per pass, in a fixed order (one
+    // block that dominates the latch, so no conditional or skipped access).
+    const llvm::BasicBlock* bb = pending[acc[k].front()].bb;
+    bool once = dt->dominates(bb, L.latch);
+    for (std::size_t i : acc[k]) once = once && pending[i].bb == bb;
+    if (!once) {
+      fail(fname + ": `" + text_of(pending[acc[k].back()].I) + "`: the address stream " + s.name + "[" +
+           std::to_string(k.s) + " * iv + " + std::to_string(k.o) + "] is accessed conditionally or from several "
+           "blocks of the loop; a postmodify stream needs every access once per pass in one block that dominates the "
+           "latch (moves are unconditional, IR-SUBSET-V9.md §2)");
+      continue;
+    }
+    const int r = base[k.loop] + used[k.loop]++;
+    const std::string what = "the address stream " + s.name + "[" + std::to_string(k.s) + " * iv + " + std::to_string(k.o) + "]";
+    if (r >= 7) {
+      fail(fname + ": " + what + " needs an eighth DAG1 index register; I7 is reserved for the sync double-buffer "
+           "select (I7 = wclk & 1) and is never postmodified (DOMAIN_V9 §3, IR-SUBSET-V9.md §4)");
+      continue;
+    }
+    linear.insert(r);
+    const std::uint32_t start = s.addr + static_cast<std::uint32_t>(k.s * L.init + k.o);
+    DagOp d;
+    // B and I both set by one B write (DOMAIN_V9 §2: a B write also sets I):
+    // with L = 0 B is never read, but no DAG1 register is left undefined.
+    d.reg = 'B';
+    d.index = r;
+    d.value = start;
+    d.comment = what + " starts at " + s.name + "[" + std::to_string(k.s * L.init + k.o) + "] (B write also sets I)";
+    cf.loop_setup[k.loop].push_back(d);
+    const std::vector<std::size_t>& v = acc[k];
+    for (std::size_t n = 0; n < v.size(); ++n) {
+      MemAccess m;
+      m.ireg = r;
+      if (n + 1 < v.size()) {
+        m.kind = Acc::pre;
+        m.what = s.name + " stream, element of this pass (no update)";
+      } else {
+        m.kind = Acc::post;
+        if (k.s >= -32 && k.s <= 31) {
+          m.step = static_cast<std::int32_t>(k.s);
+        } else {
+          m.mreg = mc(k.s);
+        }
+        m.what = s.name + " stream, then I += " + std::to_string(k.s);
+      }
+      cf.mem[pending[v[n]].I] = m;
+    }
+  }
+  if (diags.size() != diag0) return;
+  // ---- prologue: B before I (a B write also sets I), then L, then I from the
+  // pointer word; L = 0 for every linear stream register; M constants.
+  for (auto& [a, r] : ireg) {
+    const Slot& s = slot(a);
+    cf.prologue.push_back({'B', r, DagOp::imm, s.addr, "circular buffer " + s.name + ": base (also sets I)"});
+    cf.prologue.push_back({'L', r, DagOp::imm, s.len, "circular buffer " + s.name + ": length"});
+    cf.prologue.push_back({'I', r, DagOp::load, s.ptr, "circular buffer " + s.name + ": saved index pointer (B <= p < B + L)"});
+    if (creg.count(a)) {
+      cf.prologue.push_back({'B', creg[a], DagOp::imm, s.addr, "read cursor of " + s.name + ": base"});
+      cf.prologue.push_back({'L', creg[a], DagOp::imm, s.len, "read cursor of " + s.name + ": length"});
+    }
+  }
+  for (int r : linear) cf.prologue.push_back({'L', r, DagOp::imm, 0u, "linear address stream (L = 0)"});
+  for (auto& [m, v] : mval)
+    cf.prologue.push_back({'M', m, DagOp::imm, static_cast<std::uint32_t>(v), "modify " + std::to_string(v)});
+  // ---- epilogue: save the index pointers, restore L = 0 (the sync ABI preset).
+  for (auto& [a, r] : ireg) {
+    const Slot& s = slot(a);
+    cf.epilogue.push_back({'I', r, DagOp::store, s.ptr, "save the index pointer of " + s.name});
+  }
+  for (auto& [a, r] : ireg) {
+    cf.epilogue.push_back({'L', r, DagOp::imm, 0u, "restore L = 0 (sync ABI preset)"});
+    if (creg.count(a)) cf.epilogue.push_back({'L', creg[a], DagOp::imm, 0u, "restore L = 0 (sync ABI preset)"});
+  }
+}
 
 }  // namespace
 
@@ -215,6 +757,9 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
   CheckedFunction cf;
   cf.fn = fn;
   cf.is_kernel = is_kernel;
+  is_kernel_fn = is_kernel;
+  curf = &cf;
+  pending.clear();
   // Function attributes that change FP semantics.
   for (const char* attr : {"denormal-fp-math", "denormal-fp-math-f32"}) {
     if (fn->hasFnAttribute(attr)) {
@@ -317,10 +862,14 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
         auto* phi = llvm::dyn_cast<llvm::PHINode>(nx->getOperand(0));
         if (!phi || phi->getParent() != cl.header || phi->getNumIncomingValues() != 2) continue;
         auto* init = as_cint(phi->getIncomingValueForBlock(cl.preheader));
-        if (!init || !init->isZero() || phi->getIncomingValueForBlock(cl.latch) != nx) continue;
+        // Contract v0.9: a nonnegative constant start (IR-SUBSET-V9.md §2);
+        // a start other than 0 needs a constant trip count (checked below).
+        if (!init || init->isNegative() || init->getZExtValue() > kMaxCount || phi->getIncomingValueForBlock(cl.latch) != nx)
+          continue;
         iv = phi;
         next = nx;
         n = ic->getOperand(1 - side);
+        cl.init = static_cast<std::uint32_t>(init->getZExtValue());
       }
     }
     if (!iv) {
@@ -328,19 +877,28 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
            "of N passes, IR-SUBSET-V7.md §3); other loops are rejected");
       continue;
     }
-    if (!iv->hasOneUse() || next->getNumUses() != 2) {
+    // Contract v0.9: the induction variable may be used, but only as an
+    // affine index of array slots (IR-SUBSET-V9.md §2); the address stream
+    // then lives in an I register and the counter itself is never read.
+    if (!iv_index_only(iv, next, ic, cf.absorbed_list)) {
       fail(where + ": the loop uses its induction variable; the hardware loop counter is not readable in contract v0.7 "
            "(IR-SUBSET-V7.md §3)");
       continue;
     }
     if (auto* nc = as_cint(n)) {
-      const std::uint64_t v = nc->getZExtValue();
+      const std::uint64_t v0 = nc->getZExtValue();
+      const std::uint64_t v = v0 >= cl.init ? v0 - cl.init : 0;  // passes from init to N - 1
       if (v < 1 || v > kMaxCount) {
         fail(where + ": constant trip count " + std::to_string(v) + " is outside 1..65535 (DOMAIN_V7 LCNTR)");
         continue;
       }
       cl.const_count = static_cast<std::uint32_t>(v);
+      cl.max_count = cl.const_count;
     } else {
+      if (cl.init != 0) {
+        fail(where + ": a loop with a register trip count must start its induction variable at 0 (IR-SUBSET-V9.md §2)");
+        continue;
+      }
       if (auto* ni = llvm::dyn_cast<llvm::Instruction>(n); ni && l->contains(ni)) {
         fail(where + ": the trip count is computed inside the loop");
         continue;
@@ -373,8 +931,11 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
              std::to_string(found->hi) + "]; DOMAIN_V7 needs 1..65535 (IR-SUBSET-V7.md §3)");
         continue;
       }
+      cl.max_count = found->hi;
     }
     cl.count = n;
+    cl.iv = iv;
+    cl.next = next;
     latch_branches.insert(br);
     cf.absorbed_list.push_back(iv);
     cf.absorbed_list.push_back(next);
@@ -495,6 +1056,7 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
       }
       first_pred = false;
     }
+    const int loop_here = in_loop ? cf.innermost.at(&bb) : -1;
     for (auto& I : bb) {
       const std::string it = "`" + text_of(&I) + "`";
       if (cf.absorbed(&I)) continue;
@@ -551,6 +1113,7 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
         }
         case llvm::Instruction::Load: {
           auto& L = llvm::cast<llvm::LoadInst>(I);
+          if (!L.isVolatile() && !L.isAtomic() && v9_access(I, L.getPointerOperand(), false, fname, it, loop_here)) break;
           const Slot* s = slot_of(L.getPointerOperand());
           if (L.isVolatile() || L.isAtomic()) { fail(fname + ": " + it + ": volatile/atomic loads are not supported"); break; }
           if (!s) {
@@ -566,6 +1129,10 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
         }
         case llvm::Instruction::Store: {
           auto& S = llvm::cast<llvm::StoreInst>(I);
+          if (!S.isVolatile() && !S.isAtomic() && v9_access(I, S.getPointerOperand(), true, fname, it, loop_here)) {
+            check_operand(I, S.getValueOperand());
+            break;
+          }
           const Slot* s = slot_of(S.getPointerOperand());
           if (S.isVolatile() || S.isAtomic()) { fail(fname + ": " + it + ": volatile/atomic stores are not supported"); break; }
           if (!s) {
@@ -696,6 +1263,11 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
             uses_cfg = true;
             break;
           }
+          if (const Circ co = callee && callee->isDeclaration() ? circ_builtin_of(callee->getName().str()) : Circ::none;
+              co != Circ::none) {
+            v9_circ_call(C, co, fname, it, loop_here);  // contract v0.9 (IR-SUBSET-V9.md §3)
+            break;
+          }
           if (callee && callee->isIntrinsic()) {
             // Contract v0.8 intrinsics (IR-SUBSET-V8.md §1).
             const auto id = callee->getIntrinsicID();
@@ -779,6 +1351,12 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
         }
         case llvm::Instruction::Select: {
           auto& S = llvm::cast<llvm::SelectInst>(I);
+          if (S.getType()->isPointerTy()) {
+            fail(fname + ": " + it + ": a select of pointers is a conditional address (a conditional store or load): "
+                 "an IF condition on a Type 3/4 move is outside contract v0.9 (DOMAIN_V9 A9-6), and an address must be "
+                 "an affine array element (IR-SUBSET-V9.md §2)");
+            break;
+          }
           if (!S.getType()->isFloatTy() && !S.getType()->isIntegerTy(32)) {
             fail(fname + ": " + it + ": only float and i32 selects are supported (§6, IR-SUBSET-V8.md §1)");
             break;
@@ -813,6 +1391,32 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
           check_operand(I, C.getOperand(1));
           break;
         }
+        case llvm::Instruction::GetElementPtr: {
+          // Contract v0.9: element pointers of array slots (IR-SUBSET-V9.md §2),
+          // used only as load/store addresses; checked with each access.
+          auto& G = llvm::cast<llvm::GetElementPtrInst>(I);
+          if (!array_base(&G)) {
+            fail(fname + ": " + it + ": opcode '" + std::string(I.getOpcodeName()) +
+                 "' is outside the supported IR subset (IR-SUBSET.md §4)");
+            break;
+          }
+          bool ok = true;
+          for (const llvm::User* u : G.users()) {
+            auto* ld = llvm::dyn_cast<llvm::LoadInst>(u);
+            auto* st = llvm::dyn_cast<llvm::StoreInst>(u);
+            auto* g2 = llvm::dyn_cast<llvm::GetElementPtrInst>(u);
+            if (!(ld || (st && st->getPointerOperand() == &G && st->getValueOperand() != &G) ||
+                  (g2 && g2->getPointerOperand() == &G)))
+              ok = false;
+          }
+          if (!ok) {
+            fail(fname + ": " + it + ": an array element pointer may only be used as a load or store address (it may "
+                 "not escape, be compared or be stored; IR-SUBSET-V9.md §2)");
+            break;
+          }
+          cf.absorbed_list.push_back(&I);
+          break;
+        }
         default:
           fail(fname + ": " + it + ": opcode '" + std::string(I.getOpcodeName()) +
                "' is outside the supported IR subset (IR-SUBSET.md §4)");
@@ -834,6 +1438,10 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
     }
   }
   if (diags.size() != diag0) return std::nullopt;
+  if (is_kernel && !pending.empty()) {
+    plan_dag(cf, fname);
+    if (diags.size() != diag0) return std::nullopt;
+  }
   cf.guards = guards;
   return cf;
 }
@@ -892,6 +1500,7 @@ std::optional<CheckedKernel> check_kernel(llvm::Module& m, const Abi& abi, std::
     std::vector<llvm::Function*> callees;
     auto cf = fc.run(work[i], i == 0, callees);
     if (!cf) return std::nullopt;
+    if (i == 0) k.uses_dag = !cf->prologue.empty();
     k.funcs.push_back(*cf);
     calls[work[i]] = callees;
     for (llvm::Function* c : callees)

@@ -13,9 +13,25 @@ const char* kind_name(SlotKind k) {
     case SlotKind::sync_out: return "sync_out";
     case SlotKind::state: return "state";
     case SlotKind::param: return "param";
+    case SlotKind::param_array: return "param_array";
+    case SlotKind::state_array: return "state_array";
+    case SlotKind::circ: return "circ";
   }
   return "?";
 }
+bool is_array(SlotKind k) { return k == SlotKind::param_array || k == SlotKind::state_array; }
+
+std::size_t Abi::flat(unsigned arg) const {
+  std::size_t o = 0;
+  for (unsigned a = 0; a < arg && a < slots.size(); ++a)
+    o += slots[a].kind == SlotKind::circ ? slots[a].len + 1u : is_array(slots[a].kind) ? slots[a].len : 1u;
+  return o;
+}
+std::size_t Abi::flat_size() const { return flat(static_cast<unsigned>(slots.size())); }
+
+// Contract v0.9 bounds (IR-SUBSET-V9.md §1).
+static constexpr std::uint32_t kMaxArray = 1024;  // array words
+static constexpr std::uint32_t kMaxCirc = 1024;   // circular buffer length L (UM 4-11 allows up to 2^31 - 1)
 const char* scalar_name(Scalar s) { return s == Scalar::f32 ? "f32" : "i32"; }
 
 static bool parse_u32(const std::string& s, std::uint32_t& v) {
@@ -64,7 +80,13 @@ bool parse_abi(const std::string& text, Abi& out, std::string& err) {
       abi.max_regs = v;
     } else if (f[0] == "slot") {
       // slot <arg> <name> <kind> <type> <addr>
-      if (f.size() != 6) return bad("expected: slot <arg> <name> <kind> <type> <addr>");
+      // slot <arg> <name> param_array|state_array <type> <addr> <N>        (contract v0.9)
+      // slot <arg> <name> circ <type> <base> <L> <pointer word address>   (contract v0.9)
+      const bool arr = f.size() >= 4 && (f[3] == "param_array" || f[3] == "state_array");
+      const bool circ = f.size() >= 4 && f[3] == "circ";
+      if (arr && f.size() != 7) return bad("expected: slot <arg> <name> " + f[3] + " <type> <addr> <N>");
+      if (circ && f.size() != 8) return bad("expected: slot <arg> <name> circ <type> <base> <L> <pointer address>");
+      if (!arr && !circ && f.size() != 6) return bad("expected: slot <arg> <name> <kind> <type> <addr>");
       std::uint32_t argn, addr;
       if (!parse_u32(f[1], argn) || argn > 63) return bad("bad argument index");
       Slot s;
@@ -74,12 +96,26 @@ bool parse_abi(const std::string& text, Abi& out, std::string& err) {
       else if (f[3] == "sync_out") s.kind = SlotKind::sync_out;
       else if (f[3] == "state") s.kind = SlotKind::state;
       else if (f[3] == "param") s.kind = SlotKind::param;
-      else return bad("unknown slot kind '" + f[3] + "' (sync_in, sync_out, state, param)");
+      else if (f[3] == "param_array") s.kind = SlotKind::param_array;
+      else if (f[3] == "state_array") s.kind = SlotKind::state_array;
+      else if (f[3] == "circ") s.kind = SlotKind::circ;
+      else return bad("unknown slot kind '" + f[3] + "' (sync_in, sync_out, state, param, param_array, state_array, circ)");
       if (f[4] == "f32") s.type = Scalar::f32;
       else if (f[4] == "i32") s.type = Scalar::i32;
       else return bad("unknown scalar type '" + f[4] + "' (f32, i32)");
       if (!parse_u32(f[5], addr)) return bad("bad DM address");
       s.addr = addr;
+      if (arr) {
+        if (!parse_u32(f[6], s.len) || s.len < 1 || s.len > kMaxArray)
+          return bad("array length must be 1.." + std::to_string(kMaxArray) + " words");
+      }
+      if (circ) {
+        if (!parse_u32(f[6], s.len) || s.len < 2 || s.len > kMaxCirc)
+          return bad("circular buffer length L must be 2.." + std::to_string(kMaxCirc) +
+                     " (IR-SUBSET-V9.md §1; DOMAIN_V9 §3 needs |M| < L for every modify)");
+        if (!parse_u32(f[7], s.ptr)) return bad("bad DM address of the pointer word");
+        if (s.type != Scalar::f32) return bad("circular buffers hold f32 words (the __sharc_circ_* builtins are float)");
+      }
       if (slots.count(argn)) return bad("duplicate slot for argument " + f[1]);
       slots[argn] = s;
     } else {
@@ -93,17 +129,33 @@ bool parse_abi(const std::string& text, Abi& out, std::string& err) {
     ++expect;
     abi.slots.push_back(s);
   }
-  // Word ranges must not overlap: sync slots occupy addr and addr+1.
+  // Word ranges must not overlap: sync slots occupy addr and addr+1, arrays
+  // and circular buffers len words, and a circular buffer's pointer word one.
   std::vector<std::pair<std::uint64_t, std::uint64_t>> ranges;
   for (auto& s : abi.slots) {
-    std::uint64_t w = (s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out) ? 2 : 1;
-    if (s.addr + w - 1 > 0xffffffffull) { err = "abi: slot '" + s.name + "' exceeds the 32-bit DM space"; return false; }
-    for (auto& r : ranges)
-      if (s.addr < r.second && r.first < s.addr + w) {
-        err = "abi: slot '" + s.name + "' overlaps another slot";
+    std::uint64_t w = (s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out) ? 2 : (is_array(s.kind) || s.kind == SlotKind::circ) ? s.len : 1;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> mine{{s.addr, s.addr + w}};
+    if (s.kind == SlotKind::circ) {
+      if (s.ptr >= s.addr && std::uint64_t{s.ptr} < std::uint64_t{s.addr} + s.len) {
+        err = "abi: slot '" + s.name + "': the pointer word lies inside its own buffer (overlaps another slot word)";
         return false;
       }
-    ranges.push_back({s.addr, s.addr + w});
+      mine.push_back({s.ptr, std::uint64_t{s.ptr} + 1});
+    }
+    for (auto& [lo, hi] : mine) {
+      if (hi - 1 > 0xffffffffull) { err = "abi: slot '" + s.name + "' exceeds the 32-bit DM space"; return false; }
+      // DOMAIN_V9 §3: computed addresses in the short-word space are outside the domain.
+      if ((is_array(s.kind) || s.kind == SlotKind::circ) && lo < 0x20000ull && hi > 0x10000ull) {
+        err = "abi: slot '" + s.name + "' intersects the short-word space 0x10000-0x1FFFF (DOMAIN_V9 §3)";
+        return false;
+      }
+      for (auto& r : ranges)
+        if (lo < r.second && r.first < hi) {
+          err = "abi: slot '" + s.name + "' overlaps another slot";
+          return false;
+        }
+    }
+    ranges.insert(ranges.end(), mine.begin(), mine.end());
   }
   out = abi;
   return true;

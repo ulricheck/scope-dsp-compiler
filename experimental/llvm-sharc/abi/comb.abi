@@ -1,0 +1,10 @@
+# sharc-kc kernel ABI manifest (contract v0.9): backward-walking feedback comb.
+kernel comb
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x   sync_in  f32 0xC100
+slot 1 g   param    f32 0xC300
+slot 2 t   param    f32 0xC301
+slot 3 buf circ     f32 0xC250 12 0xC212
+slot 4 out sync_out f32 0xC104
+slot 5 tap sync_out f32 0xC106

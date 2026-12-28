@@ -10,6 +10,7 @@
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/IntrinsicInst.h>
+#include <llvm/IR/Module.h>
 #include <llvm/IR/Operator.h>
 
 #include "sharc_kc.hpp"
@@ -99,7 +100,27 @@ struct Interp {
       return val.at(v);
     };
     auto get = [&](const llvm::Value* v) -> std::uint32_t { return static_cast<std::uint32_t>(get64(v)); };
-    auto argno = [](const llvm::Value* p) { return llvm::cast<llvm::Argument>(p)->getArgNo(); };
+    // Contract v0.9 pointers: (argument, byte offset). An argument is offset 0.
+    std::map<const llvm::Value*, std::pair<unsigned, std::int64_t>> ptrs;
+    auto ptr_of = [&](const llvm::Value* p) -> std::pair<unsigned, std::int64_t> {
+      if (auto* a = llvm::dyn_cast<llvm::Argument>(p)) return {a->getArgNo(), 0};
+      return ptrs.at(p);
+    };
+    // The flat word of a load/store address (Abi::flat layout). A scalar
+    // slot is offset 0; an array element must lie inside the array.
+    auto word_of = [&](const llvm::Instruction* I, const llvm::Value* p, bool& ok) -> std::size_t {
+      const auto [a, off] = ptr_of(p);
+      const Slot& s = k.abi.slots.at(a);
+      const std::int64_t n = is_array(s.kind) ? s.len : 1;
+      ok = off % 4 == 0 && off >= 0 && off / 4 < n;
+      if (!ok) { out_of_domain(I, "array access out of bounds or misaligned (checker bug)"); return k.abi.flat(a); }
+      return k.abi.flat(a) + static_cast<std::size_t>(off / 4);
+    };
+    auto sext_of = [&](const llvm::Value* v) -> std::int64_t {
+      const unsigned w = v->getType()->getIntegerBitWidth();
+      const std::uint64_t x = get64(v);
+      return w >= 64 ? static_cast<std::int64_t>(x) : static_cast<std::int64_t>(x << (64 - w)) >> (64 - w);
+    };
     const llvm::BasicBlock* prev = nullptr;
     const llvm::BasicBlock* bb = &fn->getEntryBlock();
     while (true) {
@@ -122,14 +143,36 @@ struct Interp {
         switch (I->getOpcode()) {
           case llvm::Instruction::Load: {
             auto* L = llvm::cast<llvm::LoadInst>(I);
-            std::uint32_t w = slot.at(argno(L->getPointerOperand()));
+            bool ok = true;
+            std::uint32_t w = slot.at(word_of(I, L->getPointerOperand(), ok));
             if (L->getType()->isFloatTy() && !f32_value_in_domain(w)) out_of_domain(I, "operand outside domain");
             val[I] = w;
             break;
           }
           case llvm::Instruction::Store: {
             auto* S = llvm::cast<llvm::StoreInst>(I);
-            slot.at(argno(S->getPointerOperand())) = get(S->getValueOperand());
+            bool ok = true;
+            const std::size_t at = word_of(I, S->getPointerOperand(), ok);
+            if (ok) slot.at(at) = get(S->getValueOperand());
+            break;
+          }
+          case llvm::Instruction::GetElementPtr: {
+            // Single index (checked): base + index * alloc size, the index
+            // sign-extended as GEP semantics require.
+            auto* G = llvm::cast<llvm::GetElementPtrInst>(I);
+            const std::int64_t size = static_cast<std::int64_t>(
+                G->getModule()->getDataLayout().getTypeAllocSize(G->getSourceElementType()).getFixedValue());
+            auto b = ptr_of(G->getPointerOperand());
+            b.second += sext_of(G->getOperand(1)) * size;
+            ptrs[I] = b;
+            break;
+          }
+          case llvm::Instruction::SExt:
+            val[I] = static_cast<std::uint64_t>(sext_of(I->getOperand(0)));
+            break;
+          case llvm::Instruction::Mul: {  // index arithmetic only (checked)
+            const std::uint64_t mask = I->getType()->getIntegerBitWidth() >= 64 ? ~0ull : (1ull << I->getType()->getIntegerBitWidth()) - 1;
+            val[I] = (get64(I->getOperand(0)) * get64(I->getOperand(1))) & mask;
             break;
           }
           case llvm::Instruction::FAdd:
@@ -175,8 +218,15 @@ struct Interp {
             break;
           }
           case llvm::Instruction::Shl:
-          case llvm::Instruction::LShr: {  // i64 by 32 only (checked)
+          case llvm::Instruction::LShr: {  // i64 by 32 (checked), or v0.9 index arithmetic
             const std::uint64_t a = get64(I->getOperand(0));
+            const std::uint64_t amt = get64(I->getOperand(1));
+            if (I->getOpcode() == llvm::Instruction::Shl && !(I->getType()->isIntegerTy(64) && amt == 32)) {
+              const unsigned w = I->getType()->getIntegerBitWidth();
+              const std::uint64_t mask = w >= 64 ? ~0ull : (1ull << w) - 1;
+              val[I] = amt < w ? (a << amt) & mask : 0;
+              break;
+            }
             if (I->getOpcode() == llvm::Instruction::Shl) {
               auto* ob = llvm::cast<llvm::OverflowingBinaryOperator>(I);
               if ((ob->hasNoUnsignedWrap() && (a >> 32)) ||
@@ -259,6 +309,24 @@ struct Interp {
             }
             if (callee && callee->isIntrinsic()) {
               val[I] = intrinsic(C, get);
+              break;
+            }
+            if (const Circ co = circ_builtin_of(callee->getName().str()); co != Circ::none) {
+              // IR-SUBSET-V9.md §3: buffer words at flat(a) .. flat(a) + L - 1,
+              // the index pointer p at flat(a) + L; p must lie in [B, B + L).
+              const unsigned a = llvm::cast<llvm::Argument>(C->getArgOperand(0))->getArgNo();
+              const Slot& s = k.abi.slots.at(a);
+              const std::size_t f = k.abi.flat(a);
+              std::uint32_t& p = slot.at(f + s.len);
+              if (!circ_step(p, s.addr, s.len, 0)) { out_of_domain(I, "circular pointer outside [B, B + L) (kernel input domain)"); val[I] = 0; break; }
+              if (co == Circ::write) { slot.at(f + (p - s.addr)) = get(C->getArgOperand(1)); break; }
+              const std::int32_t kk = static_cast<std::int32_t>(get(C->getArgOperand(1)));
+              const auto q = circ_step(p, s.addr, s.len, kk);
+              if (!q) { out_of_domain(I, std::string(co == Circ::read ? "offset" : "step") + " |k| >= L (kernel input domain)"); val[I] = 0; break; }
+              if (co == Circ::advance) { p = *q; break; }
+              const std::uint32_t w = slot.at(f + (*q - s.addr));
+              if (!f32_value_in_domain(w)) out_of_domain(I, "operand outside domain");
+              val[I] = w;
               break;
             }
             const std::uint32_t x = get(C->getArgOperand(0));

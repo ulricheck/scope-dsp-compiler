@@ -76,6 +76,16 @@ bool is_v8_op(MOp op) {
   }
 }
 
+bool is_v9_op(MOp op) {
+  switch (op) {
+    case MOp::load_pre: case MOp::store_pre: case MOp::load_post: case MOp::store_post: case MOp::load_post6:
+    case MOp::store_post6: case MOp::dag_imm: case MOp::dag_load: case MOp::dag_store:
+      return true;
+    default:
+      return false;
+  }
+}
+
 static bool is_pseudo(MOp op) {
   return op == MOp::label || op == MOp::loop_end || op == MOp::fentry || op == MOp::exit || op == MOp::copy;
 }
@@ -398,7 +408,86 @@ struct Lowering {
     pair_of[I] = {lo, hi};
   }
 
+  // ---- contract v0.9 (IR-SUBSET-V9.md): DAG1 setup and memory operations
+  static MInst dag_inst(const DagOp& d) {
+    MInst m;
+    m.op = d.how == DagOp::imm ? MOp::dag_imm : d.how == DagOp::load ? MOp::dag_load : MOp::dag_store;
+    m.dag = d.reg;
+    m.ireg = d.index;
+    m.imm = d.value;
+    m.comment = d.comment;
+    return m;
+  }
+  void lower_v9(const llvm::Instruction* I, const MemAccess& a) {
+    auto* St = llvm::dyn_cast<llvm::StoreInst>(I);
+    auto* C = llvm::dyn_cast<llvm::CallInst>(I);
+    const bool write = St || (C && circ_builtin_of(C->getCalledFunction()->getName().str()) == Circ::write);
+    const llvm::Value* value = St ? St->getValueOperand() : (write ? C->getArgOperand(1) : nullptr);
+    auto mov = [&](MOp op) {
+      MInst m;
+      m.op = op;
+      m.ireg = a.ireg;
+      m.mreg = a.mreg;
+      m.comment = a.what;
+      if (write) {
+        m.a = operand(value);
+      } else {
+        m.d = fresh();
+        if (!llvm::isa<llvm::CallInst>(I) || !I->getType()->isVoidTy()) vreg_of[I] = m.d;
+      }
+      return m;
+    };
+    switch (a.kind) {
+      case Acc::abs: {
+        MInst m = mov(write ? MOp::store_abs : MOp::load_abs);
+        m.ireg = -1;
+        m.imm = a.addr;
+        code.push_back(m);
+        return;
+      }
+      case Acc::pre: {
+        MInst m = mov(write ? MOp::store_pre : MOp::load_pre);
+        m.mreg = -1;
+        m.imm = 0;
+        code.push_back(m);
+        return;
+      }
+      case Acc::post: {
+        MInst m = mov(a.mreg < 0 ? (write ? MOp::store_post6 : MOp::load_post6) : (write ? MOp::store_post : MOp::load_post));
+        if (a.mreg < 0) m.imm = static_cast<std::uint32_t>(a.step);
+        code.push_back(m);
+        return;
+      }
+      case Acc::circ:
+      case Acc::advance:
+        code.push_back(mov(write ? MOp::store_post : MOp::load_post));
+        return;
+      case Acc::cursor: {
+        if (a.sync_ptr) code.push_back(dag_inst({'I', a.ireg, DagOp::store, a.addr, "cursor: current index pointer to its word"}));
+        code.push_back(dag_inst({'I', a.creg, DagOp::load, a.addr, "cursor: start at the index pointer"}));
+        MInst m = mov(MOp::load_post);
+        m.ireg = a.creg;
+        m.comment = a.what + ": advance the cursor (reads the current word)";
+        code.push_back(m);
+        MInst r = m;
+        r.op = MOp::load_pre;
+        r.mreg = -1;
+        r.imm = 0;
+        r.comment = a.what + ": the word at the cursor";
+        code.push_back(r);
+        return;
+      }
+      case Acc::mload:
+        code.push_back(dag_inst({'M', a.mreg, DagOp::load, a.addr, a.what}));
+        return;
+    }
+  }
+
   void lower_inst(const llvm::Instruction* I) {
+    if (auto mi = cf.mem.find(I); mi != cf.mem.end()) {
+      lower_v9(I, mi->second);
+      return;
+    }
     if (I->getType()->isIntegerTy(64) || (I->getOpcode() == llvm::Instruction::Trunc)) {
       lower_i64(I);
       return;
@@ -743,6 +832,8 @@ struct Lowering {
       }
       const_vreg.clear();
       cur_loop = outermost(bb);
+      if (bi == 0)
+        for (const DagOp& d : cf.prologue) code.push_back(dag_inst(d));  // contract v0.9 DAG1 setup
       for (auto& I : *bb) {
         auto* S = llvm::dyn_cast<llvm::SelectInst>(&I);
         if (!S) continue;
@@ -769,6 +860,7 @@ struct Lowering {
           rts.comment = "return from @" + cf.fn->getName().str();
           code.push_back(rts);
         } else {
+          for (const DagOp& d : cf.epilogue) code.push_back(dag_inst(d));  // contract v0.9: save pointers, L = 0
           MInst e;
           e.op = MOp::exit;
           code.push_back(e);
@@ -805,6 +897,8 @@ struct Lowering {
             loop_consts[pre_of].clear();
           }
           phi_copies(bb, s);
+          if (auto ls = cf.loop_setup.find(pre_of); ls != cf.loop_setup.end())
+            for (const DagOp& g : ls->second) code.push_back(dag_inst(g));  // contract v0.9 stream starts
           MInst d;
           d.op = MOp::do_loop;
           d.label = loop_label.at(pre_of);
@@ -1628,6 +1722,23 @@ std::string inst_text(const MInst& m, const MachineKernel& mk) {
       return "LCNTR = " + (m.count_reg ? R(m.a) : std::to_string(m.imm)) + ", DO " +
              mk.labels.at(static_cast<std::size_t>(m.label) + 0) + " UNTIL LCE;";
     case MOp::label: case MOp::loop_end: case MOp::fentry: case MOp::exit: case MOp::copy: return "";
+    // contract v0.9 (DOMAIN_V9 §6 spellings)
+    case MOp::load_pre: return R(m.d) + " = DM(" + hexaddr(m.imm) + ", I" + std::to_string(m.ireg) + ");";
+    case MOp::store_pre: return "DM(" + hexaddr(m.imm) + ", I" + std::to_string(m.ireg) + ") = " + R(m.a) + ";";
+    case MOp::load_post: return R(m.d) + " = DM(I" + std::to_string(m.ireg) + ", M" + std::to_string(m.mreg) + ");";
+    case MOp::store_post: return "DM(I" + std::to_string(m.ireg) + ", M" + std::to_string(m.mreg) + ") = " + R(m.a) + ";";
+    case MOp::load_post6:
+      return R(m.d) + " = DM(I" + std::to_string(m.ireg) + ", " + std::to_string(static_cast<std::int32_t>(m.imm)) + ");";
+    case MOp::store_post6:
+      return "DM(I" + std::to_string(m.ireg) + ", " + std::to_string(static_cast<std::int32_t>(m.imm)) + ") = " + R(m.a) + ";";
+    case MOp::dag_imm: {
+      const std::string r = std::string(1, m.dag) + std::to_string(m.ireg);
+      if (m.dag == 'M') return r + " = " + std::to_string(static_cast<std::int32_t>(m.imm)) + ";";
+      if (m.dag == 'L') return r + " = " + std::to_string(m.imm) + ";";
+      return r + " = " + hexaddr(m.imm) + ";";
+    }
+    case MOp::dag_load: return std::string(1, m.dag) + std::to_string(m.ireg) + " = DM(" + hexaddr(m.imm) + ");";
+    case MOp::dag_store: return "DM(" + hexaddr(m.imm) + ") = " + std::string(1, m.dag) + std::to_string(m.ireg) + ";";
     default: return (is_v8_op(m.op) ? ifc : std::string()) + compute_text(m) + ";";
   }
 }
@@ -1642,6 +1753,11 @@ static const char* type_of(const MInst& m, bool pcrel) {
     case MOp::rts: return "T11";
     case MOp::do_loop: return "T12";
     case MOp::nop: return "T21";
+    case MOp::load_pre: case MOp::store_pre: return "T15";
+    case MOp::load_post: case MOp::store_post: return "T3";
+    case MOp::load_post6: case MOp::store_post6: return "T4";
+    case MOp::dag_imm: return "T17";
+    case MOp::dag_load: case MOp::dag_store: return "T14";
     default: return "T2";
   }
 }
@@ -1658,8 +1774,18 @@ std::string emit_asm(const CheckedKernel& k, const MachineKernel& mk) {
   for (auto& s : k.abi.slots) {
     const bool pair = s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out;
     o << " *   arg " << s.arg << "  " << s.name << "  " << kind_name(s.kind) << "  " << scalar_name(s.type) << "  DM "
-      << hexaddr(s.addr) << (pair ? " (+I7, double-buffered pair)" : " (single word)") << "\n";
+      << hexaddr(s.addr);
+    if (is_array(s.kind))
+      o << ".." << hexaddr(s.addr + s.len - 1) << " (" << s.len << " words)\n";
+    else if (s.kind == SlotKind::circ)
+      o << ".." << hexaddr(s.addr + s.len - 1) << " (circular, L = " << s.len << "; saved index pointer at DM "
+        << hexaddr(s.ptr) << ", B <= p < B + L)\n";
+    else
+      o << (pair ? " (+I7, double-buffered pair)" : " (single word)") << "\n";
   }
+  if (k.uses_dag)
+    o << " * DAG1 (contract v0.9, experimental/llvm-sharc/IR-SUBSET-V9.md): I0-I6 and M0-M7 allocated, I7 is\n"
+      << " * never postmodified; every B, L, I and M is set explicitly; circular L restored to 0 at exit.\n";
   o << " * Instructions: " << mk.size << " (body " << mk.body_len << ", jump 1, nop " << mk.nops
     << "); registers R0-R" << (mk.regs_used ? mk.regs_used - 1 : 0);
   if (k.uses_cfg)
@@ -1819,6 +1945,12 @@ static std::string compute7(const MInst& m, LogicalInst7& l) {
   }
 }
 
+bool uses_v9(const MachineKernel& mk) {
+  for (const MInst& m : mk.code)
+    if (is_v9_op(m.op)) return true;
+  return false;
+}
+
 bool uses_v8(const MachineKernel& mk) {
   for (const MInst& m : mk.code) {
     if (is_v8_op(m.op)) return true;
@@ -1869,6 +2001,19 @@ std::vector<LogicalInst7> logical_listing7(const CheckedKernel& k, const Machine
         break;
       }
       case MOp::rts: l.op = "rts"; break;
+      // contract v0.9 (lab::v9::Op names, contract_v9.hpp field usage)
+      case MOp::load_pre: l.op = "dm_load"; l.rn = u(m.d); l.ireg = u(m.ireg); l.imm = m.imm; break;
+      case MOp::store_pre: l.op = "dm_store"; l.rn = u(m.a); l.ireg = u(m.ireg); l.imm = m.imm; break;
+      case MOp::load_post: l.op = "dm_load_post"; l.rn = u(m.d); l.ireg = u(m.ireg); l.mreg = u(m.mreg); break;
+      case MOp::store_post: l.op = "dm_store_post"; l.rn = u(m.a); l.ireg = u(m.ireg); l.mreg = u(m.mreg); break;
+      case MOp::load_post6: l.op = "dm_load_post6"; l.rn = u(m.d); l.ireg = u(m.ireg); l.imm = m.imm & 0x3fu; break;
+      case MOp::store_post6: l.op = "dm_store_post6"; l.rn = u(m.a); l.ireg = u(m.ireg); l.imm = m.imm & 0x3fu; break;
+      case MOp::dag_imm: case MOp::dag_load: case MOp::dag_store:
+        l.op = m.op == MOp::dag_imm ? "dag_load_imm" : m.op == MOp::dag_load ? "dag_load_abs" : "dag_store_abs";
+        l.dag = std::string(1, static_cast<char>(m.dag - 'A' + 'a'));
+        l.ireg = u(m.ireg);
+        l.imm = m.imm;
+        break;
       case MOp::do_loop:
         l.op = m.count_reg ? "do_lce_r" : "do_lce";
         l.imm = rel(loop_end_pm.at(m.label), 0xffffff);
@@ -1901,6 +2046,22 @@ std::string listing7_tsv(const std::vector<LogicalInst7>& l) {
       << '\t' << (x.else_compute ? 1 : 0) << '\t';
     std::snprintf(b, sizeof b, "%08x", x.count);
     o << b << '\t' << x.source << '\n';
+  }
+  return o.str();
+}
+
+std::string listing9_tsv(const std::vector<LogicalInst7>& l) {
+  std::ostringstream o;
+  o << "pm_addr\top\tcond\trn\trx\try\tireg\timm\tdelayed\tra\trs\trxa\trya\tcop\telse\tcount\tmreg\tdag\tsource\n";
+  char b[32];
+  for (auto& x : l) {
+    std::snprintf(b, sizeof b, "%06x", x.pm);
+    o << b << '\t' << x.op << '\t' << x.cond << '\t' << x.rn << '\t' << x.rx << '\t' << x.ry << '\t' << x.ireg << '\t';
+    std::snprintf(b, sizeof b, "%08x", x.imm);
+    o << b << '\t' << (x.delayed ? 1 : 0) << '\t' << x.ra << '\t' << x.rs << '\t' << x.rxa << '\t' << x.rya << '\t' << x.cop
+      << '\t' << (x.else_compute ? 1 : 0) << '\t';
+    std::snprintf(b, sizeof b, "%08x", x.count);
+    o << b << '\t' << x.mreg << '\t' << x.dag << '\t' << x.source << '\n';
   }
   return o.str();
 }

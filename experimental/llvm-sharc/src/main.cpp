@@ -1,11 +1,14 @@
 // sharc-kc: experimental restricted LLVM IR -> SHARC assembly translator.
 // Usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv]
-//                 [--listing7 out.tsv] [--listing8 out.tsv] [--stats] [--abs-branches] [--no-multifunction]
+//                 [--listing7 out.tsv] [--listing8 out.tsv] [--listing9 out.tsv] [--stats] [--abs-branches] [--no-multifunction]
 //                 [--no-short-branches] [--interpret --set name=value ... --samples N]
 // Exit status: 0 ok, 1 usage or I/O error, 2 rejected by the subset checker or
 // register allocator, 3 logical listing requested but not expressible in v0.2
 // or v0.7 (the other listings, if requested, are still written). The v0.8
-// listing (--listing8) has the v0.7 format with lab::v8::Op names.
+// listing (--listing8) has the v0.7 format with lab::v8::Op names; the v0.9
+// listing (--listing9) adds the mreg and dag columns (IR-SUBSET-V9.md §6).
+// A listing of an older contract is refused (exit 3) when the kernel needs a
+// newer form.
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -22,7 +25,7 @@ using namespace sharc;
 
 static int usage() {
   std::cerr << "usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv] [--listing7 out.tsv]\n"
-               "                [--listing8 out.tsv]\n"
+               "                [--listing8 out.tsv] [--listing9 out.tsv]\n"
                "                [--stats] [--abs-branches] [--no-multifunction] [--no-short-branches]\n"
                "                [--interpret [--set name=value]... [--samples N]]\n";
   return 1;
@@ -36,7 +39,7 @@ static bool write_file(const std::string& path, const std::string& text) {
 }
 
 int main(int argc, char** argv) {
-  std::string in, abi_path, out_path, listing_path, listing7_path, listing8_path;
+  std::string in, abi_path, out_path, listing_path, listing7_path, listing8_path, listing9_path;
   bool stats = false, interp = false;
   CompileOptions opt;
   unsigned samples = 1;
@@ -49,6 +52,7 @@ int main(int argc, char** argv) {
     else if (a == "--listing") listing_path = next();
     else if (a == "--listing7") listing7_path = next();
     else if (a == "--listing8") listing8_path = next();
+    else if (a == "--listing9") listing9_path = next();
     else if (a == "--abs-branches") opt.pcrel = false;
     else if (a == "--no-multifunction") opt.multifunction = false;
     else if (a == "--no-short-branches") opt.short_branches = false;
@@ -81,10 +85,18 @@ int main(int argc, char** argv) {
   if (interp) {
     // --set name=v sets a slot once (state: initial value); a comma list
     // v0,v1,... gives one value per sample for inputs (the last one repeats).
-    std::vector<std::uint32_t> words(abi.slots.size(), 0);
+    // Flat layout (Abi::flat): an array or circular buffer takes its words in
+    // order from the comma list; `name.ptr=` sets a circular buffer's pointer.
+    std::vector<std::uint32_t> words(abi.flat_size(), 0);
     std::vector<std::vector<std::uint32_t>> seq(abi.slots.size());
+    std::vector<bool> multi(abi.slots.size(), false);
     for (auto& [name, value] : sets) {
       bool found = false;
+      for (auto& s : abi.slots)
+        if (s.kind == SlotKind::circ && name == s.name + ".ptr") {
+          found = true;
+          words[abi.flat(s.arg) + s.len] = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 0));
+        }
       for (auto& s : abi.slots)
         if (s.name == name) {
           found = true;
@@ -100,25 +112,38 @@ int main(int argc, char** argv) {
             if (comma == std::string::npos) break;
             start = comma + 1;
           }
-          words[s.arg] = seq[s.arg].front();
+          multi[s.arg] = is_array(s.kind) || s.kind == SlotKind::circ;
+          if (multi[s.arg])
+            for (std::size_t e = 0; e < seq[s.arg].size() && e < s.len; ++e) words[abi.flat(s.arg) + e] = seq[s.arg][e];
+          else
+            words[abi.flat(s.arg)] = seq[s.arg].front();
         }
       if (!found) { std::cerr << "sharc-kc: no slot named " << name << "\n"; return 1; }
     }
     for (unsigned n = 0; n < samples; ++n) {
       for (auto& s : abi.slots)
-        if (s.kind != SlotKind::state && !seq[s.arg].empty())
-          words[s.arg] = seq[s.arg][std::min<std::size_t>(n, seq[s.arg].size() - 1)];
+        if (s.kind != SlotKind::state && !multi[s.arg] && !seq[s.arg].empty())
+          words[abi.flat(s.arg)] = seq[s.arg][std::min<std::size_t>(n, seq[s.arg].size() - 1)];
       ExecResult r = interpret(*ck, words);
       std::cout << "sample " << n << (r.in_domain ? "" : " OUT-OF-DOMAIN(" + r.why + ")");
       for (auto& s : abi.slots) {
-        if (s.kind != SlotKind::sync_out && s.kind != SlotKind::state) continue;
-        char b[64];
-        if (s.type == Scalar::f32)
-          std::snprintf(b, sizeof b, " %s=%08x(%.9g)", s.name.c_str(), words[s.arg],
-                        static_cast<double>(std::bit_cast<float>(words[s.arg])));
-        else
-          std::snprintf(b, sizeof b, " %s=%08x", s.name.c_str(), words[s.arg]);
-        std::cout << b;
+        if (s.kind != SlotKind::sync_out && s.kind != SlotKind::state && s.kind != SlotKind::state_array &&
+            s.kind != SlotKind::circ)
+          continue;
+        const std::size_t f = abi.flat(s.arg);
+        const std::size_t n_words = s.kind == SlotKind::circ ? s.len + 1u : is_array(s.kind) ? s.len : 1u;
+        for (std::size_t e = 0; e < n_words; ++e) {
+          const std::uint32_t w = words[f + e];
+          const std::string nm = n_words == 1 ? s.name
+                                 : (s.kind == SlotKind::circ && e == s.len) ? s.name + ".ptr"
+                                 : s.name + "[" + std::to_string(e) + "]";
+          char b[96];
+          if (s.type == Scalar::f32 && !(s.kind == SlotKind::circ && e == s.len))
+            std::snprintf(b, sizeof b, " %s=%08x(%.9g)", nm.c_str(), w, static_cast<double>(std::bit_cast<float>(w)));
+          else
+            std::snprintf(b, sizeof b, " %s=%08x", nm.c_str(), w);
+          std::cout << b;
+        }
       }
       std::cout << "\n";
     }
@@ -131,18 +156,31 @@ int main(int argc, char** argv) {
   }
   const std::string text = emit_asm(*ck, *mk);
   if (!out_path.empty() && !write_file(out_path, text)) { std::cerr << "sharc-kc: cannot write " << out_path << "\n"; return 1; }
-  if (out_path.empty() && listing_path.empty() && listing7_path.empty() && listing8_path.empty() && !stats)
+  if (out_path.empty() && listing_path.empty() && listing7_path.empty() && listing8_path.empty() && listing9_path.empty() &&
+      !stats)
     std::cout << text;
   if (stats)
     std::cout << "kernel " << abi.kernel << " instructions " << mk->size << " body " << mk->body_len
               << " nops " << mk->nops << " regs " << mk->regs_used << " s2 " << (ck->uses_s2 ? 1 : 0) << "\n";
-  if (!listing8_path.empty() && !write_file(listing8_path, listing7_tsv(logical_listing7(*ck, *mk)))) {
-    std::cerr << "sharc-kc: cannot write " << listing8_path << "\n";
+  bool v7_refused = false;
+  if (!listing9_path.empty() && !write_file(listing9_path, listing9_tsv(logical_listing7(*ck, *mk)))) {
+    std::cerr << "sharc-kc: cannot write " << listing9_path << "\n";
     return 1;
   }
-  bool v7_refused = false;
+  if (!listing8_path.empty()) {
+    if (uses_v9(*mk)) {
+      std::cerr << in << ": note: the kernel uses contract v0.9 forms; no v0.8 listing (use --listing9)\n";
+      v7_refused = true;
+    } else if (!write_file(listing8_path, listing7_tsv(logical_listing7(*ck, *mk)))) {
+      std::cerr << "sharc-kc: cannot write " << listing8_path << "\n";
+      return 1;
+    }
+  }
   if (!listing7_path.empty()) {
-    if (uses_v8(*mk)) {
+    if (uses_v9(*mk)) {
+      std::cerr << in << ": note: the kernel uses contract v0.9 forms; no v0.7 listing (use --listing9)\n";
+      v7_refused = true;
+    } else if (uses_v8(*mk)) {
       std::cerr << in << ": note: the kernel uses contract v0.8 forms; no v0.7 listing (use --listing8)\n";
       v7_refused = true;
     } else if (!write_file(listing7_path, listing7_tsv(logical_listing7(*ck, *mk)))) {

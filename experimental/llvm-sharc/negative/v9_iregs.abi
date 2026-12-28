@@ -1,0 +1,11 @@
+# contract v0.9 negative case v9_iregs
+kernel t
+slot 0 a0 param_array f32 0xc200 8
+slot 1 a1 param_array f32 0xc210 8
+slot 2 a2 param_array f32 0xc220 8
+slot 3 a3 param_array f32 0xc230 8
+slot 4 a4 param_array f32 0xc240 8
+slot 5 a5 param_array f32 0xc250 8
+slot 6 a6 param_array f32 0xc260 8
+slot 7 a7 param_array f32 0xc270 8
+slot 8 o sync_out f32 0xC104

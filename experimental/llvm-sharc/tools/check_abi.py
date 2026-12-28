@@ -8,6 +8,9 @@ import sys
 import tempfile
 
 GOOD = "kernel gain_f32\nslot 0 in sync_in f32 0xC100\nslot 1 gain sync_in f32 0xC102\nslot 2 out sync_out f32 0xC104\n"
+HERE = os.path.dirname(os.path.abspath(__file__))
+DELAYV = open(os.path.join(HERE, "..", "abi", "delayv.abi")).read()
+FIR8 = open(os.path.join(HERE, "..", "abi", "fir8.abi")).read()
 CASES = [
     # (name, manifest text, kernel, expected exit, expected text)
     ("good", GOOD, "gain_f32", 0, ""),
@@ -23,6 +26,22 @@ CASES = [
     ("maxregs", GOOD + "max_regs 2\n", "gain_f32", 2, "register pressure exceeds max_regs=2"),
     ("state_twice", "kernel onepole\nslot 0 x sync_in f32 0xC100\nslot 1 k param f32 0xC300\n"
      "slot 2 y1 sync_out f32 0xC200\nslot 3 out sync_out f32 0xC104\n", "onepole", 2, "(write-only)"),
+    # contract v0.9 array and circular slots (IR-SUBSET-V9.md §1)
+    ("v9_good", DELAYV, "delayv", 0, ""),
+    ("v9_circ_L", DELAYV.replace("circ     f32 0xC240 16", "circ     f32 0xC240 1025"), "delayv", 1,
+     "circular buffer length L must be 2..1024"),
+    ("v9_circ_L1", DELAYV.replace("circ     f32 0xC240 16", "circ     f32 0xC240 1"), "delayv", 1,
+     "circular buffer length L must be 2..1024"),
+    ("v9_circ_type", DELAYV.replace("circ     f32", "circ     i32"), "delayv", 1, "circular buffers hold f32 words"),
+    ("v9_circ_self", DELAYV.replace("0xC240 16 0xC210", "0xC240 16 0xC24F"), "delayv", 1, "inside its own buffer"),
+    ("v9_circ_overlap", DELAYV.replace("0xC240 16 0xC210", "0xC240 16 0xC302"), "delayv", 1, "overlaps another slot"),
+    ("v9_circ_fields", DELAYV.replace("0xC240 16 0xC210", "0xC240 16"), "delayv", 1, "<pointer address>"),
+    ("v9_array_len", FIR8.replace("0xC300 8", "0xC300 0"), "fir8", 1, "1..1024"),
+    ("v9_array_overlap", FIR8.replace("0xC240 8", "0xC22F 8"), "fir8", 1, "overlaps another slot"),
+    ("v9_array_short", FIR8.replace("0xC300 8", "0x1FFFC 8"), "fir8", 1, "0x10000"),
+    ("v9_array_kind", FIR8.replace("snap state_array", "snap param_array"), "fir8", 2, "(read-only)"),
+    ("v9_circ_kind", DELAYV.replace("buf  circ     f32 0xC240 16 0xC210", "buf  state_array f32 0xC240 16"), "delayv", 2,
+     "circular buffer"),
 ]
 
 

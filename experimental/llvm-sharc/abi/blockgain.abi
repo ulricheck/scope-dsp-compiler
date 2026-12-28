@@ -1,0 +1,11 @@
+# sharc-kc kernel ABI manifest (contract v0.9): linear array slots only.
+kernel blockgain
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x    sync_in     f32 0xC100
+slot 1 g    param       f32 0xC300
+slot 2 w    param_array f32 0xC310 16
+slot 3 buf  state_array f32 0xC240 16
+slot 4 mat  state_array f32 0xC280 128
+slot 5 y    sync_out    f32 0xC104
+slot 6 edge sync_out    f32 0xC106

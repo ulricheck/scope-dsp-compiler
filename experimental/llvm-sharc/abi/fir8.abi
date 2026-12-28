@@ -1,0 +1,9 @@
+# sharc-kc kernel ABI manifest (contract v0.9): 8-tap FIR, circular history.
+kernel fir8
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x    sync_in     f32 0xC100
+slot 1 c    param_array f32 0xC300 8
+slot 2 hist circ        f32 0xC230 8 0xC211
+slot 3 snap state_array f32 0xC240 8
+slot 4 y    sync_out    f32 0xC104

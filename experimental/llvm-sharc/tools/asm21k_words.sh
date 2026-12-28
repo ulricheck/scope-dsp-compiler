@@ -4,7 +4,10 @@
 # container) and write the linked PM words to expected/asm21k_words.tsv.
 # The table is a self-generated test fixture: llvm_sharc.v7.emulator decodes
 # these words with the real lab::v7 decoder and checks them against sharc-kc's
-# own v0.7 listing. Tests never run this script or the assembler.
+# own v0.7 listing (v0.8 kernels: asm21k_words_v8.tsv, llvm_sharc.v8.emulator;
+# v0.9 kernels: asm21k_words_v9.tsv, llvm_sharc.v9.emulator, which also
+# requires the lab-asm words to be identical). Tests never run this script or
+# the assembler.
 # usage: asm21k_words.sh BUILD_DIR OUT_DIR [SRC_DIR]
 #   BUILD_DIR  route-2 build (binutils/app/asm21k, asm/a21000, link/ld21k)
 #   OUT_DIR    fresh directory outside the lab checkout
@@ -48,12 +51,15 @@ exit $fail
 RUN
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v "$BUILD:/b:ro" -v "$OUT:/o" sharc-lab-g21k-multilib:1 bash /o/run.sh | tee "$OUT/run.log"
-# Contract v0.8 kernels (those with an expected <k>.v8.tsv) go to their own
-# table, so the v0.7 fixture of llvm_sharc.v7.emulator stays as it was.
+# Contract v0.8 kernels (those with an expected <k>.v8.tsv) and v0.9 kernels
+# (<k>.v9.tsv) go to their own tables, so the v0.7 fixture of
+# llvm_sharc.v7.emulator and the v0.8 fixture stay as they were.
 V8=$(cd "$SRC" && ls -- *.v8.tsv 2>/dev/null | sed 's/\.v8\.tsv$//' | paste -sd, -)
-python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words.tsv" --exclude "$V8"
+V9=$(cd "$SRC" && ls -- *.v9.tsv 2>/dev/null | sed 's/\.v9\.tsv$//' | paste -sd, -)
+python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words.tsv" --exclude "$V8,$V9"
 python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words_v8.tsv" --only "$V8"
-for t in asm21k_words.tsv asm21k_words_v8.tsv; do
+python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words_v9.tsv" --only "$V9"
+for t in asm21k_words.tsv asm21k_words_v8.tsv asm21k_words_v9.tsv; do
   if cmp -s "$OUT/$t" "$LS/expected/$t"; then echo "same: $t"
   else echo "DIFFERS or new: $OUT/$t (copy to expected/ after review)"; fi
 done
