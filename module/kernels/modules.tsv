@@ -1,0 +1,37 @@
+# G4 kernel modules built by module.kmod.* (MODULE-PACKAGING.md s.4). Data-driven: one row per kernel.
+# Paths are relative to the repository root. trips: WORD=N upper bound for an LCNTR = ureg loop at
+# seg_sync word WORD (HYP-C2, the guard that bounds it is named in the note); "-" if none.
+# pin: sha256 of the .dsp (own sources only; "-" = determinism checked, hash not pinned).
+# name	source	abi	trips	pin	note
+kscalar	module/kernels/kmod/kscalar.s	module/kernels/kmod/kscalar.abi	-	2c81f0671eaa321f850c63cd6eac030359d0a4a1a00fbc936a6fe74f5a570f51	own test source
+karrays	module/kernels/kmod/karrays.s	module/kernels/kmod/karrays.abi	-	04cc872d6db3c9b84374a7ea41f5fba6f01d82d9796bc0ffeb67c5e3659fe8b8	own test source
+kregloop	module/kernels/kmod/kregloop.s	module/kernels/kmod/kregloop.abi	7=255	dd7d5094eae3f36f8c00f055a47583a1ed75c7374027ff0a131bf39489d2f843	own test source
+attenuverter	experimental/llvm-sharc/expected/module/attenuverter.s	experimental/llvm-sharc/abi/attenuverter.abi	-	-	llvm lane --module
+biquad	experimental/llvm-sharc/expected/module/biquad.s	experimental/llvm-sharc/abi/biquad.abi	-	-	llvm lane --module
+bitcrush	experimental/llvm-sharc/expected/module/bitcrush.s	experimental/llvm-sharc/abi/bitcrush.abi	-	-	llvm lane --module
+blockgain	experimental/llvm-sharc/expected/module/blockgain.s	experimental/llvm-sharc/abi/blockgain.abi	-	-	llvm lane --module
+clip_knee_abs	experimental/llvm-sharc/expected/module/clip_knee_abs.s	experimental/llvm-sharc/abi/clip_knee.abi	-	-	llvm lane --module --abs-branches (clip_knee.abi)
+clip_knee	experimental/llvm-sharc/expected/module/clip_knee.s	experimental/llvm-sharc/abi/clip_knee.abi	-	-	llvm lane --module
+comb	experimental/llvm-sharc/expected/module/comb.s	experimental/llvm-sharc/abi/comb.abi	-	-	llvm lane --module
+comp_knee	experimental/llvm-sharc/expected/module/comp_knee.s	experimental/llvm-sharc/abi/comp_knee.abi	-	-	llvm lane --module
+decay_nest	experimental/llvm-sharc/expected/module/decay_nest.s	experimental/llvm-sharc/abi/decay_nest.abi	-	-	llvm lane --module
+field12	experimental/llvm-sharc/expected/module/field12.s	experimental/llvm-sharc/abi/field12.abi	-	-	llvm lane --module
+fir8	experimental/llvm-sharc/expected/module/fir8.s	experimental/llvm-sharc/abi/fir8.abi	-	-	llvm lane --module
+flagrot	experimental/llvm-sharc/expected/module/flagrot.s	experimental/llvm-sharc/abi/flagrot.abi	-	-	llvm lane --module
+gain_f32	experimental/llvm-sharc/expected/module/gain_f32.s	experimental/llvm-sharc/abi/gain_f32.abi	-	-	llvm lane --module
+gain_q31	experimental/llvm-sharc/expected/module/gain_q31.s	experimental/llvm-sharc/abi/gain_q31.abi	-	-	llvm lane --module
+iclamp	experimental/llvm-sharc/expected/module/iclamp.s	experimental/llvm-sharc/abi/iclamp.abi	-	-	llvm lane --module
+mixer2	experimental/llvm-sharc/expected/module/mixer2.s	experimental/llvm-sharc/abi/mixer2.abi	-	-	llvm lane --module
+ms_width	experimental/llvm-sharc/expected/module/ms_width.s	experimental/llvm-sharc/abi/ms_width.abi	-	-	llvm lane --module
+muladd	experimental/llvm-sharc/expected/module/muladd.s	experimental/llvm-sharc/abi/muladd.abi	-	-	llvm lane --module
+onepole	experimental/llvm-sharc/expected/module/onepole.s	experimental/llvm-sharc/abi/onepole.abi	-	-	llvm lane --module
+phase64	experimental/llvm-sharc/expected/module/phase64.s	experimental/llvm-sharc/abi/phase64.abi	-	-	llvm lane --module
+phase_acc	experimental/llvm-sharc/expected/module/phase_acc.s	experimental/llvm-sharc/abi/phase_acc.abi	-	-	llvm lane --module
+phase_u32	experimental/llvm-sharc/expected/module/phase_u32.s	experimental/llvm-sharc/abi/phase_u32.abi	-	-	llvm lane --module
+pow_n	experimental/llvm-sharc/expected/module/pow_n.s	experimental/llvm-sharc/abi/pow_n.abi	8=65535	-	llvm lane --module; guard n <= 0 or n - 65536 >= 0 skips the loop, oracle counts up to 65535
+q31_pan	experimental/llvm-sharc/expected/module/q31_pan.s	experimental/llvm-sharc/abi/q31_pan.abi	-	-	llvm lane --module
+quant	experimental/llvm-sharc/expected/module/quant.s	experimental/llvm-sharc/abi/quant.abi	-	-	llvm lane --module
+rect_limit	experimental/llvm-sharc/expected/module/rect_limit.s	experimental/llvm-sharc/abi/rect_limit.abi	-	-	llvm lane --module
+shaper2	experimental/llvm-sharc/expected/module/shaper2.s	experimental/llvm-sharc/abi/shaper2.abi	-	-	llvm lane --module
+smooth8	experimental/llvm-sharc/expected/module/smooth8.s	experimental/llvm-sharc/abi/smooth8.abi	-	-	llvm lane --module
+xorshift	experimental/llvm-sharc/expected/module/xorshift.s	experimental/llvm-sharc/abi/xorshift.abi	-	-	llvm lane --module

@@ -75,3 +75,15 @@ if(TARGET lab_machine AND TARGET lab_decoder)
   add_test(NAME module.cycles.machine_steps
            COMMAND module_kernel_exec steps ${PROJECT_SOURCE_DIR}/integration/kernels/gain.tsv)
 endif()
+
+# ---- G4 kernel modules (MODULE-PACKAGING.md s.4; kernel list kernels/modules.tsv) --------
+# Sources are assembled by the assembler lane's lab-asm --format obj (lab.obj.v1).
+if(TARGET lab-asm)
+  foreach(_c IN ITEMS build reader inspector reimpl negative cycles link upstream)
+    add_test(NAME module.kmod.${_c}
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py ${_c} --asm $<TARGET_FILE:lab-asm>
+                     --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.${_c} --sndpulsar "${LAB_SNDPULSAR_DIR}")
+    set_tests_properties(module.kmod.${_c} PROPERTIES TIMEOUT 600)
+  endforeach()
+  set_tests_properties(module.kmod.upstream PROPERTIES SKIP_RETURN_CODE 77)
+endif()

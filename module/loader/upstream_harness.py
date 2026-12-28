@@ -22,6 +22,9 @@ The OS image is a synthetic stub built by our own writer (loader/os_stub.py).
 
 Modes:
   link MODULE.dsp       load + connect + unload; compares with reimpl_check.py
+  kmod MODULE.dsp WORK [--pm-base A] [--dm-base A] [--dsp N] [--input inputN=ADDR ...]
+                        G4 kernel module: load vs reimpl, linked image vs reimpl link_image,
+                        check_code, unload (used by module.kmod.upstream and link_image.py)
   disasm WORDS...       sharc_dis text for 48-bit words (one per line)
   sweep                 encoder words vs sharc_dis text (external disassembler)
 Exit: 0 ok, 1 mismatch, 77 upstream checkout absent or not the pinned files.
@@ -198,6 +201,147 @@ def mode_link(root: str, module: str, work: str) -> int:
     return 1 if fails else 0
 
 
+def _reserve_below(heap, want):
+    """Reserve every free word below `want` (Heap.alloc_fixed) so first fit lands at `want`."""
+    fillers = []
+    if want is not None:
+        for a, n in heap.free_ranges():
+            if a < want:
+                got = heap.alloc_fixed(a, min(n, want - a))
+                if got != a:
+                    raise RuntimeError(f"cannot reserve 0x{a:x}")
+                fillers.append(a)
+    return fillers
+
+
+def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=None, inputs=None,
+                   dsp: int = 1) -> tuple[dict, dict]:
+    """Upstream host-only load at a placement + link_input + alloc_sync_output; the same image
+    fields as reimpl_check.link_image. Returns (image, extra) where extra holds ops and heap facts."""
+    inputs = dict(inputs or {})
+    empty = tempfile.mkdtemp(prefix="nolib_", dir=work)       # no .ol libraries on this DSP
+    d = pm.PlutoDsp(stub, dsp, dsp_dir=empty)
+    pm_before, dm_before = d.pm.blocks(), d.dm.blocks()
+    fill = [(d.dm, a) for a in _reserve_below(d.dm, dm_base)] + [(d.pm, a) for a in _reserve_below(d.pm, pm_base)]
+    mod, ops = d.load(module)
+    for h, a in fill:
+        h.free(a)
+    code = [o for o in ops if o[0] == "code"]
+    data = [o for o in ops if o[0] == "data"]
+    if len(code) != 1 or len(data) != 1:
+        raise RuntimeError(f"expected one code and one data upload, got {[o[0] for o in ops]}")
+    if pm_base is not None and code[0][2] != pm_base or dm_base is not None and data[0][2] != dm_base:
+        raise RuntimeError("upstream placement differs from the requested one")
+    cops = []
+    for i in sorted(inputs):
+        cops += d.link_input(mod, i, inputs[i])
+    slots = []
+    for j in range(mod.cls.numSyncOut):
+        slot, sops = d.alloc_sync_output(mod, j)
+        slots.append(slot)
+        cops += sops
+    sync_addr, sync_bytes = code[0][2], code[0][3]
+    words = [int.from_bytes(sync_bytes[i:i + 6], "big") for i in range(0, len(sync_bytes), 6)]
+    words = apply_patches(sync_addr, words, ops + cops)
+    mod_addr, mod_words = data[0][2], list(data[0][3])
+    for o in ops + cops:
+        if o[0] == "set" and mod_addr <= o[2] < mod_addr + len(mod_words):
+            mod_words[o[2] - mod_addr] = o[3]
+    priv = next((s for s in mod.cls.obj.symbols if s.name == "_priv" and s.scnum > 0), None)
+    exits = mod.sites.get(("seg_sync", "ret_sync"), [])
+    img = {
+        "schema": "lab.module.image.v1",
+        "module": os.path.basename(module),
+        "dsp": dsp,
+        "entry": f"0x{mod.entry:04x}",
+        "ret_sync": f"0x{d.sym('ret_sync'):04x}",
+        "seg_sync": {"base": f"0x{sync_addr:04x}", "words": [f"{w:012x}" for w in words]},
+        "seg_mod": {"base": f"0x{mod_addr:04x}", "words": [f"{v:08x}" for v in mod_words]},
+        "inputs": {f"input{i}": f"0x{mod.inputs.get(i, d.sym('_null')):04x}" for i in range(mod.cls.numIn)},
+        "outputs": {f"_out{j}": f"0x{slots[j]:04x}" for j in range(len(slots))},
+        "private": {"base": f"0x{mod_addr + priv.value:04x}" if priv else None,
+                    "words": len(mod_words) - priv.value if priv else 0},
+        "exit_sites": [f"0x{a:04x}" for a in exits],
+    }
+    nbr, bad = pm.check_code(d, ops)
+    uops = d.unload(mod)
+    extra = {"ops": ops, "connect_ops": cops, "unload_ops": uops, "branch_targets": nbr, "bad_targets": bad,
+             "heaps_restored": d.pm.blocks() == pm_before and d.dm.blocks() == dm_before,
+             "firstsync_restored": any(o[0] == "set" and o[2] == d.sym("_firstsync") and o[3] == d.sym("ret_sync")
+                                       for o in uops),
+             "sysmsg": [o for o in ops if o[0] == "sysmsg"]}
+    return img, extra
+
+
+def _image_args(argv):
+    """[--pm-base A] [--dm-base A] [--dsp N] [--input inputN=ADDR ...]"""
+    kw = {"pm_base": None, "dm_base": None, "inputs": {}, "dsp": 1}
+    it = iter(argv)
+    for a in it:
+        if a in ("--pm-base", "--dm-base"):
+            kw[a[2:].replace("-", "_")] = int(next(it), 0)
+        elif a == "--dsp":
+            kw["dsp"] = int(next(it), 0)
+        elif a == "--input":
+            k, _, v = next(it).partition("=")
+            m = re.fullmatch(r"input(\d+)", k)
+            if not m:
+                raise ValueError(f"bad --input {k}")
+            kw["inputs"][int(m.group(1))] = int(v, 0)
+        else:
+            raise ValueError(f"unknown option {a}")
+    return kw
+
+
+def mode_kmod(root: str, module: str, work: str, rest: list[str]) -> int:
+    """G4 kernel module: default load vs reimpl_check.check, then the linked image vs
+    reimpl_check.link_image, check_code, unload restores the chain and both heaps."""
+    sys.path.insert(0, HERE)
+    import reimpl_check
+    kw = _image_args(rest)
+    _, pm, _ = import_upstream(root)
+    os.makedirs(work, exist_ok=True)
+    stub = os.path.join(work, "os_stub.21k")
+    build_os_stub(stub)
+    fails = []
+    ref = reimpl_check.check(module)
+    img0, ex0 = upstream_image(pm, module, stub, work, dsp=1)
+    if img0["seg_sync"]["base"] != f"0x{ref['placement']['seg_sync']:04x}" \
+            or img0["seg_mod"]["base"] != f"0x{ref['placement']['seg_mod']:04x}":
+        fails.append("default placement differs from reimplementation")
+    code = [o for o in ex0["ops"] if o[0] == "code"][0][3]
+    data = [o for o in ex0["ops"] if o[0] == "data"][0][3]
+    if [code[i:i + 6].hex() for i in range(0, len(code), 6)] != ref["seg_sync_relocated"]:
+        fails.append("relocated seg_sync (as loaded) differs")
+    if [f"{v:08x}" for v in data] != ref["seg_mod_relocated"]:
+        fails.append("relocated seg_mod (as loaded) differs")
+    patches = [o for o in ex0["ops"] if o[0] == "patch"]
+    sets = [o for o in ex0["ops"] if o[0] == "set"]
+    if len(patches) != 1 or [f"0x{a:04x}" for a in patches[0][2]] != ref["activation_ops"][0][1] \
+            or len(sets) != 1 or f"0x{sets[0][3]:x}" != ref["activation_ops"][1][2]:
+        fails.append("activation ops differ")
+    if ex0["sysmsg"]:
+        fails.append("unexpected sysmsg (no init/async code expected)")
+    img, ex = upstream_image(pm, module, stub, work, **kw)
+    want = reimpl_check.link_image(module, **kw)
+    if img != want:
+        diff = sorted(k for k in set(img) | set(want) if img.get(k) != want.get(k))
+        fails.append(f"linked image differs from reimplementation in {diff}")
+    for e in (ex0, ex):
+        if e["bad_targets"]:
+            fails.append(f"check_code: branch targets outside uploaded code {e['bad_targets']}")
+        if not e["heaps_restored"] or not e["firstsync_restored"]:
+            fails.append("unload does not restore the heaps and _firstsync")
+    rep = {"schema": "lab.module.upstream_kmod.v1", "upstream": "faghy snd-pulsar ff06f21 (pinned by file sha256)",
+           "module": os.path.basename(module), "branch_targets_checked": ex0["branch_targets"],
+           "ops": pm.format_ops(ex0["ops"]).splitlines(), "image": img,
+           "connect_ops": pm.format_ops(ex["connect_ops"]).splitlines(),
+           "agrees_with_reimplementation": not fails, "failures": fails}
+    json.dump(rep, sys.stdout, indent=1)
+    sys.stdout.write("\n")
+    return 1 if fails else 0
+
+
 def mode_sweep(root: str, encode_cli: str, work: str) -> int:
     """External disassembler check of encoder output (sharc_dis = Python port of MAME's tables)."""
     # Generate the kernel listings first: the audit hook (installed later) forbids subprocesses.
@@ -267,6 +411,9 @@ def main(argv=None) -> int:
     if argv[:1] == ["link"] and len(argv) == 3:
         install_guard()
         return mode_link(root, argv[1], argv[2])
+    if argv[:1] == ["kmod"] and len(argv) >= 3:
+        install_guard()
+        return mode_kmod(root, argv[1], argv[2], argv[3:])
     if argv[:1] == ["sweep"] and len(argv) == 3:
         return mode_sweep(root, argv[1], argv[2])
     if argv[:1] == ["disasm"]:
@@ -275,7 +422,8 @@ def main(argv=None) -> int:
         for w in argv[1:]:
             print(f"{w}  {dis.decode(0, int(w, 16)).text.strip()}")
         return 0
-    print("usage: upstream_harness.py [--sndpulsar=DIR] link MODULE WORK | sweep ENCODE_CLI WORK | disasm W...",
+    print("usage: upstream_harness.py [--sndpulsar=DIR] link MODULE WORK | kmod MODULE WORK [opts] | "
+          "sweep ENCODE_CLI WORK | disasm W...",
           file=sys.stderr)
     return 2
 

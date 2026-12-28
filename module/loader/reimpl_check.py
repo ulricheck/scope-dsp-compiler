@@ -130,6 +130,53 @@ class FirstFit:
         return -1
 
 
+
+def relocate_section(obj, sec, base, lookup, map_syncout, sites):
+    """Relocate one section (pulsar_modules.py:437-485, re-implemented)."""
+    out = bytearray(sec["data"])
+    segbase = base[sec["name"][:8]]
+    for vaddr, symndx, rtype in sec["relocs"]:
+        sym = obj.byidx.get(symndx)
+        if sym is None:
+            raise LoaderReject(f"relocation symbol index {symndx} invalid")   # KeyError upstream
+        off = vaddr - sec["vaddr"]
+        if rtype in (2, 6):
+            p, nb = 6 * off + 3, 3
+        elif rtype == 3:
+            p, nb = 6 * off + 2, 4
+        elif rtype == 4:
+            p, nb = 5 * off, 4
+        else:
+            raise LoaderReject(f"unknown relocation type {rtype}")          # :449-450
+        if sym["scnum"] == 0:
+            val = lookup(sym["name"])
+            if val < 0:
+                raise LoaderReject(f"unresolved {sym['name']}")
+        elif sym["scnum"] < 0:
+            raise LoaderReject(f"unresolved {sym['name']}(abs)")             # :455-457
+        else:
+            ssec = obj.sections[sym["scnum"] - 1]
+            nbase = base.get(ssec["name"][:8], -1)
+            if nbase < 0:
+                raise LoaderReject(f"{sym['name']}: {ssec['name']} not placed")  # :461-463
+            val = nbase - ssec["vaddr"] + sym["value"]
+        if val < 1:
+            raise LoaderReject(f"unresolved {sym['name']}(=0)")            # :466-468
+        if rtype == 6:
+            val -= segbase + off
+        field = int.from_bytes(out[p:p + nb], "big")
+        if sym["scnum"] != 0:
+            field -= sym["value"]                                           # :472-473
+        val += field
+        val, j = map_syncout(val)
+        if j is not None and rtype == 3:
+            sites.setdefault(("syncout", j), []).append(segbase + off)
+        sites.setdefault((sec["name"][:8], sym["name"]), []).append(segbase + off)
+        val &= (1 << (8 * nb)) - 1
+        out[p:p + nb] = val.to_bytes(nb, "big")
+    return bytes(out)
+
+
 def check(path: str, connect: bool = False) -> dict:
     with open(path, "rb") as fh:
         data = fh.read()
@@ -197,48 +244,7 @@ def check(path: str, connect: bool = False) -> dict:
         return addr, None
 
     def relocate(sec):                                           # :437-485
-        out = bytearray(sec["data"])
-        segbase = base[sec["name"][:8]]
-        for vaddr, symndx, rtype in sec["relocs"]:
-            sym = obj.byidx.get(symndx)
-            if sym is None:
-                raise LoaderReject(f"relocation symbol index {symndx} invalid")   # KeyError upstream
-            off = vaddr - sec["vaddr"]
-            if rtype in (2, 6):
-                p, nb = 6 * off + 3, 3
-            elif rtype == 3:
-                p, nb = 6 * off + 2, 4
-            elif rtype == 4:
-                p, nb = 5 * off, 4
-            else:
-                raise LoaderReject(f"unknown relocation type {rtype}")          # :449-450
-            if sym["scnum"] == 0:
-                val = lookup(sym["name"])
-                if val < 0:
-                    raise LoaderReject(f"unresolved {sym['name']}")
-            elif sym["scnum"] < 0:
-                raise LoaderReject(f"unresolved {sym['name']}(abs)")             # :455-457
-            else:
-                ssec = obj.sections[sym["scnum"] - 1]
-                nbase = base.get(ssec["name"][:8], -1)
-                if nbase < 0:
-                    raise LoaderReject(f"{sym['name']}: {ssec['name']} not placed")  # :461-463
-                val = nbase - ssec["vaddr"] + sym["value"]
-            if val < 1:
-                raise LoaderReject(f"unresolved {sym['name']}(=0)")            # :466-468
-            if rtype == 6:
-                val -= segbase + off
-            field = int.from_bytes(out[p:p + nb], "big")
-            if sym["scnum"] != 0:
-                field -= sym["value"]                                           # :472-473
-            val += field
-            val, j = map_syncout(val)
-            if j is not None and rtype == 3:
-                sites.setdefault(("syncout", j), []).append(segbase + off)
-            sites.setdefault((sec["name"][:8], sym["name"]), []).append(segbase + off)
-            val &= (1 << (8 * nb)) - 1
-            out[p:p + nb] = val.to_bytes(nb, "big")
-        return bytes(out)
+        return relocate_section(obj, sec, base, lookup, map_syncout, sites)
 
     def link():
         sites.clear()
@@ -300,6 +306,114 @@ def check(path: str, connect: bool = False) -> dict:
                 dm2 += [w & 0xFFFFFFFF, (w & 0xFFFFFFFF) + 1]
         rep["dm_addrs_connected"] = sorted({f"0x{a:x}" for a in dm2})
     return rep
+
+
+SYNCPC_LIMIT = 0xC300                                            # pulsar_modules.py:47 (last DSP's block)
+TCB_COUNT_BOOT = 3                                               # :384 (tcb_count after boot)
+
+
+def tcb_limit(dsp: int) -> int:                                  # :710-715
+    return SYNCPC_LIMIT if dsp == 5 else os_stub.COMM_BASE + os_stub.TCB_SPAN * (dsp + 1)
+
+
+def place(heap: FirstFit, n: int, want: int | None, what: str) -> int:
+    """First fit (Heap.alloc) after reserving every free word below `want`, so the block lands at `want`."""
+    if want is not None:
+        for b, m in list(heap.free):
+            if b < want:
+                heap.take(b, min(m, want - b))
+    a = heap.alloc(n)
+    if a < 0 or want is not None and a != want:
+        raise LoaderReject(f"{what}: {n} words do not fit at 0x{want if want is not None else 0:x}")
+    return a
+
+
+def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None,
+               inputs: dict[int, int] | None = None, dsp: int = os_stub.DSP_INDEX) -> dict:
+    """Load host-only at a placement, link inputs, allocate every sync-out slot; return the image.
+
+    Same semantics as check() (pulsar_modules.py _allocate :496-533, relocate :437-485, link_input
+    :716-731, alloc_sync_output :690-708, activation :616-640), for modules with seg_sync and seg_mod
+    only. The input words in seg_mod and every input/sync-out site carry the linked addresses."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    obj = Obj(data)
+    d = obj.seg("seg_desc")
+    if obj.seg("seg_mod") is None or d is None:
+        raise LoaderReject("not a module (no seg_mod/seg_desc)")
+    num_in, num_a, num_s = dm32(d, 0), dm32(d, 1), dm32(d, 2)
+    size = {k: obj.nwords(k) for k in PM_SEGS + DM_SEGS}
+    others = sorted(k for k, v in size.items() if v and k not in ("seg_sync", "seg_mod"))
+    if others or num_a:
+        raise LoaderReject(f"link_image handles seg_sync + seg_mod sync modules only (has {others}, nA {num_a})")
+    if size["seg_sync"] < 1:
+        raise LoaderReject("no seg_sync")
+    if not 0 <= dsp <= 5:
+        raise LoaderReject("dsp must be 0..5")
+    os_syms = {k: v[1] for k, v in os_stub.OS_SYMBOLS.items()}
+    missing = sorted({s["name"] for s in obj.symbols if s["scnum"] == 0
+                      and s["name"] not in os_syms and not INPUT_RE.match(s["name"])})
+    if missing:
+        raise LoaderReject(f"undefined external symbols {missing} (would need .ol libraries)")
+    inputs = dict(inputs or {})
+    for i, a in inputs.items():
+        if not 0 <= i < num_in:
+            raise LoaderReject(f"input{i} is an invalid input (numIn {num_in})")
+        if not 0 < a < 0x10000:                                  # sysmsg 6 patches the low 16 bits
+            raise LoaderReject(f"input{i} address 0x{a:x} outside 1..0xFFFF")
+    pm = FirstFit(*PM_HEAP, [os_stub.OS_PM_RESERVED])
+    dm = FirstFit(*DM_HEAP, [os_stub.OS_DM_RESERVED])
+    base = {"seg_mod": place(dm, size["seg_mod"], dm_base, "seg_mod"),
+            "seg_sync": place(pm, size["seg_sync"], pm_base, "seg_sync")}
+    tcb_base, count = os_stub.COMM_BASE + os_stub.TCB_SPAN * dsp, TCB_COUNT_BOOT
+    slots = []
+    for _ in range(num_s):
+        if tcb_base + 2 * (count + 1) + 1 >= tcb_limit(dsp):
+            raise LoaderReject(f"DSP{dsp}: sync block full")
+        count += 1
+        slots.append(tcb_base - 4 + 2 * count)
+    off_sync_out = 5 + 2 * num_a
+    sites: dict = {}
+
+    def lookup(name):
+        m = INPUT_RE.match(name)
+        if m:
+            n = int(m.group(1))
+            if n >= num_in:
+                raise LoaderReject(f"{name} is an invalid input")
+            return inputs.get(n, os_syms["_null"])
+        return os_syms.get(name, -1)
+
+    def map_syncout(addr):
+        lo = base["seg_mod"] + off_sync_out
+        if lo <= addr < lo + num_s:
+            return slots[addr - lo], addr - lo
+        return addr, None
+
+    modb = relocate_section(obj, obj.seg("seg_mod"), base, lookup, map_syncout, sites)
+    sync = relocate_section(obj, obj.seg("seg_sync"), base, lookup, map_syncout, sites)
+    if not sites.get(("seg_sync", "ret_sync")):
+        raise LoaderReject("seg_sync has no ret_sync relocation: the chain could not be patched")
+    entry_sym = next((s for s in obj.symbols if s["name"] == "sync"), None)
+    entry = base["seg_sync"] + (entry_sym["value"] if entry_sym and entry_sym["scnum"] > 0 else 0)
+    priv = next((s for s in obj.symbols if s["name"] == "_priv" and s["scnum"] > 0), None)
+    nmod = size["seg_mod"]
+    return {
+        "schema": "lab.module.image.v1",
+        "module": os.path.basename(path),
+        "dsp": dsp,
+        "entry": f"0x{entry:04x}",
+        "ret_sync": f"0x{os_syms['ret_sync']:04x}",
+        "seg_sync": {"base": f"0x{base['seg_sync']:04x}",
+                     "words": [sync[i:i + 6].hex() for i in range(0, len(sync), 6)]},
+        "seg_mod": {"base": f"0x{base['seg_mod']:04x}",
+                    "words": [f"{int.from_bytes(modb[i:i + 4], 'big'):08x}" for i in range(0, len(modb), 5)]},
+        "inputs": {f"input{i}": f"0x{inputs.get(i, os_syms['_null']):04x}" for i in range(num_in)},
+        "outputs": {f"_out{j}": f"0x{slots[j]:04x}" for j in range(num_s)},
+        "private": {"base": f"0x{base['seg_mod'] + priv['value']:04x}" if priv else None,
+                    "words": nmod - priv["value"] if priv else 0},
+        "exit_sites": [f"0x{a:04x}" for a in sites[("seg_sync", "ret_sync")]],
+    }
 
 
 def main(argv=None) -> int:

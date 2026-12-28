@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Build a G4 kernel module (.dsp, plain 0x521c COFF) from a lab.obj.v1 object and a kernel .abi.
+
+Binding interface: include/lab/MODULE-PACKAGING.md s.4 with amendments G4-A1 (s.6)
+and G4-A2 (s.7), D-031. Field evidence: module/WRITER.md s.8.
+
+- seg_sync: the object words and relocations. Imports (EXT, scnum 0): input0..
+  input<nIn-1> and ret_sync. Defined (STAT): sync = seg_sync word 0, _out<j> =
+  seg_mod word 5 + j, _priv = seg_mod word 6 + nS + nIn (only if the kernel has
+  private words). A relocated field holds the addend for an import and
+  sym.value + addend for a defined symbol (s.1).
+- seg_mod: next, fnInit 0, fnSync (type 4 -> sync), fnAsync 0, changed 0, nS
+  sync-out words + 1 spare, nIn input words (type 4 -> inputN), then the private
+  region in .abi slot order (state 1, state_array/param_array N, circ L + 1),
+  no preset words (HYP-P2). Initial values: 0, except the circ pointer = buffer
+  start as a type-4 relocation against _priv (G4-A2, G4-4). param_array words
+  are 0 (HYP-P4).
+- seg_desc: nIn, 0, nS, syncCycles, 0, flags 0, then type/min/max per pad:
+  0x8001 i32 full range, 0x8002 f32 -1.0f..1.0f (HYP-P3); inputs, then outputs.
+- seg_name: module short/long name, then short/long name per pad (from the .abi).
+- syncCycles = max(flow_model bound, seg_sync length) (cycles/flow_model.py).
+
+Usage: write_kernel_module.py OBJ.json KERNEL.abi OUT.dsp [--json FACTS] [--trip WORD=N ...]
+Exit 0 ok, 1 refused (diagnostic on stderr, nothing written).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "cycles"))
+
+import coff21k as C  # noqa: E402
+import flow_model  # noqa: E402
+
+PAD_KINDS = ("sync_in", "param")
+PRIV_KINDS = ("state", "state_array", "param_array", "circ")
+KINDS = PAD_KINDS + PRIV_KINDS + ("sync_out",)
+PAD_DESC = {  # HYP-P3 (MODULE-PACKAGING.md s.4)
+    "i32": (0x00008001, 0x80000000, 0x7FFFFFFF),
+    "f32": (0x00008002, 0xBF800000, 0x3F800000),
+}
+OBJ_KEYS = ["schema", "section", "space", "entry", "words", "relocs", "externs"]
+FIELD = {2: (0xFFFFFF, 24), 3: (0xFFFFFFFF, 32)}
+MODULE_FLAGS = 0
+ASYNC_CYCLES = 0
+NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+class KmodError(Exception):
+    pass
+
+
+# ------------------------------------------------------------------ inputs
+def parse_abi(path: str) -> dict:
+    """sharc-kc kernel ABI manifest: `kernel`, `code_base`, `ret_sync`, `slot` lines."""
+    kernel, slots = None, []
+    with open(path, encoding="utf-8") as fh:
+        for ln, line in enumerate(fh, 1):
+            f = line.split("#", 1)[0].split()
+            if not f:
+                continue
+            where = f"{os.path.basename(path)}:{ln}"
+            if f[0] == "kernel" and len(f) == 2 and kernel is None:
+                kernel = f[1]
+            elif f[0] in ("code_base", "ret_sync") and len(f) == 2:
+                int(f[1], 0)                               # absolute-form addresses: unused in a module
+            elif f[0] == "slot" and len(f) >= 6:
+                kind = f[3]
+                if kind not in KINDS:
+                    raise KmodError(f"{where}: unknown slot kind {kind!r}")
+                if f[4] not in PAD_DESC:
+                    raise KmodError(f"{where}: unknown slot type {f[4]!r}")
+                want = {"state_array": 7, "param_array": 7, "circ": 8}.get(kind, 6)
+                if len(f) != want:
+                    raise KmodError(f"{where}: {kind} slot needs {want} fields")
+                s = {"arg": int(f[1], 0), "name": f[2], "kind": kind, "type": f[4], "len": 1}
+                if not NAME_RE.match(s["name"]):
+                    raise KmodError(f"{where}: bad slot name {s['name']!r}")
+                if kind in ("state_array", "param_array", "circ"):
+                    s["len"] = int(f[6], 0)
+                    if s["len"] < 1:
+                        raise KmodError(f"{where}: length must be >= 1")
+                slots.append(s)
+            else:
+                raise KmodError(f"{where}: unrecognised line {line.strip()!r}")
+    if kernel is None or not NAME_RE.match(kernel):
+        raise KmodError(f"{path}: missing or bad `kernel` line")
+    slots.sort(key=lambda s: s["arg"])
+    if [s["arg"] for s in slots] != list(range(len(slots))):
+        raise KmodError(f"{path}: slot args must be 0..{len(slots) - 1} without gaps or duplicates")
+    return {"kernel": kernel, "slots": slots}
+
+
+def layout(abi: dict) -> dict:
+    """Pads, outputs and private offsets (MODULE-PACKAGING.md s.2 / s.4)."""
+    pads = [s for s in abi["slots"] if s["kind"] in PAD_KINDS]
+    outs = [s for s in abi["slots"] if s["kind"] == "sync_out"]
+    n_in, n_s = len(pads), len(outs)
+    priv_base = 6 + n_s + n_in
+    priv, off = [], 0
+    for s in abi["slots"]:
+        if s["kind"] not in PRIV_KINDS:
+            continue
+        size = s["len"] + 1 if s["kind"] == "circ" else s["len"]
+        priv.append(dict(s, off=off, size=size))
+        off += size
+    return {"pads": pads, "outs": outs, "nIn": n_in, "nS": n_s, "priv_base": priv_base,
+            "priv": priv, "priv_size": off}
+
+
+def read_obj(path: str) -> dict:
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    try:
+        pairs = json.loads(text, object_pairs_hook=lambda kv: kv)
+        obj = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise KmodError(f"{path}: not JSON ({e})") from None
+    if [k for k, _ in pairs] != OBJ_KEYS:
+        raise KmodError(f"{path}: keys are not the lab.obj.v1 keys {OBJ_KEYS}")
+    if (obj["schema"], obj["section"], obj["space"]) != ("lab.obj.v1", "seg_sync", "pm"):
+        raise KmodError(f"{path}: not a lab.obj.v1 seg_sync/pm object")
+    words = []
+    for w in obj["words"]:
+        if not (isinstance(w, str) and re.fullmatch(r"[0-9a-f]{12}", w)):
+            raise KmodError(f"{path}: word {w!r} is not 12 lowercase hex digits")
+        words.append(int(w, 16))
+    if not words:
+        raise KmodError(f"{path}: no words")
+    last = -1
+    for r in obj["relocs"]:
+        if list(r) != ["word", "type", "symbol", "addend"] or r["type"] not in FIELD:
+            raise KmodError(f"{path}: bad relocation {r}")
+        if not last < r["word"] < len(words):
+            raise KmodError(f"{path}: relocations not sorted, duplicated or outside the words")
+        last = r["word"]
+        mask, width = FIELD[r["type"]]
+        if not -(1 << (width - 1)) <= r["addend"] < (1 << (width - 1)):
+            raise KmodError(f"{path}: addend {r['addend']} out of the signed {width}-bit range (G4-A1 Q-G4-7)")
+        if words[r["word"]] & mask != r["addend"] & mask:
+            raise KmodError(f"{path}: word {r['word']} field does not hold the addend")
+    used = sorted({r["symbol"] for r in obj["relocs"]} - {"sync"}, key=lambda s: s.encode())
+    if obj["externs"] != used:
+        raise KmodError(f"{path}: externs {obj['externs']} != referenced externs {used} (G4-A1 Q-G4-8)")
+    return {"words": words, "relocs": obj["relocs"], "entry": obj["entry"]}
+
+
+# ------------------------------------------------------------------ module
+def name_words(strings: list[str]) -> list[int]:
+    out = []
+    for s in strings:
+        for ch in s.encode("ascii"):
+            if not 0x20 <= ch < 0x7F:
+                raise KmodError("non-printable name character")
+            out.append(ch)
+        out.append(0)
+    return out
+
+
+def check_site(r: dict, w: int, lay: dict, n: int) -> None:
+    """Allowed symbol/form pairs (MODULE-PACKAGING.md s.2, s.3)."""
+    sym, t, k, top = r["symbol"], r["type"], r["addend"], w >> 40
+    where = f"seg_sync[{r['word']}] {sym}"
+    m_in, m_out = re.fullmatch(r"input(\d+)", sym), re.fullmatch(r"_out(\d+)", sym)
+    if sym == "ret_sync":
+        ok = t == 2 and top == 0x06 and k == 0
+    elif sym == "sync":
+        ok = t == 2 and top == 0x06 and 0 <= k < n
+    elif m_in:
+        ok = t == 3 and top == 0xAE and k == 0 and int(m_in.group(1)) < lay["nIn"] \
+            and m_in.group(1) == str(int(m_in.group(1)))
+    elif m_out:
+        ok = t == 3 and top in (0xAE, 0xAF) and k == 0 and int(m_out.group(1)) < lay["nS"] \
+            and m_out.group(1) == str(int(m_out.group(1)))
+    elif sym == "_priv":
+        ok = t == 3 and top in (0x0F, 0x10, 0x11) and 0 <= k < lay["priv_size"]
+        if ok and top == 0x0F:
+            ok = ((w >> 32) & 0xFF) >> 4 in (1, 4)     # Type 17 into an I or B register (TR Table A-9)
+    else:
+        raise KmodError(f"{where}: symbol is not ret_sync, sync, inputN, _out<j> or _priv")
+    if not ok:
+        raise KmodError(f"{where}: type {t}, addend {k} or instruction form (top byte 0x{top:02x}) not allowed")
+
+
+def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[bytes, dict]:
+    lay = layout(abi)
+    n_in, n_s, pb = lay["nIn"], lay["nS"], lay["priv_base"]
+    words, n = list(obj["words"]), len(obj["words"])
+    value = {"sync": 0, "_priv": pb}
+    value.update({f"_out{j}": 5 + j for j in range(n_s)})
+    sync_relocs = []
+    for r in obj["relocs"]:
+        check_site(r, words[r["word"]], lay, n)
+        if r["symbol"] in value:                      # defined: field = sym.value + addend
+            mask, width = FIELD[r["type"]]
+            v = value[r["symbol"]] + r["addend"]
+            if not 0 <= v <= mask:
+                raise KmodError(f"seg_sync[{r['word']}]: value {v} does not fit {width} bits")
+            words[r["word"]] = (words[r["word"]] & ~mask) | v
+        sync_relocs.append(C.Reloc(r["word"], r["symbol"], r["type"]))
+    if not any(r["symbol"] == "ret_sync" for r in obj["relocs"]):
+        raise KmodError("seg_sync has no JUMP ret_sync (DB) exit")
+    cyc = flow_model.model_words(obj["words"], obj["relocs"], trips)
+    sync_cycles = max(cyc["sync_cycles"], n)
+    # seg_mod
+    mod = [0] * (pb + lay["priv_size"])
+    mod_relocs = [C.Reloc(2, "sync", 4)] + [C.Reloc(6 + n_s + i, f"input{i}", 4) for i in range(n_in)]
+    for p in lay["priv"]:
+        if p["kind"] == "circ":
+            ptr = pb + p["off"] + p["len"]
+            mod[ptr] = pb + p["off"]                 # _priv.value + buffer offset (G4-4)
+            mod_relocs.append(C.Reloc(ptr, "_priv", 4))
+    # seg_desc, seg_name
+    desc = [n_in, 0, n_s, sync_cycles, ASYNC_CYCLES, MODULE_FLAGS]
+    names = [f"lab_{abi['kernel']}"[:31], f"SHARC Lab {abi['kernel']} kernel (original, sharc-kc)"]
+    for s in lay["pads"] + lay["outs"]:
+        desc += list(PAD_DESC[s["type"]])
+        names += [s["name"], f"{s['name']} ({s['kind']} {s['type']})"]
+    sections = [
+        C.Section("seg_sync", "PM", words, sync_relocs),
+        C.Section("seg_mod", "DM", mod, mod_relocs),
+        C.Section("seg_desc", "DM", desc),
+        C.Section("seg_name", "DM", name_words(names)),
+    ]
+    symbols = [C.Symbol(f"input{i}") for i in range(n_in)] + [C.Symbol("ret_sync")]
+    symbols.append(C.Symbol("sync", 0, "seg_sync", C.C_STAT))
+    symbols += [C.Symbol(f"_out{j}", 5 + j, "seg_mod", C.C_STAT) for j in range(n_s)]
+    if lay["priv_size"]:
+        symbols.append(C.Symbol("_priv", pb, "seg_mod", C.C_STAT))
+    elif any(r["symbol"] == "_priv" for r in obj["relocs"]):
+        raise KmodError("_priv referenced but the .abi has no private slot")
+    data = C.build(sections, symbols, flags=0, timdat=0)
+    facts = {
+        "schema": "lab.module.kfacts.v1",
+        "kernel": abi["kernel"],
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "size": len(data),
+        "names": names,
+        "numIn": n_in, "numAsyncOut": 0, "numSyncOut": n_s,
+        "syncCycles": sync_cycles, "syncCycles_model": cyc["sync_cycles"], "seg_sync_words": n,
+        "sections": {s.name: {"space": s.space, "words": len(s.words), "nreloc": len(s.relocs)} for s in sections},
+        "layout": {
+            "inputs": {f"input{i}": {"pad": i, "slot": s["name"], "kind": s["kind"], "type": s["type"],
+                                     "seg_mod_word": 6 + n_s + i} for i, s in enumerate(lay["pads"])},
+            "outputs": {f"_out{j}": {"slot": s["name"], "type": s["type"], "seg_mod_word": 5 + j}
+                        for j, s in enumerate(lay["outs"])},
+            "priv_base": pb, "priv_size": lay["priv_size"],
+            "private": [{"slot": p["name"], "kind": p["kind"], "type": p["type"], "off": p["off"], "size": p["size"]}
+                        for p in lay["priv"]],
+        },
+        "imports": sorted(s.name for s in symbols if s.section is None),
+        "cycle_model": {k: cyc[k] for k in ("sync_cycles", "stalls", "loops", "entry_margin")},
+    }
+    return data, facts
+
+
+def parse_trips(items: list[str]) -> dict[int, int]:
+    out = {}
+    for t in items:
+        if t in ("", "-"):
+            continue
+        k, _, v = t.partition("=")
+        out[int(k, 0)] = int(v, 0)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("obj")
+    ap.add_argument("abi")
+    ap.add_argument("out")
+    ap.add_argument("--json")
+    ap.add_argument("--trip", action="append", default=[], metavar="WORD=N",
+                    help="upper trip-count bound for the LCNTR = ureg loop at word WORD (HYP-C2)")
+    a = ap.parse_args(argv)
+    try:
+        data, facts = build(read_obj(a.obj), parse_abi(a.abi), parse_trips(a.trip))
+    except (KmodError, C.WriterError, flow_model.FlowError, OSError, ValueError, KeyError, TypeError) as e:
+        print(f"write_kernel_module: {e}", file=sys.stderr)
+        return 1
+    with open(a.out, "wb") as fh:
+        fh.write(data)
+    if a.json:
+        with open(a.json, "w", encoding="utf-8") as fh:
+            json.dump(facts, fh, indent=1, sort_keys=True)
+            fh.write("\n")
+    print(f"{facts['sha256']}  {os.path.basename(a.out)}  ({len(data)} bytes, syncCycles {facts['syncCycles']})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

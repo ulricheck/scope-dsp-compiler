@@ -199,3 +199,47 @@ Checks:
   - distributing `sharc_dis.py`, which would need the BSD-3 notice only.
 - **Before any publication of the lab:** decide the harness licence or exclude the harness, and record the
   decision in DECISIONS.md.
+
+## 8. G4 kernel modules (`writer/write_kernel_module.py`, D-031)
+
+Binding interface: include/lab/MODULE-PACKAGING.md §4 with G4-A1 (§6) and G4-A2 (§7).
+
+Pipeline: `lab-asm --format obj K.s > K.obj.json`, then
+`write_kernel_module.py K.obj.json K.abi K.dsp [--json facts.json] [--trip WORD=N]`.
+The kernel list is `kernels/modules.tsv` (name, source, abi, trips, pin, note). Adding a kernel is one row.
+It holds the 3 own test sources (`kernels/kmod/*.s`, `*.abi`, sha256 pinned) and the 29 llvm `--module` sources
+(`experimental/llvm-sharc/expected/module/*.s`, delayv refused by G4-1; determinism checked, hashes not pinned).
+`clip_knee_abs` uses `clip_knee.abi`.
+
+| item | value | evidence |
+|---|---|---|
+| input | lab.obj.v1: keys in order, schema/section/space, 12-digit words, relocs sorted, field = addend in the field width, signed addend range (Q-G4-7), `externs` = referenced names sorted (Q-G4-8) | MODULE-PACKAGING §3, §6 |
+| symbols | imports EXT scnum 0: `input0..input<nIn-1>`, `ret_sync`. Defined STAT: `sync` seg_sync 0; `_out<j>` seg_mod 5 + j; `_priv` seg_mod 6 + nS + nIn (only with private words) | §4 (DOC-3P loader facts §1) |
+| seg_sync | object words. Defined-symbol fields are rewritten to `sym.value + addend` (sync: the internal offset; `_out<j>`: 5 + j; `_priv`: 6 + nS + nIn + k). Import fields stay = addend (0) | §1, FORMAT §4 |
+| allowed sites | `ret_sync`: t2 Type 8 JUMP; `sync`: t2 Type 8, 0 ≤ k < n; `inputN`: t3 0xAE (read via I7), k = 0, N < nIn; `_out<j>`: t3 0xAE/0xAF, k = 0, j < nS; `_priv`: t3 Type 14 (0x10/0x11) or Type 17 into I/B, 0 ≤ k < private size. Anything else is refused | §2, §3 |
+| seg_mod | `next 0, fnInit 0, fnSync (t4 → sync), fnAsync 0, changed 0`, nS sync-out words + 1 spare, nIn input words (t4 → inputN), private region in .abi order (state 1, state_array/param_array N, circ L buffer words + pointer). No preset words (HYP-P2). All 0 except the circ pointer = `_priv.value + buffer offset` with a t4 relocation against `_priv` (G4-4). param_array words are 0 (G4-2, HYP-P4) | §4, §7 |
+| seg_desc | `nIn, 0, nS, syncCycles, 0, flags 0`, then per pad (inputs = sync_in + param in slot order, then sync_out): i32 `0x8001, 0x80000000, 0x7FFFFFFF`; f32 `0x8002, 0xBF800000 (-1.0f), 0x3F800000 (1.0f)` | §4 (HYP-P1 params are pads, HYP-P3 ranges) |
+| syncCycles | `max(flow_model bound, seg_sync length)`. The length floor keeps the upstream convention "syncCycles = seg_sync length" (FORMAT §8) as a lower bound and the reader's check; it only matters for kernels whose worst path skips code (clip_knee 17 → 18, clip_knee_abs 18 → 19) | CYCLES.md §5 |
+| seg_name | `lab_<kernel>`, `SHARC Lab <kernel> kernel (original, sharc-kc)`, then per pad `<slot name>`, `<slot name> (<kind> <type>)` | names from the .abi; format chosen here (HYP, no vendor rule known) |
+| determinism | timdat 0, no environment input; `module.kmod.build` builds twice with TZ / SOURCE_DATE_EPOCH changed and compares bytes | TEST |
+
+Own test sources (all slot kinds between them; `module.kmod.build` checks the coverage):
+
+| kernel | slots | control flow | bytes | syncCycles | sha256 (pinned) |
+|---|---|---|---|---|---|
+| kscalar | sync_in, param, state, sync_out | 2-word loop ×4, non-delayed conditional PC-relative jump | 1156 | 21 | `2c81f067…5a570f51` |
+| karrays | sync_in, param_array 4, circ 4, state_array 3, sync_out f32 + i32 | circ via B0/L0/I0, Type 3/4 streams, loop ×4, non-delayed CALL/RTS, absolute internal `IF GE JUMP` (t2 → sync) | 1366 | 46 | `04cc872d…5fe8b8` |
+| kregloop | sync_in, param i32, sync_out | `LCNTR = R1` guarded to 1..255 (trip 7=255), Type 9 with ELSE | 1117 | 269 | `dd7d5094…89d2f843` |
+
+Validation (TEST, every listed kernel):
+- `module.kmod.reader`: `read_module.py MODULE --abi K.abi` reports no error. The reader (no writer code) checks every
+  relocation site and form, field = sym.value + addend, the one exit (unconditional `JUMP ret_sync (DB)` with two
+  delay slots, no longer required to be third from last: shaper2 has subroutines after it), internal targets inside
+  seg_sync, the pads (types and f32 range), the seg_mod header and input relocations, the private region (all words
+  0 except `_priv` pointers into the region), `_out<j>`/`_priv` symbol values, syncCycles ≥ length, and with
+  `--abi` an independent re-reading of the .abi (pads, outputs, private size, circ pointer offsets, pad types and
+  names).
+- `module.kmod.inspector`: tools/module-inspector parses each module with no errors and both layout checks true.
+- `module.kmod.negative`: 16 object, 4 writer and 6 .abi refusals; 14 reader rejections of mutated modules; 7
+  link_image refusals; each prints its reason.
+- labgain.dsp and labnoop.dsp are unchanged (`module.writer.build`, `module.noop.build`, pinned hashes).

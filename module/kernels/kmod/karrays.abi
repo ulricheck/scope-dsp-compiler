@@ -1,0 +1,10 @@
+# SHARC Lab module lane test kernel (original): param_array, circ, state_array, two outputs (f32, i32).
+kernel karrays
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x   sync_in     f32 0xC100
+slot 1 c   param_array f32 0xC300 4
+slot 2 h   circ        f32 0xC230 4 0xC211
+slot 3 st  state_array f32 0xC240 3
+slot 4 y   sync_out    f32 0xC104
+slot 5 z   sync_out    i32 0xC106
