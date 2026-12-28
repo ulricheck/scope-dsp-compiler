@@ -370,3 +370,18 @@ if(TARGET lab-asm AND TARGET integration_v11probe AND TARGET lab_module_encode)
                    ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t2-20261228-182048.tsv ${CMAKE_CURRENT_BINARY_DIR}/replay_v11)
   set_tests_properties(integration.studio.t2.replay_v11 PROPERTIES TIMEOUT 600)
 endif()
+
+# G3j (contract v0.11, D-033): three-way checks through integration/v11probe, and the oracle's blind studio check.
+if(TARGET lab-asm AND TARGET integration_v11probe)
+  foreach(_c IN ITEMS ops asm)
+    add_test(NAME integration.v11.${_c}
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v11.py ${_c}
+                     --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v11probe>)
+  endforeach()
+  add_test(NAME integration.a8v11.threeway
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/a8v11_threeway.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v11probe>)
+  set_tests_properties(integration.v11.ops integration.v11.asm integration.a8v11.threeway PROPERTIES TIMEOUT 900)
+endif()
+add_test(NAME integration.studio.t2.oracle_blind
+         COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/oracle_blind_check.py ${PROJECT_SOURCE_DIR})

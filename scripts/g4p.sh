@@ -72,7 +72,16 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           integration.g4.reloc.synthetic integration.g4.reloc.kmod integration.g4.exec integration.g4.exec.negative
           module.loader.upstream_fork module.noop.upstream_fork module.loader.rack_fork module.noop.rack_fork
           module.kmod.upstream_fork module.kmod.link_fork module.kmod.rack_fork
-          integration.studio_kit.rehearsal integration.studio_kit.rehearsal.corrupt integration.studio_kit.rehearsal.nomove)
+          integration.studio_kit.rehearsal integration.studio_kit.rehearsal.corrupt integration.studio_kit.rehearsal.nomove
+          contract.v11 decoder.v11.valid decoder.v11.invalid decoder.v11.sweep decoder.v11.v10_equiv
+          machine.v11.rnd32 machine.v11.mode1 machine.v11.v10same machine.v11.random
+          machine.v11.v10vec.shift machine.v11.v10vec.cop machine.v11.v10vec.fields machine.v11.v10vec.random
+          oracle.v11.ops oracle.v11.repeat oracle.v11.second oracle.v11.mutation
+          oracle.a8v11.rows oracle.a8v11.studio oracle.a8v11.repeat oracle.a8v11.second oracle.a8v11.mutation
+          assembler.v11.encode assembler.v11.text assembler.v11.fixtures assembler.v11.obj assembler.v11.decode
+          research.g21k.v11.fixture research.g21k.v11.consistency research.g21k.v11.fields research.g21k.v11.findings
+          integration.v11.ops integration.v11.asm integration.a8v11.threeway
+          integration.studio.t2.rnd32 integration.studio.t2.replay_v11 integration.studio.t2.oracle_blind)
 for f in experimental/llvm-sharc/expected/module/*.s; do expected+=("llvm_sharc.module.asm.$(basename "$f" .s)"); done
 for cfg in Debug Release; do
   dir=build-g4p-${cfg,,}

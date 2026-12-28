@@ -1,7 +1,7 @@
 // integration v0.11 probe (coordinator, D-033): the v0.10 probe protocol over lab::v11, plus the v0.11 state
 // keys MODE1=HEX8 (default 00010000) and X<k>=HEX2 (extension byte of R<k>, default 00) (DOMAIN_V11 §5).
 // Output adds " MODE1=..." after st= and " X<k>=.." for every nonzero extension. asmdec compares the
-// assembler's v0.10 Instruction with lab::v11::decode for v0.10 ops (numbering is identical up to fext_se_i).
+// assembler's v0.11 Instruction (Item::ins11) with lab::v11::decode.
 // Driven by integration/studio_kit/replay_v11.py and integration/g3v11.py. One request per line:
 //   asmdec <word12> <statement text...>          -> "A <ok|rej> W <word|-> D <status> F <eq|ne|->"
 //   exec k=v ...   op= cond= rn= rx= ry= ireg= mreg= imm= dag= I3= M1= L0= B0= R5= dm:ADDR=VAL region:FIRST:LAST:FLAGS
@@ -74,15 +74,7 @@ int main() {
       const la::Item it = la::assemble_statement(text, 0x9000u);
       const Decoded d = decode(hx(w));
       const char* f = "-";
-      if (it.ok && d.error == Error::ok) {
-        const auto& a = it.ins10;
-        const Instruction& b = *d.instruction;
-        f = (static_cast<int>(a.op) == static_cast<int>(b.op) && static_cast<int>(a.cond) == static_cast<int>(b.cond) &&
-             a.rn == b.rn && a.rx == b.rx && a.ry == b.ry && a.ireg == b.ireg && a.imm == b.imm && a.delayed == b.delayed &&
-             a.ra == b.ra && a.rs == b.rs && a.rxa == b.rxa && a.rya == b.rya && static_cast<int>(a.cop) == static_cast<int>(b.cop) &&
-             a.else_compute == b.else_compute && a.count == b.count && a.mreg == b.mreg &&
-             static_cast<int>(a.dag) == static_cast<int>(b.dag)) ? "eq" : "ne";
-      }
+      if (it.ok && d.error == Error::ok) f = (*d.instruction == it.ins11) ? "eq" : "ne";
       std::printf("A %s W %s D %s F %s\n", it.ok ? "ok" : "rej", it.ok ? la::hex12(it.word).c_str() : "-", err(d.error), f);
       continue;
     }
@@ -117,6 +109,10 @@ int main() {
         if (!c) { bad = true; break; }
         ins.cond = static_cast<Cond>(static_cast<int>(*c));
       } else if (k == "rx") ins.rx = std::stoul(v);
+      else if (k == "ra") ins.ra = std::stoul(v);
+      else if (k == "rs") ins.rs = std::stoul(v);
+      else if (k == "rxa") ins.rxa = std::stoul(v);
+      else if (k == "rya") ins.rya = std::stoul(v);
       else if (k == "ry") ins.ry = std::stoul(v);
       else if (k == "ireg") ins.ireg = std::stoul(v);
       else if (k == "mreg") ins.mreg = std::stoul(v);
