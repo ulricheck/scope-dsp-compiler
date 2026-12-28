@@ -1005,3 +1005,32 @@ Merged through `integration/g2` into main at this commit.
   - A8: v0.9 addressing emission (pointer increments in loops, circular
     buffers via an explicit builtin);
   - then the shifter, or the G4 packaging of lab-asm output.
+
+## 2026-12-28 · A8 v0.9 addressing emission merged (aad6e18)
+
+- **Lane:** llvm 2e889c8 (base 6c0eef0). It touches only
+  experimental/llvm-sharc/.
+- **Emitted:**
+  - array and circular-buffer ABI slots;
+  - constant-index Type 14 loads and stores;
+  - affine DO-loop streams (Type 15 setup, then Type 4 or Type 3);
+  - `__sharc_circ_*` builtins as validating Type 3 circular postmodify.
+  - I7 is never postmodified or written, and every L is set explicitly.
+  - New kernels: delayv, fir8, comb, blockgain.
+- **Evidence (TEST, from the lane):**
+  - The IR interpreter, native C and the real lab::v9::run agree bit-exactly.
+  - 102 asm21k words equal the lab-asm words and decode to the listing.
+  - 92 out-of-domain vectors give unsupported_state.
+  - Mutation check: 22/22 killed.
+  - All older outputs are byte-identical.
+- **Coordinator gate:** `scripts/g3v9.sh` 366/366 in Debug and Release,
+  llvm_sharc 38/38.
+- **Accepted lane choices:**
+  - Linear streams are initialised by writing B, which also sets I.
+  - The ADI C-runtime I7/M reservation stays an open ABI point. It is not
+    implemented, and the lane's note on it is from memory, not a cleared
+    source.
+- **Next:**
+  - oracle rows for the 4 v0.9 kernels and a v9 three-way check;
+  - G3i (v0.10 shifter) lanes: decoder 5145f08, oracle 5cf6365, g21k
+    af5e9e7 and assembler c396e52 are done; the machine lane is running.
