@@ -7,7 +7,11 @@ then checks module-level rules (SCOPE seg_* conventions, DOC-3P) and the
 contract v0.2 instruction forms at every relocation site. Read-only; refuses
 anything but the plain magic.
 
-Usage: read_module.py FILE.dsp   -> JSON facts on stdout, exit 1 if any error.
+Usage: read_module.py FILE.dsp [--abi KERNEL.abi]  -> JSON facts on stdout, exit 1 if any error.
+
+G4 kernel modules (MODULE-PACKAGING.md s.4): every relocation site, the pads,
+the private region (_priv) and its circ pointers are checked; --abi re-reads the
+kernel .abi independently and compares pads, names and the private layout.
 """
 from __future__ import annotations
 
@@ -203,16 +207,45 @@ class Reader:
         if async_c != 0 or self.sec("seg_asyn") is not None:
             self.err("unexpected async code")
         mod = self.sec("seg_mod")
-        f["seg_mod_words"] = mod["size"] // 5
-        if mod["size"] // 5 != 6 + 2 * n_a + n_s + n_in:
-            self.err("seg_mod size differs from 6 + 2nA + nS + nIn (no preset/state words expected)")
-        # exit convention: JUMP (DB) third from last, relocated against ret_sync (type 2)
-        exits = [i for i, w in enumerate(words) if (w >> 40) == 0x06]
-        if exits != [n - 3]:
-            self.err(f"seg_sync exit JUMP (DB) at {exits}, expected [{n - 3}]")
+        nmod = mod["size"] // 5
+        mw = [self.dm(mod, i) for i in range(nmod)]
+        f["seg_mod_words"] = nmod
+        base = 6 + 2 * n_a + n_s + n_in
+        priv = next((s for s in self.syms if s["name"] == "_priv"), None)
+        priv_lo = priv_n = 0
+        if priv is not None:
+            if priv["scnum"] != mod["index"] or priv["sclass"] != 3 or priv["value"] != base:
+                self.err(f"_priv must be a STAT seg_mod symbol at word {base} (6 + 2nA + nS + nIn)")
+            priv_lo, priv_n = base, nmod - base
+            if priv_n < 1:
+                self.err("_priv defined but seg_mod has no private words")
+        elif nmod != base:
+            self.err("seg_mod size differs from 6 + 2nA + nS + nIn and there is no _priv region")
+        f["private"] = {"base": priv_lo, "words": max(priv_n, 0)}
+        out_lo = 5 + 2 * n_a
+        for sy in self.syms:
+            if sy["scnum"] <= 0 or sy["name"] in ("sync", "_priv"):
+                continue
+            m = re.fullmatch(r"_out(\d*)", sy["name"])
+            if m is None:
+                self.err(f"defined symbol {sy['name']} is not sync, _out<j> or _priv")
+                continue
+            j = int(m.group(1)) if m.group(1) else 0
+            if sy["scnum"] != mod["index"] or sy["value"] != out_lo + j or j >= n_s:
+                self.err(f"{sy['name']} must mark seg_mod sync-out word {out_lo + j} (j < numSyncOut)")
+        # pads (FORMAT.md 8.2; HYP-P3 ranges for f32)
+        for p, pd in enumerate(pads):
+            if pd["type"] not in (0x8001, 0x8002):
+                self.err(f"pad {p}: type 0x{pd['type']:x} is not a sync i32 (0x8001) or f32 (0x8002) pad")
+            elif pd["type"] == 0x8002 and (pd["min"], pd["max"]) != (0xBF800000, 0x3F800000):
+                self.err(f"pad {p}: f32 range is not -1.0f..1.0f")
+            elif pd["type"] == 0x8001 and s32(pd["min"]) > s32(pd["max"]):
+                self.err(f"pad {p}: min > max")
+        sync_sym = next((s for s in self.syms if s["name"] == "sync"), None)
         # relocations and the instruction forms at each site
         imports = set()
-        ret_sites = 0
+        ret_sites = []
+        mod_rel = {}
         for s in self.secs:
             for vaddr, symndx, rtype in s["relocs"]:
                 sy = self.byidx.get(symndx)
@@ -230,30 +263,74 @@ class Reader:
                     imports.add(sy["name"])
                 elif sy["scnum"] < 0 or sy["scnum"] > len(self.secs):
                     self.err(f"symbol {sy['name']}: scnum {sy['scnum']} unusable")
-                if s["name"] == "seg_sync":
-                    w = words[vaddr]
-                    top = w >> 40
-                    if rtype == 3:
-                        # Type 15 DM via I7, read (0xAE) or write (0xAF): DOC-3P Q13 / TR p. A-66
-                        if top not in (0xAE, 0xAF):
-                            self.err(f"seg_sync[{vaddr}]: type-3 site is not DM(data32, I7) (top byte 0x{top:02x})")
-                        field = w & 0xFFFFFFFF
-                    elif rtype == 2:
-                        if top != 0x06 or not (w >> 26) & 1:
-                            self.err(f"seg_sync[{vaddr}]: type-2 site is not a direct JUMP (DB)")
-                        field = w & 0xFFFFFF
+                name = sy["name"]
+                if s["name"] == "seg_mod":
+                    if vaddr in mod_rel:
+                        self.err(f"seg_mod[{vaddr}]: two relocations")
+                    mod_rel[vaddr] = (name, mw[vaddr] if vaddr < nmod else 0)
+                    continue
+                if s["name"] != "seg_sync":
+                    self.err(f"{s['name']}: relocations are not expected in this section")
+                    continue
+                w = words[vaddr]
+                top = w >> 40
+                at = f"seg_sync[{vaddr}] {name}"
+                if rtype == 2:
+                    field = w & 0xFFFFFF
+                    if top != 0x06:
+                        self.err(f"{at}: type-2 site is not a Type 8 direct JUMP/CALL")
+                    if name == "ret_sync":
+                        ret_sites.append(vaddr)
+                        if (w >> 39) & 1 or (w >> 33) & 0x1F != 31 or not (w >> 26) & 1 or field != 0:
+                            self.err(f"{at}: the exit is not an unconditional JUMP ret_sync (DB) with field 0")
+                        if vaddr + 2 >= n:
+                            self.err(f"{at}: the exit jump has no two delay slots")
+                    elif name == "sync":
+                        if sy is not sync_sym or field >= n:
+                            self.err(f"{at}: internal target 0x{field:x} outside seg_sync")
                     else:
-                        self.err(f"seg_sync[{vaddr}]: relocation type {rtype} not expected in this kernel")
-                        field = 0
-                    expect = sy["value"] if sy["scnum"] > 0 else 0
-                    if field != expect:
-                        self.err(f"seg_sync[{vaddr}]: field 0x{field:x} != sym.value+addend 0x{expect:x}")
-                    if sy["name"] == "ret_sync":
-                        ret_sites += 1
-                        if rtype != 2 or vaddr != n - 3:
-                            self.err("ret_sync relocation is not on the exit jump")
-        if ret_sites != 1:
-            self.err(f"{ret_sites} ret_sync relocations, expected exactly 1 (chain patching, module_loading §0.4)")
+                        self.err(f"{at}: type-2 relocation against neither ret_sync nor sync")
+                elif rtype == 3:
+                    field = w & 0xFFFFFFFF
+                    if re.fullmatch(r"input\d+", name):
+                        # Type 15 DM read via I7 (0xAE): DOC-3P Q13 / TR p. A-66; import -> field = addend = 0
+                        if top != 0xAE or field != 0:
+                            self.err(f"{at}: input site is not DM(input, I7) read with field 0 (top 0x{top:02x})")
+                    elif re.fullmatch(r"_out\d*", name):
+                        if top not in (0xAE, 0xAF) or field != sy["value"]:
+                            self.err(f"{at}: sync-out site is not DM(_out, I7) with field = sym.value")
+                    elif name == "_priv":
+                        ureg_col = (w >> 36) & 0xF
+                        form = top in (0x10, 0x11) or top == 0x0F and ureg_col in (1, 4)
+                        if not form or not priv_lo <= field < priv_lo + priv_n:
+                            self.err(f"{at}: private site is not Type 14 DM(_priv + k) or Type 17 I/B = _priv + k "
+                                     f"inside the private region (field 0x{field:x})")
+                    else:
+                        self.err(f"{at}: type-3 relocation against an unexpected symbol")
+                else:
+                    self.err(f"{at}: relocation type {rtype} not expected in a kernel module")
+        if len(ret_sites) != 1:
+            self.err(f"{len(ret_sites)} ret_sync relocations, expected exactly 1 (chain patching, module_loading §0.4)")
+        # seg_mod: header, sync-out words, input pointers, private region (no preset words, HYP-P2)
+        expect_rel = {2: ("sync", 0)}
+        expect_rel.update({6 + 2 * n_a + n_s + i: (f"input{i}", 0) for i in range(n_in)})
+        for k, want in expect_rel.items():
+            if mod_rel.get(k) != want:
+                self.err(f"seg_mod[{k}]: expected a type-4 relocation {want[0]} with field 0, got {mod_rel.get(k)}")
+        ptrs = []
+        for k, (name, field) in sorted(mod_rel.items()):
+            if k in expect_rel:
+                continue
+            if name != "_priv" or not priv_lo <= k < priv_lo + priv_n or not priv_lo <= field < priv_lo + priv_n:
+                self.err(f"seg_mod[{k}]: relocation {name} (field 0x{field:x}) is not a private pointer into the "
+                         "private region")
+            ptrs.append(k)
+        for k in range(nmod):
+            if k not in mod_rel and mw[k] != 0:
+                self.err(f"seg_mod[{k}] = 0x{mw[k]:x}: initial values are 0 except relocated words")
+        if any(mod["data"][5 * i + 4] for i in range(nmod)):
+            self.err("seg_mod low byte of a 40-bit word is not zero")
+        f["private"]["pointers"] = {str(k - priv_lo): mw[k] - priv_lo for k in ptrs}
         for imp in sorted(imports):
             if not ALLOWED_IMPORTS.match(imp):
                 self.err(f"import {imp} is neither inputN nor ret_sync (no vendor library code allowed, Q9)")
@@ -261,29 +338,75 @@ class Reader:
             if m and int(m.group(1)) >= n_in:
                 self.err(f"{imp} >= numIn")
         f["imports"] = sorted(imports)
-        sym_entry = next((s for s in self.syms if s["name"] == "sync"), None)
-        if sym_entry is None or sym_entry["scnum"] != self.sec("seg_sync")["index"] or sym_entry["value"] != 0:
+        if sync_sym is None or sync_sym["scnum"] != self.sec("seg_sync")["index"] or sync_sym["value"] != 0:
             self.err("symbol 'sync' must mark seg_sync word 0")
 
+    # ---------------------------------------------------------------- optional .abi cross-check
+    def check_abi(self, path):
+        """Independent re-reading of a sharc-kc kernel .abi (no writer code) against the module."""
+        f = self.facts
+        slots = []
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                t = line.split("#", 1)[0].split()
+                if t and t[0] == "slot":
+                    slots.append((int(t[1], 0), t[2], t[3], t[4], [int(x, 0) for x in t[6:]]))
+        slots.sort()
+        pads = [s for s in slots if s[2] in ("sync_in", "param")]
+        outs = [s for s in slots if s[2] == "sync_out"]
+        size, ptrs, off = 0, {}, 0
+        for s in slots:
+            if s[2] == "state":
+                off += 1
+            elif s[2] in ("state_array", "param_array"):
+                off += s[4][0]
+            elif s[2] == "circ":
+                ptrs[str(off + s[4][0])] = off
+                off += s[4][0] + 1
+            elif s[2] not in ("sync_in", "param", "sync_out"):
+                self.err(f"abi: unknown slot kind {s[2]}")
+        size = off
+        if (f.get("numIn"), f.get("numSyncOut")) != (len(pads), len(outs)):
+            self.err(f"abi: {len(pads)} pads / {len(outs)} outputs, module {f.get('numIn')} / {f.get('numSyncOut')}")
+        if f.get("private", {}).get("words") != size:
+            self.err(f"abi: {size} private words, module {f.get('private', {}).get('words')}")
+        if f.get("private", {}).get("pointers", {}) != ptrs:
+            self.err(f"abi: circ pointers {ptrs}, module {f.get('private', {}).get('pointers')}")
+        want = [{"i32": "0x00008001", "f32": "0x00008002"}.get(s[3], "?") for s in pads + outs]
+        if [p["type"] for p in f.get("pads", [])] != want:
+            self.err("abi: pad types differ")
+        if f.get("names", [])[2::2] != [s[1] for s in pads + outs]:
+            self.err("abi: pad short names differ")
 
-def read(path: str) -> tuple[dict, list[str]]:
+
+def s32(v):
+    return v - (1 << 32) if v & 0x80000000 else v
+
+
+def read(path: str, abi: str | None = None) -> tuple[dict, list[str]]:
     with open(path, "rb") as fh:
         data = fh.read()
     r = Reader(data)
     try:
         r.parse()
         r.check_module()
-    except ValueError as e:
+        if abi is not None and not r.errors:
+            r.check_abi(abi)
+    except (ValueError, IndexError) as e:
         r.err(str(e))
     return r.facts, r.errors
 
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    abi = None
+    if len(argv) == 3 and argv[1] == "--abi":
+        abi = argv[2]
+        argv = argv[:1]
     if len(argv) != 1:
-        print("usage: read_module.py FILE", file=sys.stderr)
+        print("usage: read_module.py FILE [--abi KERNEL.abi]", file=sys.stderr)
         return 2
-    facts, errors = read(argv[0])
+    facts, errors = read(argv[0], abi)
     facts["errors"] = errors
     json.dump(facts, sys.stdout, indent=1, sort_keys=True)
     sys.stdout.write("\n")

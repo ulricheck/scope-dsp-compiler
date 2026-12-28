@@ -1,0 +1,7 @@
+# SHARC Lab module lane test kernel (original): register loop count with a guard (trip bound 255).
+kernel kregloop
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x   sync_in  f32 0xC100
+slot 1 n   param    i32 0xC300
+slot 2 y   sync_out f32 0xC104

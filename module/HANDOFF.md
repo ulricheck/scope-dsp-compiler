@@ -1,4 +1,126 @@
-# HANDOFF: module lane (G4 offline preparation, D-017)
+# HANDOFF: module lane
+
+## G4 kernel modules (D-031, MODULE-PACKAGING.md §4 + G4-A1 + G4-A2)
+
+- Branch `lab/module`. Base: integration `30ac9ec`, fast-forwarded (`git merge --ff-only`) to `0543aca`
+  (llvm `--module` sources + lab-asm `--format obj`, as asked by the coordinator). `module/` untouched by that.
+- Paths changed (only `module/`):
+  - new `writer/write_kernel_module.py` (OBJ.json + .abi → .dsp), `cycles/flow_model.py` (loops/branches/calls),
+    `loader/link_image.py` (host-only link at a placement with a link map), `tests/test_kmod.py`,
+    `kernels/modules.tsv` (data-driven kernel list), `kernels/kmod/{kscalar,karrays,kregloop}.{s,abi}`;
+  - extended `writer/read_module.py` (kernel-module rules, `--abi`), `loader/reimpl_check.py` (relocation factored
+    out unchanged, `link_image()`), `loader/upstream_harness.py` (`kmod` mode, `upstream_image()`),
+    `CMakeLists.txt` (8 tests), WRITER.md §8, CYCLES.md §5, this file.
+- No upstream code copied; the harness still imports the pinned ff06f21 files at run time only (WRITER.md §7).
+
+### Build and test
+
+```
+LAB_JOBS=4 bash scripts/test.sh                                         # Debug, build/
+LAB_SNDPULSAR_DIR=/home/ecku/projects/sharc-lab-external/module/snd-pulsar \
+  CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-rel-g4 -DCMAKE_BUILD_TYPE=Release
+cmake --build build-rel-g4 --parallel 4 && ctest --test-dir build-rel-g4 --parallel 4
+# one module by hand
+build/assembler/lab-asm --format obj experimental/llvm-sharc/expected/module/fir8.s > fir8.obj.json
+python3 module/writer/write_kernel_module.py fir8.obj.json experimental/llvm-sharc/abi/fir8.abi fir8.dsp --json f.json
+python3 module/writer/read_module.py fir8.dsp --abi experimental/llvm-sharc/abi/fir8.abi
+python3 module/loader/link_image.py fir8.dsp --input input0=0xC100 --pm-base 0x8400 --dm-base 0xC600 --loader both
+```
+
+Results (TEST, 2026-12-28, Ubuntu 24.04, GCC 13, Python 3.12):
+- `scripts/test.sh` (Debug): **449/449 pass**, 4 skipped (the upstream-only tests `module.loader.upstream`,
+  `module.encoder.sharc_dis`, `module.noop.upstream`, `module.kmod.upstream`), 0 compiler warnings.
+- Clean Release (`build-rel-g4`) with `LAB_SNDPULSAR_DIR`: **449/449 pass, 0 skipped**, 0 compiler warnings.
+- New tests: `module.kmod.build`, `.reader`, `.inspector`, `.reimpl`, `.negative`, `.cycles`, `.link`, `.upstream`.
+  `.link` uses `--loader both` when the checkout is configured, else the re-implementation only.
+- Mutation checks (by hand, reverted): shifting the sync-slot formula in `reimpl_check.link_image` fails
+  `module.kmod.link` and `.upstream`; dropping the reader's input field check fails `.negative`.
+- labgain.dsp `60ea5a23…` and labnoop.dsp `62fa5159…` are byte-identical (pinned tests unchanged, pass).
+
+### What was built (all 32 kernels of `kernels/modules.tsv`)
+
+Every kernel: writer ok, reader ok (`--abi`), inspector clean, re-implemented loader ok with every seg_sync site
+and the seg_mod image equal to an independent link of the object (§1/§3 invariant), upstream host-only load,
+link, `check_code` (no branch target outside the uploaded code) and unload (heaps and `_firstsync` restored) equal to
+the re-implementation, and `link_image` equal for both loaders at 3 placements (DSP 1 `0x8400/0xC600`, DSP 0 first
+fit `0x8200/0xC520`, DSP 5 `0x9000/0xD000`).
+
+| kernel | bytes | syncCycles | | kernel | bytes | syncCycles |
+|---|---|---|---|---|---|---|
+| kscalar (own) | 1156 | 21 | | gain_q31 | 1135 | 6 |
+| karrays (own) | 1366 | 46 | | iclamp | 2512 | 29 |
+| kregloop (own) | 1117 | 269 | | mixer2 | 1275 | 8 |
+| attenuverter | 1175 | 6 | | ms_width | 1560 | 12 |
+| biquad | 1913 | 24 | | muladd | 1245 | 8 |
+| bitcrush | 1924 | 20 | | onepole | 1152 | 9 |
+| blockgain | 2328 | 143 | | phase64 | 1852 | 15 |
+| clip_knee | 1697 | 18 | | phase_acc | 1040 | 10 |
+| clip_knee_abs | 1723 | 19 | | phase_u32 | 1016 | 6 |
+| comb | 1635 | 28 | | pow_n | 1261 | **65550** |
+| comp_knee | 1543 | 13 | | q31_pan | 1889 | 23 |
+| decay_nest | 1305 | 36 | | quant | 2336 | 34 |
+| field12 | 2296 | 21 | | rect_limit | 1615 | 21 |
+| fir8 | 1202 | 65 | | shaper2 | 1424 | 26 |
+| flagrot | 2133 | 21 | | smooth8 | 1168 | 32 |
+| gain_f32 | 1145 | 6 | | xorshift | 1308 | 15 |
+
+delayv is not listed (refused, G4-1); `module.kmod.build` fails if an `expected/module/*.s` is missing from the list
+or a `.refused` kernel is listed. Model bound vs emitted value and seg_sync length per kernel: CYCLES.md §5.
+
+### link_image output (for the coordinator's lab::v10 run)
+
+`link_image.py MODULE.dsp [--pm-base A] [--dm-base A] [--dsp N] [--input inputN=ADDR ...] [--map MAP.json]
+[--loader reimpl|upstream|both]` prints `lab.module.image.v1`: `seg_sync.base` + relocated/linked words,
+`seg_mod.base` + initial contents (input words = linked addresses, private region as in the file with circ pointers
+relocated), `inputs` (unlinked → `_null` 0xC514), `outputs` (`_out<j>` → allocated sync-block slot, DSP d:
+`0xC080 + 0x20·d + 4 + 2j`), `private.base/words`, `entry`, `ret_sync` 0x8192, `exit_sites`. With `both` it exits 1
+unless the images are identical. Notes for the run:
+- the output sites in seg_sync point to the **allocated slot**, not to seg_mod 5 + j (upstream `_map_syncout`);
+  read outputs at `slot + I7`;
+- param_array words are 0 in the file (HYP-P4): write each row's values into `private.base + off` before the run
+  (offsets: facts JSON `layout.private`);
+- input addresses must be < 0x10000 (upstream patches the low 16 bits, sysmsg 6);
+- the OS is the synthetic stub (`loader/os_stub.py`), so placements are synthetic.
+
+### Evidence and uncertainty
+
+| item | class | if wrong |
+|---|---|---|
+| layout, symbols, relocations | DOC-3P (MODULE-PACKAGING §1, upstream ff06f21) + TEST (two loaders agree) | not verified against real module bytes (A5 A1, unchanged) |
+| params as pads, no preset words, f32 range, param_array = 0 | HYP-P1..P4 (interface) | seg_mod/seg_desc change; compare against an authorised module |
+| cycle rules | DOC (UM pp. 3-27..3-29, 13-1..13-4, Table 12-22) | errata or external memory add cycles |
+| entry stall | HYP-C1 | at most 1 cycle |
+| register trip bounds | HYP-C2 (kernel list, guard named) | pow_n bound 65535 from its guard; a wrong bound under-declares |
+| syncCycles ≥ steps of the oracle rows | not checked here (coordinator, G4p §5) | the model counts ≥ 1 per executed word, so it bounds any accepted path |
+| seg_name format | HYP (chosen here) | names only; no loader effect upstream |
+
+### Questions on MODULE-PACKAGING.md (coordinator)
+
+1. **Trip bounds.** §4 asks for loop trip counts "from the listing"; the .abi has no field. I keep them in
+   `kernels/modules.tsv` keyed by the DO word index (pow_n `8=65535`). Should the .abi (or the `.s` header) carry a
+   per-loop bound instead? Minimal example: `pow_n.s` `LCNTR = R1, DO pow_n_e0 UNTIL LCE;` with no bound in
+   `pow_n.abi`; the writer refuses it without `--trip 8=65535`.
+2. **pow_n over budget.** syncCycles 65550 ≫ 937 (60 MHz, A-2). §4/§5 have no budget rule. Accept as is, or
+   exclude pow_n from G4p loading?
+3. **syncCycles floor.** I emit `max(model, seg_sync length)` so the "syncCycles ≥ code length" reader check (and the
+   upstream convention) holds for kernels whose worst path skips code (clip_knee 17 → 18, clip_knee_abs 18 → 19).
+   Please confirm this is acceptable under §4.
+4. **seg_name.** No naming rule in §4; I use `lab_<kernel>` and `<slot>` / `<slot> (<kind> <type>)`.
+
+### Blockers
+
+None for offline work. Inspector request (relocation symbol list) from the earlier delivery still open.
+
+### Next checks
+
+1. Coordinator: run each `link_image` image on lab::v10 against the oracle rows (G4p §5) and compare syncCycles with
+   the maximum step count.
+2. Settle HYP-P1..P4 against an authorised plain module (A5 A1).
+3. Add a kernel: one row in `kernels/modules.tsv` (trip bound if it has `LCNTR = ureg`).
+
+---
+
+# Earlier deliveries (G4 offline preparation, D-017)
 
 - Branch `lab/module`.
 - Base: main `0f0f78c` for the follow-up (no-op module, licence note, TRIAL-NOOP).
