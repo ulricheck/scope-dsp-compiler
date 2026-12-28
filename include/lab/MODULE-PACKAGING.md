@@ -87,3 +87,26 @@ Same instruction selection as the absolute emission, except the slot operands:
   source slots, reproduces every oracle row (lab.a8.*, lab.a8v9.v1, lab.a8v10.v1) as the
   absolute kernels do.
 - No module goes to hardware. TRIAL-NOOP and every operator trial stay owner-gated.
+
+## 6. Amendment G4-A1 (2026-12-28, after the g21k relocation reference 76f0caf, Q-G4-1…8)
+
+asm21k (OBS, research/g21k REPORT "G4 relocation reference") relocates internal references
+(type 6 against the label for `(PC, lbl)` and DO UNTIL ends; type 2 against the label for internal
+absolute jumps and `ureg = lbl`). lab.obj.v1 keeps §3 (no type 6; internal absolute → `sync` +
+offset). Both are valid loader input (§1). Hence:
+
+- **Comparison rule (Q-G4-1, Q-G4-2):** for every relocation against an **extern**, (word, type,
+  symbol, field) must be equal between asm21k and lab.obj.v1. Internal references are compared at
+  the **linked** level: the asm21k object linked by ld21k and the lab.obj.v1 object with its
+  relocations applied must give identical words for at least two different seg_sync bases, with
+  the same extern values. No other word may differ.
+- **Q-G4-3:** a `--module` `.s` contains exactly one section, `seg_sync` (PM). Any other
+  `.SEGMENT` is an error in sharc-kc and in `lab-asm --format obj`.
+- **Q-G4-4, Q-G4-5, Q-G4-6:** lab-asm itself must reject (asm21k does not, so the gate cannot rely
+  on it), each with a negative case: symbol differences (extern or label), symbols in shifter
+  immediates, `LCNTR =`, Type 9 `(PC, ext)` and any `(PC, ext)`, `DO ext UNTIL`, `MODIFY(Ik, sym)`,
+  `PM(sym)` / `PM(sym, Ik)`, DM `.VAR` initialisers, and undeclared names.
+- **Q-G4-7:** addend range: type 3 −2^31 ≤ k ≤ 2^32 − 1; type 2 −2^23 ≤ k ≤ 2^24 − 1; otherwise
+  rejected (asm21k wraps or saturates silently; not copied).
+- **Q-G4-8:** `externs` lists only the referenced declared names, sorted by byte value.
+  Declared but unused names are allowed and omitted.
