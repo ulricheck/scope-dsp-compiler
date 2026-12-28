@@ -3,14 +3,15 @@
 Owned by lab/assembler. See DECISIONS.md D-028 and roles/assembler.md.
 
 - `lab_assembler` library:
-  - `encode(const lab::v9::Instruction&)` turns one instruction into a 48-bit word. It covers all
-    v0.3-v0.9 forms and rejects out-of-domain and non-default unused fields. The
-    `encode(const lab::v8::Instruction&)` overload gives the v0.8 results unchanged.
+  - `encode(const lab::v10::Instruction&)` turns one instruction into a 48-bit word. It covers all
+    v0.3-v0.10 forms (v0.10: the shifter, Types 2 and 6) and rejects out-of-domain and non-default
+    unused fields. The `encode(const lab::v9::Instruction&)` and `encode(const lab::v8::Instruction&)`
+    overloads give the v0.9 and v0.8 results unchanged.
   - `assemble(text)` runs the text assembler: labels, PC-relative fixups, a relocation list and a
     listing.
 - `lab-asm` CLI: `lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going] [--format listing|words|tsv|relocs] FILE|-`.
   `lab-asm --encode` reads logical fields, one instruction per line, 15 fields or 17 with the v0.9
-  `mreg dag` (see src/main.cpp).
+  `mreg dag`, with lab::v10 op names (see src/main.cpp).
 - ENCODING.md gives the bit fields with TR page citations, the encoder domain, the accepted
   syntax and the cases where TR and asm21k differ. HANDOFF.md has the lane status.
 - Tests: `assembler.unit`, `assembler.roundtrip`, `assembler.corpus`, `assembler.reject`, `assembler.kernels`.

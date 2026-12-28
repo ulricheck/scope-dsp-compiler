@@ -4,7 +4,8 @@
 //           [--format listing|words|tsv|relocs] FILE|-
 //   lab-asm --encode            (stdin: one logical instruction per line, runner field order
 //                                op cond rn rx ry ireg imm8 delayed ra rs rxa rya cop else count8
-//                                [mreg dag]; the two v0.9 fields are optional, default 0 none)
+//                                [mreg dag]; the two v0.9 fields are optional, default 0 none;
+//                                ops and cops by their lab::v10 names, e.g. fdep_se_i)
 //
 // Exit status: 0 on success, 1 if any statement is rejected, 2 on usage errors.
 #include <cstdio>
@@ -58,10 +59,10 @@ int encode_mode() {
       ++bad;
       continue;
     }
-    lab::v9::Instruction i{};
-    auto op = la::op_from_name(f[0]);
-    auto cond = la::cond_from_name(f[1]);
-    auto cop = la::op_from_name(f[12]);
+    lab::v10::Instruction i{};
+    auto op = la::op_from_name_v10(f[0]);
+    auto cond = la::cond_from_name_v10(f[1]);
+    auto cop = la::op_from_name_v10(f[12]);
     unsigned rn, rx, ry, ireg, imm, del, ra, rs, rxa, rya, el, count;
     if (!op || !cond || !cop || !parse_field(f[2], rn) || !parse_field(f[3], rx) || !parse_field(f[4], ry) ||
         !parse_field(f[5], ireg) || !parse_field(f[6], imm, 16) || !parse_field(f[7], del) || !parse_field(f[8], ra) ||
@@ -75,7 +76,7 @@ int encode_mode() {
     i.ra = ra; i.rs = rs; i.rxa = rxa; i.rya = rya; i.cop = *cop; i.else_compute = el != 0; i.count = count;
     if (f.size() == 17) {
       unsigned mreg;
-      auto dag = la::dag_from_name(f[16]);
+      auto dag = la::dag_from_name_v10(f[16]);
       if (!parse_field(f[15], mreg) || !dag) {
         std::cout << "error usage malformed fields\n";
         ++bad;

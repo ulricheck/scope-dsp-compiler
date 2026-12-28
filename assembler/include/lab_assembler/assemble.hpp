@@ -1,6 +1,6 @@
 #pragma once
-// SHARC Lab assembler lane (D-028): text assembler for the contract v0.3-v0.9 spellings used by
-// integration/kernels/V3..V9-KERNELS.md, sharc-kc .s output and the research/g21k corpora.
+// SHARC Lab assembler lane (D-028): text assembler for the contract v0.3-v0.10 spellings used by
+// integration/kernels/V3..V10-KERNELS.md, sharc-kc .s output and the research/g21k corpora.
 // One statement (terminated by ';') is one 48-bit PM word. See assembler/ENCODING.md for the
 // accepted syntax and every rejection decision.
 #include <cstdint>
@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "lab/contract_v9.hpp"
+#include "lab/contract_v10.hpp"
 
 namespace lab::assembler {
 
@@ -53,6 +54,10 @@ struct Item {
   int line = 0;             // 1-based source line of the statement's first token
   std::string text;         // statement text, whitespace-normalised, with ';'
   std::string error;        // diagnostic when !ok
+  lab::v10::Instruction ins10{};  // the logical instruction (contract v0.10)
+  // v0.9 projection of ins10, for v0.9 callers (integration/v9probe.cpp compares it with
+  // lab::v9::decode). For a v0.10-only op (shifter) it holds an op value outside lab::v9::Op, so it
+  // never equals a v0.9 instruction.
   lab::v9::Instruction ins{};
 };
 

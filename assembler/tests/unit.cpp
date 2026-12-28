@@ -629,11 +629,246 @@ static void program_cases() {
   }
 }
 
+// Contract v0.10 (DOMAIN_V10 s.1): the shifter. Expected words were computed from the TR fields
+// outside encode.cpp: Type 2 (TR p. A-32) with the compute field of TR p. B-2 (CU = 10) and the
+// OPCODE of TR Table B-6 (pp. B-63/B-64); Type 6 without access (TR p. A-40): 000 00010, COND 37-33,
+// DATAEX 30-27, SHIFTOP 21-16 = OPCODE[7:2] (DOMAIN_V10 s.1, OBS), DATA 15-8, RN 7-4, RX 3-0.
+namespace v10 = lab::v10;
+
+static void expect_word10(const char* what, const v10::Instruction& i, std::uint64_t want) {
+  ++checks;
+  const la::Encoded e = la::encode(i);
+  if (e.error != la::EncodeError::ok || *e.word != want) {
+    ++failures;
+    std::printf("FAIL encode %s: got %s %s (%s), want %012llx\n", what, la::to_string(e.error),
+                e.word ? la::hex12(*e.word).c_str() : "-", e.reason.c_str(), static_cast<unsigned long long>(want));
+  }
+}
+static void expect_error10(const char* what, const v10::Instruction& i, la::EncodeError want) {
+  ++checks;
+  const la::Encoded e = la::encode(i);
+  if (e.error != want || e.word) {
+    ++failures;
+    std::printf("FAIL encode-reject %s: got %s (%s), want %s\n", what, la::to_string(e.error), e.reason.c_str(),
+                la::to_string(want));
+  }
+}
+static v10::Instruction S10(v10::Op op, unsigned rn, unsigned rx, unsigned ry, v10::Cond c = v10::Cond::always) {
+  v10::Instruction i{};
+  i.op = op; i.rn = rn; i.rx = rx; i.ry = ry; i.cond = c;
+  return i;
+}
+static v10::Instruction I10(v10::Op op, unsigned rn, unsigned rx, std::uint32_t imm, v10::Cond c = v10::Cond::always) {
+  v10::Instruction i{};
+  i.op = op; i.rn = rn; i.rx = rx; i.imm = imm; i.cond = c;
+  return i;
+}
+
+static void v10_encoder_cases() {
+  using O = v10::Op;
+  using C = v10::Cond;
+  struct Row { O op; unsigned rn, rx, ry; C c; std::uint64_t w; };
+  // Type 2, CU = 10, one row per Table B-6 opcode (rn/rx/ry/cond varied).
+  const Row t2[] = {
+      {O::lshift_r, 1, 5, 9, C::always, 0x013e00200159},     {O::ashift_r, 2, 6, 10, C::eq, 0x01000020426a},
+      {O::rot_r, 3, 7, 11, C::ne, 0x01200020837b},           {O::or_lshift_r, 4, 8, 12, C::lt, 0x01020022048c},
+      {O::or_ashift_r, 5, 9, 13, C::ge, 0x01220022459d},     {O::bclr_r, 6, 10, 14, C::le, 0x0104002c46ae},
+      {O::bset_r, 7, 11, 15, C::gt, 0x0124002c07bf},         {O::btgl_r, 8, 12, 0, C::always, 0x013e002c88c0},
+      {O::btst_r, 0, 13, 1, C::eq, 0x0100002cc0d1},          {O::fdep_r, 10, 14, 2, C::ne, 0x012000244ae2},
+      {O::fdep_se_r, 11, 15, 3, C::lt, 0x01020024cbf3},      {O::or_fdep_r, 12, 0, 4, C::ge, 0x012200264c04},
+      {O::or_fdep_se_r, 13, 1, 5, C::le, 0x01040026cd15},    {O::fext_r, 14, 2, 6, C::gt, 0x012400240e26},
+      {O::fext_se_r, 15, 3, 7, C::always, 0x013e00248f37},
+  };
+  for (const Row& r : t2) expect_word10(la::op_name(r.op), S10(r.op, r.rn, r.rx, r.ry, r.c), r.w);
+  // Type 6 (imm = {DATAEX, DATA}); data8 ops with negative counts (DATAEX = 1111), field ops bit6:len6.
+  struct Row6 { O op; unsigned rn, rx; std::uint32_t imm; C c; std::uint64_t w; };
+  const Row6 t6[] = {
+      {O::lshift_i, 2, 7, 0x000, C::lt, 0x020200000027},     {O::ashift_i, 3, 8, 0xff7, C::ge, 0x02227801f738},
+      {O::rot_i, 4, 9, 0xfee, C::le, 0x02047802ee49},        {O::or_lshift_i, 5, 10, 0xfe5, C::gt, 0x02247808e55a},
+      {O::or_ashift_i, 6, 11, 0xfdc, C::always, 0x023e7809dc6b}, {O::bclr_i, 7, 12, 0xfd3, C::eq, 0x02007831d37c},
+      {O::bset_i, 8, 13, 0xfca, C::ne, 0x02207830ca8d},      {O::btgl_i, 9, 14, 0xfc1, C::lt, 0x02027832c19e},
+      {O::btst_i, 0, 15, 0xfb8, C::ge, 0x02227833b80f},      {O::fdep_i, 11, 0, 0x39b, C::le, 0x020418119bb0},
+      {O::fdep_se_i, 12, 1, 0x4de, C::gt, 0x02242013dec1},   {O::or_fdep_i, 13, 2, 0x600, C::always, 0x023e301900d2},
+      {O::or_fdep_se_i, 14, 3, 0x743, C::eq, 0x0200381b43e3}, {O::fext_i, 15, 4, 0x086, C::ne, 0x0220001086f4},
+      {O::fext_se_i, 0, 5, 0x1c9, C::lt, 0x02020812c905},
+  };
+  for (const Row6& r : t6) expect_word10(la::op_name(r.op), I10(r.op, r.rn, r.rx, r.imm, r.c), r.w);
+  // Corpus words (research/g21k/fixtures/asm21k_words.tsv, f04_fixed.asm:53, 55, 60).
+  expect_word10("R0 = ASHIFT R1 BY -3 (corpus)", I10(O::ashift_i, 0, 1, 0xFFD), 0x023e7801fd01);
+  expect_word10("R0 = BSET R1 BY 5 (corpus)", I10(O::bset_i, 0, 1, 5), 0x023e00300501);
+  expect_word10("BTST R1 BY 3 (corpus)", I10(O::btst_i, 0, 1, 3), 0x023e00330301);
+  // A shifter cop (Type 9 p. A-50, Type 11 p. A-56): corpus asm21k_reject_v6.tsv JUMP (PC, 3), R2 = LSHIFT R3 BY R4.
+  v10::Instruction j = S10(O::lshift_r, 2, 3, 4);
+  j.op = O::jump_pc6; j.cop = O::lshift_r; j.imm = 3;
+  expect_word10("JUMP (PC, 3), R2 = LSHIFT R3 BY R4 (A-50; corpus)", j, 0x093e18200234);
+  v10::Instruction rt = S10(O::bclr_r, 1, 2, 3, C::eq);
+  rt.op = O::rts; rt.cop = O::bclr_r; rt.else_compute = true;
+  expect_word10("IF EQ RTS, ELSE R1 = BCLR R2 BY R3 (A-56)", rt, 0x0a00022c4123);
+
+  // Rejections (contract_v10.hpp field usage, DOMAIN_V10 s.1).
+  expect_error10("btst_r with rn != 0", S10(O::btst_r, 1, 2, 3), la::EncodeError::bad_field);
+  expect_error10("btst_i with rn != 0", I10(O::btst_i, 1, 2, 3), la::EncodeError::bad_field);
+  expect_error10("lshift_i with ry != 0 (unused)", [] { auto i = I10(O::lshift_i, 1, 2, 3); i.ry = 4; return i; }(),
+                 la::EncodeError::bad_field);
+  expect_error10("lshift_r with imm != 0 (unused)", [] { auto i = S10(O::lshift_r, 1, 2, 3); i.imm = 4; return i; }(),
+                 la::EncodeError::bad_field);
+  expect_error10("lshift_i imm >= 4096", I10(O::lshift_i, 1, 2, 0x1000), la::EncodeError::bad_range);
+  expect_error10("lshift_i DATAEX != sext(DATA[7]) (0x0FD)", I10(O::lshift_i, 1, 2, 0x0FD), la::EncodeError::bad_range);
+  expect_error10("bset_i DATAEX != sext(DATA[7]) (0x105)", I10(O::bset_i, 1, 2, 0x105), la::EncodeError::bad_range);
+  expect_word10("fext_i any DATAEX (bit6:len6 = 5:4 -> 0x105)", I10(O::fext_i, 1, 2, 0x105), 0x023e08100512);
+  expect_error10("rot_r rx > 15", S10(O::rot_r, 1, 16, 3), la::EncodeError::bad_register);
+  expect_error10("fdep_i rn > 15", I10(O::fdep_i, 16, 2, 3), la::EncodeError::bad_register);
+  expect_error10("lshift_i with delayed", [] { auto i = I10(O::lshift_i, 1, 2, 3); i.delayed = true; return i; }(),
+                 la::EncodeError::bad_field);
+  v10::Instruction ci = I10(O::lshift_i, 2, 3, 4);
+  ci.op = O::jump_pc6; ci.cop = O::lshift_i; ci.imm = 3;
+  expect_error10("Type 6 op as a cop", ci, la::EncodeError::bad_cop);
+  v10::Instruction cp = I10(O::lshift_i, 1, 2, 3);
+  cp.cop = O::lshift_r;
+  expect_error10("cop on a Type 6 op", cp, la::EncodeError::bad_cop);
+  v10::Instruction pe = j;
+  pe.cond = C::eq;
+  expect_error10("conditional branch + shifter compute without ELSE (HV-par)", pe, la::EncodeError::bad_else);
+
+  // v0.9 compatibility: v0.10 values are out of range for the v0.9 overload (byte-identical results).
+  ++checks;
+  {
+    lab::v9::Instruction a{};
+    a.op = static_cast<Op>(static_cast<int>(O::lshift_r));
+    const la::Encoded e = la::encode(a);
+    lab::v9::Instruction b{};
+    b.op = Op::rts;
+    b.cop = static_cast<Op>(static_cast<int>(O::lshift_r));
+    const la::Encoded f = la::encode(b);
+    if (e.error != la::EncodeError::bad_op || f.error != la::EncodeError::bad_cop || la::op_from_name("lshift_r") ||
+        !la::op_from_name_v10("lshift_r") || *la::op_from_name_v10("fext_se_i") != O::fext_se_i ||
+        std::string(la::op_name(O::or_fdep_se_r)) != "or_fdep_se_r" || la::is_compute_op(O::lshift_i) ||
+        !la::is_compute_op(O::lshift_r)) {
+      ++failures;
+      std::printf("FAIL v0.9 compatibility of the v0.10 encoder: %s / %s\n", la::to_string(e.error), la::to_string(f.error));
+    }
+  }
+}
+
+static void expect_text10(const char* text, std::uint64_t want, v10::Op op) {
+  ++checks;
+  const la::Item it = la::assemble_statement(text, 0x9000, {{"lbl", 0x9002}});
+  if (!it.ok || it.word != want || it.ins10.op != op) {
+    ++failures;
+    std::printf("FAIL asm '%s': got %s %s (op %s), want %012llx %s\n", text, it.ok ? la::hex12(it.word).c_str() : "-",
+                it.error.c_str(), la::op_name(it.ins10.op), static_cast<unsigned long long>(want), la::op_name(op));
+  }
+}
+
+static void v10_text_cases() {
+  using O = v10::Op;
+  // Every spelling of the brief / DOMAIN_V10 s.1 table, words from the TR fields (see above).
+  expect_text10("R3 = LSHIFT R1 BY R2", 0x013e00200312, O::lshift_r);
+  expect_text10("r3=lshift r1 by r2;", 0x013e00200312, O::lshift_r);
+  expect_text10("R3 = ASHIFT R1 BY R2", 0x013e00204312, O::ashift_r);
+  expect_text10("R3 = ROT R1 BY R2", 0x013e00208312, O::rot_r);
+  expect_text10("R3 = R3 OR LSHIFT R1 BY R2", 0x013e00220312, O::or_lshift_r);
+  expect_text10("R3 = R3 OR ASHIFT R1 BY R2", 0x013e00224312, O::or_ashift_r);
+  expect_text10("R3 = BCLR R1 BY R2", 0x013e002c4312, O::bclr_r);
+  expect_text10("R3 = BSET R1 BY R2", 0x013e002c0312, O::bset_r);
+  expect_text10("R3 = BTGL R1 BY R2", 0x013e002c8312, O::btgl_r);
+  expect_text10("BTST R1 BY R2", 0x013e002cc012, O::btst_r);
+  expect_text10("R3 = FDEP R1 BY R2", 0x013e00244312, O::fdep_r);
+  expect_text10("R3 = FDEP R1 BY R2 (SE)", 0x013e0024c312, O::fdep_se_r);
+  expect_text10("R3 = R3 OR FDEP R1 BY R2", 0x013e00264312, O::or_fdep_r);
+  expect_text10("R3 = R3 OR FDEP R1 BY R2(SE)", 0x013e0026c312, O::or_fdep_se_r);
+  expect_text10("R3 = FEXT R1 BY R2", 0x013e00240312, O::fext_r);
+  expect_text10("R3 = FEXT R1 BY R2 (SE)", 0x013e00248312, O::fext_se_r);
+  expect_text10("IF GE R3 = LSHIFT R1 BY R2", 0x012200200312, O::lshift_r);
+  // Type 6 (TR p. A-40), data8 and bit6:len6.
+  expect_text10("R3 = LSHIFT R1 BY 4", 0x023e00000431, O::lshift_i);         // corpus asm21k_reject_v8.tsv
+  expect_text10("R3 = BCLR R1 BY 3", 0x023e00310331, O::bclr_i);             // corpus asm21k_reject_v8.tsv
+  expect_text10("R0 = ASHIFT R1 BY -3", 0x023e7801fd01, O::ashift_i);        // corpus f04_fixed.asm:53
+  expect_text10("R5 = R5 OR LSHIFT R0 BY 16", 0x023e00081050, O::or_lshift_i);
+  expect_text10("R6 = R6 OR ASHIFT R7 BY -128", 0x023e78098067, O::or_ashift_i);
+  expect_text10("R4 = ROT R0 BY 127", 0x023e00027f40, O::rot_i);
+  expect_text10("R2 = BTGL R0 BY 0x1F", 0x023e00321f20, O::btgl_i);
+  expect_text10("BTST R4 BY 31", 0x023e00331f04, O::btst_i);
+  expect_text10("R2 = BSET R0 BY -1", 0x023e7830ff20, O::bset_i);            // encodable; p < 0 is unsupported_number
+  expect_text10("R3 = FEXT R0 BY 8:8", 0x023e10100830, O::fext_i);
+  expect_text10("R4 = FEXT R0 BY 24:8 (SE)", 0x023e10121840, O::fext_se_i);
+  expect_text10("R5 = FDEP R3 BY 0:8", 0x023e10110053, O::fdep_i);
+  expect_text10("R8 = FDEP R2 BY 4:12 (SE)", 0x023e18130482, O::fdep_se_i);
+  expect_text10("R5 = R5 OR FDEP R4 BY 16:8", 0x023e10191054, O::or_fdep_i);
+  expect_text10("R8 = R8 OR FDEP R2 BY 4:12 (SE)", 0x023e181b0482, O::or_fdep_se_i);
+  expect_text10("R1 = FEXT R0 BY 0:0", 0x023e00100010, O::fext_i);           // len6 = 0: field width ok, domain later
+  expect_text10("R1 = FEXT R0 BY 63:63", 0x023e7810ff10, O::fext_i);
+  expect_text10("IF GT R2 = R2 OR LSHIFT R6 BY 30", 0x022400081e26, O::or_lshift_i);
+  expect_text10("IF TRUE R3 = LSHIFT R1 BY 4", 0x023e00000431, O::lshift_i);
+  // Shifter compute in a branch (Type 9 p. A-50, Type 11 p. A-56).
+  expect_text10("JUMP (PC, 3), R2 = LSHIFT R3 BY R4", 0x093e18200234, O::jump_pc6);  // corpus asm21k_reject_v6.tsv
+  expect_text10("IF LT JUMP (PC, lbl), ELSE R6 = ASHIFT R0 BY R7", 0x090212204607, O::jump_pc6);
+  expect_text10("IF EQ RTS, ELSE R1 = BCLR R2 BY R3", 0x0a00022c4123, O::rts);
+  expect_text10("CALL (PC, -1) (DB), BTST R1 BY R2", 0x09bffc2cc012, O::call_pc6);
+
+  // Item::ins is the v0.9 projection (integration/v9probe.cpp compares it with lab::v9::decode).
+  ++checks;
+  {
+    const la::Item sh = la::assemble_statement("R3 = LSHIFT R1 BY R2", 0x9000);
+    const la::Item jc = la::assemble_statement("JUMP (PC, 3), R2 = LSHIFT R3 BY R4", 0x9000);
+    const la::Item v9 = la::assemble_statement("R1 = DM(M1, I0)", 0x9000);
+    if (!sh.ok || std::string(la::op_name(sh.ins.op)) != "?" || !jc.ok || jc.ins.op != Op::jump_pc6 ||
+        std::string(la::op_name(jc.ins.cop)) != "?" || !v9.ok || v9.ins != T3(Op::dm_load_pre, 1, 0, 1)) {
+      ++failures;
+      std::printf("FAIL Item::ins v0.9 projection: %s / %s / %s\n", la::op_name(sh.ins.op), la::op_name(jc.ins.cop),
+                  la::op_name(v9.ins.op));
+    }
+  }
+
+  // Rejections (brief and DOMAIN_V10 s.1), each with a diagnostic.
+  expect_text_error("R0 = EXP R1", "EXP is outside contract v0.10");
+  expect_text_error("R0 = EXP R1 (EX)", "EXP is outside contract v0.10");
+  expect_text_error("R0 = LEFTZ R1", "LEFTZ is outside contract v0.10");
+  expect_text_error("R0 = LEFTO R1", "LEFTO is outside contract v0.10");
+  expect_text_error("R0 = FPACK F1", "FPACK is outside contract v0.10");
+  expect_text_error("F0 = FUNPACK R1", "FUNPACK is outside contract v0.10");
+  expect_text_error("IF GT R2 = LSHIFT R6 BY 30, DM(I4, M4) = R0", "parallel data access");  // TR p. A-39 example
+  expect_text_error("R3 = FEXT R1 BY 8:4, R0 = DM(I1, M1)", "parallel data access");
+  expect_text_error("IF SV R0 = LSHIFT R1 BY 2", "condition SV");
+  expect_text_error("IF SZ R0 = LSHIFT R1 BY R2", "condition SZ");
+  expect_text_error("IF NOT SV R0 = LSHIFT R1 BY 2", "condition NOT SV");
+  expect_text_error("IF NOT SZ R3 = FEXT R1 BY 8:4", "condition NOT SZ");  // TR p. A-39 example
+  expect_text_error("IF SZ JUMP (PC, 3)", "condition SZ");
+  expect_text_error("R1 = R2 OR LSHIFT R3 BY R4", "same register on both sides");
+  expect_text_error("R1 = R2 OR ASHIFT R3 BY 2", "same register on both sides");
+  expect_text_error("R1 = R2 OR FDEP R3 BY 4:8 (SE)", "same register on both sides");
+  expect_text_error("R1 = R1 OR ROT R3 BY R4", "not a TR form");
+  expect_text_error("R1 = R1 OR FEXT R3 BY R4", "not a TR form");
+  expect_text_error("R0 = LSHIFT R1 BY 128", "-128..127");
+  expect_text_error("R0 = LSHIFT R1 BY -129", "-128..127");
+  expect_text_error("R0 = BSET R1 BY 0xFF", "-128..127");
+  expect_text_error("R0 = FDEP R1 BY 64:4", "0..63");
+  expect_text_error("R0 = FDEP R1 BY 4:64", "0..63");
+  expect_text_error("R0 = FEXT R1 BY -1:4", "0..63");
+  expect_text_error("R0 = ROT R1 BY 4:8", "FDEP/FEXT operand");
+  expect_text_error("R0 = FDEP R1 BY 8", "bit6");
+  expect_text_error("R0 = LSHIFT R1 BY R2 (SE)", "(SE) applies to FDEP and FEXT");
+  expect_text_error("R0 = FEXT R1 BY R2 (EX)", "(EX) belongs to EXP");
+  expect_text_error("R0 = LSHIFT R1 BY R2, F3 = F4 + F5", "never multifunction");
+  expect_text_error("F0 = F1 * F2, R3 = ASHIFT R4 BY R5", "never multifunction");
+  expect_text_error("JUMP (PC, 3), R2 = LSHIFT R3 BY 4", "Type 6 only");
+  expect_text_error("IF EQ RTS, ELSE R0 = BSET R1 BY 2", "Type 6 only");
+  expect_text_error("R0 = BTST R1 BY R2", "BTST writes no register");
+  expect_text_error("F0 = LSHIFT F1 BY R2", "fixed-point");
+  expect_text_error("R0 = LSHIFT R1 BY F2", "fixed-point");
+  expect_text_error("R0 = LSHIFT R1", "needs 'BY Ry'");
+  expect_text_error("R0 = LSHIFT R1 BY I2", "R0-R15 or an immediate");
+  expect_text_error("R0 = LSHIFT R1 BY R16", "no register R16");
+  expect_text_error("R0 = R1 LSHIFT BY 30", "unrecognised operator");
+}
+
 int main() {
   encoder_cases();
   text_cases();
   v9_encoder_cases();
   v9_text_cases();
+  v10_encoder_cases();
+  v10_text_cases();
   program_cases();
   std::printf("assembler.unit: %d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;

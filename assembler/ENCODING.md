@@ -27,6 +27,7 @@ Word = 48 bits. Bit 47 is the MSB. Fields not listed are 0.
 | `dm_load_post6` / `dm_store_post6` / `dm_load_pre6` / `dm_store_pre6` (v0.9) | Type 4, p. A-36 (syntax A-35) | 47-45 = `011`, 44 = 0, I 43-41, G 40 = 0, D 39, U 38, COND 37-33 = TRUE, DATA 32-27 (6-bit two's complement), DREG 26-23, COMPUTE 22-0 = 0 |
 | `dag_load_imm` (v0.9) | Type 17, p. A-69 | as `load_imm`, UREG = DAG1 I/M/L/B register |
 | `dag_load_abs` / `dag_store_abs` (v0.9) | Type 14, p. A-63 | as `dm_load_abs` / `dm_store_abs`, UREG = DAG1 I/M/L/B register |
+| shifter `*_i` ops (v0.10) | Type 6 without data access, p. A-40 (syntax A-39) | 47-40 = `000 00010`, 39-38 blank, COND 37-33, 32-31 blank, DATAEX 30-27, 26-23 blank, bit 22 = 0, SHIFTOP 21-16, DATA 15-8, RN 7-4, RX 3-0 |
 | `nop` | Type 21, p. A-77 | all 0 |
 
 D and G come from TR Table A-5 (pp. A-20/A-21: DMD/D 0 = read, 1 = write; G 0 = DAG1 / data memory). U comes
@@ -41,7 +42,7 @@ TRUE 31.
 ## COMPUTE field (bits 22-0)
 
 Single function, TR p. B-2: bit 22 = 0, CU 21-20 (00 ALU, 01 multiplier), OPCODE 19-12, RN 11-8,
-RX 7-4, RY 3-0. COMP leaves RN = 0. One-operand ops leave RY = 0.
+RX 7-4, RY 3-0 (CU 10 = shifter, v0.10). COMP and BTST leave RN = 0. One-operand ops leave RY = 0.
 
 | lab op | text | CU | OPCODE | source |
 |---|---|---|---|---|
@@ -64,6 +65,25 @@ RX 7-4, RY 3-0. COMP leaves RN = 0. One-operand ops leave RY = 0.
 | min_f32 / max_f32 | Fn = MIN/MAX(Fx, Fy) | 0 | 0xE1/0xE2 | B-5 |
 | mul_f32 | Fn = Fx * Fy | 1 | 0x30 | Table B-3 p. B-50, p. B-51 |
 | mul_ssfr | Rn = Rx * Ry (SSFR) | 1 | 0x79 | Table B-3 `01yx f00r`, y = x = 1, f = 0, r = 1; Table B-4 |
+| lshift_r | Rn = LSHIFT Rx BY Ry | 2 | 0x00 | Table B-6, p. B-63 |
+| or_lshift_r | Rn = Rn OR LSHIFT Rx BY Ry | 2 | 0x20 | B-63 |
+| ashift_r | Rn = ASHIFT Rx BY Ry | 2 | 0x04 | B-63 |
+| or_ashift_r | Rn = Rn OR ASHIFT Rx BY Ry | 2 | 0x24 | B-63 |
+| rot_r | Rn = ROT Rx BY Ry | 2 | 0x08 | B-63 |
+| bclr_r / bset_r / btgl_r | Rn = BCLR/BSET/BTGL Rx BY Ry | 2 | 0xC4/0xC0/0xC8 | B-63 |
+| btst_r | BTST Rx BY Ry (RN = 0) | 2 | 0xCC | Table B-6 cont., p. B-64 |
+| fdep_r / fdep_se_r | Rn = FDEP Rx BY Ry [(SE)] | 2 | 0x44/0x4C | B-64 |
+| or_fdep_r / or_fdep_se_r | Rn = Rn OR FDEP Rx BY Ry [(SE)] | 2 | 0x64/0x6C | B-64 |
+| fext_r / fext_se_r | Rn = FEXT Rx BY Ry [(SE)] | 2 | 0x40/0x48 | B-64 |
+
+The `*_i` ops use the same OPCODE: SHIFTOP (Type 6 bits 21-16) = OPCODE[7:2]. The TR does not state
+this mapping (p. A-40 says only "specifies the Shifter operation"). It is OBS from asm21k, binding in
+DOMAIN_V10 s.1, and every Table B-6 opcode ends in `00`. Corpus evidence: `R0 = ASHIFT R1 BY -3` ->
+`023e7801fd01`, `R0 = BSET R1 BY 5` -> `023e00300501`, `BTST R1 BY 3` -> `023e00330301` (f04_fixed.asm).
+`imm` = the raw 12-bit {DATAEX, DATA} field (TR p. A-40: DATAEX adds 4 MSBs to DATA). For the shift and bit
+ops the operand is DATA (`<data8>`, -128..127, TR p. B-65) and DATAEX must be its sign extension. For
+FDEP/FEXT, bit6 = imm[5:0] and len6 = imm[11:6] (TR p. A-40: "the six LSBs are the shift value, and the
+six MSBs are the length value").
 
 Multifunction:
 
@@ -79,9 +99,21 @@ Table B-9 p. B-101, Table B-11 p. B-105). The encoder rejects registers outside 
 
 ## Encoder domain (`lab_assembler::encode`)
 
-- `encode(const lab::v9::Instruction&)` is the encoder. `encode(const lab::v8::Instruction&)` copies the
-  fields into a v9 Instruction (`mreg = 0`, `dag = none`) and returns the same result as the v0.8 encoder;
-  an op value outside `lab::v8::Op` stays `bad_op` there.
+- `encode(const lab::v10::Instruction&)` is the encoder. `encode(const lab::v9::Instruction&)` copies
+  the fields into a v10 Instruction and returns the same result as the v0.9 encoder: an op value outside
+  `lab::v9::Op` is `bad_op`, and a cop value outside it fails as an invalid cop (`bad_cop`), so it can
+  never name a v0.10 shifter op. `encode(const lab::v8::Instruction&)` copies into a v9 Instruction
+  (`mreg = 0`, `dag = none`), as before. The v9-typed name functions (`op_from_name`, `cond_from_name`,
+  `dag_from_name`) keep the v0.9 range; `op_from_name_v10` etc. cover v0.10. `Item::ins10` is the
+  assembled v0.10 instruction; `Item::ins` is its v0.9 projection (op value 63 for a v0.10-only op).
+  Checked byte-identical against the 2c54f94 encoder on 300000 random 17-field `--encode` lines and on
+  every corpus source (see HANDOFF.md).
+- v0.10 (DOMAIN_V10 s.1): the `*_r` ops are compute ops (Type 2 and cop of `rts`/`jump_pc6`/`call_pc6`),
+  using rn, rx, ry, cond (`btst_r`: rn must be 0, `bad_field`). The `*_i` ops are Type 6 only, using rn,
+  rx, imm, cond (`btst_i`: rn = 0); they are never a cop (`bad_cop`) and take no cop. `imm` >= 4096, and
+  for the data8 ops DATAEX (imm[11:8]) != sext(imm[7]), are `bad_range` (the decoder returns
+  `unsupported` for such words). FDEP/FEXT accept any 12-bit imm (len6 = 0, bit6 + len6 > 32 are
+  execute-level domain checks, DOMAIN_V10 s.3).
 - v0.9 (DOMAIN_V9 s.1): Type 3/4 take `cond = always` only (`bad_cond` otherwise, A9-6) and never a
   `cop` (`bad_cop`; COMPUTE = 0). `ireg` and `mreg` > 7 (DAG2) and `rn` > 15 are `bad_register`. Type 4
   `imm` >= 64 is `bad_range`. The dag ops need `dag` in i/m/l/b (`bad_field` for `none` or an
@@ -119,6 +151,13 @@ Accepted syntax, case-insensitive, with optional spaces:
   The float literal must be exactly representable in binary32.
 - `[IF c] JUMP|CALL <addr|label> [(DB)]` (Type 8 absolute), `[IF c] JUMP|CALL (PC, <n|label>) [(DB)]` (Type 8 relative).
 - `JUMP|CALL (PC, <n|label>) [(DB)], [ELSE] <compute>` (Type 9), `[IF c] RTS [(DB)] [, [ELSE] <compute>]` (Type 11).
+- v0.10 shifter (TR Table B-6), all registers R (an F prefix is rejected as fixed-point only):
+  `Rn = LSHIFT|ASHIFT|ROT|BCLR|BSET|BTGL Rx BY Ry|<data8>`, `Rn = Rn OR LSHIFT|ASHIFT Rx BY Ry|<data8>`,
+  `BTST Rx BY Ry|<data8>`, `Rn = FDEP|FEXT Rx BY Ry|<bit6>:<len6> [(SE)]` and
+  `Rn = Rn OR FDEP Rx BY Ry|<bit6>:<len6> [(SE)]`. `BY Ry` is Type 2 (CU = 10) with `[IF c]`, and may be
+  the compute of `JUMP|CALL (PC, n)` and `RTS` (with ELSE as before). An immediate operand selects
+  Type 6 without data access, with `[IF c]`. `<data8>` is -128..127 (decimal or hex); bit6 and len6 are
+  0..63 each.
 - `LCNTR = <1..0xFFFF>, DO <label> UNTIL LCE`, `LCNTR = <n>, DO (PC, <n|label>) UNTIL LCE`
   and `LCNTR = Rk, DO ... UNTIL LCE`. `DO label` and `DO (PC, label)` both encode label minus the DO address.
 
@@ -182,6 +221,17 @@ with a diagnostic.
 | Type 4 `<data6>` 32..63 (`DM(I5, 33)`, `IF TRUE R4 = DM(40, I5)`) | accepts with a warning and wraps (33 -> -31) | rejected (outside -32..31, TR p. A-36) |
 | 32-bit values out of range (`DM(0x100000000, I5)`, `L0 = 0x100000000`, `M0 = -0x80000001`) | accepts and clamps | rejected |
 | same-DAG transfers (`I1 = DM(M0, I0)`, `I1 = DM(2, I0)`, `L7 = DM(0, I7)`) | accepts | rejected (TR p. A-33 forbids the same DAG; v0.9 moves DAG registers only via Type 14) |
+| `EXP`, `EXP (EX)`, `LEFTZ`, `LEFTO`, `FPACK`, `FUNPACK` (TR Table B-6) | accepts (corpus f04_fixed.asm 58/59, f10_misc.asm 20/21) | rejected: DOMAIN_V10 s.1 |
+| shifter op + data move (`IF GT R2 = LSHIFT R6 BY 30, DM(I4, M4) = R0`, TR p. A-39; also `BY Ry` + move, Types 3/4) | accepts (TR A-39/A-40) | rejected: Type 6 with a data access and compute + move are outside v0.10 |
+| `IF SV`, `IF SZ`, `IF NOT SV`, `IF NOT SZ` (e.g. `IF NOT SZ R3 = FEXT R1 BY 8:4`, TR p. A-39) | accepts | rejected: DOMAIN_V10 (the SV/SZ conditions wait for HV-shsv, HV-orsz) |
+| `Rn = Rm OR LSHIFT ...` with Rm != Rn | n/a | rejected: TR Table B-6 writes `Rn = Rn OR ...`; RN is both source and result (TR p. B-2) |
+| `Rn = Rn OR ROT/BSET/FEXT ...` | n/a | rejected: Table B-6 has OR forms of LSHIFT, ASHIFT and FDEP only |
+| `<data8>` outside -128..127 (`BY 128`, `BY 0xFF`) | n/a | rejected (TR p. B-65: -128..127; not wrapped) |
+| bit6 or len6 outside 0..63 (`BY 64:4`, `BY -1:4`) | n/a | rejected (6-bit fields, TR p. A-40). len6 = 0 and bit6 + len6 > 32 are accepted: they are execute-level `unsupported_number` (DOMAIN_V10 s.3) |
+| `LSHIFT Rx BY 4:8`, `FEXT Rx BY 8`, `(SE)` on a non-field op, `(EX)` on FEXT | n/a | rejected (TR Table B-6 operand forms) |
+| a shifter op inside a multifunction (`R0 = LSHIFT R1 BY R2, F3 = F4 + F5`) | n/a | rejected: TR p. B-94 lists no shifter multifunction |
+| an immediate shifter op as a branch compute (`JUMP (PC, 3), R2 = LSHIFT R3 BY 4`) | n/a | rejected: immediate shifts are Type 6 only (TR p. B-63) |
+| `R0 = BTST R1 BY R2` | n/a | rejected: BTST writes no register |
 
 The 2337 accepted corpus rows match the TR-derived words bit for bit (2319 before v0.9; the 9 new v1
 rows per table are the Type 3/4/17 rows of f05_memory.asm and f01_moves.asm). Every disagreement with

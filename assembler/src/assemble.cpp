@@ -1,5 +1,5 @@
 // SHARC Lab assembler lane (D-028): text assembler. Syntax from the TR instruction pages
-// (Appendix A/B) restricted to contract v0.3-v0.9; spellings as used by the V-kernel listings,
+// (Appendix A/B) restricted to contract v0.3-v0.10; spellings as used by the V-kernel listings,
 // sharc-kc and the g21k corpora. Every rejection carries a diagnostic (assembler/ENCODING.md).
 #include "lab_assembler/assemble.hpp"
 
@@ -20,10 +20,14 @@
 namespace lab::assembler {
 namespace {
 
-using lab::v9::Cond;
-using lab::v9::Dag;
-using lab::v9::Instruction;
-using lab::v9::Op;
+using lab::v10::Cond;
+using lab::v10::Dag;
+using lab::v10::Instruction;
+using lab::v10::Op;
+
+bool is_shift_imm(Op op) {
+  return static_cast<int>(op) >= static_cast<int>(Op::lshift_i) && static_cast<int>(op) <= static_cast<int>(Op::fext_se_i);
+}
 
 struct AsmError : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -254,7 +258,18 @@ std::string hexs(std::int64_t v) {
 }
 
 // ---------------------------------------------------------------- compute terms
-enum class TK { mul, add, sub, add_ci, sub_ci, pass, not_, abs, neg, min, max, clip, and_, or_, xor_, fix, trunc, flt, comp };
+enum class TK { mul, add, sub, add_ci, sub_ci, pass, not_, abs, neg, min, max, clip, and_, or_, xor_, fix, trunc, flt, comp,
+                shift };
+
+// Shifter term (contract v0.10, TR Table B-6). `sh` indexes the ops in lab::v10::Op order from
+// lshift_r (0) to fext_se_r (14); the Type 6 op is the same index from lshift_i.
+struct Shift {
+  int sh = 0;
+  bool imm = false;        // BY <data8> or BY <bit6>:<len6> (Type 6); otherwise BY Ry
+  std::uint32_t field = 0; // raw 12-bit {DATAEX, DATA} for Type 6
+  Reg z{};                 // the Rn on the right of an OR form
+  bool orform = false;
+};
 
 struct Term {
   TK k = TK::add;
@@ -262,7 +277,82 @@ struct Term {
   bool has_d = true, has_y = false;
   std::string mod;  // multiplier modifier, upper case, without parentheses
   std::string name; // spelling for diagnostics
+  Shift s{};
 };
+
+const std::set<std::string>& shifter_words() {
+  static const std::set<std::string> s = {"LSHIFT", "ASHIFT", "ROT", "BCLR", "BSET", "BTGL", "BTST", "FDEP", "FEXT"};
+  return s;
+}
+const std::set<std::string>& excluded_shifter_words() {
+  static const std::set<std::string> s = {"EXP", "LEFTZ", "LEFTO", "FPACK", "FUNPACK"};
+  return s;
+}
+
+// Parses "<W> Rx BY Ry|<data8>|<bit6>:<len6> [(SE)]" with the cursor at W (TR Table B-6, pp. B-63/B-64).
+void parse_shift(Cursor& c, Term& t, bool orform) {
+  const Tok& wt = c.next();
+  const std::string w = wt.up;
+  const bool field = (w == "FDEP" || w == "FEXT");
+  t.k = TK::shift;
+  t.name = (orform ? "OR " : "") + w;
+  t.s.orform = orform;
+  t.x = operand(c, "x operand");
+  if (c.end()) fail(w + " needs 'BY Ry' or an immediate operand (TR Table B-6)");
+  c.expect("BY", ("BY after " + w + " Rx").c_str());
+  if (c.end()) fail("missing operand after BY");
+  if (dreg_of(c.peek())) {
+    t.y = *dreg_of(c.next());
+    t.has_y = true;
+  } else if (auto v = int_literal(c)) {
+    t.s.imm = true;
+    if (c.accept(":")) {
+      auto len = int_literal(c);
+      if (!len) fail("expected <len6> after ':' in BY <bit6>:<len6>");
+      if (!field) fail(w + " takes BY Ry or BY <data8>; <bit6>:<len6> is the FDEP/FEXT operand (TR Table B-6)");
+      if (*v < 0 || *v > 63 || *len < 0 || *len > 63)
+        fail("BY " + std::to_string(*v) + ":" + std::to_string(*len) +
+             ": bit6 and len6 must be in 0..63 (6-bit fields of the 12-bit immediate, TR p. A-40)");
+      t.s.field = static_cast<std::uint32_t>(*v) | (static_cast<std::uint32_t>(*len) << 6);
+    } else {
+      if (field) fail(w + " takes BY Ry or BY <bit6>:<len6>, not a single immediate (TR Table B-6)");
+      if (*v < -128 || *v > 127) fail("BY " + std::to_string(*v) + ": <data8> must be in -128..127 (TR p. B-65; 8-bit DATA, TR p. A-40)");
+      // DATAEX (imm[11:8]) = sign extension of DATA[7] (DOMAIN_V10 s.1).
+      t.s.field = (static_cast<std::uint32_t>(*v) & 0xFFu) | (*v < 0 ? 0xF00u : 0u);
+    }
+  } else {
+    const Tok& b = c.peek();
+    if (other_uregs().count(b.up)) fail("BY " + b.raw + ": the shifter y operand is R0-R15 or an immediate");
+    fail("expected Ry or an immediate after BY, got '" + b.raw + "'");
+  }
+  bool se = false;
+  if (c.is("(")) {
+    c.next();
+    const Tok& m = c.next();
+    if (m.up == "SE") {
+      if (!field) fail("(SE) applies to FDEP and FEXT only (TR Table B-6)");
+      se = true;
+    } else if (m.up == "EX") {
+      fail("(EX) belongs to EXP, which is outside contract v0.10 (DOMAIN_V10 s.1)");
+    } else {
+      fail("unknown shifter modifier '(" + m.raw + ")'");
+    }
+    c.expect(")", "')' after (SE");
+  }
+  if (c.is(",")) fail("internal: clause not split");
+  c.expect_end(("after " + w + " Rx BY ...").c_str());
+  int sh = 0;
+  if (w == "LSHIFT") sh = orform ? 3 : 0;
+  else if (w == "ASHIFT") sh = orform ? 4 : 1;
+  else if (w == "ROT") sh = 2;
+  else if (w == "BCLR") sh = 5;
+  else if (w == "BSET") sh = 6;
+  else if (w == "BTGL") sh = 7;
+  else if (w == "BTST") sh = 8;
+  else if (w == "FDEP") sh = orform ? (se ? 12 : 11) : (se ? 10 : 9);
+  else sh = se ? 14 : 13;  // FEXT
+  t.s.sh = sh;
+}
 
 Term parse_term(const std::vector<Tok>& toks) {
   Cursor c(toks);
@@ -280,6 +370,11 @@ Term parse_term(const std::vector<Tok>& toks) {
     t.has_d = false;
     t.has_y = true;
     t.name = "COMP";
+    return t;
+  }
+  if (c.is("BTST")) {
+    parse_shift(c, t, false);
+    t.has_d = false;
     return t;
   }
   const Tok& dt = c.next();
@@ -312,6 +407,12 @@ Term parse_term(const std::vector<Tok>& toks) {
   };
   if (k.kind == Tok::ident && !dreg_of(k)) {
     const std::string w = k.up;
+    if (w == "BTST") fail("BTST writes no register: write BTST Rx BY ... without a destination (TR Table B-6)");
+    if (shifter_words().count(w)) {
+      parse_shift(c, t, false);
+      return t;
+    }
+    if (excluded_shifter_words().count(w)) fail(w + " is outside contract v0.10 (DOMAIN_V10 s.1, TR Table B-6)");
     if (w == "PASS" || w == "NOT" || w == "ABS") {
       c.next();
       if (w == "ABS" && c.is("(")) fail("ABS (Fx +/- Fy) is outside the contract (DOMAIN_V8 s.1)");
@@ -412,6 +513,17 @@ Term parse_term(const std::vector<Tok>& toks) {
     if (c.is("-")) fail("Rx - Ry - <x> is not a TR form (TR Table B-1)");
     fail("unexpected '" + c.peek().raw + "' after Rx - Ry");
   }
+  if (op.up == "OR" && shifter_words().count(c.peek().up)) {
+    const std::string w = c.peek().up;
+    if (w != "LSHIFT" && w != "ASHIFT" && w != "FDEP")
+      fail("Rn = Rn OR " + w + " is not a TR form (Table B-6 has OR forms of LSHIFT, ASHIFT and FDEP only)");
+    const Reg z = t.x;
+    parse_shift(c, t, true);
+    t.s.z = z;
+    if (z.n != t.d.n || z.p != t.d.p)
+      fail("the OR form must name the same register on both sides: Rn = Rn OR " + w + " ... (TR Table B-6)");
+    return t;
+  }
   if (op.up == "AND" || op.up == "OR" || op.up == "XOR") {
     t.y = operand(c, "y operand");
     t.has_y = true;
@@ -511,6 +623,17 @@ Instruction single_instruction(const Term& t) {
       if (p != (t.has_y ? "FRR" : "FR")) mix(t.has_y ? "Fn = FLOAT Rx BY Ry" : "Fn = FLOAT Rx");
       if (t.has_y) set3(Op::float_by_i32); else set2(Op::float_i32);
       break;
+    case TK::shift: {
+      // The shifter works on the fixed-point field (TR p. B-63): every register is written R.
+      if (p.find('F') != std::string::npos || (t.s.orform && t.s.z.p != 'R'))
+        fail("F/R prefix mixture: shifter operands are fixed-point; write R registers (TR p. B-63, Table B-6)");
+      const int base = static_cast<int>(t.s.imm ? Op::lshift_i : Op::lshift_r);
+      i.op = static_cast<Op>(base + t.s.sh);
+      i.rn = t.has_d ? t.d.n : 0;
+      i.rx = t.x.n;
+      if (t.s.imm) i.imm = t.s.field; else i.ry = t.y.n;
+      break;
+    }
     case TK::comp:
       if (p == "FF") i.op = Op::comp_f32; else if (p == "RR") i.op = Op::comp_i32; else mix("COMP(Fx, Fy) or COMP(Rx, Ry)");
       i.rx = t.x.n;
@@ -534,16 +657,27 @@ void check_banks(const Term& m, const Term& a) {
 Instruction compute_instruction(const std::vector<std::vector<Tok>>& clauses, std::size_t from) {
   const std::size_t n = clauses.size() - from;
   std::vector<Term> t;
+  bool any_shift = false;
+  for (std::size_t k = from; k < clauses.size(); ++k)
+    for (const auto& tk : clauses[k])
+      if (shifter_words().count(tk.up)) any_shift = true;
   for (std::size_t k = from; k < clauses.size(); ++k) {
     const auto& cl = clauses[k];
     if (!cl.empty() && (cl[0].up == "DM" || cl[0].up == "PM" ||
-                        (cl.size() >= 3 && cl[1].up == "=" && (cl[2].up == "DM" || cl[2].up == "PM"))))
+                        (cl.size() >= 3 && cl[1].up == "=" && (cl[2].up == "DM" || cl[2].up == "PM")))) {
+      if (any_shift)
+        fail("shifter op with a parallel data access (Type 6 with data access, Types 3/4) is outside contract v0.10 "
+             "(DOMAIN_V10 s.1)");
       fail("compute with a parallel data move (Types 1/3/4/10) is outside the contract (DOMAIN_V9 s.1: COMPUTE = 0)");
+    }
     if (!cl.empty() && cl[0].up == "ELSE") fail("ELSE must come directly after the branch clause");
     if (!cl.empty() && cl[0].up == "NOP") fail("NOP is not a compute; omit the clause");
     t.push_back(parse_term(cl));
   }
   if (n == 1) return single_instruction(t[0]);
+  for (const Term& x : t)
+    if (x.k == TK::shift)
+      fail("shifter operations are never multifunction (TR p. B-94 lists ALU/multiplier forms only; DOMAIN_V10 s.1)");
   if (n > 3) fail("too many parallel operations");
   Instruction i{};
   if (t[0].k == TK::mul) {
@@ -607,10 +741,14 @@ Cond parse_cond(Cursor& c) {
   if (w == "GT") return Cond::gt;
   static const std::set<std::string> known = {"AC", "AV", "MV", "MS", "SV", "SZ", "FLAG0_IN", "FLAG1_IN", "FLAG2_IN",
                                               "FLAG3_IN", "TF", "BM", "NBM", "LCE", "FOREVER"};
+  if (w == "SV" || w == "SZ")
+    fail("condition " + t.raw + " is outside contract v0.10 (DOMAIN_V10: the SV/SZ conditions wait for the HV checks)");
   if (w == "NOT") {
     const Tok& n = c.next();
     if (n.up == "EQ" || n.up == "NE" || n.up == "LT" || n.up == "GE" || n.up == "LE" || n.up == "GT")
       fail("IF NOT " + n.raw + " is not a SHARC condition (UM Table 3-4)");
+    if (n.up == "SV" || n.up == "SZ")
+      fail("condition NOT " + n.raw + " is outside contract v0.10 (DOMAIN_V10: the SV/SZ conditions wait for the HV checks)");
     fail("condition NOT " + n.raw + " is outside the contract (TRUE EQ NE LT GE LE GT)");
   }
   if (w == "FOREVER") fail("FOREVER is a DO UNTIL termination, not an IF condition (UM Table 3-4); outside the contract");
@@ -710,6 +848,9 @@ Parsed parse_branch(const std::vector<std::vector<Tok>>& clauses, Cond cond, boo
       if (rest[0].empty()) fail("ELSE without a compute");
     }
     comp = compute_instruction(rest, 0);
+    if (is_shift_imm(comp.op))
+      fail("an immediate shifter operand is Type 6 only and cannot be a branch compute; write BY Ry (TR p. B-63, "
+           "DOMAIN_V10 s.1)");
   }
   if (has_else && (!explicit_if || cond == Cond::always))
     fail("ELSE requires a condition other than TRUE (TR pp. A-48, A-55)");
@@ -1136,7 +1277,7 @@ Parsed parse_instruction(const std::vector<Tok>& toks) {
   }
   if (w == "ELSE") fail("ELSE is only allowed after a JUMP/CALL (PC, n) or RTS clause");
   static const std::set<std::string> other = {"IDLE", "IDLE16", "EMUIDLE", "RFRAME", "CJUMP", "MODIFY", "BITREV",
-                                              "PUSH", "POP", "BIT", "FLUSH", "BTST", "UNTIL"};
+                                              "PUSH", "POP", "BIT", "FLUSH", "UNTIL"};
   if (other.count(w)) fail(clauses[0][0].raw + " is outside the contract");
   return parse_move_or_compute(clauses, cond, explicit_if);
 }
@@ -1213,6 +1354,26 @@ struct Pending {
   std::optional<Fixup> fix;
 };
 
+// Item::ins: the v0.9 view of a v0.10 instruction. v0.10-only op or cop values become 63, which lies in
+// the range of lab::v9::Op but names no enumerator, so the projection never equals a decoded v0.9 word.
+lab::v9::Instruction v9_projection(const Instruction& i) {
+  constexpr int kV9Ops = static_cast<int>(lab::v9::Op::dag_store_abs) + 1;
+  static_assert(kV9Ops <= 63, "v0.9 sentinel op value");
+  auto op9 = [](Op o) {
+    const int v = static_cast<int>(o);
+    return static_cast<lab::v9::Op>(v < kV9Ops ? v : 63);
+  };
+  lab::v9::Instruction r{};
+  r.op = op9(i.op);
+  r.cond = static_cast<lab::v9::Cond>(static_cast<int>(i.cond));
+  r.rn = i.rn; r.rx = i.rx; r.ry = i.ry; r.ireg = i.ireg; r.imm = i.imm; r.delayed = i.delayed;
+  r.ra = i.ra; r.rs = i.rs; r.rxa = i.rxa; r.rya = i.rya;
+  r.cop = op9(i.cop);
+  r.else_compute = i.else_compute; r.count = i.count; r.mreg = i.mreg;
+  r.dag = static_cast<lab::v9::Dag>(static_cast<int>(i.dag));
+  return r;
+}
+
 using Lookup = std::function<std::optional<std::pair<std::uint32_t, bool>>(const std::string&)>;
 
 // Resolves a fixup and encodes. Throws AsmError.
@@ -1227,29 +1388,30 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
     switch (fix->kind) {
       case RelocKind::abs24:
         if (value > 0xFFFFFF) fail("branch target " + fix->symbol + " = " + hexs(value) + " outside 24 bits");
-        it.ins.imm = value;
+        it.ins10.imm = value;
         break;
       case RelocKind::pcrel24:
         if (frame.object_style) {
           if (value > 0xFFFFFF) fail("symbol " + fix->symbol + " outside 24 bits");
-          it.ins.imm = value;  // asm21k object field: raw symbol value, linker subtracts P
+          it.ins10.imm = value;  // asm21k object field: raw symbol value, linker subtracts P
         } else {
           if (rel < -0x800000 || rel > 0x7FFFFF) fail("PC-relative distance to " + fix->symbol + " outside the 24-bit range");
-          it.ins.imm = static_cast<std::uint32_t>(rel) & 0xFFFFFFu;
+          it.ins10.imm = static_cast<std::uint32_t>(rel) & 0xFFFFFFu;
         }
         break;
       case RelocKind::pcrel6:
         if (external) fail("6-bit PC-relative branch to external symbol " + fix->symbol + " is not supported");
         if (rel < -32 || rel > 31) fail("6-bit PC-relative distance to " + fix->symbol + " = " + std::to_string(rel) + " outside -32..31 (TR p. A-51)");
-        it.ins.imm = static_cast<std::uint32_t>(rel) & 0x3Fu;
+        it.ins10.imm = static_cast<std::uint32_t>(rel) & 0x3Fu;
         break;
     }
     if (relocs) relocs->push_back(Reloc{it.addr, index, fix->symbol, fix->kind, external, value});
   }
-  Encoded e = encode(it.ins);
+  Encoded e = encode(it.ins10);
   if (e.error != EncodeError::ok) fail(std::string("internal encoder rejection (") + to_string(e.error) + "): " + e.reason);
   it.word = *e.word;
   it.ok = true;
+  it.ins = v9_projection(it.ins10);
 }
 
 }  // namespace
@@ -1270,7 +1432,7 @@ Item assemble_statement(std::string_view statement, std::uint32_t addr, const st
   try {
     const auto toks = lex(s, 1);
     Parsed p = parse_instruction(toks);
-    it.ins = p.ins;
+    it.ins10 = p.ins;
     Lookup lookup = [&](const std::string& sym) -> std::optional<std::pair<std::uint32_t, bool>> {
       for (const auto& [k, v] : labels)
         if (upper(k) == upper(sym)) return std::make_pair(v, false);
@@ -1389,7 +1551,7 @@ Program assemble(std::string_view source, const Options& opt) {
     p.item.text = text;
     try {
       Parsed parsed = parse_instruction(body);
-      p.item.ins = parsed.ins;
+      p.item.ins10 = parsed.ins;
       p.fix = parsed.fix;
     } catch (const AsmError& e) {
       p.item.error = e.what();

@@ -1,4 +1,4 @@
-// assembler.roundtrip: random valid lab::v9::Instructions (seeded) -> encode(). Checks, without any
+// assembler.roundtrip: random valid lab::v10::Instructions (seeded) -> encode(). Checks, without any
 // decoder: (1) every valid instruction encodes; (2) structural fields of the word (type code,
 // COND, register nibbles, immediates) sit where the TR figures put them, written out here
 // independently of encode.cpp; (3) injectivity: two different instructions never share a word;
@@ -17,10 +17,10 @@
 #include "lab_assembler/encode.hpp"
 
 namespace la = lab::assembler;
-using lab::v9::Cond;
-using lab::v9::Dag;
-using lab::v9::Instruction;
-using lab::v9::Op;
+using lab::v10::Cond;
+using lab::v10::Dag;
+using lab::v10::Instruction;
+using lab::v10::Op;
 using u64 = std::uint64_t;
 
 namespace {
@@ -34,9 +34,14 @@ constexpr Op kComputeOps[] = {Op::mul_f32, Op::mul_ssfr, Op::add_f32, Op::sub_f3
                               Op::add_ci_i32, Op::sub_ci_i32, Op::pass_i32, Op::comp_i32, Op::and_i32, Op::or_i32,
                               Op::xor_i32, Op::not_i32, Op::min_i32, Op::max_i32, Op::clip_i32, Op::abs_f32, Op::neg_f32,
                               Op::min_f32, Op::max_f32, Op::fix_f32, Op::trunc_f32, Op::fix_by_f32, Op::trunc_by_f32,
-                              Op::float_i32, Op::float_by_i32};
+                              Op::float_i32, Op::float_by_i32,
+                              // v0.10 shifter, Ry form (Type 2 CU = 10, and cop of Types 9/11)
+                              Op::lshift_r, Op::ashift_r, Op::rot_r, Op::or_lshift_r, Op::or_ashift_r, Op::bclr_r,
+                              Op::bset_r, Op::btgl_r, Op::btst_r, Op::fdep_r, Op::fdep_se_r, Op::or_fdep_r,
+                              Op::or_fdep_se_r, Op::fext_r, Op::fext_se_r};
+constexpr int kNumOps = static_cast<int>(Op::fext_se_i) + 1;
 constexpr unsigned kNumCompute = sizeof kComputeOps / sizeof kComputeOps[0];
-constexpr unsigned kCondCode[] = {31, 0, 16, 1, 17, 2, 18};  // UM Table 3-4, in lab::v9::Cond order
+constexpr unsigned kCondCode[] = {31, 0, 16, 1, 17, 2, 18};  // UM Table 3-4, in lab::v10::Cond order
 constexpr const char* kCondText[] = {"TRUE", "EQ", "NE", "LT", "GE", "LE", "GT"};
 
 bool is_compute(Op op) {
@@ -49,6 +54,15 @@ bool one_operand(Op op) {
          op == Op::fix_f32 || op == Op::trunc_f32 || op == Op::float_i32;
 }
 bool is_comp(Op op) { return op == Op::comp_f32 || op == Op::comp_i32; }
+// v0.10 shifter (TR Table B-6). Ops listed from lshift_* to fext_se_* in the same order for _r and _i.
+bool is_shift_r(Op op) { return static_cast<int>(op) >= static_cast<int>(Op::lshift_r) && static_cast<int>(op) <= static_cast<int>(Op::fext_se_r); }
+bool is_shift_i(Op op) { return static_cast<int>(op) >= static_cast<int>(Op::lshift_i) && static_cast<int>(op) <= static_cast<int>(Op::fext_se_i); }
+int shift_index(Op op) { return static_cast<int>(op) - static_cast<int>(is_shift_i(op) ? Op::lshift_i : Op::lshift_r); }
+bool is_btst(Op op) { return op == Op::btst_r || op == Op::btst_i; }
+bool is_field(Op op) { return (is_shift_r(op) || is_shift_i(op)) && shift_index(op) >= 9; }  // fdep*, or_fdep*, fext*
+// Table B-6 OPCODE per shift_index, written out again here (independent of encode.cpp).
+constexpr unsigned kShiftOpcode[15] = {0x00, 0x04, 0x08, 0x20, 0x24, 0xC4, 0xC0, 0xC8, 0xCC, 0x44, 0x4C, 0x64, 0x6C, 0x40, 0x48};
+bool no_rn(Op op) { return is_comp(op) || is_btst(op); }
 bool is_multi(Op op) { return op == Op::mf_mul_add || op == Op::mf_mul_sub || op == Op::addsub_f32 || op == Op::mf_mul_addsub; }
 bool branch_with_compute(Op op) { return op == Op::rts || op == Op::jump_pc6 || op == Op::call_pc6; }
 bool is_t3(Op op) { return op == Op::dm_load_post || op == Op::dm_store_post || op == Op::dm_load_pre || op == Op::dm_store_pre; }
@@ -71,7 +85,7 @@ void gen_compute(Instruction& i, Op op) {
     i.ra = rnd(16);
     do i.rs = rnd(16); while (i.rs == i.ra);
     i.rxa = rnd(16); i.rya = rnd(16);
-  } else if (is_comp(op)) {
+  } else if (no_rn(op)) {
     i.rx = rnd(16); i.ry = rnd(16);
   } else if (one_operand(op)) {
     i.rn = rnd(16); i.rx = rnd(16);
@@ -82,8 +96,21 @@ void gen_compute(Instruction& i, Op op) {
 
 Instruction gen() {
   Instruction i{};
-  i.op = static_cast<Op>(rnd(59));
+  i.op = static_cast<Op>(rnd(kNumOps));
   const Op op = i.op;
+  if (is_shift_i(op)) {
+    // Type 6: imm = {DATAEX, DATA}; data8 ops need DATAEX = sext(DATA[7]); field ops any bit6:len6.
+    i.rn = is_btst(op) ? 0 : rnd(16);
+    i.rx = rnd(16);
+    if (is_field(op)) {
+      i.imm = rnd(4096);
+    } else {
+      const unsigned d = rnd(256);
+      i.imm = d | ((d & 0x80) ? 0xF00u : 0u);
+    }
+    i.cond = static_cast<Cond>(rnd(7));
+    return i;
+  }
   if (is_compute(op)) {
     gen_compute(i, op);
     i.cond = static_cast<Cond>(rnd(7));
@@ -146,7 +173,7 @@ unsigned type_code(Op op) {  // bits 47-40; 0x100 = Type 15 (fields in 44-40)
     case Op::dag_store_abs: return 0x11;
     case Op::dm_load_post: case Op::dm_store_post: case Op::dm_load_pre: case Op::dm_store_pre: return 0x200;  // A-34
     case Op::dm_load_post6: case Op::dm_store_post6: case Op::dm_load_pre6: case Op::dm_store_pre6: return 0x300;  // A-36
-    default: return 0x01;                             // A-32
+    default: return is_shift_i(op) ? 0x02 : 0x01;     // Type 6 A-40, else Type 2 A-32
   }
 }
 
@@ -174,6 +201,12 @@ bool structural(const Instruction& i, u64 w) {
                     bits(32, 27) == i.imm && bits(26, 23) == i.rn && bits(22, 0) == 0,
                 "Type 4 fields");
   if (!need(bits(47, 40) == tc, "type code")) return false;
+  if (is_shift_i(i.op))  // A-40: COND 37-33, DATAEX 30-27, SHIFTOP 21-16 = OPCODE[7:2], DATA 15-8, RN 7-4, RX 3-0
+    return need(bits(39, 38) == 0 && bits(37, 33) == kCondCode[static_cast<int>(i.cond)] && bits(32, 31) == 0 &&
+                    bits(30, 27) == (i.imm >> 8) && bits(26, 22) == 0 &&
+                    bits(21, 16) == (kShiftOpcode[shift_index(i.op)] >> 2) && bits(15, 8) == (i.imm & 0xFF) &&
+                    bits(7, 4) == i.rn && bits(3, 0) == i.rx,
+                "Type 6 fields");
   if (is_dag(i.op))  // Table A-9 p. A-26: class nibble I 1, M 2, L 3, B 4
     return need(bits(39, 36) == static_cast<unsigned>(i.dag) && bits(35, 32) == i.ireg && bits(31, 0) == i.imm,
                 "DAG ureg fields");
@@ -216,8 +249,10 @@ bool structural(const Instruction& i, u64 w) {
     return need(bits(22, 16) == 0x0F && bits(15, 12) == i.rs && bits(11, 8) == i.ra && bits(7, 4) == i.rxa &&
                     bits(3, 0) == i.rya,
                 "dual add/sub");
-  const bool mul = (cop == Op::mul_f32 || cop == Op::mul_ssfr);  // B-2
-  return need(bits(22, 22) == 0 && bits(21, 20) == b(mul) && bits(11, 8) == (is_comp(cop) ? 0 : i.rn) && bits(7, 4) == i.rx &&
+  const bool mul = (cop == Op::mul_f32 || cop == Op::mul_ssfr);  // B-2: CU 00 ALU, 01 multiplier, 10 shifter
+  const unsigned cu = is_shift_r(cop) ? 2u : b(mul);
+  if (is_shift_r(cop) && !need(bits(19, 12) == kShiftOpcode[shift_index(cop)], "shifter OPCODE (Table B-6)")) return false;
+  return need(bits(22, 22) == 0 && bits(21, 20) == cu && bits(11, 8) == (no_rn(cop) ? 0 : i.rn) && bits(7, 4) == i.rx &&
                   bits(3, 0) == (one_operand(cop) ? 0 : i.ry),
               "single-function compute");
 }
@@ -271,8 +306,22 @@ std::string compute_text(const Instruction& i, Op op) {
     case Op::mf_mul_addsub:
       return F(i.rn) + " = " + F(i.rx) + " * " + F(i.ry) + ", " + F(i.ra) + " = " + F(i.rxa) + " + " + F(i.rya) + ", " +
              F(i.rs) + " = " + F(i.rxa) + " - " + F(i.rya);
-    default: return "?";
+    default: break;
   }
+  if (is_shift_r(op) || is_shift_i(op)) {
+    static const char* const kWord[15] = {"LSHIFT", "ASHIFT", "ROT", "LSHIFT", "ASHIFT", "BCLR", "BSET", "BTGL", "BTST",
+                                          "FDEP", "FDEP", "FDEP", "FDEP", "FEXT", "FEXT"};
+    const int k = shift_index(op);
+    const bool orf = (k == 3 || k == 4 || k == 11 || k == 12), se = (k == 10 || k == 12 || k == 14);
+    std::string y;
+    if (is_shift_r(op)) y = R(i.ry);
+    else if (is_field(op)) y = std::to_string(i.imm & 0x3F) + ":" + std::to_string(i.imm >> 6);
+    else y = std::to_string(static_cast<int>(static_cast<std::int8_t>(i.imm & 0xFF)));
+    std::string t = std::string(kWord[k]) + " " + R(i.rx) + " BY " + y + (se ? " (SE)" : "");
+    if (orf) t = R(i.rn) + " OR " + t;
+    return is_btst(op) ? t : R(i.rn) + " = " + t;
+  }
+  return "?";
 }
 
 std::int32_t s24(std::uint32_t v) { return static_cast<std::int32_t>(v << 8) >> 8; }
@@ -355,10 +404,11 @@ bool mutate_unused(Instruction& i) {
   const bool bwc = branch_with_compute(i.op);
   const Op regs = bwc ? i.cop : i.op;  // whose register fields are in use
   const unsigned tc = type_code(i.op);
+  const bool shift_i = is_shift_i(i.op);
   const bool regless = regs == Op::nop || regs == Op::jump || regs == Op::call || regs == Op::jump_pc || regs == Op::call_pc ||
                        regs == Op::do_lce;
   for (int tries = 0; tries < 30; ++tries) {
-    switch (rnd(15)) {
+    switch (rnd(16)) {
       case 0: if (i.op != Op::dm_load && i.op != Op::dm_store && !is_v9(i.op)) { i.ireg = 1 + rnd(7); return true; } break;
       case 1: if (i.op != Op::do_lce) { i.count = 1 + rnd(100); return true; } break;
       case 2: if (tc != 0x06 && tc != 0x07 && !bwc) { i.delayed = true; return true; } break;
@@ -375,11 +425,11 @@ bool mutate_unused(Instruction& i) {
       case 7: if (regs != Op::addsub_f32 && regs != Op::mf_mul_addsub) { i.rs = 1 + rnd(15); return true; } break;
       case 8: if (!is_multi(regs)) { i.ra = 1 + rnd(15); return true; } break;
       case 9: if (!is_multi(regs)) { i.rya = 1 + rnd(15); return true; } break;
-      case 10: if (is_comp(regs) || regs == Op::addsub_f32 || regless || i.op == Op::do_lce_r || is_dag(i.op)) { i.rn = 1 + rnd(15); return true; } break;
+      case 10: if (no_rn(regs) || regs == Op::addsub_f32 || regless || i.op == Op::do_lce_r || is_dag(i.op)) { i.rn = 1 + rnd(15); return true; } break;
       case 11:
         if (one_operand(regs) || regs == Op::addsub_f32 || regless || i.op == Op::dm_load || i.op == Op::dm_store ||
             i.op == Op::dm_load_abs || i.op == Op::dm_store_abs || i.op == Op::load_imm || i.op == Op::do_lce_r ||
-            is_v9(i.op)) {
+            is_v9(i.op) || shift_i) {
           i.ry = 1 + rnd(15);
           return true;
         }
@@ -387,6 +437,9 @@ bool mutate_unused(Instruction& i) {
       case 12: if (!is_t3(i.op)) { i.mreg = 1 + rnd(7); return true; } break;
       case 13: if (!is_dag(i.op)) { i.dag = static_cast<Dag>(1 + rnd(4)); return true; } break;
       case 14: if (is_v9(i.op)) { i.rx = 1 + rnd(15); return true; } break;
+      case 15:  // Type 6 data8: DATAEX != sext(DATA[7]) (DOMAIN_V10 s.1), or imm beyond 12 bits
+        if (shift_i) { i.imm = is_field(i.op) ? i.imm | 0x1000u : i.imm ^ (0x100u << rnd(4)); return true; }
+        break;
     }
   }
   return false;
@@ -440,7 +493,7 @@ int main(int argc, char** argv) {
       const la::Item ot = la::assemble_statement(s, 0x9000);
       const la::Encoded te = la::encode(t15);
       ++texts;
-      if (!ot.ok || !te.word || ot.word != *te.word || ot.ins.op != t15.op) {
+      if (!ot.ok || !te.word || ot.word != *te.word || ot.ins10.op != t15.op) {
         ++failures;
         std::printf("FAIL seed %llu #%ld: overlap text '%s' -> %s, want Type 15 %s\n", seed, n, s.c_str(),
                     ot.ok ? la::hex12(ot.word).c_str() : ot.error.c_str(), te.word ? la::hex12(*te.word).c_str() : "-");
