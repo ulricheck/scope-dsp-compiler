@@ -1321,3 +1321,24 @@ Merged through `integration/g2` into main at this commit.
   7 fork tests and the 3 kit rehearsals, with none skipped.
 - **Gate:** `scripts/g4p.sh` 466/466 in Debug and Release, required tests not skipped; the fork clone is
   clean afterwards.
+
+## 2026-12-28 · Studio results T0/T1/T2 (OBS), finding R1
+
+- Details are in HARDWARE-VALIDATION.md.
+- **Passed:** preflight, T0 (18/18 modules; installed loader = kit relocation at the real placement),
+  T1 (3/3 cycles exactly as predicted) and cleanup.
+- **T2:** 103/136 rows. The integer, fixed-point and shifter kernels are 40/40 exact. Every mismatch is
+  in a float kernel, by 1–3 ulp.
+- **Finding R1:** the float mismatches are explained exactly by MODE1 RND32 = 0 (32/32 rows of the four
+  pure-float kernels with an independent exact model, versus 23/32 under A-8). This means A-8 is
+  contradicted for floats on this card and OS. Pinned by `integration.studio.t2.rnd32` (with a
+  store-rule negative control).
+- **Kit:** unexpected errors are now written to the results. The first T1 attempt had been started
+  without the needed privileges (owner; the later steps ran under sudo) and had stopped without a log
+  entry.
+- **Consequence:**
+  - lab::v10 float results, the A8 float kernels and the oracle rows assume RND32 = 1. They stay
+    correct under that assumption, but they do not predict this card.
+  - The next contract step would add an RND32 = 0 mode (40-bit significand, store truncation) and
+    re-check the remaining 7 float kernels' 33 rows offline.
+  - This is an owner decision.

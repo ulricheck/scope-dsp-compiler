@@ -353,3 +353,8 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET lab_module_encode)
     set_tests_properties(${_name} PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   endforeach()
 endif()
+
+# Studio T2 result 2026-12-28 (OBS): RND32 finding pinned with an independent exact model (no build targets needed).
+add_test(NAME integration.studio.t2.rnd32
+         COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rnd32_check.py
+                 ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t2-20261228-182048.tsv)

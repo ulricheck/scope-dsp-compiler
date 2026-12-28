@@ -142,3 +142,53 @@ include/lab/DOMAIN_V10.md §6.
 
 **Priority:** HV-shsv, HV-orsz and HV-shiftop must be settled before the SV
 or SZ conditions are added to any contract.
+
+## Studio trials T0/T1/T2, 2026-12-28 (D-032), first hardware results
+
+- **Run:**
+  - Operator sharc-lab-verification01, on the studio PC: Debian 13, Python 3.13.5, pulsard board `pulsar2`,
+    44100 Hz.
+  - Tools checkout be1aacc (`fix/feedback-order`). The six pinned files are identical to fork 6a1f116.
+  - Kit built from main b32bc92 plus fix 5194289. Kit sha256 ec59f9a8…; expected.json sha256 8c54232e….
+- **Results:** tarball sha256 9aae7d6a… (70 files), kept outside the repo in
+  sharc-lab-external/studio/results/. The T2 rows are committed as
+  `integration/studio_kit/observed/t2-20261228-182048.tsv`.
+- **Preflight PASS (OBS):**
+  - DSP 3 empty: budget 1020 cycles, PM free 5473, DM free 6794.
+  - wclk advancing; the trace node is present.
+  - The sha256 of the six OS images is recorded; no images were copied.
+- **T0 PASS (OBS):**
+  - All 18 modules dry-link on DSP 3 against the real puls2os3.21k at PM 0x80ff / DM 0xc576.
+  - The installed loader's uploaded code and seg_mod words are identical to the kit's own relocation.
+  - Nothing is unresolved, the only patch is the exit, and _firstsync is set to the entry.
+- **T1 PASS (OBS):**
+  - Three load/unload cycles of labnoop on DSP 3. Each load gave +1 module, +3 cycles, −3 PM, −6 DM,
+    and _firstsync 0x8192 → 0x80ff. Each unload returned exactly to the baseline, with wclk alive.
+  - This confirms TRIAL-NOOP's predictions and the real loader path for a lab-written module.
+  - An earlier T1 attempt (18:15) stopped after the confirmation and before any load. The owner reports
+    it was started without the privileges the card needs; all later steps ran under sudo. The log
+    agrees: the status and peek reads succeeded, and the first write (the copy of labnoop.dsp into
+    /var/lib/snd-pulsar/dsp) did not happen. The kit did not log the error; it now does.
+- **T2: 103/136 rows equal, 33 mismatches (OBS):**
+  - Every module loaded, ran, moved its outputs to sync slots, unloaded, and returned DSP 3 to the
+    baseline. No error replies, and both slot halves always held the same word.
+  - **Integer, fixed-point and shifter kernels are exact:** bitcrush, field12, flagrot, iclamp and
+    gain_q31, 40/40 rows. This is the first hardware confirmation of the v0.10 shifter, of the
+    ALU/compare paths, and of the I7 double-buffer convention.
+  - **Every mismatch is in a float kernel, by 1–3 ulp.** In q31_pan the input path keeps more
+    precision than binary32 (0x5fffffff where binary32 gives 0x5fffff80).
+- **Finding R1 (TEST against OBS, `integration.studio.t2.rnd32`):**
+  - The independent exact model "MODE1 RND32 = 0" is: every float op rounds to nearest with a 32-bit
+    significand, a load zero-fills 8 bits, and the 32-bit DM store truncates.
+  - It reproduces all 32 rows of gain_f32, attenuverter, muladd and mixer2. RND32 = 1 (assumption A-8)
+    gets 23/32, and RND32 = 0 with a rounding store also gets 23/32.
+  - **HYP-R1:** the Pulsar II OS runs sync modules with MODE1 RND32 = 0. This contradicts A-8 for floats;
+    integer results are unaffected.
+  - The 7 compare and conversion kernels (clip_knee, clip_knee_abs, comp_knee, decay_nest, ms_width,
+    q31_pan, quant, shaper2) are consistent with R1 by sign and size of the difference. They need a lab
+    model with RND32 = 0 to be checked row by row.
+- **Not established:**
+  - MODE1 itself was not read; R1 is inferred from arithmetic.
+  - TRUNC = 0 is supported only indirectly: with TRUNC = 1, op rounding would be toward zero and gain_f32
+    would differ.
+  - A direct check needs a module that stores MODE1 to a sync output. That needs a new authorisation.

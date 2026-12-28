@@ -47,6 +47,14 @@ class Run:
         self.summary = open(os.path.join(self.dir, "summary.txt"), "a")
         self.fails = 0
         self.event("start", step=step, argv=sys.argv, kit=kit_manifest_hash())
+        prev = sys.excepthook
+
+        def hook(t, v, tb):  # an unexpected error (e.g. no write access to the DSP dir) ends up in the results
+            import traceback
+            self.event("exception", error="".join(traceback.format_exception(t, v, tb)))
+            self.say("aborted by an error: %r" % v, fail=True)
+            prev(t, v, tb)
+        sys.excepthook = hook
 
     def event(self, kind, **kv):
         kv.update(t=time.time(), kind=kind)
