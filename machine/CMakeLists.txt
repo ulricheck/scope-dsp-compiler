@@ -248,3 +248,34 @@ add_test(NAME machine.v9.random COMMAND machine_v9_random_test 21065 200000)
 add_test(NAME machine.v9.v8same COMMAND machine_v9_v8same_test 21065 200000)
 add_test(NAME machine.v9.seq COMMAND machine_v9_seq_test)
 add_test(NAME machine.v9.fields COMMAND machine_v9_fields_test)
+
+# ---- G3i: contract v0.10 (lab::v10::execute/step/run, D-030) -----------------
+# execute_v10.cpp references lab::v10::decode as an external symbol (decoder lane).
+target_sources(lab_machine PRIVATE execute_v10.cpp)
+
+# TEST-ONLY v10 stub decoder (table of logical instructions behind made-up words,
+# tag 0xDD). Never linked into lab_machine; integration links lab_decoder.
+add_library(machine_stub_decoder_v10 STATIC tests/stub_decoder_v10.cpp)
+target_link_libraries(machine_stub_decoder_v10 PUBLIC lab_contract)
+set_target_properties(machine_stub_decoder_v10 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder_v10 PRIVATE ${LAB_MACHINE_WARNINGS})
+
+foreach(t IN ITEMS shift random cop v9same fields)
+  add_executable(machine_v10_${t}_test tests/${t}_v10.cpp)
+  target_link_libraries(machine_v10_${t}_test PRIVATE lab_machine machine_stub_decoder_v10)
+  set_target_properties(machine_v10_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v10_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v10_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+# random (through ref_v9 / ref_v8) and v9same also run lab::v9 / v8 / v7 code
+# paths whose objects reference lab::v9::decode / v8 / v7.
+foreach(t IN ITEMS random v9same)
+  target_link_libraries(machine_v10_${t}_test PRIVATE machine_stub_decoder_v9 machine_stub_decoder_v8
+                        machine_stub_decoder_v7)
+endforeach()
+
+add_test(NAME machine.v10.shift COMMAND machine_v10_shift_test)
+add_test(NAME machine.v10.random COMMAND machine_v10_random_test 21065 200000)
+add_test(NAME machine.v10.cop COMMAND machine_v10_cop_test)
+add_test(NAME machine.v10.v9same COMMAND machine_v10_v9same_test 21065 200000)
+add_test(NAME machine.v10.fields COMMAND machine_v10_fields_test)
