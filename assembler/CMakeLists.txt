@@ -31,3 +31,11 @@ foreach(_c IN ITEMS corpus reject kernels)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check.py
                    ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> ${_c})
 endforeach()
+
+# lab.obj.v1 (D-031, include/lab/MODULE-PACKAGING.md s.3): forms (golden objects), rejections, and
+# the seeded link invariant (object + relocations == --format words --extern).
+foreach(_c IN ITEMS forms reject property)
+  add_test(NAME assembler.obj.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/obj.py
+                   ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> ${_c})
+endforeach()

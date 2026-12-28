@@ -1,0 +1,1 @@
+{"schema":"lab.obj.v1","section":"seg_sync","space":"pm","entry":"plain_sync","words":["ae000000c100","10010000c212","0f0200001234","0f110000c000","013e00179001","af000000c101","063e04000000","000000000000","000000000000"],"relocs":[{"word":6,"type":2,"symbol":"ret_sync","addend":0}],"externs":["ret_sync"]}

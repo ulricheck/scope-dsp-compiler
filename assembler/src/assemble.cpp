@@ -257,6 +257,31 @@ std::string hexs(std::int64_t v) {
   return b;
 }
 
+// A relocatable operand `symbol`, `symbol + k` or `symbol - k` (k a non-negative integer literal;
+// MODULE-PACKAGING.md s.3). A symbol difference, a second constant or `k + symbol` is rejected.
+struct SymRef {
+  std::string symbol;
+  std::int64_t addend = 0;
+};
+
+std::optional<SymRef> sym_expr(Cursor& c) {
+  if (!is_symbol(c.peek())) return std::nullopt;
+  SymRef r{c.next().raw, 0};
+  if (c.is("+") || c.is("-")) {
+    const bool neg = c.next().up == "-";
+    const Tok& k = c.peek();
+    if (is_symbol(k))
+      fail("symbol expression " + r.symbol + (neg ? " - " : " + ") + k.raw +
+           " is not relocatable (only symbol + k / symbol - k with a constant k; MODULE-PACKAGING.md s.3)");
+    if (k.kind != Tok::num) fail("expected a constant after " + r.symbol + (neg ? " -" : " +") + " (symbol + k / symbol - k)");
+    c.next();
+    if (k.big || k.val > 0xFFFFFFFFull) fail("constant " + k.raw + " after " + r.symbol + " does not fit in 32 bits");
+    r.addend = neg ? -static_cast<std::int64_t>(k.val) : static_cast<std::int64_t>(k.val);
+    if (c.is("+") || c.is("-")) fail("only one constant is allowed after a symbol (symbol + k / symbol - k)");
+  }
+  return r;
+}
+
 // ---------------------------------------------------------------- compute terms
 enum class TK { mul, add, sub, add_ci, sub_ci, pass, not_, abs, neg, min, max, clip, and_, or_, xor_, fix, trunc, flt, comp,
                 shift };
@@ -722,6 +747,8 @@ Instruction compute_instruction(const std::vector<std::vector<Tok>>& clauses, st
 struct Fixup {
   RelocKind kind = RelocKind::abs24;
   std::string symbol;
+  std::int64_t addend = 0;      // abs24 / abs32 only
+  bool unsigned_field = false;  // abs32: Type 14 address 0..0xFFFFFFFF (else -2^31..2^32-1 as a literal)
 };
 
 struct Parsed {
@@ -762,6 +789,7 @@ struct Target {
   bool pc = false;
   bool sym = false;
   std::string symbol;
+  std::int64_t addend = 0;  // absolute targets only: symbol + k / symbol - k
   std::int64_t num = 0;
 };
 
@@ -792,14 +820,16 @@ Target parse_target(Cursor& c) {
   }
   if (auto v = int_literal(c)) {
     tg.num = *v;
-  } else if (is_symbol(c.peek())) {
+    if (c.is("+") || c.is("-")) fail("label arithmetic is not supported");
+  } else if (auto sr = sym_expr(c)) {
+    // Type 8 ADDR (24 bits): symbol + k is a relocation addend (MODULE-PACKAGING.md s.3).
     tg.sym = true;
-    tg.symbol = c.next().raw;
+    tg.symbol = sr->symbol;
+    tg.addend = sr->addend;
   } else {
     if (c.end()) fail("missing branch target");
     fail("expected a branch target, got '" + c.peek().raw + "'");
   }
-  if (c.is("+") || c.is("-")) fail("label arithmetic is not supported");
   return tg;
 }
 
@@ -892,7 +922,7 @@ Parsed parse_branch(const std::vector<std::vector<Tok>>& clauses, Cond cond, boo
   }
   i.op = call ? Op::call : Op::jump;
   if (tg.sym) {
-    r.fix = Fixup{RelocKind::abs24, tg.symbol};
+    r.fix = Fixup{RelocKind::abs24, tg.symbol, tg.addend, false};
   } else {
     if (tg.num < 0 || tg.num > 0xFFFFFF) fail("absolute branch address " + hexs(tg.num) + " outside 0..0xFFFFFF (TR p. A-46)");
     i.imm = static_cast<std::uint32_t>(tg.num);
@@ -1009,6 +1039,7 @@ struct DmAddr {
   unsigned mreg = 0;
   std::uint32_t value = 0;
   std::int64_t literal = 0;  // the modifier or address as written
+  std::optional<SymRef> sym;  // Type 14 address / Type 15 modifier given as symbol [+|- k]
 };
 
 // A DM modifier or address literal. A unary '+' is rejected, as asm21k does (asm21k_reject_v9.tsv
@@ -1029,6 +1060,9 @@ DmAddr parse_dm(Cursor& c) {
       if (auto m = dag_reg_of(c.peek()); m && m->cls == 'M') {
         a.mreg = dag1_index(c.next(), 'M', "A-33");
         a.kind = DmKind::post_m;
+      } else if (is_symbol(c.peek())) {
+        fail("symbol " + c.peek().raw + " in the Type 4 DATA6 modifier field is not relocatable (only Type 14/15/17 data "
+             "fields and Type 8 addresses; MODULE-PACKAGING.md s.3)");
       } else if (auto v = dm_literal(c)) {
         // Type 4 DATA: 6-bit two's-complement modify value (TR p. A-36).
         if (*v < -32 || *v > 31)
@@ -1050,11 +1084,14 @@ DmAddr parse_dm(Cursor& c) {
     c.expect(")", "')' after the DM address");
     return a;
   }
-  auto v = dm_literal(c);
-  if (!v) {
-    if (is_symbol(c.peek())) fail("symbolic DM addresses are not supported (no DM segments in this assembler)");
-    fail("expected a DM address or modifier");
+  std::optional<std::int64_t> v;
+  if (auto sr = sym_expr(c)) {
+    a.sym = sr;
+    v = 0;
+  } else {
+    v = dm_literal(c);
   }
+  if (!v) fail("expected a DM address or modifier");
   if (c.accept(",")) {
     const Tok& ir = c.next();
     auto d = dag_reg_of(ir);
@@ -1149,6 +1186,9 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
   auto move_cond = [&](DmAddr& a) {
     const DmKind k = a.kind;
     if (k == DmKind::t15 && explicit_if && cond == Cond::always) {
+      if (a.sym)
+        fail("IF TRUE DM(" + a.sym->symbol + ", I" + std::to_string(a.ireg) +
+             ") selects Type 4, whose DATA6 modifier field is not relocatable (MODULE-PACKAGING.md s.3)");
       if (a.literal < -32 || a.literal > 31)
         fail("IF TRUE DM(" + std::to_string(a.literal) + ", I" + std::to_string(a.ireg) +
              ") selects Type 4 (TR p. A-35), whose modifier must be in -32..31 (TR p. A-36)");
@@ -1162,6 +1202,10 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
       fail(std::string("conditional ") + dm_type_name(k) +
            " move (COND != TRUE) is outside contract v0.9 (DOMAIN_V9 s.1, A9-6)");
     }
+  };
+  // A symbolic DM address or modifier becomes an abs32 fixup on the Type 14/15 data field.
+  auto dm_fix = [&](const DmAddr& a) {
+    if (a.sym) r.fix = Fixup{RelocKind::abs32, a.sym->symbol, a.sym->addend, a.kind == DmKind::abs};
   };
   if (clauses.size() == 1) {
     // DM(...) = Rn / DM(<addr32>) = Ia|Ma|La|Ba
@@ -1177,6 +1221,7 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
       const Tok& src = c.next();
       c.expect_end("after the store source register");
       move_cond(a);
+      dm_fix(a);
       if (set_dag_dm(i, a, true, src)) return r;
       Reg reg = data_register(src, "store source");
       set_dm(i, a, true, reg.n);
@@ -1192,10 +1237,37 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
         DmAddr a = parse_dm(c);
         c.expect_end("after DM(...)");
         move_cond(a);
+        dm_fix(a);
         if (set_dag_dm(i, a, false, c0[0])) return r;
         Reg reg = data_register(c0[0], "load destination");
         set_dm(i, a, false, reg.n);
         return r;
+      }
+      if (is_symbol(rhs)) {
+        // Type 17 DATA given as symbol [+|- k] (an abs32 fixup); anything else falls through to the
+        // compute parser as before.
+        Cursor c(c0);
+        c.p = 2;
+        auto sr = sym_expr(c);
+        if (c.end()) {
+          if (auto d = dag_reg_of(c0[0])) {
+            if (d->n > 7) fail(c0[0].raw + " is a DAG2 register; contract v0.9 loads DAG1 I/M/L/B0-7 only (DOMAIN_V9 s.1)");
+            no_cond("Type 17");
+            i.op = Op::dag_load_imm;
+            i.dag = dag_class(d->cls);
+            i.ireg = d->n;
+          } else {
+            if (other_uregs().count(c0[0].up))
+              fail("immediate load of " + c0[0].raw + " is outside the contract (Type 17 writes R0-R15 and DAG1 I/M/L/B0-7 only)");
+            Reg reg = data_register(c0[0], "load_imm destination");
+            if (reg.p != 'R') fail("symbol loaded into F" + std::to_string(reg.n) + "; write R" + std::to_string(reg.n) + " = " + sr->symbol);
+            no_cond("Type 17");
+            i.op = Op::load_imm;
+            i.rn = reg.n;
+          }
+          r.fix = Fixup{RelocKind::abs32, sr->symbol, sr->addend, false};
+          return r;
+        }
       }
       const bool neg = rhs.up == "-";
       const Tok* lit = neg ? (c0.size() >= 4 ? &c0[3] : nullptr) : &rhs;
@@ -1381,16 +1453,53 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
             std::size_t index) {
   if (fix) {
     auto v = lookup(fix->symbol);
-    if (!v) fail("undefined label '" + fix->symbol + "'");
+    if (!v) {
+      if (frame.relocatable) fail("undeclared symbol '" + fix->symbol + "' (not a label in this section and not declared .EXTERN)");
+      fail("undefined label '" + fix->symbol + "'");
+    }
     const std::uint32_t value = v->first;
     const bool external = v->second;
     const std::int64_t rel = static_cast<std::int64_t>(value) - static_cast<std::int64_t>(it.addr);
+    const std::int64_t k = fix->addend;
+    const std::string expr = fix->symbol + (k > 0 ? " + " + hexs(k) : k < 0 ? " - " + hexs(-k) : std::string());
     switch (fix->kind) {
       case RelocKind::abs24:
-        if (value > 0xFFFFFF) fail("branch target " + fix->symbol + " = " + hexs(value) + " outside 24 bits");
-        it.ins10.imm = value;
+        // Type 2 relocation, bits 23:0 (MODULE-PACKAGING.md s.1/s.3).
+        if (k < -0x800000 || k > 0x7FFFFF) fail("addend of " + expr + " outside the 24-bit two's-complement range");
+        if (frame.relocatable) {
+          // Relocated against the extern (value 0) or against `sync` (value = label offset).
+          const std::int64_t a = static_cast<std::int64_t>(value) + k;
+          if (a < -0x800000 || a > 0x7FFFFF) fail("relocation addend of " + expr + " = " + hexs(a) + " outside the 24-bit two's-complement range");
+          it.ins10.imm = static_cast<std::uint32_t>(a) & 0xFFFFFFu;
+        } else if (k == 0) {
+          if (value > 0xFFFFFF) fail("branch target " + fix->symbol + " = " + hexs(value) + " outside 24 bits");
+          it.ins10.imm = value;
+        } else {
+          const std::int64_t t = static_cast<std::int64_t>(value) + k;
+          if (t < 0 || t > 0xFFFFFF) fail("branch target " + expr + " = " + hexs(t) + " outside 0..0xFFFFFF (TR p. A-46)");
+          it.ins10.imm = static_cast<std::uint32_t>(t);
+        }
         break;
+      case RelocKind::abs32: {
+        // Type 3 relocation, bits 31:0: Type 14 address, Type 15 modifier, Type 17 data.
+        if (!external)
+          fail("label " + fix->symbol + " in a DM address or data field: only .EXTERN symbols are relocated there "
+               "(type 3, MODULE-PACKAGING.md s.3)");
+        if (k < -0x80000000LL || k > 0x7FFFFFFFLL) fail("addend of " + expr + " outside the 32-bit two's-complement range");
+        if (frame.relocatable) {
+          it.ins10.imm = static_cast<std::uint32_t>(k);
+        } else {
+          const std::int64_t t = static_cast<std::int64_t>(value) + k;
+          if (fix->unsigned_field ? (t < 0 || t > 0xFFFFFFFFLL) : (t < -0x80000000LL || t > 0xFFFFFFFFLL))
+            fail("value of " + expr + " = " + hexs(t) + (fix->unsigned_field ? " outside 0..0xFFFFFFFF (TR p. A-63)" : " does not fit in 32 bits"));
+          it.ins10.imm = static_cast<std::uint32_t>(t);
+        }
+        break;
+      }
       case RelocKind::pcrel24:
+        if (frame.relocatable && external)
+          fail("PC-relative reference to external symbol " + fix->symbol +
+               " would need a type 6 relocation, which lab.obj.v1 does not emit (MODULE-PACKAGING.md s.3)");
         if (frame.object_style) {
           if (value > 0xFFFFFF) fail("symbol " + fix->symbol + " outside 24 bits");
           it.ins10.imm = value;  // asm21k object field: raw symbol value, linker subtracts P
@@ -1405,7 +1514,7 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
         it.ins10.imm = static_cast<std::uint32_t>(rel) & 0x3Fu;
         break;
     }
-    if (relocs) relocs->push_back(Reloc{it.addr, index, fix->symbol, fix->kind, external, value});
+    if (relocs) relocs->push_back(Reloc{it.addr, index, fix->symbol, fix->kind, external, value, k});
   }
   Encoded e = encode(it.ins10);
   if (e.error != EncodeError::ok) fail(std::string("internal encoder rejection (") + to_string(e.error) + "): " + e.reason);
@@ -1452,10 +1561,14 @@ Item assemble_statement(std::string_view statement, std::uint32_t addr, const st
 Program assemble(std::string_view source, const Options& opt) {
   Program prog;
   const Frame& frame = opt.frame;
-  const std::uint32_t base = frame.object_style ? 0u : frame.base;
+  const bool reloc = frame.relocatable;
+  const std::uint32_t base = (frame.object_style || reloc) ? 0u : frame.base;
   std::vector<Pending> pend;
   std::map<std::string, std::pair<std::string, std::uint32_t>> labels;  // UPPER -> (spelling, addr)
   std::set<std::string> declared_extern;                                // UPPER
+  std::map<std::string, std::pair<std::string, int>> extern_decl;       // UPPER -> (first spelling, line)
+  std::vector<std::pair<std::string, int>> globals;                     // (spelling, line), first per name
+  int segments = 0;
   auto error = [&](int line, const std::string& text, const std::string& msg) { prog.errors.push_back({line, text, msg}); };
 
   std::string trailing;
@@ -1520,8 +1633,14 @@ Program assemble(std::string_view source, const Options& opt) {
             if (q + 1 >= body.size()) fail("malformed .SEGMENT");
             if (body[q + 1].up != "PM") fail("only /PM code segments are supported");
             q += 2;
+          } else if (reloc) {
+            fail("a lab.obj.v1 object has the single section seg_sync (PM): write .SEGMENT /PM seg_sync (MODULE-PACKAGING.md s.6 Q-G4-3)");
           }
           if (q + 1 != body.size() || body[q].kind != Tok::ident) fail("malformed .SEGMENT (expected a name)");
+          if (reloc && body[q].raw != "seg_sync")
+            fail("a lab.obj.v1 object has the single section seg_sync (MODULE-PACKAGING.md s.3), not " + body[q].raw);
+          if (reloc && segments > 0) fail("a lab.obj.v1 object has a single .SEGMENT seg_sync (MODULE-PACKAGING.md s.3)");
+          ++segments;
           in_segment = true;
         } else if (d == ".ENDSEG") {
           if (body.size() != 1) fail("malformed .ENDSEG");
@@ -1535,7 +1654,16 @@ Program assemble(std::string_view source, const Options& opt) {
               continue;
             }
             if (!is_symbol(body[q])) fail("bad symbol '" + body[q].raw + "'");
-            if (d == ".EXTERN") declared_extern.insert(body[q].up);
+            if (d == ".EXTERN") {
+              if (reloc && body[q].up == "SYNC")
+                fail("'" + body[q].raw + "' is the section start symbol of a lab.obj.v1 object and cannot be .EXTERN");
+              declared_extern.insert(body[q].up);
+              extern_decl.emplace(body[q].up, std::make_pair(body[q].raw, line));
+            } else {
+              bool seen = false;
+              for (const auto& g : globals) seen = seen || upper(g.first) == body[q].up;
+              if (!seen) globals.emplace_back(body[q].raw, line);
+            }
           }
         } else {
           fail("unsupported directive " + body[0].raw);
@@ -1563,9 +1691,32 @@ Program assemble(std::string_view source, const Options& opt) {
   handle({trailing, trailing_line}, true);
   if (in_segment) error(0, "", "missing .ENDSEG at end of file");
 
+  if (reloc) {
+    // lab.obj.v1 section rules (MODULE-PACKAGING.md s.3): `sync` is the section start, the entry is
+    // the single .GLOBAL label, an extern is not also a label.
+    if (auto it = labels.find("SYNC"); it != labels.end() && it->second.second != 0)
+      error(0, it->second.first + ":", "label " + it->second.first + " must be at offset 0: sync is the section start of a lab.obj.v1 object");
+    for (const auto& [u, d] : extern_decl)
+      if (labels.count(u)) error(d.second, ".EXTERN " + d.first + ";", "symbol " + d.first + " is both .EXTERN and a label in this section");
+    if (globals.size() != 1) {
+      error(globals.empty() ? 0 : globals[1].second, "",
+            "a lab.obj.v1 object needs exactly one .GLOBAL entry label, found " + std::to_string(globals.size()));
+    } else if (auto it = labels.find(upper(globals[0].first)); it == labels.end()) {
+      error(globals[0].second, ".GLOBAL " + globals[0].first + ";", ".GLOBAL " + globals[0].first + " is not a label in this section");
+    } else if (it->second.second != 0) {
+      error(globals[0].second, ".GLOBAL " + globals[0].first + ";",
+            "entry label " + globals[0].first + " must be at offset 0 (the module enters at sync, MODULE-PACKAGING.md s.4)");
+    } else {
+      prog.entry = it->second.first;
+    }
+  }
   Lookup lookup = [&](const std::string& sym) -> std::optional<std::pair<std::uint32_t, bool>> {
     const std::string u = upper(sym);
     if (auto it = labels.find(u); it != labels.end()) return std::make_pair(it->second.second, false);
+    if (reloc) {
+      if (declared_extern.count(u)) return std::make_pair(0u, true);
+      return std::nullopt;
+    }
     for (const auto& [k, v] : frame.externs)
       if (upper(k) == u) return std::make_pair(frame.object_style ? 0u : v, true);
     if (declared_extern.count(u)) {
@@ -1588,12 +1739,71 @@ Program assemble(std::string_view source, const Options& opt) {
     prog.items.push_back(p.item);
   }
   for (const auto& [u, v] : labels) prog.labels[v.first] = v.second;
+  if (reloc) {
+    // Externs are named as first declared; at most one relocation per word (one fixup per
+    // statement makes a second one unreachable in the v0.10 forms; checked anyway).
+    std::set<std::size_t> seen;
+    for (auto& r : prog.relocs) {
+      if (r.external) {
+        r.symbol = extern_decl.at(upper(r.symbol)).first;
+        prog.externs.push_back(r.symbol);
+      }
+      if (r.kind == RelocKind::abs24 || r.kind == RelocKind::abs32)
+        if (!seen.insert(r.index).second)
+          error(prog.items[r.index].line, prog.items[r.index].text, "two relocations in one word are not allowed (MODULE-PACKAGING.md s.3)");
+    }
+    // G4-A1 Q-G4-8: only the referenced declared names, sorted by byte value.
+    std::sort(prog.externs.begin(), prog.externs.end());
+    prog.externs.erase(std::unique(prog.externs.begin(), prog.externs.end()), prog.externs.end());
+  }
   std::stable_sort(prog.errors.begin(), prog.errors.end(), [](const Diagnostic& a, const Diagnostic& b) { return a.line < b.line; });
   if (!opt.keep_going && !prog.errors.empty()) {
     prog.items.clear();
     prog.relocs.clear();
   }
   return prog;
+}
+
+const char* kind_name(RelocKind k) {
+  switch (k) {
+    case RelocKind::abs24: return "abs24";
+    case RelocKind::pcrel24: return "pcrel24";
+    case RelocKind::pcrel6: return "pcrel6";
+    case RelocKind::abs32: return "abs32";
+  }
+  return "?";
+}
+
+std::vector<ObjReloc> object_relocs(const Program& p) {
+  std::vector<ObjReloc> out;
+  for (const auto& r : p.relocs) {
+    if (r.kind != RelocKind::abs24 && r.kind != RelocKind::abs32) continue;  // PC-relative: none
+    ObjReloc o;
+    o.word = r.index;
+    o.type = r.kind == RelocKind::abs24 ? 2 : 3;
+    o.symbol = r.external ? r.symbol : std::string("sync");
+    o.addend = r.external ? r.addend : static_cast<std::int64_t>(r.value) + r.addend;
+    out.push_back(o);
+  }
+  std::stable_sort(out.begin(), out.end(), [](const ObjReloc& a, const ObjReloc& b) { return a.word < b.word; });
+  return out;
+}
+
+std::string object_json(const Program& p) {
+  std::string o = "{\"schema\":\"lab.obj.v1\",\"section\":\"seg_sync\",\"space\":\"pm\",\"entry\":\"" + p.entry +
+                  "\",\"words\":[";
+  for (std::size_t k = 0; k < p.items.size(); ++k) o += (k ? ",\"" : "\"") + hex12(p.items[k].word) + "\"";
+  o += "],\"relocs\":[";
+  const auto rs = object_relocs(p);
+  for (std::size_t k = 0; k < rs.size(); ++k) {
+    o += (k ? ",{" : "{");
+    o += "\"word\":" + std::to_string(rs[k].word) + ",\"type\":" + std::to_string(rs[k].type) + ",\"symbol\":\"" + rs[k].symbol +
+         "\",\"addend\":" + std::to_string(rs[k].addend) + "}";
+  }
+  o += "],\"externs\":[";
+  for (std::size_t k = 0; k < p.externs.size(); ++k) o += (k ? ",\"" : "\"") + p.externs[k] + "\"";
+  o += "]}\n";
+  return o;
 }
 
 std::string listing(const Program& p) {
@@ -1610,7 +1820,7 @@ std::string listing(const Program& p) {
     o << "! relocations\n";
     for (const auto& r : p.relocs) {
       char b[96];
-      const char* k = r.kind == RelocKind::abs24 ? "abs24" : r.kind == RelocKind::pcrel24 ? "pcrel24" : "pcrel6";
+      const char* k = kind_name(r.kind);
       std::snprintf(b, sizeof b, "!   %06x %-8s %s %06x ", static_cast<unsigned>(r.addr), k, r.external ? "extern" : "local ",
                     static_cast<unsigned>(r.value));
       o << b << r.symbol << "\n";

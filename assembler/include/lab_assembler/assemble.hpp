@@ -23,6 +23,10 @@ struct Frame {
   // external resolves to 0, and a 24-bit PC-relative label/external field (Type 8 (PC, lbl),
   // Type 12 DO lbl) holds the raw symbol value, which the linker later turns into lbl - P.
   bool object_style = false;
+  // lab.obj.v1 relocatable object (include/lab/MODULE-PACKAGING.md s.3, D-031): base 0, every
+  // symbol must be a label or declared .EXTERN (Frame::externs is ignored), and a relocated field
+  // holds the addend. Absolute internal code references are relocated against `sync`.
+  bool relocatable = false;
 };
 
 struct Options {
@@ -36,6 +40,7 @@ enum class RelocKind {
   abs24,    // Type 8 direct ADDR (JUMP/CALL <addr24>)
   pcrel24,  // Type 8 (PC, <reladdr24>) and Type 12 DO end: field = symbol - P
   pcrel6,   // Type 9 (PC, <reladdr6>): field = symbol - P (always resolved locally)
+  abs32,    // Type 14 DM(<addr32>), Type 15 DM(<data32>, Ia), Type 17 <data32>: bits 31:0
 };
 
 struct Reloc {
@@ -44,7 +49,16 @@ struct Reloc {
   std::string symbol;
   RelocKind kind = RelocKind::abs24;
   bool external = false;    // true for .EXTERN / Frame::externs symbols (e.g. ret_sync)
-  std::uint32_t value = 0;  // resolved symbol address in this frame
+  std::uint32_t value = 0;  // resolved symbol address in this frame (0 for an extern in a relocatable frame)
+  std::int64_t addend = 0;  // k of `symbol + k` / `symbol - k` (abs24 and abs32 only)
+};
+
+// One lab.obj.v1 relocation (MODULE-PACKAGING.md s.3).
+struct ObjReloc {
+  std::size_t word = 0;     // index into Program::items
+  int type = 2;             // 2 = bits 23:0 (Type 8 address), 3 = bits 31:0 (Type 14/15/17)
+  std::string symbol;       // extern spelling as declared, or "sync" for an internal label
+  std::int64_t addend = 0;  // the relocated field, read as two's complement in the field width
 };
 
 struct Item {
@@ -72,6 +86,10 @@ struct Program {
   std::vector<Reloc> relocs;
   std::map<std::string, std::uint32_t> labels;  // label -> PM address in this frame
   std::vector<Diagnostic> errors;
+  // Relocatable frame only: the single .GLOBAL label (at offset 0) and the referenced .EXTERN
+  // names in ascending byte order, each as first declared (G4-A1 Q-G4-8).
+  std::string entry;
+  std::vector<std::string> externs;
   bool ok() const { return errors.empty(); }
 };
 
@@ -83,7 +101,14 @@ Item assemble_statement(std::string_view statement, std::uint32_t addr,
                         const std::map<std::string, std::uint32_t>& labels = {},
                         const Frame& frame = {});
 
+const char* kind_name(RelocKind k);         // abs24 pcrel24 pcrel6 abs32
 std::string listing(const Program& p);      // "ADDR WORD  line  text" per word, then relocations
 std::string hex12(std::uint64_t word);      // 12 lowercase hex digits
+
+// The lab.obj.v1 relocations of a program assembled with Frame::relocatable (sorted by word,
+// PC-relative internal references omitted).
+std::vector<ObjReloc> object_relocs(const Program& p);
+// The lab.obj.v1 JSON text (one line, '\n' at the end) of an ok() relocatable program.
+std::string object_json(const Program& p);
 
 }  // namespace lab::assembler
