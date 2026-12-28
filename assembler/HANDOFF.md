@@ -2,7 +2,89 @@
 
 - **Branch:** lab/assembler
 - **Worktree:** /home/ecku/projects/sharc-lab-workers/assembler
-- **Base commit:** e6f28f0 (main, contract v0.9), fast-forwarded from 1691348
+- **Base commit:** 5fe3799 (main, contract v0.10), fast-forwarded from 2c54f94
+
+## v0.10 update (D-030, shifter)
+
+- **Paths changed** (assembler/ only): `include/lab_assembler/{encode,assemble}.hpp`,
+  `src/{encode,assemble,main}.cpp`, `tests/{unit.cpp,roundtrip.cpp,check.py}`, `ENCODING.md`, this file.
+- **Encoder** moved to `lab::v10::Instruction`.
+  - New: the 15 shifter `*_r` ops as Type 2, CU = 10 (TR p. B-2), OPCODE from TR Table B-6 (pp. B-63/B-64,
+    read from the page renders, PDF pp. 167/168). They are also allowed as the cop of rts/jump_pc6/call_pc6.
+  - New: the 15 `*_i` ops as Type 6 without data access (TR p. A-40, page render PDF p. 60): COND 37-33,
+    DATAEX 30-27, SHIFTOP 21-16 = OPCODE[7:2] (OBS, DOMAIN_V10 s.1), DATA 15-8, RN 7-4, RX 3-0.
+    `imm` >= 4096 and, for the data8 ops, DATAEX != sext(DATA[7]) are `bad_range`. `*_i` as a cop is
+    `bad_cop`. BTST needs RN = 0 (`bad_field`).
+  - **v0.9 kept byte-identical:** `encode(const lab::v9::Instruction&)` and `encode(const
+    lab::v8::Instruction&)` remain. A v9 cop value outside `lab::v9::Op` maps to an invalid op, so it
+    cannot turn into a shifter cop. The v9-typed `op_from_name` / `cond_from_name` / `dag_from_name`
+    keep the v0.9 range (new: `*_from_name_v10`). `Item::ins10` is the v0.10 instruction and `Item::ins`
+    its v0.9 projection, so `integration/v9probe.cpp` builds unchanged.
+  - **Differential check** against the 2c54f94 encoder, built in scratch: 300000 random 17-field
+    `--encode` lines (2972 encodable, the rest error lines), with 0 differences in the word or the error
+    text. Every corpus source (.asm/.s, linked and object, 138 runs) gives the same listings, apart
+    from the shifter rows and the SV/SZ diagnostic text.
+- **Text assembler:**
+  - Accepts the spellings of TR Table B-6 / DOMAIN_V10 s.1 (see ENCODING.md): `BY Ry` gives Type 2 with
+    IF c, also as a Type 9/11 compute with ELSE. `BY <data8>` and `BY <bit6>:<len6>` give Type 6 with IF c.
+  - Rejects, each with a diagnostic: EXP, EXP (EX), LEFTZ, LEFTO, FPACK, FUNPACK; Type 6 with a move (and
+    `BY Ry` + move); the SV/SZ/NOT SV/NOT SZ conditions; OR forms whose two Rn differ, and OR forms of ops
+    other than LSHIFT/ASHIFT/FDEP; data8 outside -128..127; bit6 or len6 outside 0..63; a single
+    immediate on FDEP/FEXT; bit6:len6 on the other ops; (SE) outside FDEP/FEXT; shifter multifunction;
+    an immediate shifter op as a branch compute; `Rn = BTST`; F prefixes.
+  - len6 = 0 and bit6 + len6 > 32 are accepted: they fit the field, and execute returns
+    `unsupported_number` (DOMAIN_V10 s.3). Negative bit positions (`BSET R0 BY -1`) are accepted
+    for the same reason.
+- **Corpus (TEST, asm21k bit-exact):**
+  - 7 more v1 rows are accepted: f04_fixed.asm 52-57 and 60 (LSHIFT, ASHIFT BY -3, ROT, BSET BY 5,
+    BCLR BY 2, FEXT, BTST BY 3). v1 pins went from 111 to 118.
+  - `asm21k_reject_v8.tsv`: 11 more accepted rows (9 Type 2 shifter rows, `LSHIFT BY 4`, `BCLR BY 3`),
+    all equal to the TR word and the asm21k word. Pin 14 -> 25.
+  - `asm21k_reject_v6.tsv`: `JUMP (PC, 3), R2 = LSHIFT R3 BY R4` is accepted (`093e18200234`). Pin 2 -> 3.
+  - EXP/LEFTZ/FPACK/FUNPACK rows stay rejected.
+- **g21k v10 tables:** `research/g21k/fixtures/v10_*.tsv` / `asm21k_*_v10.tsv` are not on main (5fe3799).
+  check.py reads `asm21k_words_v10.tsv`, `asm21k_linked_v10.tsv`, `asm21k_relocs_v10.tsv`,
+  `asm21k_reject_v10.tsv` and `v10_words.tsv` (with `v10/<kernel>.asm`) when they are present, and prints
+  SKIP otherwise. These tables are not pinned yet, but every accepted row must still match bit for bit.
+  The file names are a guess modelled on v9. If the g21k lane names them differently, the tests
+  keep printing SKIP and the CORPUS_V9 / OPTIONAL_REJECT / kernels lists need the real names.
+- **Kernels:** the 3 V10-KERNELS.md listings assemble (shifts 19, fields 17, bits 18 = 54 words). 15 words
+  were worked out by hand from the TR fields and are pinned (e.g. `R8 = R8 OR FDEP R2 BY 4:12 (SE)` ->
+  `023e181b0482`, `IF LT JUMP (PC, bits_neg), ELSE R6 = ASHIFT R0 BY R7` -> `090212204607`).
+
+### v0.10 results
+
+- `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 360/360 tests passed (3 module.* tests skipped, as on main), with no compiler warnings (-Werror). integration.asm.roundtrip (v8 overload) and integration.v9.asm (v9probe, `Item::ins`) pass unchanged.
+- `assembler.unit`: 446 checks (was 316). New: 30 encoder words (one per op; the expected values were
+  computed outside encode.cpp from the TR fields), 4 more words (3 corpus, fext DATAEX), 2 cop words, 13 encoder rejections, a
+  v0.9-compatibility block, 40 text spellings, 39 text rejections and the `Item::ins` projection.
+- `assembler.roundtrip`: seed 21065, 200000 instructions over all 89 ops. New: Type 6 structural checks and
+  an independent Table B-6 OPCODE/CU check. 176184 distinct words, 203029 text round trips, 200000
+  unused-field mutants rejected (DATAEX and imm mutants included), 0 failures. Seeds 1, 2 and 99
+  (100000 each) also pass.
+- `assembler.corpus`: 4339 rows, 3817 accepted and bit-exact. v10 tables: SKIP.
+- `assembler.reject`: v1-v9 tables pass, 39/39 V9 probes, 30/30 V10_REJECT probes and 14/14 V10_ACCEPT
+  hand-derived TR words. `asm21k_reject_v10.tsv`: SKIP.
+- `assembler.kernels`: V10 listings plus 9 v0.10 `--encode` lines. V10 against asm21k: SKIP.
+- **Mutation check** (`/tmp/claude-1000/s/467824994861/scratchpad/assembler-v10/mutate.py`, with a private
+  build dir; each file is restored in try/finally): 28 mutants of the v0.10 code, all killed by test
+  failures. They cover:
+  - the opcodes, CU, SHIFTOP shift, DATAEX position and check, BTST RN, Type 6 code, imm width;
+  - the v9 overload cop/op ranges and the v9 projection;
+  - assembler DATAEX, data8 range, bit6:len6 order and range, OR same-register and OR-op rules, the
+    or_fdep/SE index, the ROT index, the imm-cop/multifunction/move/(SE)/EXP/F-prefix rejections.
+
+### v0.10 uncertainty and next check
+
+- **SHIFTOP = OPCODE[7:2]** is OBS (asm21k), not DOC. HV-shiftop is open. Three corpus rows and the
+  V10 hand words depend on it.
+- **DATAEX for data8** is written as sext(DATA[7]), as asm21k does. Other DATAEX values are rejected
+  by the encoder (HV-dataex).
+- **Text forms not in the TR:** the TR example syntax `R2=R6 LSHIFT BY 30` (p. A-39) is rejected.
+  `BY +n` is accepted, like the other integer literals.
+- **Next check:** when the g21k lane lands the v10 tables, rerun corpus/reject/kernels, review the
+  rejected rows, then pin the counts. Confirm the file names.
+
 
 ## v0.9 follow-up: g21k v9 tables (lab/g21k f70c830)
 

@@ -8,15 +8,23 @@
 namespace lab::assembler {
 namespace {
 
-using lab::v9::Cond;
-using lab::v9::Dag;
-using lab::v9::Instruction;
-using lab::v9::Op;
+using lab::v10::Cond;
+using lab::v10::Dag;
+using lab::v10::Instruction;
+using lab::v10::Op;
 using u64 = std::uint64_t;
 
-constexpr int kOpCount = static_cast<int>(Op::dag_store_abs) + 1;
+constexpr int kOpCount = static_cast<int>(Op::fext_se_i) + 1;
+constexpr int kV9OpCount = static_cast<int>(lab::v9::Op::dag_store_abs) + 1;
 constexpr int kV8OpCount = static_cast<int>(lab::v8::Op::float_by_i32) + 1;
-static_assert(kV8OpCount == static_cast<int>(Op::float_by_i32) + 1, "v0.9 Op must extend v0.8 Op");
+static_assert(kV8OpCount == static_cast<int>(lab::v9::Op::float_by_i32) + 1, "v0.9 Op must extend v0.8 Op");
+static_assert(kV9OpCount == static_cast<int>(Op::dag_store_abs) + 1, "v0.10 Op must extend v0.9 Op");
+static_assert(static_cast<int>(Op::fext_se_i) - static_cast<int>(Op::lshift_i) ==
+                  static_cast<int>(Op::fext_se_r) - static_cast<int>(Op::lshift_r),
+              "the *_i ops must list the *_r ops in the same order");
+// A value inside the range of Op that names no enumerator: the stand-in for an out-of-range cop of
+// an older contract (valid_op() is false for it).
+constexpr Op kInvalidOp = static_cast<Op>(kOpCount);
 
 constexpr std::array<const char*, kOpCount> kOpNames = {
     "mul_f32",      "mul_ssfr",     "add_f32",      "sub_f32",     "pass_f32",   "comp_f32",
@@ -28,7 +36,13 @@ constexpr std::array<const char*, kOpCount> kOpNames = {
     "max_i32",      "clip_i32",     "abs_f32",      "neg_f32",     "min_f32",    "max_f32",
     "fix_f32",      "trunc_f32",    "fix_by_f32",   "trunc_by_f32", "float_i32", "float_by_i32",
     "dm_load_post", "dm_store_post", "dm_load_pre", "dm_store_pre", "dm_load_post6", "dm_store_post6",
-    "dm_load_pre6", "dm_store_pre6", "dag_load_imm", "dag_load_abs", "dag_store_abs"};
+    "dm_load_pre6", "dm_store_pre6", "dag_load_imm", "dag_load_abs", "dag_store_abs",
+    "lshift_r",     "ashift_r",     "rot_r",       "or_lshift_r", "or_ashift_r", "bclr_r",
+    "bset_r",       "btgl_r",       "btst_r",      "fdep_r",      "fdep_se_r",   "or_fdep_r",
+    "or_fdep_se_r", "fext_r",       "fext_se_r",
+    "lshift_i",     "ashift_i",     "rot_i",       "or_lshift_i", "or_ashift_i", "bclr_i",
+    "bset_i",       "btgl_i",       "btst_i",      "fdep_i",      "fdep_se_i",   "or_fdep_i",
+    "or_fdep_se_i", "fext_i",       "fext_se_i"};
 constexpr std::array<const char*, 5> kDagNames = {"none", "i", "m", "l", "b"};
 
 // COND codes: UM Table 3-4 (pp. 3-13..3-15). TR Table A-2 (pp. A-13/A-14) gives the names only.
@@ -36,7 +50,7 @@ constexpr std::array<const char*, 5> kDagNames = {"none", "i", "m", "l", "b"};
 constexpr std::array<unsigned, 7> kCondCode = {31, 0, 16, 1, 17, 2, 18};
 constexpr std::array<const char*, 7> kCondNames = {"always", "eq", "ne", "lt", "ge", "le", "gt"};
 
-// Field-usage classes (contract_v9.hpp "Field usage").
+// Field-usage classes (contract_v10.hpp "Field usage").
 enum Use : unsigned {
   U_RN = 1u << 0, U_RX = 1u << 1, U_RY = 1u << 2, U_IREG = 1u << 3, U_IMM = 1u << 4,
   U_DELAYED = 1u << 5, U_RA = 1u << 6, U_RS = 1u << 7, U_RXA = 1u << 8, U_RYA = 1u << 9,
@@ -48,7 +62,7 @@ struct Single { Op op; unsigned cu; unsigned opcode; unsigned use; };
 constexpr unsigned R3 = U_RN | U_RX | U_RY;
 constexpr unsigned R2 = U_RN | U_RX;
 constexpr unsigned RC = U_RX | U_RY;
-constexpr std::array<Single, 29> kSingle = {{
+constexpr std::array<Single, 44> kSingle = {{
     // Multiplier, TR Table B-3 (pp. B-50/B-51): Fn = Fx*Fy 0011 0000; Rn = Rx*Ry mod2 = 01yx f00r,
     // (SSFR) = y=1 x=1 f=1 r=1 (TR Table B-4, p. B-52) -> 0111 1001.
     {Op::mul_f32, 1, 0x30, R3},
@@ -82,6 +96,23 @@ constexpr std::array<Single, 29> kSingle = {{
     {Op::min_i32, 0, 0x61, R3},
     {Op::max_i32, 0, 0x62, R3},
     {Op::clip_i32, 0, 0x63, R3},
+    // Shifter, CU = 10 (TR p. B-2), OPCODE from TR Table B-6 (pp. B-63/B-64). BTST writes no
+    // register: RN = 0 (DOMAIN_V10 s.1). The Ry ("_r") form; Type 6 uses OPCODE[7:2].
+    {Op::lshift_r, 2, 0x00, R3},     // 0000 0000
+    {Op::ashift_r, 2, 0x04, R3},     // 0000 0100
+    {Op::rot_r, 2, 0x08, R3},        // 0000 1000
+    {Op::or_lshift_r, 2, 0x20, R3},  // 0010 0000
+    {Op::or_ashift_r, 2, 0x24, R3},  // 0010 0100
+    {Op::bclr_r, 2, 0xC4, R3},       // 1100 0100
+    {Op::bset_r, 2, 0xC0, R3},       // 1100 0000
+    {Op::btgl_r, 2, 0xC8, R3},       // 1100 1000
+    {Op::btst_r, 2, 0xCC, RC},       // 1100 1100
+    {Op::fdep_r, 2, 0x44, R3},       // 0100 0100
+    {Op::fdep_se_r, 2, 0x4C, R3},    // 0100 1100
+    {Op::or_fdep_r, 2, 0x64, R3},    // 0110 0100
+    {Op::or_fdep_se_r, 2, 0x6C, R3}, // 0110 1100
+    {Op::fext_r, 2, 0x40, R3},       // 0100 0000
+    {Op::fext_se_r, 2, 0x48, R3},    // 0100 1000
 }};
 
 const Single* find_single(Op op) {
@@ -97,6 +128,19 @@ constexpr unsigned kMfAddsubUse = kMfUse | U_RS;
 bool valid_op(Op op) {
   const int v = static_cast<int>(op);
   return v >= 0 && v < kOpCount;
+}
+
+bool is_shift_imm(Op op) {
+  const int v = static_cast<int>(op);
+  return v >= static_cast<int>(Op::lshift_i) && v <= static_cast<int>(Op::fext_se_i);
+}
+// The Ry form of a Type 6 op (same position in the Op list).
+Op reg_form(Op op) {
+  return static_cast<Op>(static_cast<int>(op) - static_cast<int>(Op::lshift_i) + static_cast<int>(Op::lshift_r));
+}
+bool is_field_op(Op r) {
+  return r == Op::fdep_r || r == Op::fdep_se_r || r == Op::or_fdep_r || r == Op::or_fdep_se_r || r == Op::fext_r ||
+         r == Op::fext_se_r;
 }
 
 // Register fields used by a compute op (for cop checks and Type 2).
@@ -214,7 +258,7 @@ const char* op_name(Op op) {
   return valid_op(op) ? kOpNames[static_cast<std::size_t>(op)] : "?";
 }
 
-std::optional<Op> op_from_name(const std::string& name) {
+std::optional<Op> op_from_name_v10(const std::string& name) {
   for (int i = 0; i < kOpCount; ++i)
     if (name == kOpNames[static_cast<std::size_t>(i)]) return static_cast<Op>(i);
   return std::nullopt;
@@ -225,7 +269,7 @@ const char* cond_name(Cond c) {
   return (v >= 0 && v < 7) ? kCondNames[static_cast<std::size_t>(v)] : "?";
 }
 
-std::optional<Cond> cond_from_name(const std::string& name) {
+std::optional<Cond> cond_from_name_v10(const std::string& name) {
   for (int i = 0; i < 7; ++i)
     if (name == kCondNames[static_cast<std::size_t>(i)]) return static_cast<Cond>(i);
   return std::nullopt;
@@ -236,7 +280,7 @@ const char* dag_name(Dag d) {
   return (v >= 0 && v < 5) ? kDagNames[static_cast<std::size_t>(v)] : "?";
 }
 
-std::optional<Dag> dag_from_name(const std::string& name) {
+std::optional<Dag> dag_from_name_v10(const std::string& name) {
   for (int i = 0; i < 5; ++i)
     if (name == kDagNames[static_cast<std::size_t>(i)]) return static_cast<Dag>(i);
   return std::nullopt;
@@ -415,7 +459,79 @@ Encoded encode(const Instruction& i) {
 
     default: break;
   }
+
+  if (is_shift_imm(i.op)) {
+    // Type 6 without data access, TR p. A-40: 47-40 = 000 00010, 39-38 blank, COND 37-33, 32-31 blank,
+    // DATAEX 30-27, 26-23 blank, bit 22 = 0, SHIFTOP 21-16, DATA 15-8, RN 7-4, RX 3-0.
+    // SHIFTOP = OPCODE[7:2] of TR Table B-6 (DOMAIN_V10 s.1; OBS from asm21k, e.g. the corpus word
+    // R0 = ASHIFT R1 BY -3 -> 023e7801fd01). imm = {DATAEX, DATA}: data8 = imm[7:0] for the shift and
+    // bit ops (DATAEX = sext(DATA[7])), bit6 = imm[5:0], len6 = imm[11:6] for FDEP/FEXT (TR p. A-40).
+    const Op r = reg_form(i.op);
+    const bool btst = (r == Op::btst_r);
+    const unsigned use = U_RX | U_IMM | U_COND | (btst ? 0u : U_RN);
+    if (auto e = check_unused(i, use); e.error != EncodeError::ok) return e;
+    if (auto e = check_regs(i, use); e.error != EncodeError::ok) return e;
+    if (i.imm >= 4096) return fail(EncodeError::bad_range, "imm >= 4096 (12-bit {DATAEX, DATA} field)");
+    const unsigned dataex = i.imm >> 8, data = i.imm & 0xFFu;
+    if (!is_field_op(r) && dataex != ((data & 0x80u) ? 0xFu : 0u))
+      return fail(EncodeError::bad_range, "DATAEX (imm[11:8]) must be the sign extension of DATA[7] for a data8 shifter op");
+    const Single* s = find_single(r);
+    return ok((u64{0x02} << 40) | cond | (u64{dataex} << 27) | (u64{s->opcode >> 2} << 16) | (u64{data} << 8) |
+              (u64{btst ? 0u : i.rn} << 4) | u64{i.rx});
+  }
   return fail(EncodeError::bad_op, "unhandled op");
+}
+
+namespace {
+// v0.9 -> v0.10 field copy. A cop outside lab::v9::Op becomes kInvalidOp, so it fails exactly as it
+// did in the v0.9 encoder (bad_cop), instead of naming a v0.10 shifter op.
+Instruction from_v9(const lab::v9::Instruction& v) {
+  Instruction i{};
+  i.op = static_cast<Op>(static_cast<int>(v.op));
+  i.cond = static_cast<Cond>(static_cast<int>(v.cond));
+  i.rn = v.rn; i.rx = v.rx; i.ry = v.ry; i.ireg = v.ireg; i.imm = v.imm; i.delayed = v.delayed;
+  i.ra = v.ra; i.rs = v.rs; i.rxa = v.rxa; i.rya = v.rya;
+  const int cop = static_cast<int>(v.cop);
+  i.cop = (cop >= 0 && cop < kV9OpCount) ? static_cast<Op>(cop) : kInvalidOp;
+  i.else_compute = v.else_compute; i.count = v.count;
+  i.mreg = v.mreg;
+  i.dag = static_cast<Dag>(static_cast<int>(v.dag));
+  return i;
+}
+bool in_v9(lab::v9::Op op) { return static_cast<int>(op) >= 0 && static_cast<int>(op) < kV9OpCount; }
+}  // namespace
+
+Encoded encode(const lab::v9::Instruction& v) {
+  if (!in_v9(v.op)) return fail(EncodeError::bad_op, "op value out of range");
+  return encode(from_v9(v));
+}
+
+Encoded encode_compute(const lab::v9::Instruction& v) {
+  if (!in_v9(v.op)) return fail(EncodeError::bad_op, "op value out of range");
+  return encode_compute(from_v9(v));
+}
+
+bool is_compute_op(lab::v9::Op op) { return in_v9(op) && is_compute_op(static_cast<Op>(static_cast<int>(op))); }
+
+const char* op_name(lab::v9::Op op) { return in_v9(op) ? op_name(static_cast<Op>(static_cast<int>(op))) : "?"; }
+
+std::optional<lab::v9::Op> op_from_name(const std::string& name) {
+  const auto o = op_from_name_v10(name);
+  if (!o || static_cast<int>(*o) >= kV9OpCount) return std::nullopt;
+  return static_cast<lab::v9::Op>(static_cast<int>(*o));
+}
+
+const char* cond_name(lab::v9::Cond c) { return cond_name(static_cast<Cond>(static_cast<int>(c))); }
+std::optional<lab::v9::Cond> cond_from_name(const std::string& name) {
+  const auto c = cond_from_name_v10(name);
+  if (!c) return std::nullopt;
+  return static_cast<lab::v9::Cond>(static_cast<int>(*c));
+}
+const char* dag_name(lab::v9::Dag d) { return dag_name(static_cast<Dag>(static_cast<int>(d))); }
+std::optional<lab::v9::Dag> dag_from_name(const std::string& name) {
+  const auto d = dag_from_name_v10(name);
+  if (!d) return std::nullopt;
+  return static_cast<lab::v9::Dag>(static_cast<int>(*d));
 }
 
 Encoded encode(const lab::v8::Instruction& v) {
@@ -423,12 +539,12 @@ Encoded encode(const lab::v8::Instruction& v) {
   // v9 path rejects it exactly as an out-of-range cop (bad_cop).
   if (static_cast<int>(v.op) < 0 || static_cast<int>(v.op) >= kV8OpCount)
     return fail(EncodeError::bad_op, "op value out of range");
-  Instruction i{};
-  i.op = static_cast<Op>(static_cast<int>(v.op));
-  i.cond = static_cast<Cond>(static_cast<int>(v.cond));
+  lab::v9::Instruction i{};
+  i.op = static_cast<lab::v9::Op>(static_cast<int>(v.op));
+  i.cond = static_cast<lab::v9::Cond>(static_cast<int>(v.cond));
   i.rn = v.rn; i.rx = v.rx; i.ry = v.ry; i.ireg = v.ireg; i.imm = v.imm; i.delayed = v.delayed;
   i.ra = v.ra; i.rs = v.rs; i.rxa = v.rxa; i.rya = v.rya;
-  i.cop = static_cast<Op>(static_cast<int>(v.cop));
+  i.cop = static_cast<lab::v9::Op>(static_cast<int>(v.cop));
   i.else_compute = v.else_compute; i.count = v.count;
   return encode(i);
 }
