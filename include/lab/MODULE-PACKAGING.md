@@ -106,7 +106,9 @@ offset). Both are valid loader input (§1). Hence:
   on it), each with a negative case: symbol differences (extern or label), symbols in shifter
   immediates, `LCNTR =`, Type 9 `(PC, ext)` and any `(PC, ext)`, `DO ext UNTIL`, `MODIFY(Ik, sym)`,
   `PM(sym)` / `PM(sym, Ik)`, DM `.VAR` initialisers, and undeclared names.
-- **Q-G4-7:** addend range: type 3 −2^31 ≤ k ≤ 2^32 − 1; type 2 −2^23 ≤ k ≤ 2^24 − 1; otherwise
-  rejected (asm21k wraps or saturates silently; not copied).
+- **Q-G4-7:** addend range (signed, no aliasing): type 3 −2^31 ≤ k ≤ 2^31 − 1; type 2
+  −2^23 ≤ k ≤ 2^23 − 1; otherwise rejected (asm21k wraps or saturates silently; not copied).
+  The JSON `addend` is the signed integer; the object is one compact JSON line (no spaces) + `\n`.
+  `entry` is the single `.GLOBAL` label, at offset 0.
 - **Q-G4-8:** `externs` lists only the referenced declared names, sorted by byte value.
   Declared but unused names are allowed and omitted.
