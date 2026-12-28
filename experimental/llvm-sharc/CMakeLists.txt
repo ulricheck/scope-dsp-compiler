@@ -189,8 +189,8 @@ add_test(NAME llvm_sharc.partition
   COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/partition.py --self-test)
 set_tests_properties(llvm_sharc.refmodel llvm_sharc.partition PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
 # (h) sharc-kc --module (include/lab/MODULE-PACKAGING.md section 2, D-031):
-# symbolic module text per kernel (structural rules, expected/module/<k>.s or
-# <k>.refused), and the relocated images on the real lab::v10 machine.
+# symbolic module text per kernel (structural rules incl. G4-A4 param routing,
+# expected/module/<k>.s or <k>.refused), and the relocated images on the real lab::v10 machine.
 set(LS_KERNELS_MODULE gain_f32 attenuverter mixer2 muladd onepole phase_acc phase_u32 gain_q31
     clip_knee clip_knee_abs biquad ms_width pow_n smooth8 decay_nest shaper2 comp_knee
     q31_pan iclamp phase64 rect_limit quant delayv fir8 comb blockgain xorshift bitcrush field12 flagrot)

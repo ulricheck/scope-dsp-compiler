@@ -357,6 +357,11 @@ struct ModuleOperand { std::string text; SlotKind kind{}; unsigned arg = 0; bool
 std::optional<ModuleOperand> module_operand(const Abi& abi, const ModuleLayout& lay, std::uint32_t addr);
 // The --module text, or nullopt with `why` when an instruction cannot take a
 // relocatable operand under MODULE-PACKAGING.md §2 (sharc-kc exit status 4).
+// G4-A4 (§9): a param loaded straight into a DAG register is emitted as
+// `Rk = DM(input<i>, I7); DM(_priv + s) = Rk; <dag> = DM(_priv + s);` with Rk
+// the lowest data register the kernel writes that is dead there and s its
+// scratch word after the §2 layout (.abi order; header `scratch <param> <s>`);
+// straight-line kernels only.
 std::optional<std::string> emit_module_asm(const CheckedKernel& k, const MachineKernel& mk, std::string& why);
 
 // Lane-local executor of the machine code (NOT the lab emulator): runs the

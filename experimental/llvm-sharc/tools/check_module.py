@@ -18,10 +18,19 @@ depend on the expected text:
   `.SEGMENT /PM seg_sync;`; no symbol difference, symbol in a shifter
   immediate, `LCNTR = sym`, `(PC, ext)`, `DO ext UNTIL`, MODIFY, PM(...) or
   `.VAR`;
+- amendment G4-A4 (MODULE-PACKAGING.md section 9): a param that the absolute
+  file loads straight into a DAG register (`<dag> = DM(<param addr>);`) is
+  routed: exactly `Rk = DM(input<i>, I7);`, `DM(_priv + s) = Rk;`,
+  `<dag> = DM(_priv + s);` in place of that one line, with s the param's
+  scratch word (after the private layout, .abi order, listed in the header as
+  `scratch <param> <off>`), Rk a data register the absolute file already
+  writes and that is dead there (its next reference is a plain write, or there
+  is none), straight-line code only; a scratch word appears in nothing else;
 - the instruction selection is that of the absolute emission: mapping the
-  absolute file's slot addresses to symbols (and a param's Type 14 read to the
-  Type 15 I7 read) with this file's own layout gives the module body line for
-  line, comments included.
+  absolute file's slot addresses to symbols (a param's Type 14 read to the
+  Type 15 I7 read, and a routed param to its three lines) with this file's own
+  layout gives the module body line for line, comments included; the header's
+  instruction count equals the body's.
 
 A kernel that has no relocatable form must be refused with exit 4, no output,
 and the diagnostic in expected/module/<k>.refused.
@@ -85,7 +94,24 @@ def ptext(off):
     return "_priv" if off == 0 else f"_priv + {off}"
 
 
-def header_lines(slots, sym, npad, nout, priv):
+DAG_LOAD = re.compile(r"\s+([IMLB][0-7]) = DM\((0x[0-9A-F]+)\);")
+
+
+def routed_params(abs_text, slots, amap, priv):
+    """G4-A4: params the absolute file loads straight into a DAG register -> scratch offset (.abi order)."""
+    names = set()
+    for fl in abs_text.splitlines():
+        m = DAG_LOAD.match(fl.split("/*")[0].rstrip())
+        if m and int(m.group(2), 0) in amap and amap[int(m.group(2), 0)][1]["kind"] == "param":
+            names.add(amap[int(m.group(2), 0)][1]["name"])
+    out = {}
+    for s in slots:
+        if s["name"] in names:
+            out[s["name"]] = priv + len(out)
+    return out
+
+
+def header_lines(slots, sym, npad, nout, priv, scratch=None):
     out = []
     for s in slots:
         if s["kind"] in PAD_KINDS:
@@ -101,8 +127,70 @@ def header_lines(slots, sym, npad, nout, priv):
                 what += f"  (L = {s['len']} buffer words, index pointer word {ptext(off + s['len'])})"
             name = ptext(off)
         out.append(f" *   {name}  arg {s['arg']}  {s['name']}  {s['kind']}  {s['type']}  {what}")
-    out.append(f" * Module: pads {npad}, outputs {nout}, private words {priv}")
+    out.append(f" * Module: pads {npad}, outputs {nout}, private words {priv + len(scratch or {})}")  # scratch included
+    for name, off in (scratch or {}).items():
+        out.append(f" *   scratch {name} {off}")
     return out
+
+
+REG_REF = r"\b[RF]{}\b"
+
+
+def reg_dead_after(lines, j, k):
+    """True if data register k is not read after lines[j]: its next reference is a plain write."""
+    for l in lines[j + 1:]:
+        refs = re.findall(REG_REF.format(k), l)
+        if not refs:
+            continue
+        return len(refs) == 1 and bool(re.match(rf"[RF]{k} = ", l))  # a plain (unconditional) write
+    return True
+
+
+def routing_rules(code, comments, scratch, sym, slots, abs_written):
+    """G4-A4 structural rule over the module body (code: statements without comments)."""
+    errors = []
+    if not scratch:
+        return errors
+    if any(l.endswith(":") for l in code) or any(re.match(r"(IF \w+ )?(JUMP \(PC|JUMP [^r]|CALL|RTS|LCNTR)", l) for l in code):
+        errors.append("G4-A4 routing in a kernel with branches, loops or calls")
+    pad = {s["name"]: sym[s["arg"]] for s in slots if s["kind"] == "param"}
+    by_off = {off: name for name, off in scratch.items()}
+    seen = set()
+    j = 0
+    stmts = [l for l in code if not l.endswith(":")]
+    triples = set()
+    for j, l in enumerate(stmts):
+        for g in re.findall(r"_priv \+ (\d+)", l):
+            if int(g) in by_off and j not in triples:
+                errors.append(f"scratch word _priv + {g} outside its routing triple: {l}")
+        m = re.match(r"R(\d+) = DM\((input\d+), I7\);$", l)
+        if not m or j + 2 >= len(stmts) or not re.match(r"DM\(_priv \+ (\d+)\) = R\d+;$", stmts[j + 1]):
+            continue
+        k, p = int(m.group(1)), m.group(2)
+        m2 = re.match(r"DM\(_priv \+ (\d+)\) = R(\d+);$", stmts[j + 1])
+        m3 = re.match(r"([IMLB][0-7]) = DM\(_priv \+ (\d+)\);$", stmts[j + 2])
+        off = int(m2.group(1))
+        if off not in by_off:
+            continue
+        triples |= {j + 1, j + 2}
+        name = by_off[off]
+        if name in seen:
+            errors.append(f"scratch word _priv + {off} of param {name} is stored and loaded more than once (G4-A4: one store, one load)")
+        seen.add(name)
+        where = f"routing of param {name}: {l} / {stmts[j + 1]} / {stmts[j + 2]}"
+        if p != pad[name] or int(m2.group(2)) != k or not m3 or int(m3.group(2)) != off:
+            errors.append(f"G4-A4 triple is not `Rk = DM({pad[name]}, I7); DM(_priv + {off}) = Rk; <dag> = DM(_priv + {off});`: {where}")
+            continue
+        if not comments[j].startswith("T15") or not comments[j + 1].startswith("T14") or not comments[j + 2].startswith("T14"):
+            errors.append(f"G4-A4 triple type comments are not T15/T14/T14: {where}")
+        if k not in abs_written:
+            errors.append(f"G4-A4 R{k} is not a data register the absolute emission writes: {where}")
+        if not reg_dead_after(stmts, j + 2, k):
+            errors.append(f"G4-A4 R{k} is live after the routing (read before it is written again): {where}")
+    for name in scratch:
+        if name not in seen:
+            errors.append(f"scratch word of param {name} is listed but not used by a routing triple")
+    return errors
 
 
 SYM = re.compile(r"\b(input\d+|_out\d+|_priv)\b")
@@ -111,10 +199,13 @@ T14_SYM = re.compile(r"(?:[RFIMLB]\d+ = DM\(_priv(?: \+ (\d+))?\);|DM\(_priv(?: 
 T17_SYM = re.compile(r"[IB][0-7] = _priv(?: \+ (\d+))?;$")
 
 
-def module_rules(text, k, slots, npad, nout, priv, sym):
+def module_rules(text, k, slots, npad, nout, priv, sym, scratch=None, abs_written=frozenset()):
     errors = []
     raw = text.splitlines()
-    want_head = header_lines(slots, sym, npad, nout, priv)
+    scratch = scratch or {}
+    want_head = header_lines(slots, sym, npad, nout, priv, scratch)
+    if sorted(l for l in raw if l.startswith(" *   scratch ")) != sorted(want_head[len(want_head) - len(scratch):]):
+        errors.append("scratch lines in the header differ from the routed params (G4-A4)")
     if not all(h in raw for h in want_head):
         errors.append("header layout differs from the .abi layout:\n    " + "\n    ".join(h for h in want_head if h not in raw))
     try:
@@ -123,6 +214,12 @@ def module_rules(text, k, slots, npad, nout, priv, sym):
     except ValueError:
         return ["missing entry label or .ENDSEG"]
     full = [l.strip() for l in raw[start:end] if not l.strip().endswith(":")]
+    total = priv + len(scratch)
+    errors += routing_rules([l.split("/*")[0].strip() for l in raw[start:end]],
+                            [l.split("/* ", 1)[1] if "/* " in l else "" for l in full], scratch, sym, slots, abs_written)
+    m = re.search(r"^ \* Instructions: (\d+) \(body (\d+), jump 1, nop (\d+)\)", text, re.M)
+    if not m or int(m.group(1)) != len(full) or int(m.group(2)) + 1 + int(m.group(3)) != len(full):
+        errors.append(f"header instruction count does not match the {len(full)} body instructions")
     used = []
     params = {sym[s["arg"]] for s in slots if s["kind"] == "param"}
     for fl in full:
@@ -146,9 +243,11 @@ def module_rules(text, k, slots, npad, nout, priv, sym):
             if m15 and names[0].startswith("input") and l.startswith("DM("):
                 errors.append(f"input pad written: {l}")
             for g in ((m14 or m17).groups() if (m14 or m17) else ()):
-                if g is not None and not 0 <= int(g) < priv:
-                    errors.append(f"_priv addend outside the private region (0..{priv - 1}): {l}")
-            if (m14 or m17) and priv == 0:
+                if g is not None and not 0 <= int(g) < total:
+                    errors.append(f"_priv addend outside the private region and scratch words (0..{total - 1}): {l}")
+                if g is not None and int(g) >= priv and not m14:
+                    errors.append(f"scratch word used outside a Type 14 move: {l}")
+            if (m14 or m17) and total == 0:
                 errors.append(f"_priv used with an empty private region: {l}")
         # no absolute DM address left
         if re.search(r"DM\((0x[0-9A-Fa-f]+|\d+)\)", l) or re.search(r"DM\((0x[0-9A-Fa-f]+|-?\d+), I7\)", l):
@@ -193,17 +292,37 @@ def module_rules(text, k, slots, npad, nout, priv, sym):
     return errors
 
 
-def to_module(abs_text, k, amap):
-    """The module body predicted from the absolute body and this file's layout."""
+def pad44(t):
+    return t + " " * (44 - len(t)) if len(t) < 44 else t
+
+
+def to_module(abs_text, k, amap, scratch=None, body=None):
+    """The module body predicted from the absolute body and this file's layout. A routed
+    param (G4-A4) becomes its three lines; Rk is read from the module body (body) at
+    that position, its deadness is checked by routing_rules."""
     raw = abs_text.splitlines()
     start, end = raw.index(f"{k}_sync:") + 1, raw.index(".ENDSEG;")
     out = []
+    scratch = scratch or {}
     for fl in raw[start:end]:
         if "/*" not in fl:
             out.append(fl)
             continue
         code, comment = fl.split("/*", 1)
         code_s = code.rstrip()
+        md = DAG_LOAD.match(code_s)
+        if md and int(md.group(2), 0) in amap and amap[int(md.group(2), 0)][1]["name"] in scratch:
+            sym_, slot = amap[int(md.group(2), 0)]
+            off = scratch[slot["name"]]
+            dag = md.group(1)
+            got = body[len(out)] if body is not None and len(out) < len(body) else ""
+            mk_ = re.match(r"\s+R(\d+) = ", got)
+            rk = f"R{mk_.group(1)}" if mk_ else "R?"
+            out.append(pad44(f"        {rk} = DM({sym_}, I7);") +
+                       f"/* T15 G4-A4: param {slot['name']} (sync pad) into the dead data register {rk} for {dag} */")
+            out.append(pad44(f"        DM({ptext(off)}) = {rk};") + f"/* T14 G4-A4: param {slot['name']} to its scratch word */")
+            out.append(pad44(f"        {dag} = DM({ptext(off)});") + "/*" + comment)
+            continue
         def sub_addr(m, i7):
             a = int(m.group(1), 0)
             if a not in amap:
@@ -226,6 +345,50 @@ def to_module(abs_text, k, amap):
             fl = t + "/*" + comment
         out.append(fl)
     return out
+
+
+def routing_mutations(text, scratch):
+    """(name, mutated text) pairs over the routing triples of `text` (G4-A4 self-check)."""
+    lines = text.splitlines(keepends=True)
+    code = [l.split("/*")[0].strip() for l in lines]
+    start = next(i for i, l in enumerate(code) if l.endswith("_sync:")) + 1
+    triples = []
+    for name, off in scratch.items():
+        for i, l in enumerate(code):
+            if l.startswith(f"DM({ptext(off)}) = R"):
+                triples.append((name, off, i - 1, i, i + 1))
+    name, off, ld, st, mv = triples[0]
+    rk = re.match(r"\s+(R\d+) = ", lines[ld]).group(1)
+    pad = re.search(r"DM\((input\d+), I7\)", lines[ld]).group(1)
+    written = sorted({int(m.group(1)) for l in code[start:] for m in [re.match(r"[RF](\d+) = ", l)] if m})
+
+    def sub(idx_repl, src=lines):
+        out = list(src)
+        for i, (a, b) in idx_repl.items():
+            out[i] = out[i].replace(a, b)
+        return "".join(out)
+
+    def with_rk(t, r):  # the whole triple (comments included) with another Rk
+        _, _, l0, l1, _ = t
+        r0 = re.match(r"\s+(R\d+) = ", lines[l0]).group(1)
+        return sub({l0: (r0, r), l1: (r0, r)})
+    live = [(t, f"R{r}") for t in triples for r in written if not reg_dead_after(code[start:], t[4] - start, r)]
+    if live:
+        yield "Rk live afterwards", with_rk(*live[0])
+    yield "Rk not written by the absolute kernel", with_rk(triples[0], f"R{max(written) + 1}")
+    other = next(f"R{r}" for r in written if f"R{r}" != rk)
+    yield "different register in the store", sub({st: ("= " + rk, "= " + other)})
+    yield "wrong pad", sub({ld: (pad, "input0" if pad != "input0" else "input1")})
+    yield "pad read without I7", sub({ld: (", I7)", ")")})
+    yield "store to another word", sub({st: (ptext(off), ptext(off + 1))})
+    yield "DAG load from another word", sub({mv: (ptext(off), ptext(off - 1))})
+    yield "DAG load into another register", sub({mv: (re.match(r"\s+([IMLB]\d)", lines[mv]).group(1) + " =", "M5 =")})
+    yield "store dropped", "".join(lines[:st] + lines[st + 1:])
+    yield "store and load swapped", "".join(lines[:ld] + [lines[st], lines[ld]] + lines[mv:])
+    yield "scratch word read elsewhere", "".join(lines[:mv + 1] + [f"        R2 = DM({ptext(off)});".ljust(44) + "/* T14 */\n"] + lines[mv + 1:])
+    yield "scratch header line wrong", text.replace(f" *   scratch {name} {off}\n", f" *   scratch {name} {off + 5}\n")
+    yield "triple repeated", "".join(lines[:mv + 1] + lines[ld:mv + 1] + lines[mv + 1:])
+    yield "extra instruction in the triple", "".join(lines[:st] + ["        NOP;".ljust(44) + "/* T21 */\n"] + lines[st:])
 
 
 def main():
@@ -269,15 +432,36 @@ def main():
             print(f"FAIL: {refused} exists but the kernel was emitted")
             return 1
         text = open(s_path).read()
-    errors, n = check_asm.structural(text, src, v9=True, v10=True)
-    errors += module_rules(text, src, slots, npad, nout, priv, sym)
-    mod_raw = text.splitlines()
-    body = mod_raw[mod_raw.index(f"{src}_sync:") + 1:mod_raw.index(".ENDSEG;")]
-    predicted = to_module(abs_text, src, amap)
-    if body != predicted:
-        diff = [f"    module    {a}\n    predicted {b}" for a, b in zip(body, predicted) if a != b][:5]
-        errors.append("the body is not the absolute body with symbolic slot operands:\n" + "\n".join(diff) +
-                      (f"\n    ({len(body)} vs {len(predicted)} lines)" if len(body) != len(predicted) else ""))
+    scratch = routed_params(abs_text, slots, amap, priv)
+    a_raw = abs_text.splitlines()
+    abs_body = [l.split("/*")[0].strip() for l in a_raw[a_raw.index(f"{src}_sync:") + 1:a_raw.index(".ENDSEG;")]]
+    abs_written = {int(m.group(1)) for l in abs_body for m in [re.match(r"[RF](\d+) = ", l)] if m}
+    def check_text(t):
+        errs, cnt = check_asm.structural(t, src, v9=True, v10=True)
+        errs += module_rules(t, src, slots, npad, nout, priv, sym, scratch, abs_written)
+        mod_raw = t.splitlines()
+        try:
+            body = mod_raw[mod_raw.index(f"{src}_sync:") + 1:mod_raw.index(".ENDSEG;")]
+        except ValueError:
+            return errs + ["missing entry label or .ENDSEG"], cnt
+        predicted = to_module(abs_text, src, amap, scratch, body)
+        if body != predicted:
+            diff = [f"    module    {a}\n    predicted {b}" for a, b in zip(body, predicted) if a != b][:5]
+            errs.append("the body is not the absolute body with symbolic slot operands:\n" + "\n".join(diff) +
+                        (f"\n    ({len(body)} vs {len(predicted)} lines)" if len(body) != len(predicted) else ""))
+        return errs, cnt
+
+    errors, n = check_text(text)
+    if not errors and scratch:
+        # Self-check of the G4-A4 rule: each mutation of a routing triple must be flagged.
+        muts = list(routing_mutations(text, scratch))
+        missed = [what for what, mt in muts if mt == text or not check_text(mt)[0]]
+        if not any(what == "Rk live afterwards" for what, _ in muts):
+            missed.append("Rk live afterwards (no live register to try)")
+        if missed:
+            errors.append("G4-A4 self-check: mutations not flagged: " + ", ".join(missed))
+        else:
+            print(f"G4-A4 self-check: {len(muts)} mutated texts, each flagged")
     if errors:
         print("FAIL structural (module):\n  " + "\n  ".join(errors))
         return 1
@@ -293,7 +477,8 @@ def main():
     if open(path).read() != text:
         print(f"FAIL: {os.path.basename(path)} differs\n--- expected\n{open(path).read()}--- got\n{text}")
         return 1
-    print(f"OK {k}: {n} instructions; pads {npad}, outputs {nout}, private words {priv}")
+    print(f"OK {k}: {n} instructions; pads {npad}, outputs {nout}, private words {priv + len(scratch)}" +
+          (f" ({priv} slot words, scratch {', '.join(f'{a} {b}' for a, b in scratch.items())})" if scratch else ""))
     return 0
 
 

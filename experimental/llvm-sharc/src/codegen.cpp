@@ -2133,10 +2133,22 @@ static std::string compute_text(const MInst& m) {
   return "?";
 }
 
+static std::string priv_text(std::int64_t off) {
+  return off == 0 ? std::string("_priv") : "_priv + " + std::to_string(off);
+}
+
 // --module: the symbolic operand of every slot address (MODULE-PACKAGING.md §2).
+// G4-A4 (§9): a param that the absolute emission loads straight into a DAG
+// register is read through a dead data register and a private scratch word.
+struct ModRoute {
+  int rk = -1;             // the dead data register Rk
+  std::uint32_t off = 0;   // scratch word: _priv + off
+  std::string param;       // the param's .abi name
+};
 struct ModCtx {
   const Abi* abi = nullptr;
   ModuleLayout lay;
+  std::map<std::size_t, ModRoute> routes;  // code index of the routed dag_load
   std::string at(std::uint32_t a) const { return module_operand(*abi, lay, a)->text; }
   bool pad(std::uint32_t a) const {
     auto o = module_operand(*abi, lay, a);
@@ -2215,19 +2227,20 @@ static const char* type_of(const MInst& m, bool pcrel, const ModCtx* mc = nullpt
 }
 
 // Header lines shared by the absolute and the --module emission.
-static void header_trailer(std::ostringstream& o, const CheckedKernel& k, const MachineKernel& mk) {
+// extra: instructions added by G4-A4 param routing (--module only; 0 otherwise).
+static void header_trailer(std::ostringstream& o, const CheckedKernel& k, const MachineKernel& mk, unsigned extra = 0) {
   if (k.uses_dag)
     o << " * DAG1 (contract v0.9, experimental/llvm-sharc/IR-SUBSET-V9.md): I0-I6 and M0-M7 allocated, I7 is\n"
       << " * never postmodified; every B, L, I and M is set explicitly; circular L restored to 0 at exit.\n";
   if (uses_v10(mk))
     o << " * Shifter (contract v0.10, experimental/llvm-sharc/IR-SUBSET-V10.md): no SV/SZ reader; register\n"
       << " * shift counts are checked to 0..31 on the machine (unsupported_number otherwise).\n";
-  o << " * Instructions: " << mk.size << " (body " << mk.body_len << ", jump 1, nop " << mk.nops
+  o << " * Instructions: " << mk.size + extra << " (body " << mk.body_len + extra << ", jump 1, nop " << mk.nops
     << "); registers R0-R" << (mk.regs_used ? mk.regs_used - 1 : 0);
   if (k.uses_cfg)
     o << "; cycles depend on the path and trip counts\n * (contract v0.4-v0.7 forms: branches, loops or calls; see experimental/llvm-sharc/IR-SUBSET-V7.md)\n */\n";
   else
-    o << "; cycle estimate " << mk.size << " (HYP: one cycle each, internal memory, no stalls)\n */\n";
+    o << "; cycle estimate " << mk.size + extra << " (HYP: one cycle each, internal memory, no stalls)\n */\n";
 }
 
 // The body: labels and instructions (mc: --module operands).
@@ -2255,9 +2268,24 @@ static void emit_body(std::ostringstream& o, const MachineKernel& mk, const ModC
     }
     if (is_pseudo(m.op)) continue;
     for (int id : end_label_before[i]) o << mk.labels.at(static_cast<std::size_t>(id)) << ":\n";
-    std::string t = "        " + inst_text_impl(m, mk, mc);
-    if (t.size() < 44) t.append(44 - t.size(), ' ');
-    o << t << "/* " << type_of(m, mk.pcrel, mc) << (m.comment.empty() ? "" : " " + m.comment) << " */\n";
+    auto put = [&](const std::string& text, const std::string& comment) {
+      std::string t = "        " + text;
+      if (t.size() < 44) t.append(44 - t.size(), ' ');
+      o << t << "/* " << comment << " */\n";
+    };
+    const std::string tc = std::string(type_of(m, mk.pcrel, mc)) + (m.comment.empty() ? "" : " " + m.comment);
+    auto route = mc ? mc->routes.find(i) : std::map<std::size_t, ModRoute>::const_iterator{};
+    if (mc && route != mc->routes.end()) {  // G4-A4: Rk = DM(input<i>, I7); DM(_priv + s) = Rk; <dag> = DM(_priv + s);
+      const ModRoute& r = route->second;
+      const std::string rk = "R" + std::to_string(r.rk), scratch = priv_text(r.off);
+      const std::string dag = std::string(1, m.dag) + std::to_string(m.ireg);
+      put(rk + " = DM(" + mc->at(m.imm) + ", I7);",
+          "T15 G4-A4: param " + r.param + " (sync pad) into the dead data register " + rk + " for " + dag);
+      put("DM(" + scratch + ") = " + rk + ";", "T14 G4-A4: param " + r.param + " to its scratch word");
+      put(dag + " = DM(" + scratch + ");", tc);
+      continue;
+    }
+    put(inst_text_impl(m, mk, mc), tc);
   }
   o << ".ENDSEG;\n";
 }
@@ -2318,10 +2346,6 @@ ModuleLayout module_layout(const Abi& abi) {
   return l;
 }
 
-static std::string priv_text(std::int64_t off) {
-  return off == 0 ? std::string("_priv") : "_priv + " + std::to_string(off);
-}
-
 std::optional<ModuleOperand> module_operand(const Abi& abi, const ModuleLayout& lay, std::uint32_t a) {
   for (const Slot& s : abi.slots) {
     ModuleOperand o;
@@ -2358,6 +2382,7 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
   const Abi& abi = k.abi;
   // Every slot address must have a relocatable operand of the form §2 allows.
   std::set<std::string> used;
+  std::set<unsigned> routed_args;
   for (const MInst& m : mk.code) {
     if (is_pseudo(m.op)) continue;
     const bool addr = m.op == MOp::load_sync || m.op == MOp::store_sync || m.op == MOp::load_abs ||
@@ -2375,17 +2400,96 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
       why = "`" + text + "`: unexpected access to slot '" + abi.slots[op->arg].name + "' (" + kind_name(op->kind) + ")";
       return std::nullopt;
     }
-    if (op->kind == SlotKind::param && m.op != MOp::load_abs) {
+    if (op->kind == SlotKind::param && m.op == MOp::dag_load) {
+      // G4-A4 (§9): read through a dead data register and a scratch word.
+      ModRoute r;
+      r.param = abi.slots[op->arg].name;
+      if (routed_args.count(op->arg)) {  // one Type 14 store and one Type 14 load per scratch word
+        why = "G4-A4: param '" + r.param + "' is loaded into a DAG register more than once; its scratch word takes one "
+              "store and one load";
+        return std::nullopt;
+      }
+      mc.routes[static_cast<std::size_t>(&m - mk.code.data())] = r;
+      routed_args.insert(op->arg);
+      used.insert("_priv");
+    } else if (op->kind == SlotKind::param && m.op != MOp::load_abs) {
       why = "`" + text + "`: param '" + abi.slots[op->arg].name + "' is a sync input pad (HYP-P1) and must be read as " +
-            "Type 15 with I7, but " +
-            (m.op == MOp::dag_load ? "this read loads a DAG register (" + std::string(1, m.dag) + std::to_string(m.ireg) +
-                                         "); contract v0.10 moves DAG registers only with DM(<addr32>) (Type 14), "
-                                         "so `" + std::string(1, m.dag) + std::to_string(m.ireg) + " = DM(" + op->text +
-                                         ", I7)` is not a contract form (MODULE-PACKAGING.md §2)"
-                                   : std::string("it is not a load"));
+            "Type 15 with I7, but it is not a load";
       return std::nullopt;
     }
     used.insert(op->text.substr(0, op->text.find(' ')));
+  }
+  // G4-A4: scratch words after the §2 layout, one per routed param, in .abi order.
+  std::map<unsigned, std::uint32_t> scratch_of;
+  for (const Slot& s : abi.slots)
+    if (routed_args.count(s.arg)) scratch_of[s.arg] = mc.lay.priv_size + static_cast<std::uint32_t>(scratch_of.size());
+  if (!mc.routes.empty()) {
+    // Straight-line code only: the routing adds two words per site, which moves
+    // branch targets, loop ends and the short (Type 9, +-32) branch range.
+    for (const MInst& m : mk.code)
+      if (m.op == MOp::jump || m.op == MOp::call || m.op == MOp::rts || m.op == MOp::do_loop) {
+        why = "G4-A4 param routing (MODULE-PACKAGING.md §9) is implemented for straight-line kernels only, and this "
+              "kernel has branches, loops or calls";
+        return std::nullopt;
+      }
+    // Data registers the kernel writes (Rk is taken from these, so no register
+    // outside the absolute emission's set changes).
+    auto data_defs = [](const MInst& m) {
+      std::vector<int> d;
+      for (int x : {m.d, m.d2, m.d3})
+        if (x >= 0) d.push_back(x);
+      if (m.op == MOp::fcomp || m.op == MOp::icomp || m.op == MOp::store_sync || m.op == MOp::store_abs ||
+          m.op == MOp::store_pre || m.op == MOp::store_post || m.op == MOp::store_post6 || m.op == MOp::dag_imm ||
+          m.op == MOp::dag_load || m.op == MOp::dag_store || m.op == MOp::jump_db || m.op == MOp::nop)
+        d.clear();
+      for (int x : m.defs) d.push_back(x);
+      return d;
+    };
+    auto data_uses = [&](const MInst& m) {
+      std::vector<int> u;
+      for (int x : {m.a, m.b, m.a2, m.b2})
+        if (x >= 0) u.push_back(x);
+      for (int x : m.uses) u.push_back(x);
+      // A conditional or OR-ing destination keeps (reads) its old value.
+      if (m.cond != Cond::always || is_v10_or(m.op) || m.op == MOp::cond_fpass)
+        for (int x : data_defs(m)) u.push_back(x);
+      return u;
+    };
+    std::set<int> written;
+    for (const MInst& m : mk.code)
+      if (!is_pseudo(m.op))
+        for (int x : data_defs(m)) written.insert(x);
+    for (auto& [at, r] : mc.routes) {
+      const MInst& site = mk.code[at];
+      std::size_t prev = at;  // not in a delay slot of the exit jump
+      for (int back = 0; back < 2 && prev > 0;) {
+        --prev;
+        if (is_pseudo(mk.code[prev].op)) continue;
+        ++back;
+        if (mk.code[prev].op == MOp::jump_db) {
+          why = "G4-A4: the DAG load of param '" + r.param + "' is in a delay slot of the exit jump";
+          return std::nullopt;
+        }
+      }
+      for (int c : written) {
+        bool dead = true;  // the first reference after the site is a definition, or there is none
+        for (std::size_t j = at + 1; j < mk.code.size(); ++j) {
+          const MInst& m = mk.code[j];
+          if (is_pseudo(m.op)) continue;
+          const auto u = data_uses(m), d = data_defs(m);
+          if (std::find(u.begin(), u.end(), c) != u.end()) { dead = false; break; }
+          if (std::find(d.begin(), d.end(), c) != d.end()) break;
+        }
+        if (dead) { r.rk = c; break; }
+      }
+      if (r.rk < 0) {
+        why = "G4-A4: no data register of this kernel is dead at the DAG load of param '" + r.param + "' (" +
+              std::string(1, site.dag) + std::to_string(site.ireg) + ")";
+        return std::nullopt;
+      }
+      for (const Slot& s : abi.slots)
+        if (s.name == r.param) r.off = scratch_of.at(s.arg);
+    }
   }
   std::ostringstream o;
   const std::string& name = abi.kernel;
@@ -2419,9 +2523,16 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
     o << " *   " << sym << "  arg " << s.arg << "  " << s.name << "  " << kind_name(s.kind) << "  " << scalar_name(s.type)
       << "  " << what << "\n";
   }
-  o << " * Module: pads " << lay.pads.size() << ", outputs " << lay.outs.size() << ", private words " << lay.priv_size
-    << "\n";
-  header_trailer(o, k, mk);
+  // private words: the whole private region, the scratch words included (G4-A4 coordinator note).
+  o << " * Module: pads " << lay.pads.size() << ", outputs " << lay.outs.size() << ", private words "
+    << lay.priv_size + scratch_of.size() << "\n";
+  if (!scratch_of.empty()) {
+    o << " * Scratch words (G4-A4, MODULE-PACKAGING.md section 9: _priv + off right after the slot layout, .abi order),\n"
+      << " * one per param that is loaded into a DAG register (Rk = DM(input<i>, I7); DM(_priv + off) = Rk;\n"
+      << " * <dag> = DM(_priv + off); with Rk a dead data register):\n";
+    for (auto& [arg, off] : scratch_of) o << " *   scratch " << abi.slots[arg].name << " " << off << "\n";
+  }
+  header_trailer(o, k, mk, 2u * static_cast<unsigned>(mc.routes.size()));
   o << ".SEGMENT /PM seg_sync;\n.EXTERN ret_sync";
   for (std::size_t i = 0; i < lay.pads.size(); ++i)
     if (used.count("input" + std::to_string(i))) o << ", input" << i;

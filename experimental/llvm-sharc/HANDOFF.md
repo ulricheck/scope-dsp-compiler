@@ -1,4 +1,150 @@
-# A8 LLVM lane: sharc-kc `--module` (G4p, MODULE-PACKAGING.md §2, D-031)
+# A8 LLVM lane: G4-A4 param routing in `sharc-kc --module` (delayv)
+
+- **Branch:** lab/llvm. **Base commit:** 2a39be4 (main: MODULE-PACKAGING.md §9, amendment G4-A4),
+  plus the coordinator note on delayv.s (private words N = whole private region including scratch,
+  so 19; scratch directly after the layout; one Type 14 store before one Type 14 load per
+  scratch word; matches the module writer at integration 8536a18, not merged here). The final
+  commit is in the coordinator report.
+- **Written paths:** only `experimental/llvm-sharc/`:
+  - `src/codegen.cpp`, `src/sharc_kc.hpp`: G4-A4 routing in `emit_module_asm`;
+  - `expected/module/delayv.s` (new), `expected/module/delayv.refused` (removed);
+  - `tools/check_module.py`, `tests/module.cpp`, `CMakeLists.txt` (comment only).
+- **Toolchain:** unchanged (LLVM/Clang 18.1.3, GCC 13, CMake, Python 3.11). No new dependency.
+
+## Summary
+
+- A param that the absolute emission loads straight into a DAG register (`<dag> = DM(<param addr>)`,
+  Type 14) is emitted under `--module` as exactly
+  `Rk = DM(input<i>, I7);` (T15), `DM(_priv + s) = Rk;` (T14), `<dag> = DM(_priv + s);` (T14).
+  The third line keeps the absolute comment. No other instruction changes.
+- **Rk:** the lowest data register that the kernel already writes and that is dead at the site
+  (its next reference in the straight-line code is an unconditional plain write, or there is none;
+  conditional and `OR` destinations count as reads). Rk therefore never widens the register set.
+- **s:** one scratch word per routed param, `priv_size + n` in `.abi` order, right after the §2
+  layout.
+- **Header:** `Module: pads P, outputs S, private words N`, where N includes the scratch words
+  (coordinator note). After it come three comment lines and one `scratch <param> <off>` line per
+  routed param. The instruction count and cycle estimate include the +2 words per site.
+- **Refused (exit 4) instead of routed**, none of which occurs today: a kernel with branches,
+  loops or calls (the added words would move branch targets, loop ends and the Type 9 range); a
+  DAG load in an exit delay slot; a param loaded into a DAG register more than once (one store
+  and one load per scratch word); no dead register the kernel writes.
+- **Only delayv is affected:** d → M0 via R0 (scratch `_priv + 17`), step → M2 via R1 (scratch
+  `_priv + 18`). delayv: absolute 22 words, module **26 words**, steps 22 → **26** (+2 per routed
+  param). Private region 17 slot words + 2 scratch = **19**.
+- **Byte-identical:** every absolute expected output and every other `expected/module/*.s`. The
+  only change under `expected/` is delayv.refused → delayv.s (see Evidence).
+
+## Tests (changes)
+
+- **`llvm_sharc.module.asm.<k>`** (`tools/check_module.py`):
+  - Routed params are found independently, from the absolute text: a `[IMLB]n = DM(addr)` whose
+    address is a param slot. Their scratch offsets are computed in `.abi` order.
+  - The header must have the scratch lines and `private words` = slots + scratch. The header's
+    instruction count must equal the body's (checked for every kernel).
+  - **G4-A4 structural rule:**
+    - each scratch word appears only in its triple, exactly
+      `Rk = DM(input<i>, I7); DM(_priv + s) = Rk; <dag> = DM(_priv + s);`, with the param's own pad
+      and T15/T14/T14;
+    - each scratch word has exactly one triple;
+    - Rk is a register the absolute file writes, and it is dead afterwards;
+    - the code is straight-line;
+    - `_priv` addends are < slots + scratch, and scratch words only in Type 14.
+  - The line mapping expands the absolute DAG load into the triple (Rk taken from the module body,
+    whose deadness is checked by the rule above). Every other line must be unchanged.
+  - **Self-check:** 14 mutated delayv texts, one per violation (live Rk, Rk outside the kernel's
+    set, store register, pad, missing I7, store word, load word, load register, store dropped,
+    store/load swapped, scratch read elsewhere, header line, triple repeated, an extra
+    instruction). Every one is flagged, and the test fails if any is not.
+- **`llvm_sharc.module.emulator`** (`tests/module.cpp`, seed 21065, 512 vectors). delayv is now
+  an emitted kernel, and the refusal list is gone.
+  - Scratch words are read from the header and checked to be the next words after the layout, in
+    `.abi` order. They are placed in the private region with junk initial values
+    (0x5C0A0000 + addr).
+  - **Words:** every routed absolute DAG load maps to its module triple. The checks:
+    `dm_load` I7 with rn = Rk; `dm_store_abs` with rn = Rk and imm = the placed scratch address;
+    then the absolute `dag_load_abs` apart from imm, which is the scratch address.
+  - **Run:** results are bit-exact against the IR interpreter, native C and the absolute image.
+    Module steps = absolute + 2 × routed. The lane-local executor equals the absolute image.
+  - **DM:** a word may change only if it is an output, a private word or a scratch word.
+  - **Out of domain (as tests/v9.cpp):** p ∈ {B−1, B+L, B+L+1, B+2L, 0, 0xFFFFFFFF}, and d, step ∈
+    {16, −16, 17, INT32_MAX, INT32_MIN}, at I7 = 0/1. In every case the interpreter is out of
+    domain and the absolute image gives unsupported_state. Each module image gives the same error,
+    at the mapped PC, with steps = absolute + 2 × (routed sites before the fault): 96 runs.
+- `lab-asm --format obj expected/module/delayv.s` (this tree): accepted, 26 words, 16
+  relocations: type 3 for input0..3, `_out0` and `_priv` + {0, 16, 17, 18}, type 2 for
+  `ret_sync`. With the relocations applied at P0 (`_priv` = 0xD400 …), the words equal `--format
+  words --extern …` of the same file.
+
+Commands:
+
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh
+    CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/g4p.sh
+    python3 -I -B experimental/llvm-sharc/tools/check_module.py build/experimental/llvm-sharc/sharc-kc experimental/llvm-sharc delayv
+    build/experimental/llvm-sharc/llvm_sharc_module_test 21065 512
+    build/assembler/lab-asm --format obj experimental/llvm-sharc/expected/module/delayv.s
+
+Final runs [TEST, base 2a39be4 plus this commit, 2026-12-28, GCC 13, LLVM 18.1.3]:
+- `scripts/test.sh` (Debug): **447 passed, 5 failed, 4 skipped, 456 total**. All 75
+  `llvm_sharc.*` tests pass (module.emulator 63 s). The 5 failures belong to other lanes and come
+  only from the new delayv.s (see "Other lanes"): module.kmod.build,
+  research.g21k.kmod.fixture, **research.g21k.kmod.consistency** (expected until the g21k lane
+  regenerates its tables), research.g21k.kmod.findings, and integration.g4.reloc.kmod. The 4
+  skips are the upstream-loader tests, because LAB_SNDPULSAR_DIR is unset in test.sh.
+- `scripts/g4p.sh`: G4P_PLACEHOLDER
+- Logs: `/tmp/claude-1000/s/467824994861/scratchpad/g4a4/` (`test_debug.log`, `g4p.log`).
+
+## Evidence
+
+- [TEST, `llvm_sharc.module.emulator 21065 512`] delayv relocated at P0 and P1 on lab::v10::run:
+  35840 runs × 3 images, bit-exact against the interpreter, native C and the absolute image.
+  Steps were 22 + 4. 96 out-of-domain runs gave the absolute image's unsupported_state at the
+  mapped PC. The other 29 kernels were unchanged.
+- [TEST, `llvm_sharc.module.asm.*`] all 30 pass. delayv's rule self-check flagged 14/14.
+- [TEST, mutation by hand, source restored from a scratch copy]
+  - Rk forced to R0: killed by module.asm.delayv (R0 live after the step routing) and by
+    module.emulator (P0/P1 error 4 after 20 steps).
+  - Scratch offset one lower (the pointer word): killed by module.asm.delayv (header/scratch) and
+    module.emulator (scratch not after the layout). On the machine this mutant was harmless, because the
+    pointer word is rewritten later. So the structural rule is what catches it.
+- [OBS] lab-asm `--format obj` accepts delayv.s, and the relocated words equal `--format words`
+  (above).
+- [DOC] MODULE-PACKAGING.md §9 (G4-A4) and the coordinator note on the private-region size.
+
+## Uncertainty and limits
+
+- Routing is implemented only for straight-line kernels. That is enough for delayv, the only
+  affected kernel. A routed site in a kernel with branches or loops is refused (exit 4) rather
+  than emitted.
+- The deadness analysis is lane-local, over the final machine code (MInst operand fields). The
+  Python rule re-checks it on the text, and the emulator checks the results.
+- HYP-P1 (params are sync pads read with I7) is unchanged and untested on hardware.
+
+## Other lanes (outside this folder; expected, not touched)
+
+- module lane: `module/kernels/modules.tsv` needs a delayv row (`module.kmod.build`: "delayv.s:
+  llvm --module source missing from modules.tsv"). The writer at 8536a18 is needed for
+  scratch sizing.
+- g21k lane: `research.g21k.kmod.{fixture,consistency,findings}` fail with "status sources !=
+  fixtures/reloc/*.s" until the tables are regenerated with delayv.s.
+- coordinator: `integration.g4.reloc.kmod` fails with "FAIL delayv: lab-asm accepted a source
+  outside the comparable set". Its kernel list in integration/CMakeLists.txt, and the asm21k
+  fixture, need delayv.
+
+## Blockers
+
+None in this lane.
+
+## Next check
+
+- g21k lane: asm21k on the new delayv.s (2 more `_priv` type-3 sites, 17/18, and words 6–8,
+  15–17).
+- Module lane: build delayv with 19 private words (scratch 17, 18 = 0) and add the modules.tsv row.
+- Coordinator: add delayv to integration.g4.reloc.kmod / g4_exec, and its oracle rows
+  (lab.a8v9.v1) on the relocated image.
+
+## Previous step: sharc-kc `--module` (G4p, 7a1a8be/eb7fcbd)
+
 
 - **Branch:** lab/llvm. **Base commit:** 289b9e3 (main: D-031,
   include/lab/MODULE-PACKAGING.md), then `git merge --ff-only main` to
