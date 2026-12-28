@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Behaviour model after VCV Fundamental (© VCV, GPL-3.0-or-later); see reference-models/NOTICE.md.
 """Mixer reference models (REPORT.md section 2.3).
 
 ``mix6``: six-input summing mixer with a master level L in [0, 1]:

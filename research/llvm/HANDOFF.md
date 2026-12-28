@@ -7,7 +7,7 @@
 - **Toolchain:** Ubuntu LLVM/Clang 18.1.3 (`/usr/lib/llvm-18`, D-016), GCC 13,
   CMake, Python 3.10+.
   - No LLVM build, no packages installed, nothing downloaded at configure time.
-  - g21k was cloned for study only, to `/home/ecku/projects/sharc-lab-external/llvm/g21k`
+  - g21k was cloned for study only, to `<projects>/sharc-lab-external/llvm/g21k`
     @ 4a1ac30. It is untracked and nothing from it was copied.
 
 ## Paths

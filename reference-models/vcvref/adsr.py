@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Behaviour model after VCV Fundamental (© VCV, GPL-3.0-or-later); see reference-models/NOTICE.md.
 """ADSR envelope reference model (REPORT.md section 2.5).
 
 One-pole ("RC") segments, forward-Euler update per sample:

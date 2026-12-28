@@ -2,7 +2,7 @@
 
 Lane lab/g21k, 2026-12-26. Upstream: https://github.com/sergev/g21k at
 `4a1ac30113973f051941b1b6a4645f8eb1622011`. The clone lives outside every
-checkout, at `/home/ecku/projects/sharc-lab-external/g21k/src`. Nothing from
+checkout, at `<projects>/sharc-lab-external/g21k/src`. Nothing from
 it is vendored into the repository.
 
 ## Result summary
@@ -28,10 +28,10 @@ Host rules were respected:
 ## Reproduce (commands)
 
 ```bash
-SRC=/home/ecku/projects/sharc-lab-external/g21k/src
+SRC=<projects>/sharc-lab-external/g21k/src
 git clone https://github.com/sergev/g21k "$SRC" && git -C "$SRC" checkout 4a1ac30113973f051941b1b6a4645f8eb1622011
 cd research/g21k/build
-LAB_JOBS=4 ./run_all.sh "$SRC" /home/ecku/projects/sharc-lab-external/g21k/runall /home/ecku/projects/sharc-lab
+LAB_JOBS=4 ./run_all.sh "$SRC" <projects>/sharc-lab-external/g21k/runall <projects>/sharc-lab
 # or piecewise:
 LAB_JOBS=4 ./build.sh "$SRC" /path/out/build-m32 m32       # route 2 (also: legacy, native)
 ./smoke.sh /path/out/build-m32 m32                          # F0=F1*F2 -> 013e00130012

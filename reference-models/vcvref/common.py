@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Behaviour model after VCV Fundamental (© VCV, GPL-3.0-or-later); see reference-models/NOTICE.md.
 """Shared helpers for the SHARC Lab VCV reference models.
 
 Independent reimplementation written from the mathematical descriptions in

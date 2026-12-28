@@ -100,7 +100,7 @@ SPEC.md defines DOC/OBS/TEST/HYP. This report adds two refinements:
 
 ## 4. Correlation with the catalog: method and limits
 
-All figures were computed read-only from `/home/ecku/projects/sharc-lab/reference/*.json` on 2026-12-26, with Python 3 and no copies made. The catalog has 1,098 `.dsp` entries with fields `file, name, long, cycles, fixed_dsp, inputs[name,long,sync,type,min,max], outputs[name,long,sync]`. There are 17,974 pads: 13,072 inputs and 4,902 outputs, of which 5,213 inputs and 534 outputs are unnamed. The maximum is 384 inputs and 170 outputs per module. One module has no pads. Cycles range from 0 to 3,250 (median 11, 360 zero). Example identifiers: `LINVOL.dsp`/`LinVol`/7 cycles/2 in/1 out; `MMF12S.dsp`/26 cycles; `P2_AINIT.dsp`/`p2ANl`.
+All figures were computed read-only from `<projects>/sharc-lab/reference/*.json` on 2026-12-26, with Python 3 and no copies made. The catalog has 1,098 `.dsp` entries with fields `file, name, long, cycles, fixed_dsp, inputs[name,long,sync,type,min,max], outputs[name,long,sync]`. There are 17,974 pads: 13,072 inputs and 4,902 outputs, of which 5,213 inputs and 534 outputs are unnamed. The maximum is 384 inputs and 170 outputs per module. One module has no pads. Cycles range from 0 to 3,250 (median 11, 360 zero). Example identifiers: `LINVOL.dsp`/`LinVol`/7 cycles/2 in/1 out; `MMF12S.dsp`/26 cycles; `P2_AINIT.dsp`/`p2ANl`.
 
 Limits:
 - **H1 (circularity).** The exporter runs on STUDIOPC with the driver 0.6.1 stack. It almost certainly applies S1's rules. Agreements of the form "field X equals rule(Y)", with both X and Y produced by the exporter, are therefore weak. The more informative checks relate raw file values to each other, and are less circular:

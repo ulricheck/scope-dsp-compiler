@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Behaviour model after VCV Fundamental (© VCV, GPL-3.0-or-later); see reference-models/NOTICE.md.
 """Binary32 emulation of selected recurrences (REPORT.md sections 2.4, 2.5, 2.9).
 
 Every arithmetic result is rounded to IEEE binary32 (round-to-nearest-even),

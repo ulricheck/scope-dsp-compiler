@@ -1,7 +1,7 @@
 # Role: assembler lane (D-028)
 
 **Branch and worktree.** Branch lab/assembler, worktree
-`/home/ecku/projects/sharc-lab-workers/assembler`. Write only under
+`<projects>/sharc-lab-workers/assembler`. Write only under
 `assembler/`.
 
 **Goal.** A lab encoder (logical `lab::v8::Instruction` → 48-bit word) and a

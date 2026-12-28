@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Behaviour model after VCV Fundamental (© VCV, GPL-3.0-or-later); see reference-models/NOTICE.md.
 """LFO reference model, unclocked, mono (REPORT.md section 2.4).
 
 Frequency: f = 2**(p + c * fm) Hz with knob p in [-8, 10] (octaves re 1 Hz),

@@ -6,9 +6,11 @@ export CC="${CC:-/usr/bin/gcc-13}"
 export CXX="${CXX:-/usr/bin/g++-13}"
 cd "$(dirname "$0")/.."
 j=${LAB_JOBS:-4}
-export LAB_SNDPULSAR_DIR="${LAB_SNDPULSAR_DIR:-/home/ecku/projects/sharc-lab-external/module/snd-pulsar}"
+# External checkouts (never inside the repository): default <repo>/../sharc-lab-external, override with LAB_EXTERNAL.
+EXT="${LAB_EXTERNAL:-$PWD/../sharc-lab-external}"
+export LAB_SNDPULSAR_DIR="${LAB_SNDPULSAR_DIR:-$EXT/module/snd-pulsar}"
 [[ -f $LAB_SNDPULSAR_DIR/tools/pulsar_modules.py ]] || { echo "LAB_SNDPULSAR_DIR not a snd-pulsar checkout"; exit 1; }
-export LAB_SNDPULSAR_FORK_DIR="${LAB_SNDPULSAR_FORK_DIR:-/home/ecku/projects/sharc-lab-external/studio/fork-739a2a6}"
+export LAB_SNDPULSAR_FORK_DIR="${LAB_SNDPULSAR_FORK_DIR:-$EXT/studio/fork-739a2a6}"
 [[ -f $LAB_SNDPULSAR_FORK_DIR/tools/pulsar_modules.py ]] || { echo "LAB_SNDPULSAR_FORK_DIR not the fork checkout (D-032)"; exit 1; }
 [[ $j =~ ^[1-9][0-9]*$ ]] || exit 2
 expected=(contract vectors decoder.valid decoder.invalid machine.product machine.alias

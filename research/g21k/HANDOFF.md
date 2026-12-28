@@ -1,15 +1,15 @@
 # HANDOFF — lab/g21k (g21k research lane, PROJECT-UPDATE-v1.2)
 
-- **Base commit:** main `9feb29c` for the original task. The A8 follow-up was fast-forwarded to main `0f0f78c` (worktree `/home/ecku/projects/sharc-lab-workers/g21k`). `decoder/cases_v2.tsv` was compared at main `590ac4f` (read with `git show`, not merged).
+- **Base commit:** main `9feb29c` for the original task. The A8 follow-up was fast-forwarded to main `0f0f78c` (worktree `<projects>/sharc-lab-workers/g21k`). `decoder/cases_v2.tsv` was compared at main `590ac4f` (read with `git show`, not merged).
 - **Paths changed:** `research/g21k/` only (the follow-up adds `build/assemble_a8.sh`, `build/a8_tsv.py`, `fixtures/a8/`, `fixtures/a8_words.tsv` and `fixtures/a8_check.tsv`). Contents: REPORT, BUILD, ISA-COMPATIBILITY, LICENSE-REVIEW, TEST-RESULTS, HANDOFF, `build/` and `fixtures/`.
-- **External, untracked state:** `/home/ecku/projects/sharc-lab-external/g21k/` holds `src/` (sergev/g21k @ 4a1ac30), build trees, results and `runall/`.
+- **External, untracked state:** `<projects>/sharc-lab-external/g21k/` holds `src/` (sergev/g21k @ 4a1ac30), build trees, results and `runall/`.
 - **Docker images created:** `sharc-lab-g21k-multilib:1`, `sharc-lab-g21k-i386:1` and `sharc-lab-g21k-gcc:1`. Public bases pulled: `ubuntu:24.04` and `i386/debian:bookworm`. Every container was run with `--rm`, so none remain.
 
 ## Commands
 
 ```bash
-LAB_JOBS=4 research/g21k/build/run_all.sh /home/ecku/projects/sharc-lab-external/g21k/src \
-    /home/ecku/projects/sharc-lab-external/g21k/runall /home/ecku/projects/sharc-lab 590ac4f
+LAB_JOBS=4 research/g21k/build/run_all.sh <projects>/sharc-lab-external/g21k/src \
+    <projects>/sharc-lab-external/g21k/runall <projects>/sharc-lab 590ac4f
 LAB_JOBS=4 bash scripts/test.sh
 ```
 
@@ -31,7 +31,7 @@ LAB_JOBS=4 bash scripts/test.sh
 
 ## A8 follow-up (coordinator, main `0f0f78c`): TEST, 2026-12-26
 
-- **Command:** `research/g21k/build/assemble_a8.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 experimental/llvm-sharc/expected <fresh dir>`. Rerunning gives byte-identical tables.
+- **Command:** `research/g21k/build/assemble_a8.sh <projects>/sharc-lab-external/g21k/runall/build-m32 experimental/llvm-sharc/expected <fresh dir>`. Rerunning gives byte-identical tables.
 - **Assembled:** all 11 `expected/*.s` files (8 kernels plus 3 graphs, 84 instructions). **11 assembled, 0 failed**, 0 warnings. All 11 linked with `ld21k`.
   - The link uses an original stub: `fixtures/a8/a8_ret_sync.asm` puts `ret_sync` at PM 0x8192, and `fixtures/a8/a8_lab.ach` puts `seg_sync` at 0x9000.
   - Each kernel has exactly one relocation (`R_ADDR24`, on the JUMP). The JUMP links to `063e04008192`.
@@ -58,7 +58,7 @@ LAB_JOBS=4 bash scripts/test.sh
   - outputs: `fixtures/v4_words.tsv`, `v4_check.tsv`, `asm21k_words_v4.tsv`, `tr_check_v4.tsv`, `asm21k_reject_v4.tsv`, `pcrel_probe.tsv`;
   - edited: `build/assemble_fixtures.sh` skips `*_v4.asm` and reads sources from its own copy; `build/run_all.sh` runs `assemble_v4.sh` last. REPORT, TEST-RESULTS (R10) and this file were also updated.
 - **Commands:**
-  - `research/g21k/build/assemble_v4.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>` (TEST: exit 0, all 6 tables "same" on rerun);
+  - `research/g21k/build/assemble_v4.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>` (TEST: exit 0, all 6 tables "same" on rerun);
   - `assemble_fixtures.sh m32 …` was rerun after the edit, and the v1 tables are byte-identical: words, relocs, linked, reject and tr_check;
   - `LAB_JOBS=4 bash scripts/test.sh`: 136/136 passed (3 skipped by design).
 - **Kernels.** **8/8 assembled and linked verbatim, 0 errors, 0 warnings, 78 words**: mf_mac3 11, mf_mac3_sub 11, midside 6, ms_gain 9, clip_hi 9, clip_lo_gain 11, repeat_gain 11, phase_wrap 10.
@@ -83,7 +83,7 @@ LAB_JOBS=4 bash scripts/test.sh
   - outputs: `fixtures/v5_words.tsv`, `v5_check.tsv`, `asm21k_words_v5.tsv`, `asm21k_relocs_v5.tsv`, `asm21k_linked_v5.tsv`, `tr_check_v5.tsv`, `asm21k_reject_v5.tsv`;
   - edited: `build/tr_check.py` (`(PC, lbl)` = lbl − own address, Types 9/10 PC-relative, modifier lists such as `(DB, LA)`), `build/v4_reject.py` (summary label only), `build/assemble_fixtures.sh` (skips `*_v5.asm`), `build/run_all.sh` (runs `assemble_v5.sh` last), `fixtures/asm21k_reject_v4.tsv` (3 rows uncovered → agree, same words), BUILD, REPORT (finding 7 corrected), TEST-RESULTS (R11) and this file.
 - **Commands:**
-  - `research/g21k/build/assemble_v5.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, all 7 tables "same" on rerun;
+  - `research/g21k/build/assemble_v5.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, all 7 tables "same" on rerun;
   - `assemble_v4.sh` rerun: 5 of 6 tables same, `asm21k_reject_v4.tsv` differs only in the 3 rows above (regenerated and committed); v1 `tr_check.tsv`, words, relocs, linked and reject tables regenerate byte-identically;
   - `LAB_JOBS=4 bash scripts/test.sh`: 162/162 passed (3 skipped by design).
 - **Kernels.** **3/3 assembled and linked verbatim, 0 rejected lines, 0 errors, 0 warnings, 29 words:** clip_hi_pc 9, repeat_gain_pc 11, mf_overlap 9. Entry 0x9000, `ret_sync` 0x8192. The relocations are the 4 PC-relative JUMP rows, all `R_PCRLONG`.
@@ -101,7 +101,7 @@ LAB_JOBS=4 bash scripts/test.sh
   - outputs: `fixtures/v6_words.tsv`, `v6_check.tsv`, `asm21k_words_v6.tsv`, `asm21k_relocs_v6.tsv`, `asm21k_linked_v6.tsv`, `tr_check_v6.tsv`, `asm21k_reject_v6.tsv`;
   - edited: `build/tr_check.py` (Type 11 compute/ELSE/(DB, LR); the Type 9 indirect E bit set only for ELSE), `build/make_tsv.py` (`short_pcrel_pending`: the listing may show a Type 9/10 label RELADDR as 0), `build/assemble_fixtures.sh` (skips `*_v6.asm`), `build/run_all.sh` (runs `assemble_v6.sh` last), REPORT, TEST-RESULTS (R12), BUILD and this file.
 - **Commands:**
-  - `research/g21k/build/assemble_v6.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, all 7 tables "same" on rerun;
+  - `research/g21k/build/assemble_v6.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, all 7 tables "same" on rerun;
   - `assemble_v4.sh` and `assemble_v5.sh` rerun: all 13 tables same; `assemble_fixtures.sh m32` plus `tr_check.py`: the v1 words, relocs, linked9000 and tr_check tables are byte-identical;
   - `python3 -B -I research/g21k/tests/check_v6.py . {kernels|corpus|reject|fields}`: 4/4 pass, also through CTest in a scratch project that adds `research/g21k`;
   - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 191/191 passed, 3 skipped by design. The new research tests are not part of this count (see Coordinator action).
@@ -128,7 +128,7 @@ LAB_JOBS=4 bash scripts/test.sh
   - outputs: `fixtures/v8_words.tsv`, `v8_check.tsv`, `asm21k_words_v8.tsv`, `asm21k_relocs_v8.tsv` (header only), `asm21k_linked_v8.tsv`, `tr_check_v8.tsv`, `asm21k_reject_v8.tsv`;
   - edited: `build/tr_check.py` (`TABLE_B1_B2` + `alu_decode`, the TR-only reverse decode; encoder unchanged), `build/v7_reject.py` (accepts masked Type 6 TR words; v7 output unchanged), `CMakeLists.txt` (v8 tests), `build/assemble_fixtures.sh` (skips `*_v8.asm`), `build/run_all.sh` (runs `assemble_v8.sh` last), BUILD, REPORT, TEST-RESULTS (R14) and this file.
 - **Commands:**
-  - `research/g21k/build/assemble_v8.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 7 tables "same";
+  - `research/g21k/build/assemble_v8.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 7 tables "same";
   - `assemble_v4.sh` … `assemble_v7.sh` rerun: all tables "same"; v1 `tr_check.tsv` regenerates byte-identically;
   - `python3 -B -I research/g21k/tests/check_v8.py . {kernels|corpus|reject|fields}`: 4/4 pass;
   - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **273/273 passed** (3 skipped by design), including `research.g21k.v8.{kernels,corpus,reject,fields}`.
@@ -148,7 +148,7 @@ LAB_JOBS=4 bash scripts/test.sh
   - outputs: `fixtures/v7_words.tsv`, `v7_check.tsv`, `asm21k_words_v7.tsv`, `asm21k_relocs_v7.tsv`, `asm21k_linked_v7.tsv`, `tr_check_v7.tsv`, `asm21k_reject_v7.tsv`;
   - edited: `build/tr_check.py` (Type 12 ureg form, `(PC, n)`/`(PC, lbl)`/absolute ends, range checks; `R16`-style names not-in-tr), `CMakeLists.txt` (v7 tests), `build/assemble_fixtures.sh` (skips `*_v7.asm`), `build/run_all.sh` (runs `assemble_v7.sh` last), BUILD, REPORT, TEST-RESULTS (R13) and this file.
 - **Commands:**
-  - `research/g21k/build/assemble_v7.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 7 tables "same";
+  - `research/g21k/build/assemble_v7.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 7 tables "same";
   - v1, v5 and v6 `tr_check` tables regenerate byte-identically with the edited `tr_check.py` (Python only);
   - `python3 -B -I research/g21k/tests/check_v7.py . {kernels|corpus|reject|fields}`: 4/4 pass;
   - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **232/232 passed** (3 skipped by design), including `research.g21k.v6.*` and the new `research.g21k.v7.{kernels,corpus,reject,fields}`.
@@ -213,7 +213,7 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
     - `CMakeLists.txt` (v9 tests), `build/assemble_fixtures.sh` (skips `*_v9.asm`), `build/run_all.sh` (runs `assemble_v9.sh` last);
     - BUILD, REPORT, TEST-RESULTS (R15) and this file.
 - **Commands:**
-  - `research/g21k/build/assemble_v9.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 7 tables "same";
+  - `research/g21k/build/assemble_v9.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 7 tables "same";
   - `assemble_v4.sh` … `assemble_v8.sh` rerun into scratch: exit 0, all tables "same". The v1 `tr_check.tsv` regenerates byte-identically;
   - `python3 -B -I research/g21k/tests/check_v9.py . {kernels|corpus|reject|fields}`: 4/4 pass;
   - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **342/342 passed** (6 skipped by design), including `research.g21k.v9.{kernels,corpus,reject,fields}`.
@@ -251,7 +251,7 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
   - outputs: `fixtures/v10_words.tsv`, `v10_check.tsv`, `asm21k_words_v10.tsv`, `asm21k_relocs_v10.tsv` (header only), `asm21k_linked_v10.tsv`, `tr_check_v10.tsv`, `asm21k_reject_v10.tsv`, `shiftop_v10.tsv`;
   - edited: `build/tr_check.py` (Table B-6 OR/(SE) rows, Type 6 with and without access, data8 and bit6:len6 range checks, DATAEX = sext for data8, immediate operands outside Type 6 not-in-tr, `(EX)` on FEXT/FDEP not-in-tr, IF … BTST; all behind `V10` / `--v10`, so the older tables are unchanged), `CMakeLists.txt` (v10 tests), `build/assemble_fixtures.sh` (skips `*_v10.asm`), `build/run_all.sh` (runs `assemble_v10.sh` last), BUILD, REPORT, TEST-RESULTS (R16) and this file.
 - **Commands:**
-  - `research/g21k/build/assemble_v10.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 8 tables "same";
+  - `research/g21k/build/assemble_v10.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second run reports all 8 tables "same";
   - `assemble_v4.sh` … `assemble_v9.sh` rerun into scratch: exit 0, every table "same"; v1 and v5…v9 `tr_check` tables regenerate byte-identically from Python alone;
   - `python3 -B -I research/g21k/tests/check_v10.py . {kernels|corpus|reject|fields}`: 4/4 pass;
   - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **364/364 passed** (3 skipped by design), including `research.g21k.v10.{kernels,corpus,reject,fields}`.
@@ -283,8 +283,8 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
   - outputs: `fixtures/reloc_g4_{status,words,relocs,symbols,linked}.tsv` (column layout: `reloc_coff.py` docstring);
   - edited: `CMakeLists.txt` (`research.g21k.reloc.{fixture,consistency,findings,reader}`), `build/run_all.sh` (runs `assemble_reloc.sh` last), BUILD (2 command lines), REPORT ("G4 relocation reference"), TEST-RESULTS (R17) and this file.
 - **Commands:**
-  - `research/g21k/build/assemble_reloc.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, all 5 tables "same" (two fresh runs);
-  - for the sharc-kc `--module` outputs (not yet on main; not waited for): `research/g21k/build/reloc_table.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 experimental/llvm-sharc/expected/module <fresh dir> research/g21k/fixtures/reloc/link` → `reloc_{status,words,relocs,symbols,linked}.tsv`. The stub defines ret_sync, input0…7, _out0…3 and _priv; omit LINK_DIR to skip linking. Smoke run on the 33 A8 absolute `.s`: 33 ok;
+  - `research/g21k/build/assemble_reloc.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, all 5 tables "same" (two fresh runs);
+  - for the sharc-kc `--module` outputs (not yet on main; not waited for): `research/g21k/build/reloc_table.sh <projects>/sharc-lab-external/g21k/runall/build-m32 experimental/llvm-sharc/expected/module <fresh dir> research/g21k/fixtures/reloc/link` → `reloc_{status,words,relocs,symbols,linked}.tsv`. The stub defines ret_sync, input0…7, _out0…3 and _priv; omit LINK_DIR to skip linking. Smoke run on the 33 A8 absolute `.s`: 33 ok;
   - `python3 -B -I research/g21k/tests/check_reloc.py . {fixture|consistency|findings|reader}`: 4/4 pass; `LAB_G21K_BUILD=<build> … fixture` reruns g21k and passes;
   - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **407/407 passed** (3 skipped by design), including `research.g21k.reloc.{fixture,consistency,findings,reader}` (`fixture` in its no-toolchain mode).
 - **Results.** 25 sources: 21 assembled (0 warnings), 4 rejected, 20 linked. 209 words, 121 relocations (type 2 ×47, 3 ×62, 4 ×2, 6 ×10), ≤ 1 per word, sorted. **ld21k: 118/118 relocated fields = S + addend (− own address for type 6)**, nothing else changes.
@@ -316,7 +316,7 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
   - new: `fixtures/reloc_kmod_link/{kmod_lab.ach,kmod_stub.asm}` (original stub; the R17 stub lacked _out4…_out6 and had too few _priv words), `build/assemble_kmod.sh`;
   - outputs: `fixtures/reloc_kmod_{status,words,relocs,symbols,linked}.tsv` (same columns as reloc_g4_*);
   - edited: `tests/check_reloc.py` (table sets g4/kmod, modes `kmod-{fixture,consistency,findings}`), `CMakeLists.txt` (`research.g21k.kmod.*`), `build/run_all.sh` (runs `assemble_kmod.sh` last), BUILD, TEST-RESULTS (R18), this file. No module source was copied into the repo.
-- **Commands:** `research/g21k/build/assemble_kmod.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, 5 tables same on rerun. `python3 -B -I research/g21k/tests/check_reloc.py . kmod-{fixture,consistency,findings}`: 3/3 pass. `LAB_G21K_BUILD=… kmod-fixture` reruns g21k and passes. `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **444/444 passed** (3 skipped by design), including `research.g21k.kmod.*` and `research.g21k.reloc.*`.
+- **Commands:** `research/g21k/build/assemble_kmod.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0, 5 tables same on rerun. `python3 -B -I research/g21k/tests/check_reloc.py . kmod-{fixture,consistency,findings}`: 3/3 pass. `LAB_G21K_BUILD=… kmod-fixture` reruns g21k and passes. `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **444/444 passed** (3 skipped by design), including `research.g21k.kmod.*` and `research.g21k.reloc.*`.
 - **Results.** **29/29 kernels: asm21k ok, 0 warnings, 0 rejects, 29/29 linked.** No source is rejected or warned on. 453 words, 237 relocations, all of them link_check agree. Extern relocations: type 3 ×195 and type 2 ×29 (`ret_sync`). Internal relocations: type 6 ×11 and type 2 ×2 (clip_knee_abs), all against local labels with addend 0. Under G4-A1 these internal rows are compared only at the linked level. Per-kernel counts are in TEST-RESULTS R18.
 - **Observations (no question):** the entry symbol is `<kernel>_sync`, not `sync`, and clip_knee and clip_knee_abs share `clip_knee_sync`. §3 allows "<global label>", but §4 names the STAT symbol `sync`; that symbol is the module writer's, so asm21k is not involved. The undefined symbols equal the `.EXTERN` names in all 29 files, and nothing is unused or undeclared.
 - **Evidence:** TEST (tables, link check); OBS of g21k as in the G4 section.
@@ -327,7 +327,7 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 ## delayv update (G4-A4, coordinator): TEST, 2026-12-28
 
 - **Base.** `git merge --ff-only fbf4153` (integration "Merge lab/llvm 83ac948 (G4-A4 delayv param routing)"). Paths changed: `fixtures/reloc_kmod_*.tsv` (regenerated), TEST-RESULTS R18 (update bullet), this file. The stub is unchanged: its `_priv` region has 512 words, and delayv needs 19.
-- **Command:** `research/g21k/build/assemble_kmod.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`, then the tables were copied to fixtures. A rerun with `LAB_G21K_BUILD` set (`kmod-fixture`) gives byte-identical tables.
+- **Command:** `research/g21k/build/assemble_kmod.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`, then the tables were copied to fixtures. A rerun with `LAB_G21K_BUILD` set (`kmod-fixture`) gives byte-identical tables.
 - **Results.** 30/30 kernels ok, 0 warnings, 0 rejects, 30/30 linked. 479 words, 253 relocations, all link_check agree. **delayv: ok, 0 warnings, no reject, linked; 26 words, 16 relocations, all extern:** type 3 ×15 (`input0`…`input3` ×1 each, `_out0` ×1, `_priv` + 0 ×2, + 16 ×4, + 17 ×2, + 18 ×2) and type 2 ×1 (`JUMP ret_sync`). It has no internal relocations. The other 29 kernels' rows are unchanged.
 - **Tests:** `research.g21k.kmod.{fixture,consistency,findings}` pass; `scripts/test.sh` result is below.
 - **`scripts/test.sh` (`CC=gcc-13 CXX=g++-13 LAB_JOBS=4`): 454/456 passed, 4 skipped by design, 2 failed. Neither failure is in this lane, and both come from delayv.s arriving at fbf4153:**
@@ -343,7 +343,7 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
   - outputs: `fixtures/v11_mode1_{status,words,relocs,symbols,linked,fields}.tsv` (the first five in the `reloc_coff.py` layout; linked against the G4 stub `fixtures/reloc/link`, seg_sync 0x9000, `_out0` = 0xC010);
   - edited: `CMakeLists.txt` (`research.g21k.v11.{fixture,consistency,fields,findings}`), `build/run_all.sh` (runs `assemble_v11.sh` last), BUILD (1 line), REPORT ("Contract v0.11 MODE1 stores", the findings note), TEST-RESULTS (R19) and this file. No g21k code was copied.
 - **Commands:**
-  - `research/g21k/build/assemble_v11.sh /home/ecku/projects/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second fresh run reports all 6 tables "same";
+  - `research/g21k/build/assemble_v11.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: exit 0; a second fresh run reports all 6 tables "same";
   - `python3 -B -I research/g21k/tests/check_v11.py . {fixture|consistency|fields|findings}`: 4/4 pass; `LAB_G21K_BUILD=…/build-m32 … fixture` reruns g21k and passes; hand-mutated tables (one word, one fields row) fail consistency, fields and findings;
   - `CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: **472/472 passed, 0 failed** (14 skipped by design: module upstream/fork/rack and studio-kit rehearsals), including `research.g21k.v11.*`.
 - **Words (OBS of asm21k; linked where relocated):**

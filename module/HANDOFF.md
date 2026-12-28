@@ -55,8 +55,8 @@
 
 ```
 LAB_JOBS=4 bash scripts/test.sh
-LAB_SNDPULSAR_DIR=/home/ecku/projects/sharc-lab-external/module/snd-pulsar \
-LAB_SNDPULSAR_FORK_DIR=/home/ecku/projects/sharc-lab-external/studio/fork \
+LAB_SNDPULSAR_DIR=<projects>/sharc-lab-external/module/snd-pulsar \
+LAB_SNDPULSAR_FORK_DIR=<projects>/sharc-lab-external/studio/fork \
   CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-rel-mode1 -DCMAKE_BUILD_TYPE=Release
 cmake --build build-rel-mode1 --parallel 4 && ctest --test-dir build-rel-mode1 --parallel 4
 python3 -I -B module/loader/link_image.py labmode1.dsp --dsp 3 --loader both --sndpulsar $FORK --pin 6a1f116 --abi module/kernels/labmode1.abi
@@ -167,8 +167,8 @@ Modules: labgain, labnoop, the 4 own sources (kscalar, karrays, kregloop, kroute
 
 ```
 LAB_JOBS=4 bash scripts/test.sh                                  # Debug, no checkout: fork tests skip
-LAB_SNDPULSAR_DIR=/home/ecku/projects/sharc-lab-external/module/snd-pulsar \
-LAB_SNDPULSAR_FORK_DIR=/home/ecku/projects/sharc-lab-external/studio/fork \
+LAB_SNDPULSAR_DIR=<projects>/sharc-lab-external/module/snd-pulsar \
+LAB_SNDPULSAR_FORK_DIR=<projects>/sharc-lab-external/studio/fork \
   CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-rel-fork -DCMAKE_BUILD_TYPE=Release
 cmake --build build-rel-fork --parallel 4 && ctest --test-dir build-rel-fork --parallel 4
 python3 -I module/loader/upstream_harness.py --sndpulsar=$FORK --pin=6a1f116 rack fir8.dsp WORK
@@ -189,7 +189,7 @@ tests), 0 compiler warnings. Release `build-rel-fork` with both `LAB_SNDPULSAR_D
 
 ### Blockers
 
-None. Note: `/home/ecku/projects/sharc-lab-external/studio/fork/tools/__pycache__/` appeared at 15:09/15:16 with
+None. Note: `<projects>/sharc-lab-external/studio/fork/tools/__pycache__/` appeared at 15:09/15:16 with
 3.11 and 3.12 bytecode of pulsar_boards, sc_decode, sharc_dis (no pulsar_modules). Not written by this harness
 (checked on a scratch copy: no `__pycache__` created); some other process imports those files from the read-only
 clone. Left untouched.
@@ -251,7 +251,7 @@ clone. Left untouched.
 
 ```
 LAB_JOBS=4 bash scripts/test.sh
-LAB_SNDPULSAR_DIR=/home/ecku/projects/sharc-lab-external/module/snd-pulsar \
+LAB_SNDPULSAR_DIR=<projects>/sharc-lab-external/module/snd-pulsar \
   CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-rel-g4a4 -DCMAKE_BUILD_TYPE=Release
 cmake --build build-rel-g4a4 --parallel 4 && ctest --test-dir build-rel-g4a4 --parallel 4
 python3 module/loader/link_image.py kroute.dsp --abi module/kernels/kmod/kroute.abi --loader both
@@ -298,7 +298,7 @@ Results (TEST, 2026-12-28, GCC 13, Python 3.12):
 
 ```
 LAB_JOBS=4 bash scripts/test.sh                                         # Debug, build/
-LAB_SNDPULSAR_DIR=/home/ecku/projects/sharc-lab-external/module/snd-pulsar \
+LAB_SNDPULSAR_DIR=<projects>/sharc-lab-external/module/snd-pulsar \
   CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-rel-g4 -DCMAKE_BUILD_TYPE=Release
 cmake --build build-rel-g4 --parallel 4 && ctest --test-dir build-rel-g4 --parallel 4
 # one module by hand
@@ -409,13 +409,13 @@ None for offline work. Inspector request (relocation symbol list) from the earli
   `research/g21k/fixtures/asm21k_words.tsv`.
 - Paths changed: `module/` only. No other directory and no sibling worktree was edited.
 - External clone (untracked, outside all checkouts):
-  `/home/ecku/projects/sharc-lab-external/module/snd-pulsar` at `ff06f2154de5a1fd07518792c2a24ff0b2a7b4bd`.
+  `<projects>/sharc-lab-external/module/snd-pulsar` at `ff06f2154de5a1fd07518792c2a24ff0b2a7b4bd`.
 
 ## Build and test
 
 ```
 LAB_JOBS=4 bash scripts/test.sh                                   # Debug, build/ (upstream tests skip: 77)
-LAB_SNDPULSAR_DIR=/home/ecku/projects/sharc-lab-external/module/snd-pulsar \
+LAB_SNDPULSAR_DIR=<projects>/sharc-lab-external/module/snd-pulsar \
   CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release
 cmake --build build-rel --parallel 4 && ctest --test-dir build-rel --parallel 4
 ```

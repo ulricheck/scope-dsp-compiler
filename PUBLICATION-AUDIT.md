@@ -48,7 +48,7 @@ VCV is named in about 43 files, all descriptive use. Add it to the trademark lis
 
 ### F3 — Absolute home paths (fix)
 
-- 47 lines in 15 files contain `/home/ecku/…`. They are in docs (DECISIONS, STATUS, HANDOFFs, research
+- 47 lines in 15 files contain `<home>/…`. They are in docs (DECISIONS, STATUS, HANDOFFs, research
   reports, roles/assembler.md) and in the defaults of `scripts/g4p.sh`.
 - Effect: they reveal the account name and break portability.
 - Fix: make the g4p.sh defaults relative to the repository root, and replace the doc paths with

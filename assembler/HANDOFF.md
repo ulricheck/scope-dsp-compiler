@@ -1,7 +1,7 @@
 # assembler lane HANDOFF (D-028)
 
 - **Branch:** lab/assembler
-- **Worktree:** /home/ecku/projects/sharc-lab-workers/assembler
+- **Worktree:** <projects>/sharc-lab-workers/assembler
 - **Base commit:** 8801cce (main, D-033 contract v0.11); earlier sections were on 5d5b489
 
 ## v0.11: MODE1 stores (D-033, DOMAIN_V11 s.1, contract_v11.hpp)

@@ -10,7 +10,7 @@ TEST, a configure with `CC=gcc CXX=g++` fails with the guard message.
 Source: PROJECT-UPDATE-v1.1 §1.
 
 **D-002 · 2026-12-26 · Python interpreter.** CMake's FindPython3 picks
-`/home/ecku/.local/bin/python3.11` (3.11.15). The system `/usr/bin/python3` is
+`<home>/.local/bin/python3.11` (3.11.15). The system `/usr/bin/python3` is
 3.12.3. The oracle's canonical output hash is identical under both (TEST, oracle
 lane). Python tests always run through `${Python3_EXECUTABLE}`.
 
@@ -102,7 +102,7 @@ the catalog is 0..2³¹−1 (OBS-cat). The kernel therefore uses
 `Rn = Rx*Ry (SSFR)`. The float form stays supported but is unused by this
 kernel.
 
-# v1.2 (2026-12-26): owner prioritised g21k (sergev/g21k @ 4a1ac30) in A4; dedicated lane lab/g21k owns research/g21k/. Third-party clones and build trees live outside all checkouts in /home/ecku/projects/sharc-lab-external/ (untracked, durable).
+# v1.2 (2026-12-26): owner prioritised g21k (sergev/g21k @ 4a1ac30) in A4; dedicated lane lab/g21k owns research/g21k/. Third-party clones and build trees live outside all checkouts in <projects>/sharc-lab-external/ (untracked, durable).
 
 **D-014 · 2026-12-26 · SSFR MV width: the UM governs, and the TR is treated as
 a probable erratum (HYP).**
@@ -534,3 +534,19 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   hand-made instruction words.
 - **Operator and target:** sharc-lab-verification01, DSP 3 only, as D-032. Abort criteria as in
   TRIAL-NOOP.md §5.
+
+**D-037 · 2026-12-28 · Publication audit decisions F1/F4 and fixes (owner).**
+- Owner instruction: "F1: ok, F4: ok, then go ahead with the fixes" (PUBLICATION-AUDIT.md).
+- **F1:** `reference-models/` is GPL-3.0-or-later, with `reference-models/COPYING` (GPL-3 text),
+  `reference-models/NOTICE.md` (VCV attribution and pins), and an SPDX header in every Python file there.
+- **F4:** the history keeps the owner's name and email and the fork URL. There is no history rewrite.
+- **F2:** NOTICE.md names VCV in the trademark list.
+- **F3:** absolute home paths are replaced with `<projects>/…` in 15 docs, a mechanical edit including
+  lane HANDOFF files (recorded here, content unchanged). `scripts/g4p.sh` takes the external checkouts
+  from `LAB_EXTERNAL` (default `<repo>/../sharc-lab-external`).
+- **F6:** NOTICE.md states that LLVM is linked, not included, and that sharc-kc binaries are conveyed
+  under GPL-3.0-or-later.
+- **F7:** `REUSE.toml`: `**` is GPL-2.0-or-later and `reference-models/**` is GPL-3.0-or-later.
+- **F8:** README.md starts with a guide for outside readers.
+- **Still not decided:** publication itself (host, visibility, push). It needs an explicit owner
+  instruction.

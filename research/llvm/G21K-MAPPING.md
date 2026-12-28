@@ -2,7 +2,7 @@
 
 Source: sergev/g21k pinned at `4a1ac30113973f051941b1b6a4645f8eb1622011`,
 cloned outside the repository at
-`/home/ecku/projects/sharc-lab-external/llvm/g21k`. Paths are relative to
+`<projects>/sharc-lab-external/llvm/g21k`. Paths are relative to
 `gcc/g21k/config/21k/` unless prefixed.
 
 - **Licence:** the compiler is GPL v1-or-later (21k.h:9-23) and binutils is

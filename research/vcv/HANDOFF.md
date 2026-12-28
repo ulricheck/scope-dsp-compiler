@@ -1,7 +1,7 @@
 # HANDOFF — A7 VCV Rack algorithm analysis (lab/vcv)
 
 * Base commit: `aad6c51` (main, "Adopt project update v1.1")
-* Branch / worktree: `lab/vcv`, `/home/ecku/projects/sharc-lab-workers/vcv`
+* Branch / worktree: `lab/vcv`, `<projects>/sharc-lab-workers/vcv`
 * Final commit: the commit that adds this file (`git log -1 lab/vcv`)
 
 ## Paths changed (only these)
@@ -21,7 +21,7 @@ assets copied. The private `reference/` files were read only; no rows copied
 ## Build / test
 
 ```bash
-cd /home/ecku/projects/sharc-lab-workers/vcv
+cd <projects>/sharc-lab-workers/vcv
 LAB_JOBS=4 bash scripts/test.sh                      # GCC 13 via script defaults
 ctest --test-dir build -R '^refmodel\.' --output-on-failure
 python3 -I -B reference-models/tools/binary32_effects.py   # ~30 s, REPORT figures

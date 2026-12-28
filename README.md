@@ -1,5 +1,15 @@
 # SHARC Lab | Ubuntu 24.04 parallel development kit
 
+> **For outside readers.** SHARC Lab is an offline toolkit for writing and checking original DSP code for
+> ADSP-21065L-based Creamware/Sonic Core Pulsar and Scope cards, for use with the open-source snd-pulsar
+> Linux driver. It contains an instruction decoder, an executable machine model, an independent oracle, an
+> assembler, a `.dsp` module writer, and a studio kit that runs measurements on real cards through
+> snd-pulsar. Start with `SPEC.md` (goals and evidence classes), `include/lab/` (the binding ISA contracts),
+> `module/` (packaging and loading), `integration/studio_kit/` (hardware runs) and `HARDWARE-VALIDATION.md`
+> (what was measured on the card). Files such as `AGENTS.md`, `roles/` and the `HANDOFF.md` files describe
+> the multi-agent workflow the project was built with. Licence: GPL-2.0-or-later (`NOTICE.md`).
+
+
 Revision 1.0 · 26 December 2026 · companion to VCV on SCOPE
 
 **Mission.** Explain differences between desired Rack behavior and SCOPE results, develop independent mathematical references, then implement a tested ADSP-21065L instruction subset. Work entirely off the studio machine. The included code is a scaffold with tests. No emulator, decoder or hardware client is implemented here.

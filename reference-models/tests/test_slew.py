@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Behaviour model after VCV Fundamental (© VCV, GPL-3.0-or-later); see reference-models/NOTICE.md.
 """Golden tests for the linear slew limiter. fs = 1024 Hz and 1 V/s give a dyadic step 2**-10, so ramps are exact."""
 import math
 import unittest

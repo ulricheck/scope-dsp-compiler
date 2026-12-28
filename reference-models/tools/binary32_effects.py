@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Behaviour model after VCV Fundamental (© VCV, GPL-3.0-or-later); see reference-models/NOTICE.md.
 """Print binary32 effect figures quoted in research/vcv/REPORT.md (long runs, ~1 min).
 
 Usage: python3 -I -B reference-models/tools/binary32_effects.py

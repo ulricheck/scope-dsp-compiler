@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Behaviour model after VCV Fundamental (© VCV, GPL-3.0-or-later); see reference-models/NOTICE.md.
 """Golden tests for the ADSR model.
 
 fs = 1000 Hz. Attack knob 0.25 -> tau 10 ms -> lam*dt = 0.1; decay knob 0.5 -> tau 100 ms

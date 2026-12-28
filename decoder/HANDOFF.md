@@ -1,7 +1,7 @@
 # Decoder lane handoff (G1)
 
 - Branch: `lab/decoder`. Base commit: `1abe375` (SHARC Lab G0 baseline).
-- Worktree: `/home/ecku/projects/sharc-lab-workers/decoder`. Only `decoder/` is changed.
+- Worktree: `<projects>/sharc-lab-workers/decoder`. Only `decoder/` is changed.
 
 ## Paths changed
 
@@ -32,7 +32,7 @@ Aliasing words (test separately): `013e0013044b` (4,4,11), `013e00130611` (6,1,1
 ## Build / test commands
 
 ```
-cd /home/ecku/projects/sharc-lab-workers/decoder
+cd <projects>/sharc-lab-workers/decoder
 LAB_JOBS=4 bash scripts/test.sh                       # Debug, ./build
 rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 \
   cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release && \
@@ -44,7 +44,7 @@ rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 \
 
 Environment: Ubuntu 24.04, g++-13 13.3.0. Both `build/CMakeCache.txt` and
 `build-release/CMakeCache.txt` show `CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/g++-13`.
-CMake 3.28.3. Python3 found by CMake is `/home/ecku/.local/bin/python3.11` (3.11.15). Release flags are `-O3 -DNDEBUG`.
+CMake 3.28.3. Python3 found by CMake is `<home>/.local/bin/python3.11` (3.11.15). Release flags are `-O3 -DNDEBUG`.
 
 | Test | Debug | Release | Content |
 |---|---|---|---|

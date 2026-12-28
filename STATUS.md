@@ -86,7 +86,7 @@ Each lane's diff against 1abe375 touches only its own folder, which was checked.
 ## 2026-12-26 · G2 integrated proof: ACCEPTED
 
 Integration branch `integration/g2`, worktree
-`/home/ecku/projects/sharc-lab-integration`. Merges were tested one at a time:
+`<projects>/sharc-lab-integration`. Merges were tested one at a time:
 
 | Step | Tests |
 |---|---|
@@ -361,7 +361,7 @@ operator run).
 - **Gate:** `LAB_JOBS=8 bash scripts/g3.sh`, Debug 104/104 and Release
   104/104, clean trees, GCC 13. Two tests depend on upstream and skip (77)
   without `LAB_SNDPULSAR_DIR`. With
-  `-DLAB_SNDPULSAR_DIR=/home/ecku/projects/sharc-lab-external/module/snd-pulsar`,
+  `-DLAB_SNDPULSAR_DIR=<projects>/sharc-lab-external/module/snd-pulsar`,
   all 33 module tests pass, nothing skipped (TEST, coordinator rerun).
 - **Module encoder:** the five v0.2 forms, derived from the TR. External
   agreement: coordinator words 8/8, asm21k 29/29, upstream sharc_dis

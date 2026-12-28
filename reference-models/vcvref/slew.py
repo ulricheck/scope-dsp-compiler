@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Behaviour model after VCV Fundamental (© VCV, GPL-3.0-or-later); see reference-models/NOTICE.md.
 """Linear slew limiter reference model (REPORT.md section 2.9).
 
 Rate law of the 'Process' module family:

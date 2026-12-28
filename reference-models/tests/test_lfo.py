@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Behaviour model after VCV Fundamental (© VCV, GPL-3.0-or-later); see reference-models/NOTICE.md.
 """Golden tests for the LFO model. fs = 1024 Hz, f = 1 Hz -> phase step 2**-10 (exact)."""
 import math
 import unittest

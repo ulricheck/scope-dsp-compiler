@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Behaviour model after VCV Fundamental (© VCV, GPL-3.0-or-later); see reference-models/NOTICE.md.
 """VCA reference models (REPORT.md section 2.2).
 
 Three control laws are modelled, all memoryless, per sample:

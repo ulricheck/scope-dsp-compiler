@@ -14,6 +14,7 @@ for more details.
 
 - SHARC is a trademark of Analog Devices, Inc.
 - Pulsar, Scope and the related product names belong to their owners (Creamware, Sonic Core).
+- VCV, VCV Rack and the VCV module names are trademarks of VCV.
 - SHARC Lab is not affiliated with or endorsed by any of them. The names are used only to say which
   hardware and software this project works with.
 
@@ -31,6 +32,17 @@ for more details.
   - Both are used only as separate, unmodified external programs, run as test oracles from checkouts
     outside this repository.
   - Fixtures produced by running them are program output for this project's own inputs.
+
+## Parts under other terms
+
+- **`reference-models/`** is GPL-3.0-or-later (its `NOTICE.md`, D-037). Its VCV behaviour models follow VCV
+  Fundamental (GPL-3.0-or-later). Code that imports them (`mismatch/`, `experimental/llvm-sharc/tools`) is
+  used with them under GPL-3.0-or-later.
+- **`experimental/llvm-sharc`** compiles against LLVM (Apache-2.0 WITH LLVM-exception) headers and libraries,
+  which are not included here. Apache-2.0 is compatible with GPL-3 but not with GPL-2. A distributed
+  `sharc-kc` binary is therefore conveyed under GPL-3.0-or-later, as the or-later grant allows. Source
+  distribution is unaffected.
+- `REUSE.toml` records these licences in machine-readable form.
 
 ## Third-party facts
 

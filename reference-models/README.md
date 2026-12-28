@@ -1,5 +1,7 @@
 # reference-models — independent VCV behaviour references
 
+**Licence: GPL-3.0-or-later** (see `NOTICE.md`; D-037). The rest of SHARC Lab is GPL-2.0-or-later.
+
 Offline verification only. Portable, standard-library-only Python 3.10+
 models of selected VCV Rack / Fundamental behaviours, written from the
 mathematical descriptions in `research/vcv/REPORT.md` (SHARC Lab lane A7).

@@ -1289,7 +1289,7 @@ instruction text, for all 17 programs. It was produced by
 `tools/asm21k_words.sh` (original), which follows
 `research/g21k/build/assemble_v7.sh`:
 - it runs the route-2 build at
-  `/home/ecku/projects/sharc-lab-external/g21k/build-m32` read-only, in
+  `<projects>/sharc-lab-external/g21k/build-m32` read-only, in
   `sharc-lab-g21k-multilib:1` with `--network none`;
 - the pipeline is asm21k -pp, a21000 -adsp21060, then ld21k with
   `research/g21k/fixtures/a8/a8_lab.ach` and the `a8_ret_sync` stub;

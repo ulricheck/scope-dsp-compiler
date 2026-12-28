@@ -1,0 +1,14 @@
+version = 1
+# Machine-readable licence map (https://reuse.software). Files with their own SPDX header take precedence.
+
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Ulrich Eck and the SHARC Lab contributors"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+[[annotations]]
+path = "reference-models/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Ulrich Eck and the SHARC Lab contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"

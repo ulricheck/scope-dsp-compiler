@@ -2,7 +2,7 @@
 
 Lane lab/g21k, worker report, 2026-12-26.
 - Upstream: https://github.com/sergev/g21k @ `4a1ac30113973f051941b1b6a4645f8eb1622011` (2008-09-15, 3 commits, by Serge Vakulenko).
-- The clone is outside all checkouts (`/home/ecku/projects/sharc-lab-external/g21k/src`). Nothing from it is vendored.
+- The clone is outside all checkouts (`<projects>/sharc-lab-external/g21k/src`). Nothing from it is vendored.
 - Companion documents: BUILD.md (Task 2), ISA-COMPATIBILITY.md (Task 3), TEST-RESULTS.md (Task 4), LICENSE-REVIEW.md, HANDOFF.md.
 
 ## Executive summary
