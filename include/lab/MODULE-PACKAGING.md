@@ -112,3 +112,17 @@ offset). Both are valid loader input (§1). Hence:
   `entry` is the single `.GLOBAL` label, at offset 0.
 - **Q-G4-8:** `externs` lists only the referenced declared names, sorted by byte value.
   Declared but unused names are allowed and omitted.
+
+## 7. Amendment G4-A2 (2026-12-28, after the llvm lane's --module delivery eb7fcbd, G4-1…5)
+
+- **G4-1 (delayv):** delayv loads params into M registers (Type 14 only in v0.10); a pad read would
+  need a Type 15 DAG move (outside the contract) or a different instruction selection. delayv stays
+  **absolute-only** in G4p (sharc-kc `--module` refuses it, exit 4). A later step may route such
+  params through a data register; that is an instruction-selection change, not part of G4p.
+- **G4-2 (param_array):** a param_array is private seg_mod words initialised to **0** in the file.
+  How the host writes them is UNK (HYP-P4: preset or host DM write; to be settled against an
+  authorised module). The coordinator check writes each row's values into those words before the
+  run, exactly as the absolute checks write them to their slot.
+- **G4-4 (circ pointer):** the pointer word's initial value is the buffer start, written as a
+  **type-4 relocation** against `_priv` with the buffer offset as field (`sym.value + addend`).
+- **G4-5:** `_priv` alone (offset 0) and `_priv + k` are both valid; asm21k accepts both.
