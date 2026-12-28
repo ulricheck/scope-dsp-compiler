@@ -96,6 +96,16 @@ decay_nest	8	input0	00000000	0	2
 decay_nest	9	input1	00000000	0	2
 decay_nest	10	input2	00000000	0	2
 decay_nest	11	ret_sync	00000000	0	2
+delayv	0	.file	00000000	-2	103
+delayv	2	seg_sync	00000000	1	3
+delayv	4	delayv_sync	00000000	1	2
+delayv	5	_out0	00000000	0	2
+delayv	6	_priv	00000000	0	2
+delayv	7	input0	00000000	0	2
+delayv	8	input1	00000000	0	2
+delayv	9	input2	00000000	0	2
+delayv	10	input3	00000000	0	2
+delayv	11	ret_sync	00000000	0	2
 field12	0	.file	00000000	-2	103
 field12	2	seg_sync	00000000	1	3
 field12	4	field12_sync	00000000	1	2
