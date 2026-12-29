@@ -485,4 +485,13 @@ if(TARGET lab-asm)
   add_test(NAME integration.probeext.asm
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/probeext_asm.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm>)
+
+# Corpus tooling (D-041): the decode helper and a synthetic test. No vendor file is read by any test.
+if(TARGET lab_decoder AND TARGET lab_contract)
+  add_executable(integration_corpus_decode corpus/corpus_decode.cpp)
+  target_link_libraries(integration_corpus_decode PRIVATE lab_decoder lab_contract)
+  target_compile_options(integration_corpus_decode PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME integration.corpus.tools
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/corpus/tests/test_corpus.py
+                   $<TARGET_FILE:integration_corpus_decode> ${CMAKE_CURRENT_BINARY_DIR}/corpus_test)
 endif()

@@ -90,7 +90,12 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           integration.studio_kit.t3.rehearsal integration.studio.t3.model integration.studio_kit.t3r2.rehearsal
           integration.studio.t3r2.model
           contract.v12 machine.v12.brute machine.v12.lifted machine.v12.unknown machine.v12.v10vec.cop machine.v12.v10vec.fields machine.v12.v10vec.random machine.v12.v10vec.shift machine.v12.v11same machine.v12.v11vec.mode1 machine.v12.v11vec.random machine.v12.v11vec.rnd32 machine.v12.v11vec.v10same oracle.v12.coverage oracle.v12.exact oracle.v12.repeat oracle.v12.studio oracle.v12.v11
-          integration.v12.ops integration.studio.t3.replay_v12 integration.studio.t2.replay_v12)
+          integration.v12.ops integration.studio.t3.replay_v12 integration.studio.t2.replay_v12
+          integration.corpus.tools
+          assembler.probeext.decode assembler.probeext.encode assembler.probeext.fixture assembler.probeext.normal assembler.probeext.obj assembler.probeext.reject assembler.probeext.text
+          research.g21k.probeext.consistency research.g21k.probeext.fields research.g21k.probeext.findings research.g21k.probeext.fixture research.g21k.probeext.probes
+          module.cycles.probeext.dot module.cycles.probeext.forms module.cycles.probeext.modify module.cycles.probeext.mutation module.cycles.probeext.reject
+          integration.probeext.asm integration.studio_kit.t3r3.rehearsal)
 for f in experimental/llvm-sharc/expected/module/*.s; do expected+=("llvm_sharc.module.asm.$(basename "$f" .s)"); done
 for cfg in Debug Release; do
   dir=build-g4p-${cfg,,}
