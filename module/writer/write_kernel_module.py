@@ -306,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("out")
     ap.add_argument("--json")
     ap.add_argument("--trip", action="append", default=[], metavar="WORD=N",
-                    help="upper trip-count bound for the LCNTR = ureg loop at word WORD (HYP-C2)")
+                    help="upper trip/pass bound for the LCNTR = ureg or DO UNTIL cond loop at word WORD (HYP-C2)")
     a = ap.parse_args(argv)
     try:
         data, facts = build(read_obj(a.obj), parse_abi(a.abi), parse_trips(a.trip))

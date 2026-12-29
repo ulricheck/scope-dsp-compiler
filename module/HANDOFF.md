@@ -1,5 +1,74 @@
 # HANDOFF: module lane
 
+## T3 round 3: flow cycle model for the probe-only forms P1-P5 (D-040)
+
+- Branch `lab/module`, fast-forwarded to coord/t3r3 `9a2e675` (from `e58b384`). Paths changed (only `module/`):
+  `cycles/flow_model.py`, `writer/write_kernel_module.py` (`--trip` help text only), new
+  `tests/test_probeext_cycles.py`, `CMakeLists.txt`, `CYCLES.md` (§5 refusal list, new §6), this file.
+- **Model changes** (CYCLES.md §6; manuals read with pdftotext into a scratch dir, pages cited only):
+  - P3 `MODIFY (Ia, Mb)` (Type 7, top 0x04): 1 cycle; DAG use (UM pp. 4-16, 13-4: "modify instructions", DOC) and
+    DAG write (**HYP-C3**, conservative; the UM names only DAG register loads). Only the probe form is accepted
+    (DAG1, COND TRUE, compute 0, blank bits 0); anything else in Type 7 is refused.
+  - P5 `DO <label> UNTIL c` (Type 13, top 0x0E; TERM EQ NE LT GE LE GT only, blank bits 0): needs a caller pass
+    bound N (`trips` / `--trip WORD=N`, **HYP-C2** as for `LCNTR = ureg`), refused without one, with N < 1 or with a
+    bound on a word that is no such loop. Cost 1 + N x worst pass (worst case over 1..N, monotone in n); no exit
+    overhead for >= 3-word loops (UM pp. 3-25/3-26, Tables 3-9/3-10, DOC); +2 for 1- and 2-word condition loops for
+    every N (**HYP-C4**, the counter-loop maximum; UM p. 3-30 gives the extra passes but no exit cycle count). An
+    outer condition loop must end >= 2 words after an inner loop (UM p. 3-30), else refused.
+  - P4: conditional Type 3 costs 1 on both outcomes (unchanged); **fix:** a Type 3 load into I/M/L/B now counts as a
+    DAG write (UM p. 4-16). No existing kernel has one (all pinned syncCycles unchanged).
+  - P1 (ASTAT/STKY/CURLCNTR/LCNTR stores, Types 14/15) and P2 (`IF c JUMP (PC, n), compute`, Type 9) were already
+    classified correctly: 1 cycle, read latency 0 (UM Tables 3-2/3-3), no DAG write; the conditional jump takes the
+    max of taken (+2) and not taken. Now covered by tests.
+- **Tests** (new CTest names `module.cycles.probeext.{modify,forms,dot,reject,mutation}`, lab-asm `--probe-ext`,
+  hand-counted; values in CYCLES.md §6). `mutation` rebuilds the model with 8 wrong rules (MODIFY not a write / not a
+  use / costing 2, condition loop counted once, no short overhead, conditional jump taken path only, non-delayed jump
+  without +2, Type 3 DAG load not a write); each breaks at least one hand count.
+- **Real targets** (coord/t3r3 `e2fc00e` sources via `git show` into scratch, not edited; writer syncCycles):
+  t3_lcnt **72** (`--trip 25=3`), t3_modw **33**, t3_dot **55** (`--trip 20=8`), t3_dote1 **55** (`20=8`), t3_dot4
+  **63** (`20=8`), t3_dag7 **15**. On the base `9a2e675` sources: t3_cb7 22, t3_modw 33, t3_lcnt 61 (`19=3`),
+  t3_dot 32 (`10=4`); all 13 base modules built.
+
+### Build and test
+
+```
+git merge --ff-only 9a2e675
+LAB_JOBS=4 bash scripts/test.sh
+build/assembler/lab-asm --probe-ext --format obj T.s > T.obj.json
+python3 -I -B module/writer/write_kernel_module.py T.obj.json T.abi T.dsp [--trip WORD=N]
+```
+
+Results (TEST, 2026-12-29, GCC 13, Python 3.12): `scripts/test.sh` (Debug): **555/556 pass**, the 5 new
+`module.cycles.probeext.*` pass, every existing `module.*` test passes or skips as before, 0 compiler warnings.
+**1 failure, not in module/:** `assembler.probeext.normal` (assembler lane test) fails at the base `9a2e675`: it
+assembles every tree source with and without `--probe-ext` and requires identical output, but the coordinator's
+t3r3 probe sources (t3_alufl, t3_btfl, t3_cb7, ...) need `--probe-ext`. Unrelated to this change (no file outside
+module/ touched); for the coordinator / assembler lane (exclude t3r3 sources or the probe-ext kits from that scan).
+
+### Evidence and uncertainty
+
+| item | class | if wrong |
+|---|---|---|
+| MODIFY 1 cycle, DAG use | DOC (UM pp. 13-1, 4-16, 13-4) | — |
+| MODIFY counted as DAG write | HYP-C3 (conservative) | over-declares 1 cycle per MODIFY -> DAG use pair (t3_lcnt: 3, t3_modw: 1) |
+| condition loop 1 + N x pass, no exit overhead for >= 3 words | DOC (UM pp. 3-25/3-26) | — |
+| N (passes, incl. the short-loop extra passes of UM p. 3-30) | HYP-C2, caller bound | under-declares if the probe runs more passes than the bound |
+| +2 for 1-/2-word condition loops | HYP-C4 (upper bound) | at most 2 cycles high; no current probe has a short condition loop |
+| P1 reads 1 cycle | DOC (read latency 0, UM Tables 3-2/3-3) | — |
+| syncCycles of the real targets | TEST (this model) | hardware not measured |
+
+### Blockers
+
+None for this task. `assembler.probeext.normal` fails in the tree (see above), outside module/.
+
+### Next checks
+
+1. Coordinator: pass `--trip 25=3` (t3_lcnt) and `--trip 20=8` (t3_dot, t3_dote1, t3_dot4) in build_kit for the
+   probe-ext rows, or record those bounds in the kit list; expected syncCycles as above.
+2. A card measurement of a MODIFY -> DAG-use pair would settle HYP-C3.
+
+---
+
 ## T2b MODE1 read-back module `labmode1` (D-033, DOMAIN_V11 §6 HV-mode1bits; prepared, not run)
 
 - Branch `lab/module`, base main `a1af824`. Paths changed (only `module/`): new `kernels/labmode1.{s,abi}`,
