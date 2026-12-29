@@ -340,3 +340,44 @@ or SZ conditions are added to any contract.
   with T3-S1/B1/F1/X1).
 - **Open after round 2:** HV-par, HV-modwrap, HV-condmove, HV-dot, HV-lbr, HV-lcnt and all flag items
   (round 3).
+
+## T3 round 3 (D-040): flags and probe-only forms, run 2026-12-29 14:21 (OBS)
+
+- **Run:** DSP 3, operator sharc-lab-verification01. Kit sha256 61bfc66e…, results tarball sha256 2d101091…
+  (kept outside the repository). Preflight, T0 and cleanup PASS; DSP 3 status after the run equals the baseline,
+  the other DSPs are unchanged.
+- **Rows:** 89 in `integration/studio_kit/observed/t3r3-20261229-142157.tsv`; 2 judged (t3_fix controls, both
+  equal), 87 recorded. The T3 step printed `RESULT FAIL (4)`: in t3_shfl n0, t3_btfl p0/p127 and t3_fdfl
+  in_204 the two halves of the first ASTAT word differ only in CACC (bits 24–31, compare history), which the
+  probes do not prime and README_T3R3 masks. Not a fault.
+- **Flags against lab::v12** (`integration.studio.t3r3.flags`; each flag probe's compute instructions replayed
+  on lab::v12, unit flags compared at every recorded ASTAT):
+  - 1140 flags equal, 188 register values equal.
+  - **MM-002 (contract defect): ASHIFT SV.** TR pp. B-65..B-68 say SV is set when the input is shifted left
+    by more than 0; lab::v10–v12 follow that. The card sets SV for ASHIFT only on arithmetic overflow (the result
+    shifted back differs from the input): 0 by 1, 0 by 4 and 0xC0000000 by 1 leave SV clear, 0x40000000 by 1
+    sets it (15 rows consistent). LSHIFT follows the TR (SV for every left shift, also of 0). OBS governs.
+  - Outside v0.12 (not run): BTST with a bit position outside V10 (4 rows), a multifunction instruction with an
+    overflowing product (1 row).
+  - **Flags v0.12 leaves unknown, now observed (72; v0.13 candidates):**
+    - −0 product: MN = 1 (single and multifunction multiply).
+    - FIX/TRUNC to +2³¹: AV = 1, AI = 1, AN = 0. FIX/TRUNC to −2³¹ (exact): AV = 0, AI = 0.
+    - Register-count shifts outside V10: SV = 1 for a left shift of a nonzero value by ≥ 32 (LSHIFT also for 0
+      by ≥ 1), SV = 0 for right shifts.
+    - BSET/BCLR/BTGL with a bit position outside 0..31: SV = 1.
+    - FDEP/FEXT: SV = 1 exactly when the field extends past bit 31, else 0.
+  - STKY: already saturated by earlier rounds (AUS, AVS, AOS, AIS, MOS, MIS set at entry); MVS appears first in
+    t3_mffl prec_ovf (float multiply overflow). MUS never appears.
+- **Forms** (`integration.studio.t3r3.model`, 33 rows, both halves; alternatives ruled out):
+  - **HV-par:** `IF c JUMP (PC, n), compute` executes the compute only when c holds (110 / 11).
+  - **HV-modwrap:** MODIFY wraps like a circular postmodify.
+  - **HV-condmove:** a false condition suppresses the access and the postmodify.
+  - **HV-lcnt:** CURLCNTR at e−2 of pass p is k − p; at e−1 it is k − p − 1, except on the last pass, where it
+    reads 0xFFFFFFFF (the counter stack has popped). After the loop LCNTR reads 1.
+  - **HV-dot:** the termination test at e−2 sees the flags as they stand before the e−2 instruction executes
+    (written at e−3 or earlier in the pass, or in the previous pass). Ruled out: "sees e−2's own result"
+    (t3_dot) and "one extra pass after a true test" (t3_dot4).
+  - All input clamps behaved as designed (0, −1, 0x80000000 and large inputs).
+- **DAG7 at sync entry:** L7 = 0, M7 = −1, B7 = 0xFFFFFFFF, I7 = wclk & 1 (prerequisite for HV-cb7).
+- **Open:** HV-cb7 (now designable: with B7 = 0xFFFFFFFF and L7 = 0 the CB7 test I + M ≥ B + L cannot fire for
+  I7 ∈ {0, 1}; still needs the round-4 review), HV-lbr, MUS, clearing STKY for attributable sticky bits.

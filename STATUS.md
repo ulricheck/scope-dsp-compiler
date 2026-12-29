@@ -1532,3 +1532,12 @@ Merged through `integration/g2` into main at this commit.
 - Local run on the owner's Scope v7/SDK/5.1 installers and the bcmodular archive: figures are OBS-local and are
   not recorded here (D-041).
 - Test: `integration.corpus.tools` (synthetic inputs only).
+
+## 2026-12-29 · T3 round 3 results (D-040): RECORDED
+
+- Run 14:21 on DSP 3; DSP 3 back at its baseline. 89 rows (`observed/t3r3-20261229-142157.tsv`), controls 2/2 equal.
+- `integration.studio.t3r3.flags`: 1140 flags and 188 values equal to lab::v12; **MM-002** (ASHIFT SV only on
+  overflow, TR says any left shift) is a contract defect in v0.10–v0.12; 72 v0.12-unknown flags observed.
+- `integration.studio.t3r3.model`: HV-par, HV-modwrap, HV-condmove, HV-lcnt, HV-dot settled (33 rows).
+- Details: HARDWARE-VALIDATION.md, T3 round 3. Next (owner decision): contract v0.13 = MM-002 fix plus the
+  observed flags and forms.

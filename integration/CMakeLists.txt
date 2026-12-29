@@ -459,6 +459,18 @@ add_test(NAME integration.studio.t3r2.model
          COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r2_model.py
                  ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r2-20261229-094758.tsv)
 
+# T3 round 3 results (D-040, OBS 2026-12-29 14:21): the flag probes on lab::v12, and the form-probe rules.
+if(TARGET lab-asm AND TARGET integration_v12probe)
+  add_test(NAME integration.studio.t3r3.flags
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r3_compare.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v12probe>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r3-20261229-142157.tsv)
+  set_tests_properties(integration.studio.t3r3.flags PROPERTIES TIMEOUT 600)
+endif()
+add_test(NAME integration.studio.t3r3.model
+         COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r3_model.py
+                 ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r3-20261229-142157.tsv)
+
 # Contract v0.12 (D-039): the T3 observed tables and the T2 table replayed on lab::v12.
 if(TARGET lab-asm AND TARGET integration_v11probe AND TARGET integration_v12probe AND TARGET lab_module_encode)
   add_test(NAME integration.studio.t3.replay_v12

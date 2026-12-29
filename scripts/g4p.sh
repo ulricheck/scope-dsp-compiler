@@ -98,7 +98,8 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           assembler.probeext.decode assembler.probeext.encode assembler.probeext.fixture assembler.probeext.normal assembler.probeext.obj assembler.probeext.reject assembler.probeext.text
           research.g21k.probeext.consistency research.g21k.probeext.fields research.g21k.probeext.findings research.g21k.probeext.fixture research.g21k.probeext.probes
           module.cycles.probeext.dot module.cycles.probeext.forms module.cycles.probeext.modify module.cycles.probeext.mutation module.cycles.probeext.reject
-          integration.probeext.asm integration.studio_kit.t3r3.rehearsal)
+          integration.probeext.asm integration.studio_kit.t3r3.rehearsal
+          integration.studio.t3r3.flags integration.studio.t3r3.model)
 for f in experimental/llvm-sharc/expected/module/*.s; do expected+=("llvm_sharc.module.asm.$(basename "$f" .s)"); done
 for cfg in Debug Release; do
   dir=build-g4p-${cfg,,}
