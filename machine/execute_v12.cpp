@@ -826,7 +826,9 @@ Error compute_v8(Regs& r, Flags& st, const Instruction& ins) {
       if (c.edge != 0) {  // L4 (DOMAIN_V12 §3): R = +-2^31
         if (c.edge > 0) st.unk(&Status::an);  // an = 1 for -2^31 (set above), unknown for +2^31
         st.unk(&Status::av);
+        st.unk(&Status::ai);          // ruling D12-1 (TR p. B-40: AI on overflow)
         st.sticky_unk(&Status::avs);
+        st.sticky_unk(&Status::ais);  // ruling D12-1
       }
       return Error::ok;
     }

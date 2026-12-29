@@ -241,6 +241,7 @@ void l4_l5() {
       Status w{}, wu{};
       w.af = true;
       wu.an = wu.av = wu.avs = true;
+      wu.ai = wu.ais = true;  // ruling D12-1
       MT12_CHECK(o.m.status == w && o.m.unknown == wu);
       o = cvt(op, neg, 0, s, mode1);
       MT12_ERR(o.e, Error::ok);
@@ -249,9 +250,12 @@ void l4_l5() {
       MT12_CHECK(o.m.status == w && o.m.unknown == wu);
       // avs already 1 stays known 1; other stickies unchanged.
       Status st{};
-      st.avs = st.aos = st.mvs = true;
+      st.avs = st.aos = st.mvs = st.ais = true;
+      st.ac = st.as = true;  // written known 0
       o = cvt(op, pos, 0, s, mode1, st);
       MT12_CHECK(o.e == Error::ok && o.m.status.avs && !o.m.unknown.avs && o.m.status.aos && o.m.status.mvs);
+      MT12_CHECK(o.m.status.ais && !o.m.unknown.ais && o.m.unknown.ai && !o.m.status.ac && !o.m.status.as);
+      MT12_CHECK(!o.m.unknown.ac && !o.m.unknown.as);
       MT12_CHECK(o.m.unknown.an && o.m.unknown.av && !o.m.unknown.aos);
       // Just beyond: |R| > 2^31 stays unsupported_number.
       MT12_ERR(cvt(op, pos + 1u, 0, s, mode1).e, Error::unsupported_number);

@@ -104,6 +104,7 @@ void fix_example() {
   m.r[1] = 0x4f000000u;
   MT12_ERR(EXEC(m, op3(Op::fix_f32, 2, 1, 0)), Error::ok);
   MT12_CHECK(m.r[2] == 0xffffffffu && m.unknown.an && m.unknown.av && m.unknown.avs);
+  MT12_CHECK(m.unknown.ai && m.unknown.ais);  // ruling D12-1
   Machine a = m;
   MT12_ERR(EXEC(a, op3(Op::add_i32, 3, 1, 1, Cond::eq)), Error::ok);
   MT12_CHECK(a == m);  // EQ false: no change
@@ -114,7 +115,7 @@ void fix_example() {
   // Absorbed: a known ALU write clears an and av; avs (sticky) stays unknown.
   MT12_ERR(EXEC(a, op3(Op::pass_i32, 3, 1, 0)), Error::ok);
   Status wu{};
-  wu.avs = true;
+  wu.avs = wu.ais = true;
   MT12_CHECK(a.unknown == wu);
   MT12_ERR(EXEC(a, op3(Op::add_i32, 3, 1, 1, Cond::lt)), Error::ok);  // now determinate
 }
@@ -331,7 +332,7 @@ void program() {
   r = lab::v12::run(n, 0x4, 10);
   MT12_CHECK(r.error == Error::ok && r.steps == 4u && n.pc == 0x4u);
   Status wu{};
-  wu.avs = true;
+  wu.avs = wu.ais = true;
   MT12_CHECK(n.unknown == wu && n.r[4] == 0x40000000u);
   // step() of an indeterminate conditional compute leaves everything as it was.
   Machine q = m;
@@ -339,6 +340,125 @@ void program() {
   const Machine before = q;
   MT12_ERR(lab::v12::step(q), Error::unsupported_state);
   MT12_CHECK(q == before);
+}
+
+
+// ---- coordinator rulings (DOMAIN_V12 at coord/v12 7b30ffc) -------------------------------------
+// O12-1: add_ci_i32 / sub_ci_i32 read ac; ac unknown when the op executes -> unsupported_state,
+// nothing changed, at the condition's position. O12-2: sticky = old OR contribution on known values.
+// Carried flags: an unknown flag an op neither reads nor writes stays unknown (false condition, error).
+void o12_rulings() {
+  for (const Op op : {Op::add_ci_i32, Op::sub_ci_i32}) {
+    Machine m = machine();
+    m.unknown.ac = true;
+    m.unknown.sv = m.unknown.mn = m.unknown.avs = true;  // carried
+    const Machine before = m;
+    // Condition true (NE with az = 0 known) -> unsupported_state, unchanged.
+    MT12_ERR(EXEC(m, op3(op, 3, 1, 2, Cond::ne)), Error::unsupported_state);
+    MT12_CHECK(m == before);
+    // Condition indeterminate as well: unsupported_state (same position).
+    m.unknown.az = true;
+    MT12_ERR(EXEC(m, op3(op, 3, 1, 2, Cond::eq)), Error::unsupported_state);
+    m = before;
+    // Condition false: ok, nothing read, every unknown carried.
+    MT12_ERR(EXEC(m, op3(op, 3, 1, 2, Cond::eq)), Error::ok);
+    MT12_CHECK(m == before);
+    // ELSE compute: not run when the branch condition is true; run (and rejected) when false.
+    m.pc = 0x40;
+    Instruction j; j.op = Op::jump_pc6; j.imm = 2; j.cop = op; j.else_compute = true; j.rn = 3; j.rx = 1; j.ry = 2;
+    j.cond = Cond::ne;  // true: branch taken, cop skipped
+    MT12_ERR(EXEC(m, j), Error::ok);
+    MT12_CHECK(m.pc == 0x42u && m.unknown == before.unknown && m.r[3] == before.r[3]);
+    m.pc = 0x40;
+    j.cond = Cond::eq;  // false: the ELSE cop runs -> unsupported_state, branch state unchanged
+    const Machine b2 = m;
+    MT12_ERR(EXEC(m, j), Error::unsupported_state);
+    MT12_CHECK(m == b2);
+    // Through step(): unchanged machine, pc not advanced.
+    m.pm[m.pc] = stub11::word(op3(op, 3, 1, 2));
+    const Machine b3 = m;
+    MT12_ERR(lab::v12::step(m), Error::unsupported_state);
+    MT12_CHECK(m == b3);
+  }
+  // O12-2, known contribution (aos ∨= av of add_i32): old 0 / 1 / unknown x contribution 0 / 1.
+  for (unsigned old = 0; old < 3; ++old)
+    for (const bool ovf : {false, true}) {
+      Machine m = machine();
+      m.status.aos = old == 1u;
+      m.unknown.aos = old == 2u;
+      m.r[1] = ovf ? 0x7fffffffu : 1u; m.r[2] = 1u;
+      MT12_ERR(EXEC(m, op3(Op::add_i32, 3, 1, 2)), Error::ok);
+      const bool want_known1 = ovf || old == 1u, want_unknown = !ovf && old == 2u;
+      MT12_CHECK(m.status.aos == want_known1 && m.unknown.aos == want_unknown);
+    }
+  // O12-2 (coordinator check): a known 1 contribution into an UNKNOWN sticky gives a known 1.
+  // aos is the only sticky with a known-1 writer in scope (add_i32 / sub_i32 / add_ci / sub_ci overflow).
+  for (const Op op : {Op::add_i32, Op::sub_i32, Op::add_ci_i32, Op::sub_ci_i32}) {
+    Machine m = machine();
+    m.unknown.aos = true;
+    m.r[1] = 0x7fffffffu;
+    m.r[2] = op == Op::sub_i32 || op == Op::sub_ci_i32 ? 0xffffffffu : 1u;  // overflow both ways
+    m.status.ac = true;  // known carry in
+    MT12_ERR(EXEC(m, op3(op, 3, 1, 2)), Error::ok);
+    MT12_CHECK(m.status.av && m.status.aos && !m.unknown.aos);
+  }
+  // O12-2, unknown contribution (avs, ais from FIX +2^31; mvs mus mis from a discarded product).
+  for (unsigned old = 0; old < 3; ++old) {
+    Machine m = machine();
+    m.status.avs = old == 1u; m.unknown.avs = old == 2u;
+    m.r[1] = 0x4f000000u;
+    MT12_ERR(EXEC(m, op3(Op::fix_f32, 3, 1, 0)), Error::ok);
+    MT12_CHECK(old == 1u ? (m.status.avs && !m.unknown.avs) : (!m.status.avs && m.unknown.avs));
+    Machine q = machine();
+    q.status.ais = old == 1u; q.unknown.ais = old == 2u;
+    q.r[1] = 0x4f000000u;
+    MT12_ERR(EXEC(q, op3(Op::fix_f32, 3, 1, 0)), Error::ok);
+    MT12_CHECK(old == 1u ? (q.status.ais && !q.unknown.ais) : (!q.status.ais && q.unknown.ais));
+    Machine p = machine();
+    for (bool Status::* f : {&Status::mvs, &Status::mus, &Status::mis}) {
+      p.status.*f = old == 1u; p.unknown.*f = old == 2u;
+    }
+    p.status.mos = true;
+    p.r[0] = p.r[4] = 0x7e967699u; p.r[8] = p.r[12] = 0x3f800000u;
+    MT12_ERR(EXEC(p, mf(Op::mf_mul_add, 9, 9, 0, 0, 4, 8, 12)), Error::ok);
+    for (bool Status::* f : {&Status::mvs, &Status::mus, &Status::mis})
+      MT12_CHECK(old == 1u ? (p.status.*f && !(p.unknown.*f)) : (!(p.status.*f) && p.unknown.*f));
+    MT12_CHECK(p.status.mos && !p.unknown.mos);
+  }
+  // O12-2: a known 1 contribution after an unknown one (FIX +2^31, then add_i32 overflow on aos;
+  // avs has no known writer and stays unknown).
+  {
+    Machine m = machine();
+    m.unknown.aos = true;
+    m.r[1] = 0x4f000000u; m.r[4] = 0x7fffffffu; m.r[5] = 1u;
+    MT12_ERR(EXEC(m, op3(Op::fix_f32, 3, 1, 0)), Error::ok);
+    MT12_ERR(EXEC(m, op3(Op::add_i32, 6, 4, 5)), Error::ok);
+    MT12_CHECK(m.status.aos && !m.unknown.aos && m.unknown.avs);
+  }
+  // Carried flags through an error (unsupported_number) and a false condition.
+  {
+    Machine m = machine();
+    for (bool Status::* f : fields) m.unknown.*f = true;
+    m.unknown.az = false;  // EQ determinate (az = 0)
+    m.r[1] = 0x80000000u;  // -0
+    const Machine before = m;
+    MT12_ERR(EXEC(m, op3(Op::add_f32, 3, 1, 2, Cond::eq)), Error::ok);
+    MT12_CHECK(m == before);
+    m.unknown.az = true;
+    m.unknown.an = m.unknown.af = m.unknown.av = false;
+    const Machine b2 = m;
+    MT12_ERR(EXEC(m, op3(Op::mul_f32, 3, 1, 2)), Error::unsupported_number);
+    MT12_CHECK(m == b2);
+  }
+  // Modes: L4 / L5 also under RND32 = 1 and with the default MODE1 (carried bits).
+  for (const std::uint32_t mode1 : {rnd32_1, lab::v12::mode1_pulsar2}) {
+    Machine m = machine(mode1);
+    m.r[1] = 0xcf000000u; m.r[2] = 0xbf000000u;
+    MT12_ERR(EXEC(m, op3(Op::fix_f32, 3, 1, 0)), Error::ok);
+    MT12_CHECK(m.r[3] == 0x80000000u && m.unknown.av);
+    MT12_ERR(EXEC(m, op3(Op::trunc_f32, 4, 2, 0)), Error::ok);
+    MT12_CHECK(m.r[4] == 0u && m.status.az);
+  }
 }
 
 }  // namespace
@@ -350,5 +470,6 @@ int main() {
   produce_absorb();
   canonical_and_ac();
   program();
+  o12_rulings();
   return finish("machine.v12.unknown");
 }

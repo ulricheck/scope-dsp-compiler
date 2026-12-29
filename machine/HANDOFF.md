@@ -1730,3 +1730,28 @@ Observations only, each with a minimal example in NOTES_V7.md:
 - Integration: lab::v12 vs the oracle's lab.v12ops.v1 rows (both unknown lists compared), and the T3 /
   T3r2 replays on lab::v12 (every lifted-case row supported). The runner `UNK=` field (§4) maps 1:1 to
   `Machine::unknown` in Status field order.
+
+## v0.12 update: coordinator rulings O12-1 / O12-2 (coord/v12 7b30ffc)
+
+- `git merge --ff-only 7b30ffc` fails: 7b30ffc and c2e833d are siblings on 33ef08a. Not merged (no other
+  merge form used). 7b30ffc touches only include/lab/DOMAIN_V12.md and integration/, no machine/ file.
+- execute_v12.cpp already implements every ruling (O12-1 = A12-2 behaviour, O12-2 = the Flags sticky
+  writers, carried flags by construction, L4/L5 without a MODE1 test, addsub az ORed); unchanged.
+- Added tests in machine.v12.unknown (`o12_rulings`): O12-1 standalone / false / indeterminate
+  condition / ELSE cop / step(); O12-2 old 0 / 1 / unknown × known 0 / known 1 / unknown contribution;
+  carried flags through a false condition and an error; L4/L5 under RND32 = 1 and MODE1 0x14FC.
+- Results (TEST): `ctest -R 'machine\.v12\.'` 12/12 in build (Debug) and build-release (Release),
+  g++-13, no warnings. Earlier mutants M1 (sticky), M10 (AC read) and M12 are caught by the new cases too.
+
+## v0.12 update: rulings at coord/v12 7b06b53 (D12-1 contract change)
+
+- `git merge --ff-only 7b06b53` fails for the same reason (sibling of c2e833d); not merged. 7b06b53
+  changes only include/lab/DOMAIN_V12.md.
+- Implemented D12-1: L4 (FIX/TRUNC at R = ±2³¹) now writes ai unknown and ais unknown unless already 1;
+  ac = as = 0 stay known (execute_v12.cpp, compute_v8). A12-1, A12-3…A12-6 were accepted as implemented.
+- Tests: machine.v12.lifted (ai / ais unknown, ais already 1 stays known, ac / as known 0) and
+  machine.v12.unknown (§1 example, ais old 0 / 1 / unknown; O12-2 known-1 contribution into an unknown
+  aos for add_i32, sub_i32, add_ci_i32, sub_ci_i32).
+- Results (TEST, 2026-12-29, g++-13): Debug `LAB_JOBS=4 bash scripts/test.sh` 529/529 passed, 0 failed
+  (482 s); clean Release build-release 529/529 passed, 0 failed (240 s); 20 environment skips in each
+  (module upstream/fork, studio_kit rehearsals), no compiler warnings; all 12 machine.v12.* pass.

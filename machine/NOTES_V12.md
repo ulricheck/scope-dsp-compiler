@@ -71,6 +71,37 @@ The v0.11 order (NOTES_V11.md) with:
   runs (after a true condition; standalone or cop). See A12-2;
 - lifted cases are checked where the old exclusions were (§2 "Order").
 
+## Coordinator rulings (coord/v12 7b30ffc) and how the code meets them
+
+The rulings arrived after the first commit (c2e833d). No change to execute_v12.cpp was needed; tests were
+added (machine.v12.unknown, `o12_rulings`). 7b30ffc does **not** fast-forward lab/machine (it is a
+sibling of c2e833d on top of 33ef08a), so it is not merged here; it changes only DOMAIN_V12.md and
+integration/.
+- **O12-1** (resolves A12-2): add_ci_i32 / sub_ci_i32 with ac unknown, condition true →
+  `unsupported_state`, nothing changed. The check is the first thing the compute does after the
+  condition; these ops have no other domain check, so it is observably at the condition's position.
+  Tested standalone, with a false and an indeterminate condition, as an ELSE cop (run and not run) and
+  through step().
+- **O12-2**: `Flags::sticky` (known contribution: 1 → known 1 whatever the old state, 0 → no change) and
+  `Flags::sticky_unk` (unknown contribution: known 1 stays, otherwise unknown). Tested for old 0 / 1 /
+  unknown × contribution 0 / 1 / unknown (aos via add_i32, avs via FIX, mvs mus mis via L8).
+- **Carried flags**: unknown flags not written survive a false condition and an error (tested).
+- **Modes**: L1–L5, L9, L10 have no MODE1 test in the code; L6–L8 test `!rnd32`. L4/L5 tested under
+  RND32 = 1 and MODE1 = 0x14FC.
+- **addsub_f32 az** = OR of both parts (A12-4's az half confirmed; the an half follows the same V4 rule).
+- **UNK=HEX6**: integration only; the bit order is the `fields` order of tests/check_v12.hpp.
+
+## Coordinator rulings (coord/v12 7b06b53)
+
+- A12-1, A12-3, A12-4, A12-5, A12-6 accepted as implemented; A12-2 = O12-1; A12-7 noted.
+- **D12-1 is now a contract change and is implemented:** at R = ±2³¹ (L4) ai is unknown and ais is
+  unknown unless already 1 (`compute_v8`, FIX/TRUNC); ac = as = 0 stay known. Tested in
+  machine.v12.lifted (every FIX/TRUNC form, both RND32 values, ais already 1 stays known 1) and
+  machine.v12.unknown (§1 example, ais with old 0 / 1 / unknown).
+- O12-2: a known 1 contribution into an unknown sticky gives a known 1. In scope only aos has a known-1
+  writer (the fixed-point overflow of add_i32, sub_i32, add_ci_i32, sub_ci_i32); tested for all four.
+- 7b06b53 (and 7b30ffc) do not fast-forward lab/machine (siblings of c2e833d on 33ef08a); not merged.
+
 ## Ambiguities and under-specified points (each with a minimal example)
 
 Where a point was open I implemented the conservative reading (reject or unknown) and did not invent a value.
@@ -79,7 +110,7 @@ Where a point was open I implemented the conservative reading (reject or unknown
   `status.f = unknown.f = true` means. **Implemented:** `unsupported_state`, nothing changed, checked
   right after the MODE1 rule. Example: `Machine m; m.status.az = m.unknown.az = true;` execute(`nop`) →
   `unsupported_state`. If the coordinator prefers "unknown wins" (normalise), it is a one-line change.
-- **A12-2 (AC is read).** §1 says "No other in-scope instruction reads a flag", but add_ci_i32 and
+- **A12-2 (AC is read; resolved by O12-1, same behaviour).** §1 says "No other in-scope instruction reads a flag", but add_ci_i32 and
   sub_ci_i32 read AC (DOMAIN_V8 §2, c = AC). No v0.12 op makes AC unknown, but runner input can (§4
   `UNK=ac`). **Implemented:** `unsupported_state` when the op runs with AC unknown (the result
   differs for AC = 0 / 1). Example: `UNK=ac`, `R3 = R1 + R2 + CI` → `unsupported_state`; with a false
@@ -108,7 +139,7 @@ Where a point was open I implemented the conservative reading (reject or unknown
 
 ## Documentation notes (no rule changed)
 
-- **D12-1 (FIX/TRUNC at ±2³¹ vs TR pp. B-39/B-40).** The manuals are on this host (DOMAIN_V12 L4 says
+- **D12-1 (FIX/TRUNC at ±2³¹ vs TR pp. B-39/B-40; ruled at 7b06b53: ai / ais unknown, implemented).** The manuals are on this host (DOMAIN_V12 L4 says
   they were not). TR p. B-39, non-saturating mode: "an Infinity input or a result that overflows returns a
   floating-point result of all 1s"; that matches OBS 0xFFFFFFFF for +2³¹. For −2³¹ the TR AV rule (p.
   B-40, "floating-point exponent + scale bias is > 157") also calls the conversion an overflow, yet OBS
