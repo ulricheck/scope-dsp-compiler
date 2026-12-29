@@ -32,6 +32,13 @@ their v0.13 rule.
     the postmodify when true (t4_condl). Other conditions stay HYP.
   - F1, F3 for x = 0 with n ≥ 32 (ashift_r → 0, lshift_r → 1): OBS (t4_shz z32, z33, z256).
 
+### Rulings
+
+- **A14-1 (oracle lane question, 2026-12-29):** G2 applies where the immediate forms are in the contract, i.e. counts
+  −31 ≤ n ≤ 31 (V10). Immediate counts with |n| ≥ 32 stay `unsupported_number` as in v0.13; v0.14 changes flags
+  only. The §4 coverage items "n ≥ 32" and "n ≤ −32" are for G1 (or_ashift_r); for G2 they are rows that check the
+  unchanged `unsupported_number`.
+
 ## 2. Machine state
 
 Unchanged: contract_v14.hpp reuses every lab::v13 type (Op, Instruction, Loop, Machine, RunResult, Decoded).
