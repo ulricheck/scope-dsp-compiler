@@ -30,7 +30,7 @@ All flags below are written as **known** values (DOMAIN_V12 §1), unless marked 
 | F7 | or_fdep_se_r | as F6 rows | **unchanged** (sv unknown outside V10; not observed) | — |
 | F8 | fix_f32, fix_by_f32, trunc_f32, trunc_by_f32 (L4) | R = +2³¹: an, av, ai unknown; R = −2³¹: av, ai unknown | **R = +2³¹: an = 0, av = 1, ai = 1. R = −2³¹: av = 0, ai = 0** (an = 1 as v0.12). avs/ais: **avs, ais unknown unless already 1** when R = +2³¹ (STKY was saturated in the record); unchanged when R = −2³¹ (HYP: the sticky contribution mirrors av/ai, TR p. B-40). | OBS: FIX and TRUNC of 2147483647.5 (FIX) / 2³¹ (both); −2147483647.5 and −2³¹. |
 | F9 | mul_f32 and the multiplier part of mf_mul_* (L7, −0 product) | mn unknown | **mn = 1** | OBS: −5 × 0, 0 × −0.5, −2³¹ × 0 (single), −1 × 0 (single and dual). |
-| F10 | discarded overflowing product (L8) | mn, mv, mu, mi unknown; mvs, mus, mis unknown unless 1 | **positive product: mn = 0, mv = 1, mu = 0, mi = 0**; negative product: unchanged (unknown). mvs: unknown unless already 1 (the record cannot attribute MVS between the two overflowing products of t3_mffl prec_ovf). mus, mis: unchanged (HYP: mu = mi = 0 contribute 0). | OBS: 1 row (t3_mffl prec_ovf: `F8 = F0 * F4, F8 = F8 + F12`, F0 = F4 = 0x7E967699). |
+| F10 | discarded overflowing product (L8) | mn, mv, mu, mi unknown; mvs, mus, mis unknown unless 1 | **positive product: mn = 0, mv = 1, mu = 0, mi = 0**; negative product: **the v0.12 L8 rule unchanged** (mn, mv, mu, mi unknown; mvs, mus, mis unknown unless already 1; ruling Q13-2). mvs: unknown unless already 1 (the record cannot attribute MVS between the two overflowing products of t3_mffl prec_ovf). Positive product only: mus, mis unchanged (HYP: mu = mi = 0 contribute 0). | OBS: 1 row (t3_mffl prec_ovf: `F8 = F0 * F4, F8 = F8 + F12`, F0 = F4 = 0x7E967699). |
 | F11 | L6 exact zero sum | az = 1, an = 0 (HYP, HV-zsum) | **same values, now OBS** for the observed rows; other zero sums keep the HYP | OBS: −5 + 5 and 5 + (−5) (t3_fixfl zsum, zsum_neg); 1 − 1 as the difference of `F2 = F8 + F12, F3 = F8 − F12` (t3_mffl c_pos, zdiff). |
 
 - **ss** stays 0 for every shifter op (V10); OBS in every recorded shifter row.
@@ -110,7 +110,7 @@ unless stated.
 
 ### Rulings (2026-12-29, machine lane questions; NOTES_V13 in machine/)
 
-- **A13-1, A13-2:** see F2 and F2i.
+- **A13-1, A13-2:** see F2 and F2i. **Q13-2** (oracle lane): see F10; a negative discarded product keeps every v0.12 L8 rule.
 - **A13-3:** do_until with e < P + 3, including e ≤ P, is `bad_sequence`, checked at the position of the DOMAIN_V7
   e ≤ P check (before the loop-stack and PC-stack limits). e ≥ 2²⁴ stays as V7.
 - **A13-4:** the e − 2 termination test comes after the machine-level checks of step() (MODE1, canonical form, pc
