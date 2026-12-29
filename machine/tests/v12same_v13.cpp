@@ -2,9 +2,10 @@
 // lab::v12 executes without unsupported_number / unsupported_state, lab::v13
 // agrees on error, registers (r and x), memory, pc, stacks and status, except
 // the flags changed in DOMAIN_V13 §1: where v12 reports a flag unknown, v13 may
-// write a known value (F3 for |n| >= 32, F4, F6, F8-F10), and the sv of ashift_r /
-// or_ashift_r (F1 MM-002, F2) may differ from v12's known value. v13 never
-// reports a flag unknown that v12 knows, except sv of or_ashift_r (F2). Where
+// write a known value (F3 for |n| >= 32, F4, F6, F8-F10), and the sv of ashift_r
+// (F1 MM-002) may differ from v12's known value. v13 never reports a flag
+// unknown that v12 knows, except sv of or_ashift_r (F2, n > 0) and of ashift_i /
+// or_ashift_i (F2i, n > 0); where those stay known they equal v12. Where
 // v12 returns `unsupported` for a form v0.13 adds (B1: jump_pc6 with a cop
 // under a condition without ELSE; B3: conditional dm_load_post / dm_store_post)
 // v13 may execute it; likewise a wild op value that v0.13 numbers as modify /
@@ -229,7 +230,10 @@ bool agrees(const lab::v12::Machine& a, const lab::v13::Machine& b, Op op, std::
   if (t.loop_stack.size() != b.loop_stack.size()) return false;
   for (std::size_t k = 0; k < t.loop_stack.size(); ++k)
     if (!(t.loop_stack[k] == b.loop_stack[k])) return false;
-  const bool sv_free = op == Op::ashift_r || op == Op::or_ashift_r;
+  // sv: ashift_r may change value (F1); or_ashift_r (F2, n > 0), ashift_i and or_ashift_i (F2i, n > 0)
+  // may become unknown, but where they stay known they equal v12.
+  const bool sv_value_free = op == Op::ashift_r;
+  const bool sv_may_unknown = op == Op::or_ashift_r || op == Op::ashift_i || op == Op::or_ashift_i;
   bool diff = false;
   for (bool Status::* f : all_fields) {
     const bool sv = f == &Status::sv;
@@ -238,8 +242,8 @@ bool agrees(const lab::v12::Machine& a, const lab::v13::Machine& b, Op op, std::
       t.status.*f = b.status.*f; t.unknown.*f = b.unknown.*f;  // F3-F10: unknown -> known allowed
       continue;
     }
-    if (b.unknown.*f && !(sv && op == Op::or_ashift_r)) return false;  // v13 never loses a known flag (F2 aside)
-    if (sv && sv_free) {
+    if (b.unknown.*f && !(sv && sv_may_unknown)) return false;  // v13 never loses a known flag (F2, F2i aside)
+    if (sv && (sv_value_free || (sv_may_unknown && b.unknown.*f))) {
       if (b.status.*f != a.status.*f || b.unknown.*f) diff = true;
       t.status.*f = b.status.*f; t.unknown.*f = b.unknown.*f;
     }

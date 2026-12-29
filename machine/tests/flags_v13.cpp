@@ -88,7 +88,7 @@ void f1_f3() {
   SH(ashift_r, 0u, 256u, 0u, 0u, Z);
   SH(ashift_r, 0u, 0x7fffffffu, 0u, 0u, Z);
   SH(ashift_r, 0x80000000u, 0x80000000u, 0u, 0xffffffffu, Z);   // INT_MIN
-  // F2: or_ashift_r sv unknown for every n > 0, 0 for n <= 0 (NOTES_V13.md A13-1 for n <= -32).
+  // F2: or_ashift_r sv unknown for every n > 0, 0 for -31 <= n <= 0, unknown for n <= -32 (ruling A13-1).
   SH(or_ashift_r, 0x00000001u, 1u, 0x0f000000u, 0x0f000002u, U);
   SH(or_ashift_r, 0u, 1u, 0u, 0u, U);
   SH(or_ashift_r, 0x40000000u, 31u, 0u, 0u, U);
@@ -97,9 +97,13 @@ void f1_f3() {
   SH(or_ashift_r, 0x12345678u, 0u, 0u, 0x12345678u, Z);
   SH(or_ashift_r, 0x80000000u, 0xffffffffu, 0u, 0xc0000000u, Z);
   SH(or_ashift_r, 0x80000000u, 0xffffffe1u, 0u, 0xffffffffu, Z);
-  SH(or_ashift_r, 0x80000000u, 0xffffffe0u, 0u, 0xffffffffu, Z);
-  SH(or_ashift_r, 0x80000000u, 0xffffffd8u, 0x0f000000u, 0xffffffffu, Z);
-  SH(or_ashift_r, 0x40000000u, 0x80000000u, 0x0f000000u, 0x0f000000u, Z);
+  SH(or_ashift_r, 0x00000001u, 0xffffffe1u, 0x0f000000u, 0x0f000000u, Z);   // -31
+  SH(or_ashift_r, 0x80000000u, 0xffffffe0u, 0u, 0xffffffffu, U);           // -32
+  SH(or_ashift_r, 0x40000000u, 0xffffffe0u, 0u, 0u, U);
+  SH(or_ashift_r, 0x80000000u, 0xffffffd8u, 0x0f000000u, 0xffffffffu, U);  // -40
+  SH(or_ashift_r, 0x40000000u, 0x80000000u, 0x0f000000u, 0x0f000000u, U);  // INT_MIN
+  // ashift_r keeps sv = 0 for every n <= 0 (F1, OBS n = -32, -40).
+  SH(ashift_r, 0x40000000u, 0xffffffe0u, 0u, 0u, Z);
   // F3: sv = (n > 0) for every n, x = 0 included (OBS x0, orsz; HYP x = 0 with n >= 32).
   for (const Op op : {Op::lshift_r, Op::or_lshift_r}) {
     const bool orf = op == Op::or_lshift_r;
@@ -123,25 +127,51 @@ void f1_f3() {
   // rot: unchanged (sv = 0).
   SH(rot_r, 0x12345678u, 33u, 0u, 0x2468acf0u, Z);
   SH(rot_r, 0x80000001u, 1u, 0u, 3u, Z);
-  // "Not changed": every *_i form keeps V10, also ashift_i where MM-002 refutes the
-  // V10 rule for the register form (NOTES_V13.md A13-2).
+  // F2i (ruling A13-2): ashift_i / or_ashift_i sv unknown for n > 0 (1 <= n <= 31), 0 for
+  // -31 <= n <= 0; values as V10. lshift_i / or_lshift_i unchanged (sv = n > 0).
   {
+    struct C { Op op; std::uint32_t x, z; std::int32_t n; std::uint32_t v; K sv; };
+    const C cs[] = {
+        {Op::ashift_i, 0xc0000000u, 0u, 1, 0x80000000u, U},  // the r form gives 0 here (OBS lost1)
+        {Op::ashift_i, 0x40000000u, 0u, 1, 0x80000000u, U},  // the r form gives 1 (OBS lost0)
+        {Op::ashift_i, 0u, 0u, 1, 0u, U},
+        {Op::ashift_i, 3u, 0u, 31, 0x80000000u, U},
+        {Op::ashift_i, 0x12345678u, 0u, 0, 0x12345678u, Z},
+        {Op::ashift_i, 0x80000000u, 0u, -1, 0xc0000000u, Z},
+        {Op::ashift_i, 0x80000000u, 0u, -31, 0xffffffffu, Z},
+        {Op::or_ashift_i, 1u, 0x10u, 1, 0x12u, U},
+        {Op::or_ashift_i, 1u, 0x10u, 31, 0x80000010u, U},
+        {Op::or_ashift_i, 1u, 0x10u, 0, 0x11u, Z},
+        {Op::or_ashift_i, 0x80000000u, 0u, -31, 0xffffffffu, Z},
+        {Op::lshift_i, 1u, 0u, 1, 2u, O},
+        {Op::lshift_i, 1u, 0u, 31, 0x80000000u, O},
+        {Op::lshift_i, 1u, 0u, 0, 1u, Z},
+        {Op::lshift_i, 0x80000000u, 0u, -31, 1u, Z},
+        {Op::or_lshift_i, 1u, 0x10u, 4, 0x10u, O},
+        {Op::or_lshift_i, 0x80000000u, 0x10u, -1, 0x40000010u, Z},
+    };
+    for (const C& c : cs) {
+      Machine m = machine();
+      m.r[1] = c.x; m.r[3] = c.z;
+      Instruction i = op3(c.op, 3, 1, 0);
+      i.imm = static_cast<std::uint32_t>(c.n) & 0xfffu;
+      const Error e = EXEC(m, i);
+      if (e != Error::ok || m.r[3] != c.v || state(m, &Status::sv) != c.sv) {
+        std::fprintf(stderr, "FAIL F2i op %u x %08x n %d: %s r3 %08x sv %s; want %08x sv %s\n",
+                     static_cast<unsigned>(c.op), c.x, c.n, name(e), m.r[3], kname(state(m, &Status::sv)), c.v,
+                     kname(c.sv));
+        ++failures;
+      }
+      FLAG(m, sz, c.v == 0u ? O : Z);
+      FLAG(m, ss, Z);
+    }
     Machine m = machine();
-    m.r[1] = 0xc0000000u;
     Instruction i = op3(Op::ashift_i, 3, 1, 0);
-    i.imm = 1u;
-    MT13_ERR(EXEC(m, i), Error::ok);
-    MT13_CHECK(m.r[3] == 0x80000000u);
-    FLAG(m, sv, O);
-    m = machine();
-    m.r[1] = 1u; m.r[3] = 0x10u;
-    i.op = Op::or_ashift_i;
-    MT13_ERR(EXEC(m, i), Error::ok);
-    MT13_CHECK(m.r[3] == 0x12u);
-    FLAG(m, sv, O);
-    i.op = Op::lshift_i;
     i.imm = 0xfe0u;  // -32: still outside the V10 domain
-    m = machine();
+    MT13_ERR(EXEC(m, i), Error::unsupported_number);
+    i.imm = 32u;
+    MT13_ERR(EXEC(m, i), Error::unsupported_number);
+    i.op = Op::lshift_i;
     MT13_ERR(EXEC(m, i), Error::unsupported_number);
   }
 }
@@ -363,6 +393,32 @@ void f9_f11() {
     MT13_ERR(EXEC(m, mf(op, 1, 8, 9, 0, 4, 8, 12)), Error::unsupported_number);
     m.mode1 = rnd32_1;  // RND32 = 1: not lifted
     MT13_ERR(EXEC(m, mf(op, 8, 8, 9, 0, 4, 8, 12)), Error::unsupported_number);
+  }
+  // Ruling Q13-2: a negative discarded overflowing product keeps the v0.12 L8 rule in full:
+  // mn mv mu mi unknown (also over known prior values), mvs mus mis unknown unless already 1
+  // (mos untouched); both mixed-sign orders; mf_mul_addsub with rn = rs too.
+  for (const Op op : {Op::mf_mul_add, Op::mf_mul_sub, Op::mf_mul_addsub}) {
+    for (const unsigned rn : {8u, 9u}) {
+      if (rn == 9u && op != Op::mf_mul_addsub) continue;
+      for (const bool neg_x : {true, false}) {
+        for (int old = 0; old < 3; ++old) {
+          Machine m = machine();
+          m.r[0] = (neg_x ? 0x80000000u : 0u) | 0x7e967699u;
+          m.r[4] = (neg_x ? 0u : 0x80000000u) | 0x7e967699u;
+          m.r[8] = 0x3f800000u; m.r[12] = 0x3f800000u;
+          m.status.mn = m.status.mv = m.status.mu = m.status.mi = true;  // known before
+          m.status.mos = true;
+          if (old == 1) m.status.mvs = m.status.mus = m.status.mis = true;
+          if (old == 2) m.unknown.mvs = m.unknown.mus = m.unknown.mis = true;
+          MT13_ERR(EXEC(m, mf(op, rn, 8, 9, 0, 4, 8, 12)), Error::ok);
+          const K stick = old == 1 ? O : U;
+          FLAG(m, mn, U); FLAG(m, mv, U); FLAG(m, mu, U); FLAG(m, mi, U);
+          FLAG(m, mvs, stick); FLAG(m, mus, stick); FLAG(m, mis, stick);
+          FLAG(m, mos, O);
+          MT13_CHECK(m.r[rn] == (rn == 8u ? (op == Op::mf_mul_sub ? 0u : 0x40000000u) : 0u));
+        }
+      }
+    }
   }
   // F11: exact zero sums az = 1, an = 0 (OBS zsum, zsum_neg, zdiff).
   for (const auto& p : {std::array<std::uint32_t, 2>{0xc0a00000u, 0x40a00000u},

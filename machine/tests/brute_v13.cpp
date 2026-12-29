@@ -8,7 +8,7 @@
 // sz from the final Rn (btst: 1 unless 0 <= p <= 31 and x[p] = 1), ss = 0;
 // sv: shifts n <= 0 -> 0; lshift n > 0 -> 1; ashift n > 0 -> 1 iff s32(x) * 2^n
 // is outside [-2^31, 2^31) (64-bit arithmetic, n <= 31; n >= 32: x != 0);
-// or_ashift n > 0 -> unknown; rot 0; bit ops p < 0 or p > 31; field ops (not
+// or_ashift n > 0 or n <= -32 -> unknown (ruling A13-1); rot 0; bit ops p < 0 or p > 31; field ops (not
 // or_fdep_se) len6 >= 1 -> bit6 + len6 > 32, len6 = 0 -> 0 if bit6 <= 32 else
 // unknown; or_fdep_se 0 inside the V10 domain, else unknown. argv: seed count.
 #include "check_v13.hpp"
@@ -43,6 +43,7 @@ Ref reference(Op op, std::uint32_t x, std::uint32_t y, std::uint32_t z) {
         else if (s >= 32 && arith) b = bitv(x, 31);
         r.v |= b << static_cast<unsigned>(i);
       }
+      if (op == Op::or_ashift_r && n <= -32) r.sv_unknown = true;  // F2, ruling A13-1
       if (op != Op::rot_r && n > 0) {
         if (op == Op::or_ashift_r) {
           r.sv_unknown = true;

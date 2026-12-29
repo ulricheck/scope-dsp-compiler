@@ -1873,3 +1873,39 @@ Observations only, each with a minimal example in NOTES_V7.md:
 - Oracle lane: lab.v13ops.v1 rows, especially A13-1, A13-3 and A13-4.
 - Coordinator: rulings on A13-1 … A13-6, A13-2 first.
 - Hardware: an `_i` ASHIFT row, and the DOMAIN_V13 §7 checks.
+
+## Addendum: coordinator rulings A13-1 … A13-6 (main 75ae906) and Q13-2 (main c830698)
+
+- **Merges:** lab/machine merged main twice, first 75ae906 (merge 9f5fcef), then c830698
+  (merge 6316542). Both merges change only include/lab/DOMAIN_V13.md.
+- **Code change (execute_v13.cpp, `shifter`):**
+  - **A13-1:** or_ashift_r sv is unknown for n ≤ −32. It stays 0 for −31 ≤ n ≤ 0 and unknown for
+    n > 0.
+  - **A13-2 / F2i:** ashift_i and or_ashift_i sv is unknown for n > 0 and 0 for n ≤ 0. lshift_i and
+    or_lshift_i are unchanged.
+- **Q13-2:** a negative discarded product keeps the v0.12 L8 rule in full. The code already did this,
+  so nothing changed; a labelled test was added.
+- **A13-3 … A13-6:** accepted as implemented, no change.
+- **Confirmed readings, with no code change:**
+  - B3: bad_register comes before the condition, and the condition before every DAG check, so a false
+    condition with I7 is ok and does nothing.
+  - B1: the cop's register fields are checked before bad_sequence.
+  - B1: a delayed jump_pc6 with a cop and cond ≠ always is `unsupported`.
+- **Tests:**
+  - flags_v13: A13-1 at n = −31, −32, −40 and INT_MIN; F2i at n = −31, −1, 0, 1 and 31 for every
+    `_i` shift; Q13-2 for both sign orders × sticky old 0 / 1 / unknown × rn = ra / rs.
+  - brute_v13: the reference now includes A13-1.
+  - v12same_v13: the exclusions are narrowed. ashift_r sv may change value. or_ashift_r, ashift_i
+    and or_ashift_i sv may only become unknown; where they stay known they must equal v12.
+- **Mutation check:** M21–M24 (the rulings reverted or overextended) are all caught; NOTES_V13.md has
+  the details.
+- **Results (TEST, 2026-12-29):** with the final sources, both trees pass 565/565, 0 failed, with no
+  compiler warnings and the same 22 environment skips (none from machine/).
+  - Debug (`LAB_JOBS=4 bash scripts/test.sh`): 529 s.
+  - Release (clean build-release): 265 s.
+  - machine.v13.brute, seed 21065, 300000 cases: 253591 with sv known, 46409 with sv unknown.
+  - machine.v13.v12same, seed 21065, 250000 cases: 157183 v12-domain rows (46420 with a flag change),
+    28166 new-form rows.
+- **Note:** the shared scratchpad holds files of other lanes. This lane's scratch files are now under
+  a private machine-v13/ subfolder. One earlier run of a generic scratch script name picked up another
+  lane's file; it failed at once, and no result from it was used.

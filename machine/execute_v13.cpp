@@ -952,8 +952,9 @@ static_assert(field_l3(Op::fdep_r, 0xdeadbeefu, 0xfffff000u | (8u << 6) | 4u) ==
 // ops; for the field ops, the 12-bit {len6, bit6} value (Ry, or imm).
 // Writes only Rn (not for btst) and sv / sz / ss; nothing on error.
 // v0.12: the *_r forms take every Ry (DOMAIN_V12 L1-L3, v0.13 F5 for btst_r);
-// the *_i forms keep the V10 §3 domain and their v0.12 flags (DOMAIN_V13 §1
-// "Not changed"). v0.13 sv rules F1-F7 for the *_r forms.
+// the *_i forms keep the V10 §3 domain and their v0.12 flags except F2i
+// (ashift_i / or_ashift_i sv unknown for n > 0). v0.13 sv rules F1-F7 for the
+// *_r forms.
 Error shifter(Regs& r, Flags& st, const Instruction& ins) {
   const Op op = shift_base(ins.op);
   const bool imm_form = is_shift_i(ins.op);
@@ -995,10 +996,14 @@ Error shifter(Regs& r, Flags& st, const Instruction& ins) {
           } else {       // L1: |n| >= 32
             v = (logical || n > 0) ? 0u : ((x & sign_bit) != 0u ? 0xffffffffu : 0u);
           }
-          if (imm_form) {
-            sv = n > 0;  // *_i: unchanged, V10 (TR pp. B-65..B-68, HYP); |n| <= 31 here
+          if (imm_form && !logical) {
+            sv_unknown = n > 0;  // F2i (ruling A13-2): ashift_i / or_ashift_i; n <= 0: 0 (V10); |n| <= 31 here
+          } else if (imm_form) {
+            sv = n > 0;  // lshift_i / or_lshift_i: unchanged, V10 (= F3)
+          } else if (op == Op::or_ashift_r && n <= -32) {
+            sv_unknown = true;  // F2 (ruling A13-1): unknown for n <= -32, as v0.12
           } else if (n <= 0) {
-            sv = false;  // F1, F2, F3
+            sv = false;  // F1, F2 (-31 <= n <= 0), F3
           } else if (logical) {
             sv = true;   // F3 (OBS t3_shfl), every n > 0
           } else if (op == Op::ashift_r) {
