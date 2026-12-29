@@ -44,6 +44,9 @@ changes it.
 - **Comparisons:** harnesses compare `status` and `unknown` both. A reference that does not model a
   flag must report it unknown, never guess it.
 - **Initial state:** `unknown` is all false. Runner inputs may set it (§4).
+- **Canonical form is required on entry (ruling A12-1):** if any `status.f` and `unknown.f` are both
+  true, step() and execute() return `unsupported_state` and change nothing. This is checked right after
+  the DOMAIN_V11 §2 MODE1 check.
 
 ## 2. Lifted domains (each replaces the cited exclusion; everything else in that rule stands)
 
@@ -58,7 +61,7 @@ changes it.
 | L7 | mul_f32 and the multiplier part of mf_mul_* | zero product with a negative operand (−0) rejected (V3.1) | in domain under RND32 = 0 | OBS T3 r1/r2 |
 | L8 | mf_mul_add, mf_mul_sub (rn = ra), mf_mul_addsub (rn = ra or rs) | an overflowing product rejects the instruction (V5 §2) | in domain under RND32 = 0 when the product is discarded | OBS T3 r2 (HV-prec) |
 | L9 | dm_load_post, dm_store_post (Type 3), L ≠ 0 | \|M\| < L (V9) | also M = L | OBS T3 r2 (HV-circ) |
-| L10 | dm_load_post6, dm_store_post6 (Type 4), L ≠ 0 | `unsupported_state` (V9, A9-2) | circular, with the Type 3 requirements and M = sext6(imm), \|M\| < L | OBS T3 r2 (HV-imm6wrap) |
+| L10 | dm_load_post6, dm_store_post6 (Type 4), L ≠ 0 | `unsupported_state` (V9, A9-2) | circular, with the Type 3 requirements and M = sext6(imm), \|M\| < L; M = L stays `unsupported_state` (ruling A12-3; only Type 3 M = L was observed) | OBS T3 r2 (HV-imm6wrap) |
 
 - **Not lifted:**
   - every `_i` shifter form (the immediate counts and fields were not observed) and btst_r/btst_i
@@ -102,16 +105,30 @@ All arithmetic on 32-bit words; x = R[rx], z = the old R[rn] for OR forms.
       - OR forms: z | the fdep / fdep_se value.
   - **Flags:** sz = (final R[rn] = 0) and ss = 0. sv is as V10 (0) inside the V10 §3 domain; outside it,
     **sv is unknown** (HV-fd flags).
+    - "Outside" includes y[31:12] ≠ 0 with bit6 and len6 in range (ruling A12-6).
 - **L4 (T3-X1):** R = v rounded as V8 §4 (FIX: nearest even; TRUNC: toward zero). If R = +2³¹ the result
   is **0xFFFFFFFF**; if R = −2³¹ it is **0x80000000**. Other values as before. x = 0.
-  - **Flags:** az = 0, af = 1, ac = as = ai = 0. an = 1 when R = −2³¹, **unknown** when R = +2³¹. **av is
-    unknown**. **avs is unknown**, unless it is already 1.
-  - **Uncertainty:** the overflow value has not been checked against the TR (no manuals on this host).
-    OBS governs for this card. If the TR states another value, record a documentation conflict, do not
-    change the rule.
-- **L5:** r = 0, x = 0. Flags are the V8 §4 rule on r: az = 1, an = 0, av = ac = as = ai = 0, af = 1; STKY
+  - **Flags:**
+    - Known: az = 0, af = 1, ac = as = 0 (TR p. B-40: AC, AS "Cleared").
+    - an = 1 when R = −2³¹, **unknown** when R = +2³¹.
+    - **av and ai are unknown**, and **avs and ais are unknown** unless already 1 (ruling D12-1).
+  - **TR check (DOC, TR rev 2.0 pp. B-39/B-40, read 2026-12-29):**
+    - The +2³¹ value agrees: without saturation "a result that overflows returns a floating-point
+      result of all 1s", whose 32-bit field is 0xFFFFFFFF.
+    - TR p. B-40 sets AI when the result overflows (saturation off), so AI is not 0. It is unknown until
+      observed (HV-fix40edge).
+    - For −2³¹ the TR is ambiguous. Its AV rule (exponent + bias > 157) calls the conversion an
+      overflow, yet the card returns the exact value 0x80000000. OBS governs the value; av stays
+      unknown.
+    - TRUNC "always truncates toward 0" (p. B-39) agrees with L5.
+- **L5:** r = 0, x = 0. The DOMAIN_V8 lower bound stays: v must be 0 or |v| ≥ 2⁻¹²⁶ (ruling A12-5), so
+  for example TRUNC −1.0 BY −127 is still `unsupported_number`. Flags are the V8 §4 rule on r: az = 1, an = 0, av = ac = as = ai = 0, af = 1; STKY
   unchanged.
 - **L6:** operands in N0₄₀, e = 0 exactly → **+0** (r = 0, x = 0).
+  - **Dual forms (addsub_f32, mf_mul_addsub; ruling A12-4):** each result follows L6 or the old rules,
+    and the flags combine by the DOMAIN_V4 rule: az = az_sum ∨ az_diff, an = an_sum ∨ an_diff, and so
+    on.
+    - Example: F8 = F12 = −1.0 gives −2.0 and +0, with az = 1 and an = 1.
   - **Flags:** az = 1, an = 0, av = ac = as = ai = 0, af = 1. STKY unchanged (aus too: an exact zero is
     not a denormal).
     - This is the DOMAIN_V3 add/sub row (az = 0 there only because zero sums were excluded) with az
