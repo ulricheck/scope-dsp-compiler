@@ -977,7 +977,8 @@ Error shifter(Regs& r, Flags& st, const Instruction& ins) {
       }
       case Op::bclr_r: case Op::bset_r: case Op::btgl_r: case Op::btst_r: {
         const bool v10 = n >= 0 && n <= 127;
-        if (!v10 && op == Op::btst_r) return Error::unsupported_number;  // HV-bitneg (btst not lifted)
+        // HV-bitneg: btst_r / btst_i and every *_i bit op keep the V10 domain (not lifted, DOMAIN_V12 §2)
+        if (!v10 && (op == Op::btst_r || imm_form)) return Error::unsupported_number;
         const std::uint32_t b = n >= 0 && n <= 31 ? std::uint32_t{1} << static_cast<unsigned>(n) : 0u;
         // p > 31: no bit (TR pp. B-70..B-73); L2: p < 0 or p > 127 likewise (OBS T3-B1)
         sv = n > 31;

@@ -94,11 +94,12 @@ Family targeted(lab::v11::Machine& m, I& i) {
       break;
     }
     case F_BIT: {
-      static const Op o[] = {Op::bclr_r, Op::bset_r, Op::btgl_r, Op::btst_r};
-      i.op = o[pick(4)];
+      static const Op o[] = {Op::bclr_r, Op::bset_r, Op::btgl_r, Op::btst_r, Op::bclr_i, Op::bset_i, Op::btgl_i};
+      i.op = o[pick(7)];
       const std::int32_t p = pick(4) == 0 ? static_cast<std::int32_t>(u32()) : static_cast<std::int32_t>(pick(270)) - 135;
       m.r[i.rx] = u32();
-      m.r[i.ry] = static_cast<std::uint32_t>(p);
+      if (i.op >= Op::lshift_i) i.imm = static_cast<std::uint32_t>(static_cast<std::int8_t>(p & 0xff)) & 0xfffu;
+      else m.r[i.ry] = static_cast<std::uint32_t>(p);
       break;
     }
     case F_FIELD: {
@@ -260,6 +261,11 @@ int main(int argc, char** argv) {
       } else if (ev12 != E::ok && !(*x12 == *b12)) {
         bad = true;  // v12 error must be atomic
       }
+    }
+    {  // DOMAIN_V12 §2: the *_i shifter forms are never lifted (standalone or as a cop).
+      const unsigned lo = static_cast<unsigned>(Op::lshift_i), hi = static_cast<unsigned>(Op::fext_se_i);
+      const unsigned o = static_cast<unsigned>(ins.op);
+      if (v11_unsupported(e11) && o >= lo && o <= hi && (e12 != e11 || t12 != t11)) bad = true;
     }
     if (!v11_unsupported(e11)) ++agree[fam];
     else if (e12 == E::ok) ++lifted[fam];
