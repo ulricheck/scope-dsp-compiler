@@ -56,7 +56,7 @@ Reference exports remain only in the main folder. None are required for worker b
 
 Included: three private STUDIOPC JSON exports, earlier catalog review, 39-row Rack mapping, role briefs, compiler-independent contract, original vectors and bootstrap scripts. The snapshot is dated 24 December. It may predate current VCV implementation work. Treat it as historical. No information about the server's actual CPU, memory, GPUs or agent quota was assumed.
 
-**Recommended for the decoder and machine lanes:** make the ADSP-21065L Technical Reference and User's Manual available read-only, preferably outside the checkout. The three VisualDSP++ manuals are optional for later work. On the Mac the sources were under /Users/ecku/mywork/private/studio/hardware/creamware_scope/hardware/ (two 37*.pdf files) and devtools/ (three 50_*.pdf files). Put the five files flat in ~/sharc-manuals if authorized. Check from the main checkout:
+**Recommended for the decoder and machine lanes:** make the ADSP-21065L Technical Reference and User's Manual available read-only, preferably outside the checkout. The three VisualDSP++ manuals are optional for later work. The two TR/UM files are named 37*.pdf and the three VisualDSP++ manuals 50_*.pdf. Put the five files flat in ~/sharc-manuals if authorized. Check from the main checkout:
 
 ~~~bash
 export LAB_MANUALS="$HOME/sharc-manuals"
