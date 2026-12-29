@@ -6,9 +6,11 @@
 //                                                rejections of out-of-range fields
 //   assembler_probeext_test text [seed count]    lab::assembler::assemble with Options::probe_ext: every
 //                                                form x register x cond x S, symbolic operands, reladdr
-//                                                bounds, out-of-range operands, rejection of every form
-//                                                without the option (the pre-D-040 diagnostics), the
-//                                                contract views of a probe item, seeded text -> word
+//                                                bounds, out-of-range operands. Contract v0.13 (D-042):
+//                                                P2-P5 give the same word without the option (P1 and a DO
+//                                                UNTIL body under 3 instructions are rejected without
+//                                                it), the contract views of a probe item, seeded text ->
+//                                                word
 //   assembler_probeext_test decode [seed count]  every probe word is still rejected by lab::v11::decode
 //                                                (= lab::v12::decode); exits 77 (SKIP) without a decoder
 //
@@ -351,12 +353,30 @@ static la::Program asm_src(const std::string& src, bool probe, la::Frame frame =
   return la::assemble(src, o);
 }
 
-// One statement at 0x9000 (default frame) with --probe-ext: the word, or a failure.
-static void text_word(const std::string& src, u64 want, std::size_t index = 0) {
+// What a text is under contract v0.13 (D-042): a contract form (P2-P5, the same word without --probe-ext),
+// P1 (probe-only), or a DO UNTIL whose body is shorter than 3 instructions (probe-only; DOMAIN_V13 B4).
+enum class Kind { contract, p1, short_do };
+
+// One statement at 0x9000 (default frame) with --probe-ext: the word, or a failure. Without the option:
+// the same word and no probe item for a contract form, else a rejection with the expected diagnostic.
+static void text_word(const std::string& src, u64 want, std::size_t index = 0, Kind kind = Kind::contract) {
   const la::Program p = asm_src(src, true);
-  CHECK(p.ok() && p.items.size() > index && p.items[index].word == want && p.items[index].probe, "'%s': got %s, want %s%s%s",
-        src.c_str(), (p.ok() && p.items.size() > index) ? hex(p.items[index].word).c_str() : "-", hex(want).c_str(),
-        p.errors.empty() ? "" : " error: ", p.errors.empty() ? "" : p.errors[0].message.c_str());
+  const bool probe_only = kind != Kind::contract;
+  CHECK(p.ok() && p.items.size() > index && p.items[index].word == want && p.items[index].probe.has_value() == probe_only,
+        "'%s': got %s, want %s%s%s", src.c_str(), (p.ok() && p.items.size() > index) ? hex(p.items[index].word).c_str() : "-",
+        hex(want).c_str(), p.errors.empty() ? "" : " error: ", p.errors.empty() ? "" : p.errors[0].message.c_str());
+  const la::Program q = asm_src(src, false);
+  if (kind == Kind::contract) {
+    CHECK(q.ok() && q.items.size() > index && q.items[index].word == want && !q.items[index].probe &&
+              static_cast<int>(q.items[index].ins13.op) != 255,
+          "'%s' without --probe-ext: got %s, want %s", src.c_str(),
+          (q.ok() && q.items.size() > index) ? hex(q.items[index].word).c_str() : (q.errors.empty() ? "-" : q.errors[0].message.c_str()),
+          hex(want).c_str());
+  } else {
+    const char* diag = kind == Kind::p1 ? "is not in the contract" : "at least 3 instructions";
+    CHECK(!q.ok() && q.errors[0].message.find(diag) != std::string::npos, "'%s' without --probe-ext: want '%s', got %s",
+          src.c_str(), diag, q.ok() ? "ok" : q.errors[0].message.c_str());
+  }
 }
 
 static void text_reject(const std::string& src, bool probe, const std::string& want_substr) {
@@ -376,16 +396,16 @@ static void text_mode(std::uint64_t seed, long count) {
   // P1: every S x I, both forms, extremes and signed data.
   for (const auto& u : kUregs) {
     const std::string s = u.text;
-    text_word("DM(0xC106) = " + s + ";", t14(u.code, 0xC106));
-    text_word("DM(0) = " + s + ";", t14(u.code, 0));
-    text_word("DM(0xFFFFFFFF) = " + s + ";", t14(u.code, 0xFFFFFFFF));
-    text_word("dm(0x2a)=" + s + ";", t14(u.code, 0x2A));
+    text_word("DM(0xC106) = " + s + ";", t14(u.code, 0xC106), 0, Kind::p1);
+    text_word("DM(0) = " + s + ";", t14(u.code, 0), 0, Kind::p1);
+    text_word("DM(0xFFFFFFFF) = " + s + ";", t14(u.code, 0xFFFFFFFF), 0, Kind::p1);
+    text_word("dm(0x2a)=" + s + ";", t14(u.code, 0x2A), 0, Kind::p1);
     for (unsigned i = 0; i < 8; ++i) {
       const std::string I = "I" + std::to_string(i);
-      text_word("DM(0x10, " + I + ") = " + s + ";", t15(u.code, i, 0x10));
-      text_word("DM(-1, " + I + ") = " + s + ";", t15(u.code, i, 0xFFFFFFFF));
-      text_word("DM(-0x80000000, " + I + ") = " + s + ";", t15(u.code, i, 0x80000000));
-      text_word("DM(0xFFFFFFFF, " + I + ") = " + s + ";", t15(u.code, i, 0xFFFFFFFF));
+      text_word("DM(0x10, " + I + ") = " + s + ";", t15(u.code, i, 0x10), 0, Kind::p1);
+      text_word("DM(-1, " + I + ") = " + s + ";", t15(u.code, i, 0xFFFFFFFF), 0, Kind::p1);
+      text_word("DM(-0x80000000, " + I + ") = " + s + ";", t15(u.code, i, 0x80000000), 0, Kind::p1);
+      text_word("DM(0xFFFFFFFF, " + I + ") = " + s + ";", t15(u.code, i, 0xFFFFFFFF), 0, Kind::p1);
     }
     // Out of range / not a probe form.
     text_reject("DM(0x100000000) = " + s + ";", true, "outside 0..0xFFFFFFFF");
@@ -398,7 +418,7 @@ static void text_mode(std::uint64_t seed, long count) {
     text_reject("DM(I1, 2) = " + s + ";", true, "--probe-ext P1");
     text_reject("IF TRUE DM(2, I1) = " + s + ";", true, "--probe-ext P1");
     text_reject("IF EQ DM(0x10) = " + s + ";", true, "no condition field");
-    text_reject("IF EQ DM(I1, M1) = " + s + ";", true, "--probe-ext P4 moves R0-R15 only");
+    text_reject("IF EQ DM(I1, M1) = " + s + ";", true, "(P4, DOMAIN_V13 B3) moves R0-R15 only");
     text_reject(s + " = DM(0x10);", true, "the contract");
     text_reject("PM(0x10) = " + s + ";", true, "PM data accesses");
     text_reject("DM(0x10) = " + s + ", R0 = R1 + R2;", true, "parallel data move");
@@ -452,16 +472,15 @@ static void text_mode(std::uint64_t seed, long count) {
       for (int rel : {-32, -7, 0, 5, 31}) {
         const std::string t = std::string("IF ") + c.text + " JUMP (PC, " + std::to_string(rel) + "), " + kComps[k].text + ";";
         text_word(t, t9(c.code, static_cast<unsigned>(rel), kComps[k].field));
-        text_reject(t, false, "conditional branch with a parallel compute (no ELSE) is outside the contract");
       }
     }
     const std::string ct = c.text;
     text_reject("IF " + ct + " JUMP (PC, 32), R1 = R2 + R3;", true, "outside -32..31");
     text_reject("IF " + ct + " JUMP (PC, -33), R1 = R2 + R3;", true, "outside -32..31");
-    text_reject("IF " + ct + " CALL (PC, 3), R1 = R2 + R3;", true, "--probe-ext P2");
-    text_reject("IF " + ct + " RTS, R1 = R2 + R3;", true, "--probe-ext P2");
-    text_reject("IF " + ct + " JUMP (PC, 3) (DB), R1 = R2 + R3;", true, "--probe-ext P2");
-    text_reject("IF " + ct + " JUMP 0x9000, R1 = R2 + R3;", true, "--probe-ext P2");
+    text_reject("IF " + ct + " CALL (PC, 3), R1 = R2 + R3;", true, "is P2 (DOMAIN_V13 B1)");
+    text_reject("IF " + ct + " RTS, R1 = R2 + R3;", true, "is P2 (DOMAIN_V13 B1)");
+    text_reject("IF " + ct + " JUMP (PC, 3) (DB), R1 = R2 + R3;", true, "is P2 (DOMAIN_V13 B1)");
+    text_reject("IF " + ct + " JUMP 0x9000, R1 = R2 + R3;", true, "is P2 (DOMAIN_V13 B1)");
     text_reject("IF " + ct + " JUMP (PC, 3), R1 = LSHIFT R2 BY 4;", true, "immediate shifter operand");
     text_reject("IF " + ct + " JUMP (PC, 3), R1 = DM(I0, M0);", true, "parallel data move");
     // ELSE forms stay the contract forms (unchanged words).
@@ -488,13 +507,12 @@ static void text_mode(std::uint64_t seed, long count) {
     for (unsigned m = 0; m < 8; ++m) {
       const std::string t = "MODIFY (I" + std::to_string(i) + ", M" + std::to_string(m) + ");";
       text_word(t, t7(i, m));
-      text_reject(t, false, "MODIFY is outside the contract");
     }
   text_word("modify(i3,m1);", t7(3, 1));
-  text_reject("MODIFY (I8, M8);", true, "--probe-ext P3");
-  text_reject("MODIFY (I0, M8);", true, "--probe-ext P3");
-  text_reject("MODIFY (I15, M0);", true, "--probe-ext P3");
-  text_reject("MODIFY (M1, I1);", true, "--probe-ext P3");
+  text_reject("MODIFY (I8, M8);", true, "MODIFY (P3, DOMAIN_V13 B2)");
+  text_reject("MODIFY (I0, M8);", true, "MODIFY (P3, DOMAIN_V13 B2)");
+  text_reject("MODIFY (I15, M0);", true, "MODIFY (P3, DOMAIN_V13 B2)");
+  text_reject("MODIFY (M1, I1);", true, "MODIFY (P3, DOMAIN_V13 B2)");
   text_reject("MODIFY (I1, 5);", true, "Type 19");
   text_reject("MODIFY (I1, -5);", true, "Type 19");
   text_reject("MODIFY (I1, _sym);", true, "Type 19");
@@ -516,23 +534,20 @@ static void text_mode(std::uint64_t seed, long count) {
           const std::string st = std::string("IF ") + c.text + " DM(" + I + ", " + M + ") = " + R + ";";
           text_word(ld, t3(c.code, i, m, false, rn));
           text_word(st, t3(c.code, i, m, true, rn));
-          if (rn == 0 && m == 0) {
-            text_reject(ld, false, "conditional Type 3 move (COND != TRUE) is outside contract v0.9");
-            text_reject(st, false, "conditional Type 3 move (COND != TRUE) is outside contract v0.9");
-          }
         }
   for (const auto& c : kConds) {
     const std::string ct = c.text;
-    text_reject("IF " + ct + " F1 = DM(I1, M1);", true, "--probe-ext P4 moves R0-R15 only");
-    text_reject("IF " + ct + " DM(I1, M1) = F1;", true, "--probe-ext P4 moves R0-R15 only");
-    text_reject("IF " + ct + " R1 = DM(M1, I1);", true, "conditional Type 3 move");
-    text_reject("IF " + ct + " DM(M1, I1) = R1;", true, "conditional Type 3 move");
+    text_reject("IF " + ct + " F1 = DM(I1, M1);", true, "(P4, DOMAIN_V13 B3) moves R0-R15 only");
+    text_reject("IF " + ct + " DM(I1, M1) = F1;", true, "(P4, DOMAIN_V13 B3) moves R0-R15 only");
+    text_reject("IF " + ct + " R1 = DM(M1, I1);", true, "conditional Type 3 premodify move");
+    text_reject("IF " + ct + " DM(M1, I1) = R1;", true, "conditional Type 3 premodify move");
+    text_reject("IF " + ct + " R1 = DM(M1, I1);", false, "conditional Type 3 premodify move");
     text_reject("IF " + ct + " R1 = DM(I1, 2);", true, "conditional Type 4 move");
     text_reject("IF " + ct + " R1 = DM(I8, M8);", true, "DAG2");
     text_reject("IF " + ct + " R1 = DM(I1, M8);", true, "DAG2");
     text_reject("IF " + ct + " R16 = DM(I1, M1);", true, "no register R16");
-    text_reject("IF " + ct + " I2 = DM(I1, M1);", true, "--probe-ext P4 moves R0-R15 only");
-    text_reject("IF " + ct + " DM(I1, M1) = MODE1;", true, "--probe-ext P4 moves R0-R15 only");
+    text_reject("IF " + ct + " I2 = DM(I1, M1);", true, "(P4, DOMAIN_V13 B3) moves R0-R15 only");
+    text_reject("IF " + ct + " DM(I1, M1) = MODE1;", true, "(P4, DOMAIN_V13 B3) moves R0-R15 only");
     text_reject("IF " + ct + " R1 = DM(I1, M1), R2 = R3 + R4;", true, "parallel data move");
     text_reject("IF " + ct + " R1 = PM(I8, M8);", true, "PM data accesses");
     text_reject("IF " + ct + " R1 = DM(0x10);", true, "no condition field");
@@ -547,19 +562,20 @@ static void text_mode(std::uint64_t seed, long count) {
   // P5: every termination, label distances (forward, self, backward, 24-bit bounds through --base).
   for (const auto& c : kConds) {
     const std::string ct = c.text;
-    text_word("DO e UNTIL " + ct + ";\nNOP;\ne: NOP;\n", t13(c.code, 2));
-    text_word("e: DO e UNTIL " + ct + ";\n", t13(c.code, 0));
-    text_word("e: NOP;\nNOP;\nDO e UNTIL " + ct + ";\n", t13(c.code, 0xFFFFFE), 2);
-    text_reject("DO e UNTIL " + ct + ";\ne: NOP;\n", false, "DO ... UNTIL without an LCNTR load (Type 13) is outside the contract");
-    text_reject("DO (PC, 2) UNTIL " + ct + ";", true, "--probe-ext P5");
-    text_reject("DO 0x9002 UNTIL " + ct + ";", true, "--probe-ext P5");
+    text_word("DO e UNTIL " + ct + ";\nNOP;\ne: NOP;\n", t13(c.code, 2), 0, Kind::short_do);
+    text_word("DO e UNTIL " + ct + ";\nNOP;\nNOP;\ne: NOP;\n", t13(c.code, 3));
+    text_word("e: DO e UNTIL " + ct + ";\n", t13(c.code, 0), 0, Kind::short_do);
+    text_word("e: NOP;\nNOP;\nDO e UNTIL " + ct + ";\n", t13(c.code, 0xFFFFFE), 2, Kind::short_do);
+    text_reject("DO e UNTIL " + ct + ";\ne: NOP;\n", false, "at least 3 instructions");
+    text_reject("DO (PC, 2) UNTIL " + ct + ";", true, "DO UNTIL (P5, DOMAIN_V13 B4)");
+    text_reject("DO 0x9002 UNTIL " + ct + ";", true, "DO UNTIL (P5, DOMAIN_V13 B4)");
     text_reject("IF EQ DO e UNTIL " + ct + ";\ne: NOP;\n", true, "IF is not allowed on a DO");
-    text_reject("DO e UNTIL " + ct + ", R1 = R2 + R3;\ne: NOP;\n", true, "--probe-ext P5");
+    text_reject("DO e UNTIL " + ct + ", R1 = R2 + R3;\ne: NOP;\n", true, "DO UNTIL (P5, DOMAIN_V13 B4)");
     text_reject("DO e UNTIL " + ct + " (DB);\ne: NOP;\n", true, "no modifiers");
     text_reject("DO nowhere UNTIL " + ct + ";", true, "undefined label");
   }
   for (const char* t : {"LCE", "FOREVER", "TRUE", "NOT EQ", "AC", "SV", "SZ", "TF", "NOT LCE", "BM"})
-    text_reject(std::string("DO e UNTIL ") + t + ";\ne: NOP;\n", true, "outside the probe set");
+    for (bool probe : {true, false}) text_reject(std::string("DO e UNTIL ") + t + ";\ne: NOP;\n", probe, "outside the contract");
   text_reject("DO e UNTIL;\ne: NOP;\n", true, "missing termination");
   text_reject("DO e;\ne: NOP;\n", true, "missing UNTIL");
   text_reject("LCNTR = 5, DO e UNTIL EQ;\ne: NOP;\n", true, "Type 12 terminates on LCE only");
@@ -608,12 +624,21 @@ static void text_mode(std::uint64_t seed, long count) {
 
   // Contract views of a probe item: op values that name no enumerator.
   {
-    const la::Item it = la::assemble_statement("MODIFY (I1, M1);", 0x9000, {}, {}, true);
-    CHECK(it.ok && it.probe && static_cast<int>(it.ins11.op) == 255 && static_cast<int>(it.ins10.op) == 127 &&
-              static_cast<int>(it.ins.op) == 63 && it.word == t7(1, 1),
+    const la::Item it = la::assemble_statement("DM(0x10) = ASTAT;", 0x9000, {}, {}, true);
+    CHECK(it.ok && it.probe && static_cast<int>(it.ins13.op) == 255 && static_cast<int>(it.ins11.op) == 255 &&
+              static_cast<int>(it.ins10.op) == 127 && static_cast<int>(it.ins.op) == 63 && it.word == t14(0x7C, 0x10),
           "probe item views");
-    const la::Item no = la::assemble_statement("MODIFY (I1, M1);", 0x9000);
-    CHECK(!no.ok && no.error == "MODIFY is outside the contract", "assemble_statement without probe_ext: %s", no.error.c_str());
+    const la::Item no = la::assemble_statement("DM(0x10) = ASTAT;", 0x9000);
+    CHECK(!no.ok && no.error.find("store of ASTAT is not in the contract") == 0, "assemble_statement without probe_ext: %s",
+          no.error.c_str());
+    // A v0.13 form (P3) is a contract item with or without the option: ins13 = modify, ins11/10/9 no enumerator.
+    for (bool probe : {true, false}) {
+      const la::Item m = la::assemble_statement("MODIFY (I1, M1);", 0x9000, {}, {}, probe);
+      CHECK(m.ok && !m.probe && m.ins13.op == lab::v13::Op::modify && m.ins13.ireg == 1 && m.ins13.mreg == 1 &&
+                static_cast<int>(m.ins11.op) == 255 && static_cast<int>(m.ins10.op) == 127 &&
+                static_cast<int>(m.ins.op) == 63 && m.word == t7(1, 1),
+            "v0.13 item views (probe %d)", probe ? 1 : 0);
+    }
   }
 
   // Seeded text -> word property over all forms.
@@ -626,7 +651,10 @@ static void text_mode(std::uint64_t seed, long count) {
     std::snprintf(buf, sizeof buf, "0x%X", v);
     std::string t;
     u64 want = 0;
-    switch (rng() % 6) {
+    Kind kind = Kind::contract;
+    const unsigned form = static_cast<unsigned>(rng() % 6);
+    if (form < 2) kind = Kind::p1;
+    switch (form) {
       case 0: {
         const auto& u = kUregs[rng() % 4];
         t = std::string("DM(") + buf + ") = " + u.text + ";";
@@ -661,6 +689,7 @@ static void text_mode(std::uint64_t seed, long count) {
         t += gap ? "e: NOP;\n" : "";
         if (!gap) t = std::string("e: DO e UNTIL ") + c.text + ";\n";
         want = t13(c.code, gap);
+        if (gap < 3) kind = Kind::short_do;
         break;
       }
     }
@@ -669,7 +698,10 @@ static void text_mode(std::uint64_t seed, long count) {
           (p.ok() && !p.items.empty()) ? hex(p.items[0].word).c_str() : (p.errors.empty() ? "-" : p.errors[0].message.c_str()),
           hex(want).c_str());
     const la::Program q = asm_src(t, false);
-    CHECK(!q.ok(), "seeded %ld '%s' accepted without --probe-ext", n, t.c_str());
+    if (kind == Kind::contract)
+      CHECK(q.ok() && q.items[0].word == want && !q.items[0].probe, "seeded %ld '%s' without --probe-ext", n, t.c_str());
+    else
+      CHECK(!q.ok(), "seeded %ld '%s' (probe-only) accepted without --probe-ext", n, t.c_str());
   }
 }
 

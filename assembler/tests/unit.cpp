@@ -188,7 +188,8 @@ static void v9_text_cases() {
   expect_text("DM(0xC215) = M3;", 0x11230000c215);
 
   // DOMAIN_V9 exclusions, each with a diagnostic.
-  expect_text_error("IF EQ R0 = DM(I0, M0);", "COND != TRUE");
+  expect_text("IF EQ R0 = DM(I0, M0);", 0x500000000000);  // contract v0.13 B3 (asm21k f05_memory.asm 33)
+  expect_text_error("IF EQ R0 = DM(M0, I0);", "COND != TRUE");
   expect_text_error("IF NE DM(M1, I0) = R0;", "COND != TRUE");
   expect_text_error("IF EQ DM(I0, 1) = R0;", "COND != TRUE");
   expect_text_error("IF EQ I0 = 1;", "no condition field");
@@ -205,7 +206,8 @@ static void v9_text_cases() {
   expect_text_error("R0 = DM(I0, I1);", "expected an M register");
   expect_text_error("R0 = DM(L0, M0);", "L or B register");
   expect_text_error("R0 = DM(3, M1);", "needs an I register");
-  expect_text_error("MODIFY (I0, M1);", "MODIFY");
+  expect_text("MODIFY (I0, M1);", 0x043e08000000);  // contract v0.13 B2 (asm21k f05_memory.asm 30)
+  expect_text_error("MODIFY (I8, M1);", "MODIFY");
   expect_text_error("MODIFY (I2, 5);", "MODIFY");
   expect_text_error("R0 = R1 + R2, DM(I1, M1) = R3;", "parallel data move");
   expect_text_error("F0 = F1 * F2, F3 = DM(I0, M0);", "parallel data move");
@@ -525,7 +527,9 @@ static void text_cases() {
   expect_text_error("COMP(R1, F2);", "F/R prefix mixture");
   expect_text_error("R3 = -R2;", "fixed-point negation");
   expect_text_error("R3 = ABS R2;", "fixed-point ABS");
-  expect_text_error("IF EQ JUMP (PC, 2), R1 = R1 + R2;", "HV-par");
+  expect_text("IF EQ JUMP (PC, 2), R1 = R1 + R2;", 0x090010001112);  // contract v0.13 B1 (asm21k_reject_v6.tsv)
+  expect_text_error("IF EQ CALL (PC, 2), R1 = R1 + R2;", "HV-par");
+  expect_text_error("IF EQ JUMP (PC, 2) (DB), R1 = R1 + R2;", "HV-par");
   expect_text_error("IF FOREVER RTS;", "FOREVER");
   expect_text_error("IF NOT LCE R0 = R1 + R2;", "outside the contract");
   expect_text_error("IF NOT EQ R1 = R2 - R3;", "not a SHARC condition");

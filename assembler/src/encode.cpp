@@ -2,8 +2,11 @@
 // render (ADSP-21065L SHARC DSP Technical Reference); assembler/ENCODING.md has the full table.
 #include "lab_assembler/encode.hpp"
 
+#include "lab_assembler/probe_ext.hpp"
+
 #include <array>
 #include <string_view>
+#include <type_traits>
 
 namespace lab::assembler {
 namespace {
@@ -603,6 +606,108 @@ std::optional<lab::v11::Dag> dag_from_name_v11(const std::string& name) {
   const auto d = dag_from_name_v10(name);
   if (!d) return std::nullopt;
   return static_cast<lab::v11::Dag>(static_cast<int>(*d));
+}
+
+// ------------------------------------------------------------------------------------------ v0.13
+// Contract v0.13 (DOMAIN_V13 s.2): Op is the v0.11 list followed by modify and do_until.
+static_assert(static_cast<int>(lab::v13::Op::mode1_store) == kV11OpCount - 1, "v0.13 Op must extend v0.11 Op");
+static_assert(static_cast<int>(lab::v13::Op::modify) == kV11OpCount, "v0.13 numbering");
+static_assert(static_cast<int>(lab::v13::Op::do_until) == kV11OpCount + 1, "v0.13 numbering");
+static_assert(std::is_same_v<lab::v13::Cond, lab::v11::Cond> && std::is_same_v<lab::v13::Dag, lab::v11::Dag>,
+              "v0.13 reuses the v0.11 Cond and Dag");
+namespace {
+constexpr int kV13OpCount = kV11OpCount + 2;
+constexpr std::array<const char*, 2> kV13OpNames = {"modify", "do_until"};
+
+bool in_v13(lab::v13::Op op) { return static_cast<int>(op) >= 0 && static_cast<int>(op) < kV13OpCount; }
+
+// v0.13 -> v0.11 field copy. A cop that is a v0.13-only op (modify, do_until) or out of range becomes a
+// value outside lab::v11::Op, which encode(v11) rejects as bad_cop.
+lab::v11::Instruction to_v11(const lab::v13::Instruction& v, lab::v11::Op op) {
+  lab::v11::Instruction i{};
+  i.op = op;
+  i.cond = v.cond;
+  i.rn = v.rn; i.rx = v.rx; i.ry = v.ry; i.ireg = v.ireg; i.imm = v.imm; i.delayed = v.delayed;
+  i.ra = v.ra; i.rs = v.rs; i.rxa = v.rxa; i.rya = v.rya;
+  const int cop = static_cast<int>(v.cop);
+  i.cop = static_cast<lab::v11::Op>((cop >= 0 && cop < kV11OpCount) ? cop : kV11OpCount + 64);
+  i.else_compute = v.else_compute; i.count = v.count;
+  i.mreg = v.mreg;
+  i.dag = v.dag;
+  return i;
+}
+
+// One of the six v0.13 conditions EQ NE LT GE LE GT (B1, B3, B4); `always` and out-of-range values are not.
+bool v13_cond(lab::v11::Cond c) {
+  const int v = static_cast<int>(c);
+  return v >= 1 && v < static_cast<int>(kCondCode.size());
+}
+
+// The word with COND (bits 37-33; Type 3 TR p. A-34, Type 9 TR p. A-50) replaced by the code of `c`.
+u64 with_cond(u64 word, lab::v11::Cond c) {
+  return (word & ~(u64{0x1F} << 33)) | (u64{kCondCode[static_cast<std::size_t>(c)]} << 33);
+}
+}  // namespace
+
+Encoded encode(const lab::v13::Instruction& v) {
+  using O13 = lab::v13::Op;
+  if (!in_v13(v.op)) return fail(EncodeError::bad_op, "op value out of range");
+  if (static_cast<int>(v.cond) < 0 || static_cast<int>(v.cond) >= static_cast<int>(kCondCode.size()))
+    return fail(EncodeError::bad_cond, "condition value out of range");
+
+  if (v.op == O13::modify || v.op == O13::do_until) {
+    // Field checks as every other op: the v0.10 check_unused with op = nop.
+    const bool mod = (v.op == O13::modify);
+    lab::v11::Instruction t = to_v11(v, lab::v11::Op::nop);
+    const Instruction i = from_v11(t, Op::nop);
+    if (auto r = check_unused(i, mod ? (U_IREG | U_MREG) : (U_IMM | U_COND)); r.error != EncodeError::ok) return r;
+    ProbeInstruction p;
+    if (mod) {
+      // B2: Type 7, TR p. A-42 (encode_probe P3): G = 0, COND = TRUE, I 32-30, M 29-27, COMPUTE = 0.
+      if (v.ireg > 7) return fail(EncodeError::bad_register, "ireg > 7 (MODIFY (Ia, Mb) uses DAG1 I0-I7)");
+      if (v.mreg > 7) return fail(EncodeError::bad_register, "mreg > 7 (MODIFY (Ia, Mb) uses DAG1 M0-M7)");
+      p.form = ProbeForm::modify;
+      p.ireg = v.ireg;
+      p.mreg = v.mreg;
+    } else {
+      // B4: Type 13, TR p. A-60 (encode_probe P5): TERM 37-33, RELADDR 23-0.
+      if (!v13_cond(v.cond)) return fail(EncodeError::bad_cond, "do_until terminates on eq, ne, lt, ge, le or gt only (DOMAIN_V13 B4)");
+      if (v.imm >= (1u << 24)) return fail(EncodeError::bad_range, "imm >= 2^24 (24-bit RELADDR)");
+      p.form = ProbeForm::do_until;
+      p.cond = v.cond;
+      p.imm = v.imm;
+    }
+    return encode_probe(p);
+  }
+
+  const lab::v11::Op op = static_cast<lab::v11::Op>(static_cast<int>(v.op));
+  // B1: jump_pc6 with a condition, a cop and neither ELSE nor (DB). Type 9 is the TRUE form with the
+  // condition in COND (TR p. A-50: COND 37-33 is independent of E and COMPUTE).
+  const bool b1 = v.op == O13::jump_pc6 && v.cond != lab::v11::Cond::always && v.cop != O13::nop && !v.else_compute &&
+                  !v.delayed;
+  // B3: dm_load_post / dm_store_post with a condition: Type 3, TR p. A-34, COND 37-33.
+  const bool b3 = (v.op == O13::dm_load_post || v.op == O13::dm_store_post) && v.cond != lab::v11::Cond::always;
+  if (b1 || b3) {
+    lab::v11::Instruction t = to_v11(v, op);
+    t.cond = lab::v11::Cond::always;
+    const Encoded e = encode(t);
+    if (e.error != EncodeError::ok) return e;
+    return ok(with_cond(*e.word, v.cond));
+  }
+  return encode(to_v11(v, op));
+}
+
+const char* op_name(lab::v13::Op op) {
+  const int v = static_cast<int>(op);
+  if (v >= kV11OpCount && v < kV13OpCount) return kV13OpNames[static_cast<std::size_t>(v - kV11OpCount)];
+  return op_name(static_cast<lab::v11::Op>(v));
+}
+std::optional<lab::v13::Op> op_from_name_v13(const std::string& name) {
+  for (std::size_t k = 0; k < kV13OpNames.size(); ++k)
+    if (name == kV13OpNames[k]) return static_cast<lab::v13::Op>(kV11OpCount + static_cast<int>(k));
+  const auto o = op_from_name_v11(name);
+  if (!o) return std::nullopt;
+  return static_cast<lab::v13::Op>(static_cast<int>(*o));
 }
 
 Encoded encode(const lab::v8::Instruction& v) {

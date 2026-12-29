@@ -10,6 +10,7 @@
 #include "lab/contract_v9.hpp"
 #include "lab/contract_v10.hpp"
 #include "lab/contract_v11.hpp"
+#include "lab/contract_v13.hpp"
 
 namespace lab::assembler {
 
@@ -52,6 +53,22 @@ Encoded encode(const lab::v10::Instruction& ins);
 // (mode1_store only); cond = always, cop = nop and every other field at its default. A v0.10 op is
 // encoded exactly as encode(lab::v10::Instruction); a mode1 op as a cop is bad_cop.
 Encoded encode(const lab::v11::Instruction& ins);
+
+// Contract v0.13 (DOMAIN_V13 s.2, contract_v13.hpp; encodings of include/lab/PROBE-EXT.md P2-P5): every v0.11
+// form unchanged (the v0.11 op values are the same), plus
+//   B1 jump_pc6 with cond in {eq ne lt ge le gt}, cop != nop, else_compute = false, delayed = false:
+//      the Type 9 word of the TRUE form with COND 37-33 = cond (TR p. A-50);
+//   B2 modify: ireg, mreg 0-7, cond = always, every other field default: Type 7 (TR p. A-42), G = 0,
+//      COND = TRUE, compute field 0;
+//   B3 dm_load_post / dm_store_post with cond in the six: the Type 3 word with COND = cond (TR p. A-34);
+//   B4 do_until: imm = raw 24-bit RELADDR, cond = the termination in the six: Type 13 (TR p. A-60).
+// Still rejected: call_pc6 / rts / delayed jump_pc6 with a condition and a cop without ELSE (bad_else),
+// dm_load_pre / dm_store_pre and the Type 4 ops with a condition (bad_cond), do_until with cond = always
+// (bad_cond), modify / do_until as a cop (bad_cop). The body-length rule of B4 (e >= P + 3) is not a field
+// rule: the text assembler checks it, the machine reports bad_sequence.
+Encoded encode(const lab::v13::Instruction& ins);
+const char* op_name(lab::v13::Op op);                                   // v0.11 names, "modify", "do_until"
+std::optional<lab::v13::Op> op_from_name_v13(const std::string& name);
 
 // v0.9 compatibility (integration/v9probe.cpp and older callers): the v0.9 Instruction is copied
 // field for field into a v10 one. An op value outside lab::v9::Op is bad_op, and a cop value outside

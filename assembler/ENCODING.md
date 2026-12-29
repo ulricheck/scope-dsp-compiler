@@ -294,7 +294,50 @@ The 2337 accepted corpus rows match the TR-derived words bit for bit (2319 befor
 rows per table are the Type 3/4/17 rows of f05_memory.asm and f01_moves.asm). Every disagreement with
 asm21k is a row that is rejected on purpose and listed above.
 
+## Contract v0.13: P2-P5 as ordinary forms (D-042, include/lab/DOMAIN_V13.md s.2)
+
+Since v0.13, P2-P5 below are contract forms B1-B4 (B1 = P2, B2 = P3, B3 = P4, B4 = P5). lab-asm accepts them
+**without** `--probe-ext`, with exactly the words of the table below (the parse is shared; `finish()` encodes
+them through `encode(const lab::v13::Instruction&)` and cross-checks every word against `encode_probe`).
+Only P1 stays probe-only. Logical form (`Item::ins13`, contract_v13.hpp field usage):
+
+| form | lab::v13::Instruction | word |
+|---|---|---|
+| B1 / P2 | `jump_pc6`, cond in EQ..GT, `cop` = the compute op with its register fields, imm = raw RELADDR6, delayed = else_compute = false | the TRUE-form Type 9 word with COND 37-33 = cond |
+| B2 / P3 | `modify`, ireg, mreg 0-7, every other field default | Type 7 as below |
+| B3 / P4 | `dm_load_post` / `dm_store_post`, cond in EQ..GT, rn, ireg, mreg | the TRUE-form Type 3 word with COND 37-33 = cond |
+| B4 / P5 | `do_until`, cond = the termination in EQ..GT, imm = raw RELADDR24 | Type 13 as below |
+
+- **Narrower than the hardware (rejected with a diagnostic, as DOMAIN_V13 says):** B1 with `(DB)`, with CALL
+  or RTS, or with an absolute target; a Type 3 premodify `DM(Mb, Ia)` or a Type 4 move with a condition; DO
+  UNTIL with a termination outside EQ NE LT GE LE GT (LCE keeps its "without an LCNTR load" diagnostic);
+  **DO UNTIL with end label < DO address + 3** (a body under three instructions; the machine reports
+  bad_sequence, DOMAIN_V13 B4). The body rule uses the label distance in every frame, also with `--object`,
+  where the field holds the raw label value.
+- **The field encoder** `encode(lab::v13::Instruction)` does not apply the body rule (RELADDR is any 24-bit
+  value; the rule is about the program, not the word). It rejects: `modify` with a condition, a compute,
+  imm or any other field (bad_cond / bad_cop / bad_field), ireg/mreg > 7 (bad_register); `do_until` with
+  cond = always (bad_cond), imm >= 2^24 (bad_range); call_pc6 / rts / delayed jump_pc6 with a condition and
+  a cop without ELSE (bad_else, as v0.11); dm_*_pre, the Type 4 ops and every other memory op with a
+  condition (bad_cond); modify / do_until as a cop (bad_cop). Every other instruction encodes exactly as
+  `encode(lab::v11::Instruction)` (word, error and reason; seeded check in `assembler.v13.encode`).
+- **`--probe-ext` now adds** P1 and the DO UNTIL loops whose body is under three instructions (kept as probe
+  items, `Item::probe` set, so the probe corpus with end distances 1 and 2 still assembles). Every statement
+  accepted without the option assembles to the same word with it.
+- **Item views:** a v0.13 item has `ins13` set and `probe` empty; `ins11` / `ins10` / `ins` hold op 255 / 127
+  / 63 (no enumerator). Every older item has `ins13` = `ins11` with the same op numbers.
+- **asm21k (OBS):** the corpus rows this admits are bit-exact against asm21k: f05_memory.asm 30 `MODIFY (I0,
+  M1);` -> 043e08000000 and 33 `IF EQ R0 = DM(I0, M0);` -> 500000000000 (v1); f16_v9.asm 766-786 `IF <c> R4 =
+  DM(I5, M2);` for the six conditions and 791/792 `MODIFY(I1, M2);` / `MODIFY(I7, M0);` (v9);
+  asm21k_reject_v6.tsv `IF EQ JUMP (PC, 2), R1 = R1 + R2;` -> 090010001112 (= TR word). The 44 v8 and 30 v10
+  HV-par rows stay rejected: each has `(DB)`, CALL or RTS. The g21k probe corpus (research/g21k/fixtures/
+  probe_ext): 27 sources accepted without the option, all equal to the asm21k linked words (281 words);
+  17 need the option for P1, 8 for a short DO UNTIL, 56 are rejected both ways (`assembler.v13.corpus`).
+
 ## Probe-only extension (`lab-asm --probe-ext`, D-040, include/lab/PROBE-EXT.md)
+
+*Contract v0.13 (section above) admits P2-P5 without the option; the rest of this section is the D-040 text,
+whose statements about "outside the contract" now hold for P1 (and short DO UNTIL bodies) only.*
 
 These five forms are **not contract forms**. lab-asm accepts them only with `--probe-ext` (API:
 `Options::probe_ext`, `assemble_statement(..., probe_ext = true)`), for hardware probe modules. Without

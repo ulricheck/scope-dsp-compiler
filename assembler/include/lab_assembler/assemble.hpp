@@ -1,5 +1,5 @@
 #pragma once
-// SHARC Lab assembler lane (D-028): text assembler for the contract v0.3-v0.11 spellings used by
+// SHARC Lab assembler lane (D-028): text assembler for the contract v0.3-v0.13 spellings used by
 // integration/kernels/V3..V10-KERNELS.md, sharc-kc .s output and the research/g21k corpora.
 // One statement (terminated by ';') is one 48-bit PM word. See assembler/ENCODING.md for the
 // accepted syntax and every rejection decision.
@@ -13,6 +13,7 @@
 #include "lab/contract_v9.hpp"
 #include "lab/contract_v10.hpp"
 #include "lab/contract_v11.hpp"
+#include "lab/contract_v13.hpp"
 #include "lab_assembler/probe_ext.hpp"
 
 namespace lab::assembler {
@@ -37,8 +38,10 @@ struct Options {
   // Continue after a rejected statement: it keeps its PM slot (word 0, ok = false) so that later
   // labels and addresses stay aligned. Program::ok() is still false.
   bool keep_going = false;
-  // Probe-only extension (include/lab/PROBE-EXT.md, D-040; lab-asm --probe-ext): also accept the
-  // forms P1-P5, which are outside every contract. Off: every statement assembles exactly as before.
+  // Probe-only extension (include/lab/PROBE-EXT.md, D-040; lab-asm --probe-ext). Contract v0.13 (D-042)
+  // admits P2-P5 as ordinary forms, so the option now only adds P1 (stores of ASTAT, STKY, CURLCNTR,
+  // LCNTR) and the DO UNTIL loops with a body shorter than 3 instructions (DOMAIN_V13 B4 rejects them).
+  // Every statement accepted without the option assembles to the same word with it.
   bool probe_ext = false;
 };
 
@@ -74,7 +77,13 @@ struct Item {
   int line = 0;             // 1-based source line of the statement's first token
   std::string text;         // statement text, whitespace-normalised, with ';'
   std::string error;        // diagnostic when !ok
-  lab::v11::Instruction ins11{};  // the logical instruction (contract v0.11, D-033)
+  // The logical instruction in contract v0.13 (D-042): every v0.11 form with the same op values, plus the
+  // P2-P5 forms (jump_pc6 IF c + cop, modify, conditional dm_*_post, do_until). A probe-only item holds
+  // op 255 (no enumerator).
+  lab::v13::Instruction ins13{};
+  // The v0.11 view (D-033). For a v0.13-only form (P2-P5) or a probe-only form it holds op 255, which
+  // names no lab::v11::Op enumerator.
+  lab::v11::Instruction ins11{};
   // v0.10 projection of ins11, for v0.10 callers (integration/v10probe.cpp). For a v0.11-only op
   // (mode1_store_abs, mode1_store) it holds an op value outside lab::v10::Op, so it never equals a
   // v0.10 instruction.
@@ -83,9 +92,9 @@ struct Item {
   // lab::v9::decode). For a v0.10/v0.11-only op (shifter, MODE1 store) it holds an op value outside lab::v9::Op, so it
   // never equals a v0.9 instruction.
   lab::v9::Instruction ins{};
-  // Set iff the statement is a probe-only form (Options::probe_ext). Then `word` is
-  // encode_probe(*probe), and ins11 / ins10 / ins hold op values that name no enumerator (255 / 127 /
-  // 63), so they never equal a decoded contract instruction.
+  // Set iff the statement is a probe-only form (Options::probe_ext: P1, or a DO UNTIL body shorter than
+  // 3 instructions). Then `word` is encode_probe(*probe), and ins13 / ins11 / ins10 / ins hold op values
+  // that name no enumerator (255 / 255 / 127 / 63), so they never equal a decoded contract instruction.
   std::optional<ProbeInstruction> probe;
 };
 
