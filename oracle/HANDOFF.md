@@ -1740,3 +1740,55 @@ Coordinator: run lab.v13ops.v1 against lab::v13 (machine lane) on rows and
 programs, comparing `unknown` as well as values, in particular the F2/F6 unknown rows, the F10 sticky
 cases, B3 false-with-failing-DAG rows and the B4 `partial` / `unknown_at_test` programs (state of the
 failing step) and the A13-* ruling programs.
+
+# Oracle handoff (contract v0.14: lab.v14ops.v1)
+
+- Base commit: df90afc (main merged into lab/oracle: 9d64058 DOMAIN_V14 / D-044 and the G3 amendment, mvs = 1).
+- Paths changed: oracle/ only. New: v14_exact.py, generate_v14.py, v14/ops.json, tests/v14_second.py,
+  tests/common_v14.py, tests/test_v14_{exact,repeat,coverage,diff}.py. Modified: v13_exact.py and
+  tests/v13_second.py (optional `rules` / `exe` / `core` parameters, default v0.13; output unchanged),
+  CMakeLists.txt (CTest oracle.v14.*), ORACLE.md ("Contract v0.14"), HANDOFF.md.
+- Dependencies: none beyond the Python 3.10+ stdlib.
+- Independence: nothing under machine/ was read or run; no integration/ file was read for v0.14.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v14.py --seed 21414 --count 512 | sha256sum
+cmp <(python3 -I -B oracle/generate_v14.py --seed 21414 --count 512) oracle/v14/ops.json
+LAB_JOBS=4 bash scripts/test.sh
+ctest --test-dir build -R '^oracle\.v14\.' --output-on-failure
+~~~
+
+## Results (TEST)
+
+- lab.v14ops.v1: oracle/v14/ops.json, 5863 rows and 666 programs, seed 21414, count 512,
+  sha256 d15957f8719e33dfbfa9b45f599aa165b7db8f1e0d0a4ed2ea68cc0c6736c2ff (byte-identical under 3.11 and 3.12).
+- Rows: hand 45; G1 402; G2 204 + outside_v10 120; G3 pos 624, neg 624; nc 509; v13 slice 2823 (892 changed:
+  or_ashift_r 486, ashift_i 26, or_ashift_i 25, mf_mul_* 355; 1931 unchanged sample); draw 512.
+- Programs: v13 623 (none changes), G 43.
+- Both derivations agree on every row and program; the diff set is exactly G1-G3 flags, unknown → known only.
+- CTest: oracle.v14.exact (8 cases), .repeat (7), .coverage (6), .diff (3); all pass. Full suite
+  `LAB_JOBS=4 bash scripts/test.sh`: 100% tests passed, 0 failed out of 594 (oracle.v13.* still pass, skips are
+  the hardware/rehearsal tests).
+
+## Evidence
+
+- TEST: two methods; §5 refinement against the committed v0.13 output; coverage recomputed from inputs.
+- OBS cells of DOMAIN_V14 §1 are hand rows (values from the contract text, not re-read from the tsv).
+- HYP as DOMAIN_V14 lists it (other x and n; mvs = 1 for the three sign orders after the first).
+
+## Uncertainty
+
+- R14-1: G2 for |n| ≥ 32 stays `unsupported_number` (flags-only contract; V10 domain). If the coordinator
+  intends G2 to lift the immediate domain, that is a contract change, not an oracle reading.
+- The flag replay of the round 4 tables was not done here (the coordinator's integration checks cover it).
+
+## Blockers
+
+None.
+
+## Next check
+
+Coordinator: adapt integration/g3v13.py to lab.v14ops.v1 and run it against lab::v14; in particular G1:le_m32,
+G2 rows, G3 with mus/mis unknown before (they must stay unknown) and mvs unknown before (becomes 1).

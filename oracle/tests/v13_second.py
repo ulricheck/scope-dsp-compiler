@@ -185,7 +185,7 @@ def core13(ins, m):
     return ("ok", out[1], out[2], fl, out[4], out[5])
 
 
-def run(ins, m, unknown):
+def run(ins, m, unknown, core=None):
     """-> ("err", error) or ("ok", computed, result, status, unknown_names, dag_out, dm_out)."""
     if (m["mode1"] & 0x0000A003) or m["status"] & unknown:
         return ("err", US)
@@ -200,7 +200,7 @@ def run(ins, m, unknown):
                 st |= BIT[f] if v else 0
             for f in rest:
                 st |= BIT[f] if r else 0
-            outs.append(core13(ins, dict(m, status=st)))
+            outs.append((core or core13)(ins, dict(m, status=st)))
     first = outs[0]
     if all(o == first for o in outs) and first[0] == "err":
         return first
@@ -226,12 +226,12 @@ def mask(names):
     return sum(BIT[f] for f in names)
 
 
-def single(ins, S):
+def single(ins, S, core=None):
     """One non-branch, non-DO instruction on the program state S (mutated on success)."""
     m = {"mode1": S["mode1"], "r": dict(enumerate(S["r"])), "x": dict(enumerate(S["x"])), "status": S["status"],
          "dag": dict(S["dag"]), "dm": dict(S["dm"]), "regions": S["regions"]}
     o = run({k: ins[k] for k in ("op", "cond", "rn", "rx", "ry", "ra", "rs", "rxa", "rya", "ireg", "mreg", "imm",
-                                 "dag")}, m, S["unknown"])
+                                 "dag")}, m, S["unknown"], core)
     if o[0] == "err":
         raise Fail(o[1])
     _, _, result, st, unk, dag_out, dm_out = o
@@ -288,7 +288,7 @@ def do_word(ins, S, frames):
     S["pc_stack"].append(p + 1)
 
 
-def branch_word(ins, S, frames):
+def branch_word(ins, S, frames, core=None):
     """-> next pc or None (pc + 1)."""
     p, c, cop, els, dl = S["pc"], ins["cond"], ins["cop"], ins["else"], ins["delayed"]
     if ins["imm"] >= 64 or (els and (c == "always" or cop == "nop")) or (not els and cop != "nop" and
@@ -305,7 +305,7 @@ def branch_word(ins, S, frames):
         raise Fail(US)
     taken = cond_u(c, S["status"], S["unknown"])
     if comp is not None and (not taken if els else taken):
-        single(comp, S)
+        single(comp, S, core)
     if not taken:
         return None
     rel = ins["imm"] - 64 if ins["imm"] >= 32 else ins["imm"]
@@ -336,7 +336,7 @@ def from_frames(frames):
     return out
 
 
-def step2(S, frames):
+def step2(S, frames, core=None):
     """-> "ok" (S, frames mutated) or the error (S, frames unchanged)."""
     import copy
     if S["mode1"] & 0x0000A003 or S["status"] & S["unknown"]:
@@ -357,13 +357,13 @@ def step2(S, frames):
         elif ins["op"] in ("do_lce", "do_lce_r", "do_until"):
             do_word(ins, T, F)
         elif ins["op"] == "jump_pc6":
-            t = branch_word(ins, T, F)
+            t = branch_word(ins, T, F, core)
             if t is not None:
                 nxt = t
         else:
             if ins["cop"] != "nop" or ins["else"] or ins["delayed"] or ins["count"]:
                 raise Fail(UNS)
-            single(ins, T)
+            single(ins, T, core)
         if snap is not None:
             F[len(frames) - 1]["snap"] = snap
         if nxt == "seq":
@@ -397,7 +397,7 @@ def step2(S, frames):
     return "ok"
 
 
-def run_program(S, stop, max_steps):
+def run_program(S, stop, max_steps, core=None):
     """S: program state (as generate_v13.dec_state), mutated. -> (error, steps, pc)."""
     frames = to_frames(S["loop_stack"])
     n = 0
@@ -408,7 +408,7 @@ def run_program(S, stop, max_steps):
         if n == max_steps:
             res = ("step_limit", n, S["pc"])
             break
-        e = step2(S, frames)
+        e = step2(S, frames, core)
         if e != "ok":
             res = (e, n, S["pc"])
             break
