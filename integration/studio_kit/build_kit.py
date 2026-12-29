@@ -286,7 +286,9 @@ def main():
         lines = [l.split() for l in lst.read_text().splitlines() if l.strip()] if lst.exists() else \
             [[k] for k in ("t3_shift", "t3_bit", "t3_fd", "t3_fix")]
         PROBE_EXT.update(l[0] for l in lines if "probe-ext" in l[1:])
-        kernels = [(l[0], "integration/studio_kit/%s/%s.s" % (T3DIR, l[0]), "integration/studio_kit/%s/%s.abi" % (T3DIR, l[0]), "-")
+        # optional "trip=WORD=N" tokens: loop trip-count upper bounds for the cycle model (module/CYCLES.md, HYP-C2)
+        kernels = [(l[0], "integration/studio_kit/%s/%s.s" % (T3DIR, l[0]), "integration/studio_kit/%s/%s.abi" % (T3DIR, l[0]),
+                    ",".join(t[5:] for t in l[1:] if t.startswith("trip=")) or "-")
                    for l in lines]
     else:
         kernels = [(k, mt[k][1], mt[k][2], mt[k][3]) for k in T2]

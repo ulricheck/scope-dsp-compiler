@@ -1,4 +1,4 @@
-# SHARC Lab T3 round 3 probe (original): DO UNTIL EQ.
+# SHARC Lab T3 round 3 probe (original): DO UNTIL EQ, AZ at e-2.
 kernel t3_dot
 code_base 0x9000
 ret_sync 0x8192

@@ -9,4 +9,6 @@ slot 3 w state_array i32 0xC200 20
 slot 4 r5 sync_out i32 0xC106
 slot 5 i_ld sync_out i32 0xC108
 slot 6 i_st sync_out i32 0xC10A
-slot 7 w1 sync_out i32 0xC10C
+slot 7 w0 sync_out i32 0xC10C
+slot 8 w1 sync_out i32 0xC10E
+slot 9 w2 sync_out i32 0xC110

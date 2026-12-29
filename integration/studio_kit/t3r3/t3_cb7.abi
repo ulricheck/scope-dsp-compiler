@@ -1,9 +1,0 @@
-# SHARC Lab T3 round 3 probe (original): CB7S through I7.
-kernel t3_cb7
-code_base 0x9000
-ret_sync 0x8192
-slot 0 d sync_in i32 0xC100
-slot 1 w state_array i32 0xC200 20
-slot 2 s_before sync_out i32 0xC102
-slot 3 s_after sync_out i32 0xC104
-slot 4 di7 sync_out i32 0xC106

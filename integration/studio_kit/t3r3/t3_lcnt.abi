@@ -13,3 +13,5 @@ slot 7 c2_e1 sync_out i32 0xC10C
 slot 8 lcntr sync_out i32 0xC10E
 slot 9 curlcntr sync_out i32 0xC110
 slot 10 passes sync_out i32 0xC112
+slot 11 lcntr_in sync_out i32 0xC114
+slot 12 curlcntr_in sync_out i32 0xC116

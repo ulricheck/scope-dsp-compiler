@@ -625,6 +625,16 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - **Safety:**
   - DSP 3 only, operator sharc-lab-verification01, TRIAL-NOOP.md §5 abort criteria.
   - DAG probes save and restore I1/M1/L1/B1.
-  - I7 is never changed: the HV-cb7 probe postmodifies I7 with M = 0.
+  - I7 is never changed. (The draft HV-cb7 probe postmodified I7 with M = 0; see the review amendment below.)
   - Every P5 condition loop terminates under both readings.
   - Probe modules are reviewed independently before the kit is handed over.
+- **Review amendment (same day, independent review of the draft probes):**
+  - Loop counts and buffer offsets taken from inputs were unbounded. Before `set` the inputs are unconnected,
+    so t3_lcnt could have swept DM and t3_dot could have looped ~2³² times. Every such input is now clamped in
+    the code (loops 1..3, offsets 0..5).
+  - HV-cb7 is **deferred**: a MODIFY through I7 is only safe once L7 and B7 are known (the L7 = 0 assumption
+    has no evidence, and an unmasked CB7 interrupt could fire every sample). Round 3 records I7, M7, L7, B7
+    read-only (t3_dag7).
+  - t3_dot now takes AZ from a value that stays 0 once reached, so the loop ends under every timing reading,
+    and two variants (flag at e−1, 4-instruction body with the flag at e−3) separate the readings.
+  - Recorded STKY words are running totals over rows; only the first row that shows a bit is attributable.

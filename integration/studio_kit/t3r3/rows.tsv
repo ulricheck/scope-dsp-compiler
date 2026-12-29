@@ -2,6 +2,7 @@
 # Only t3_fix (no probe-ext forms) is judged against lab::v11 at MODE1 0x000014FC; every probe-ext row is recorded.
 t3_fix	c_1000	000003e8,3e800000	control
 t3_fix	c_max	7fffffff,00000000	control
+t3_dag7	entry	00000000	HV-cb7 (prerequisite)
 t3_shfl	n0	12345678,00000000,00000000	HV-shsv/HV-shflags
 t3_shfl	n1	80000001,00000001,00000000	HV-shsv
 t3_shfl	n4	12345678,00000004,000000f0	HV-shsv/HV-orsz
@@ -55,7 +56,6 @@ t3_mffl	c_pos	40000000,40400000,3f800000,3f800000	HV-mfor
 t3_mffl	zdiff	3f800000,3f800000,3f800000,3f800000	HV-mfor/HV-zsum
 t3_mffl	prec_neg0	bf800000,00000000,3f800000,3f800000	HV-prec
 t3_mffl	prec_ovf	7e967699,7e967699,3f800000,3f800000	HV-prec
-t3_cb7	r0	00000000	HV-cb7
 t3_lcnt	k1	00000001	HV-lcnt
 t3_lcnt	k2	00000002	HV-lcnt
 t3_lcnt	k3	00000003	HV-lcnt
@@ -71,6 +71,15 @@ t3_cmov	f_2	00000001,00000002,00000002	HV-condmove
 t3_cmov	t_2	00000003,00000003,00000002	HV-condmove
 t3_cmov	f_5	00000001,00000002,00000005	HV-condmove
 t3_cmov	t_5	00000003,00000003,00000005	HV-condmove
+t3_lcnt	k0_clamp	00000000	HV-lcnt (clamp to 1)
+t3_lcnt	k9_clamp	00000009	HV-lcnt (clamp to 3)
 t3_dot	k1	00000001	HV-dot
 t3_dot	k2	00000002	HV-dot
 t3_dot	k3	00000003	HV-dot
+t3_dote1	k1	00000001	HV-dot
+t3_dote1	k2	00000002	HV-dot
+t3_dote1	k3	00000003	HV-dot
+t3_dot4	k1	00000001	HV-dot
+t3_dot4	k2	00000002	HV-dot
+t3_dot4	k3	00000003	HV-dot
+t3_dot	k0_clamp	00000000	HV-dot (clamp to 1)
