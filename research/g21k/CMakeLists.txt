@@ -53,3 +53,11 @@ foreach(_c IN ITEMS fixture consistency fields findings)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_v11.py
                    ${PROJECT_SOURCE_DIR} ${_c})
 endforeach()
+# D-040 probe-ext (include/lab/PROBE-EXT.md P1-P5): asm21k OBS encodings (fixtures/probe_ext_*.tsv over
+# fixtures/probe_ext/*.s). `fixture` reruns g21k only with LAB_G21K_BUILD set and skips (77) otherwise.
+foreach(_c IN ITEMS probes fixture consistency fields findings)
+  add_test(NAME research.g21k.probeext.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe_ext.py
+                   ${PROJECT_SOURCE_DIR} ${_c})
+  set_tests_properties(research.g21k.probeext.${_c} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()

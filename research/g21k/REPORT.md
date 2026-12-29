@@ -625,6 +625,137 @@ DOC (TR, pdftotext layout, U1). The saturation cause is OBS of the g21k lexer pl
 library, so another route (LP64) could behave differently; it was not run. No execution of a
 MODE1 store is evidenced here (no simulator, no hardware).
 
+## Probe-ext (D-040, PROBE-EXT.md P1–P5): asm21k OBS encodings (OBS/TEST/DOC, 2026-12-29)
+
+Inputs: `coord/t3r3` `27281e1` (`include/lab/PROBE-EXT.md`, D-040); TR pp. A-33 (Type 3), A-42
+(Type 7), A-48…A-51 (Type 9), A-60 (Type 13), A-63 (Type 14), A-65 (Type 15), Tables A-5/A-9 and UM
+Table 3-4, from `pdftotext -layout` of `~/sharc-manuals/…65L_book_tr.pdf`. The lab assembler lane's
+files were not read, and lab-asm was not run. Sources: 108 original probes `fixtures/probe_ext/*.s`,
+written by `build/gen_probe_ext.py` (`p1_`…`p5_` the forms, `c_` TR-valid neighbours, `x_`
+negatives with one text per file). They were assembled with g21k `4a1ac30113973f051941b1b6a4645f8eb1622011`
+(route-2 build, `asm21k -pp K.s`, then `a21000 -adsp21060 -l -o K.obj K.is`) and linked with
+`ld21k -a reloc_lab.ach` against the G4 stub `fixtures/reloc/link/` (seg_sync 0x9000, `_out0` =
+0xC010, `ret_sync` = 0x8192). The steps are in `build/reloc_table.sh`, and the repro is
+`build/assemble_probe_ext.sh` (TEST-RESULTS R20).
+
+The tables are `fixtures/probe_ext_{status,words,relocs,symbols,linked}.tsv` (the `reloc_coff.py`
+layout, the same as `v11_mode1_*`), `probe_ext_fields.tsv` (`build/probe_ext.py`, which decodes every
+word from TR bit positions alone, adds the `tr_check.py` word and reports reserved bits as `rsv`) and
+`probe_ext_departures.tsv` (one row per neighbour or negative text, with a class).
+
+**Result:** there are **261 form rows**: P1 72, P2 52, P3 64, P4 48 and P5 25. **All 261 are equal to the lane's
+TR encoder (0 DISAGREE), and none sets a reserved bit.** The P1 anchors (`DM(0xC106)=ASTAT;` →
+`117c0000c106`, and the MODE1 rows) are equal to `v11_mode1_words.tsv`.
+
+**Field layout produced (linked words; COND codes from UM Table 3-4: EQ 0, LT 1, LE 2, NE 16, GE 17,
+GT 18, TRUE 31):**
+
+| Form | Layout as emitted | Examples |
+|---|---|---|
+| P1 Type 14 `DM(<addr32>) = S` | `000 100` G=0 D=1 UREG(39:32) ADDR(31:0) → `11 uu aaaaaaaa` | `DM(0xC106)=STKY;` `117e0000c106`; `DM(_out0+1)=LCNTR;` object `116800000001`, linked `11680000c011` |
+| P1 Type 15 `DM(<data32>, Ia) = S` | `101` G=0 I(43:41) D=1 UREG DATA → first byte `a1 + 2·a` | `DM(0xC106,I7)=LCNTR;` `af680000c106`; `DM(_out0+3,I1)=CURLCNTR;` linked `a3670000c013` |
+| UREG of S (Table A-9) | ASTAT 0x7C, STKY 0x7E, CURLCNTR 0x67, LCNTR 0x68 | |
+| P2 Type 9 `IF c JUMP (PC, n), cop` | `000 01001` B=0 A=0 COND(37:33) RELADDR(32:27) J=0 E=0 CI=0 bit 23=0 COMPUTE(22:0) | `IF EQ JUMP (PC, 5), R1 = R2 + R3;` `090028001123`; `IF GT … LSHIFT R2 BY R3` `092428200123`; `IF GE JUMP (PC, 31), F1=F2+F3` `0922f8081123`; `IF LT JUMP (PC, -32), …` `090300001123` |
+| P2 with a label | RELADDR = label − address of the jump itself, **resolved at assembly, no relocation** | `back2` at −2 → `0901f0001123`; `lo32`/`hi31` at −32/+31 are accepted |
+| P3 Type 7 `MODIFY (Ia, Mb)` | `000 00100` bit 39 = 0, G(38)=0, COND=31, I(32:30), M(29:27), 26:23 = 0, COMPUTE = 0 → `043e…` | `MODIFY (I0, M0);` `043e00000000`; `MODIFY (I3, M5);` `043ee8000000`; `MODIFY (I7, M7);` `043ff8000000` |
+| P4 Type 3 `IF c Rn = DM(Ia, Mb)` / `IF c DM(Ia, Mb) = Rn` | `010` U=1 I M COND G=0 D(31) (0 load, 1 store) UREG(30:23)=Rn COMPUTE=0 | `IF EQ R0 = DM(I0, M0);` `500000000000`; `IF NE DM(I1, M2) = R5;` `52a082800000`; `IF GT R15 = DM(I7, M7);` `5fe407800000` |
+| P5 Type 13 `DO lbl UNTIL c` | `000 01110` bits 39:38 = 0, TERM(37:33), 32:24 = 0, RELADDR(23:0) | `DO e_ne_8 UNTIL NE;` object `0e2000000011` (R_PCRLONG), linked `0e2000000008`; `DO far40 UNTIL GT;` linked `0e2400000028` |
+
+- **P1 relocation:** as in v0.11. All 16 symbolic rows carry r_type 3 `R_ADDR32`, field 31:0,
+  against the C_EXT `_out0`, with the addend in the field. Every link_check agrees.
+- **P5 relocation:** as do_lce (v0.7, G4). The object field holds the label's **section offset**
+  (absolute), with an internal `R_PCRLONG` (6), and ld21k subtracts the DO's own address. All 25
+  link_checks agree. PROBE-EXT says "PC-relative labels resolved at assembly", but asm21k resolves
+  **P2** labels at assembly and leaves **P5** labels to the linker. The linked words are what the TR
+  defines (TR A-60: "relative to the DO LOOP instruction address"). The object words differ, and a
+  lab-asm that resolves P5 at assembly will match asm21k's **linked** word, not its object word.
+- **Spelling:** asm21k accepts lower case and spaces (`c_p1_spelling`). The TR order is compute
+  *first* for Type 7 and Type 3 (`IF EQ R2 = R3 + R4, R1 = DM(I0, M0);`, `R1 = R2 + R3, MODIFY (I1, M2);`,
+  and both assemble). asm21k rejects compute-after spellings with "Syntax Error", and the TR does
+  not allow them either.
+- **Neighbours (TR-valid, outside PROBE-EXT; all equal to the TR word):**
+  - COND TRUE `JUMP (PC, 5), R1 = R2 + R3;` gives `093e28001123`;
+  - ELSE gives E=1, as `09002a001123`;
+  - (DB) and (LA) give J and A;
+  - SV, NOT SZ and AC give COND 7, 24 and 3;
+  - `IF EQ JUMP (PC, 5);` without a compute is **Type 8** `070000000005`, not Type 9;
+  - DAG2 `MODIFY (I8, M8);` gives G=1, as `047e00000000`;
+  - `IF GT MODIFY (I7, M1);` gives `0425c8000000`;
+  - premodify `IF EQ R1 = DM(M0, I0);` gives U=0, as `400000800000`;
+  - `IF GT DM(I4, M5) = ASTAT;` gives `5964be000000`;
+  - PM/DAG2 Type 3 gives G=1;
+  - `DO … UNTIL LCE / FOREVER / SV / NOT AC` gives TERM 15, 31, 7 and 19;
+  - a backward label gives RELADDR −1, and a self label gives 0;
+  - `DO (PC, 0x7FFFFF)` and `DO (PC, -8388608)` assemble;
+  - the P1 loads (`ASTAT=DM(0xC106);` `107c0000c106`) give D=0.
+
+**Departures and surprises (OBS; `probe_ext_departures.tsv`, pinned by `research.g21k.probeext.findings`):**
+
+1. **Decimal operands ≥ 2³¹ saturate to 0x7FFFFFFF, although they are in the TR range.** This is
+   VALUE-DIFFERS and is **new**: v0.11 left it unprobed. `DM(2147483648)=STKY;` gives `117e7fffffff`,
+   where the TR value is 0x80000000. `DM(4294967295,I0)=ASTAT;` gives `a17c7fffffff`, where the TR
+   value is 0xFFFFFFFF. The cause is the `atol` path on the ILP32 build (`asm/lex_yy.c:146`, noted in
+   v0.11). Hex spellings are exact.
+2. **Hex operands > 2³²−1 saturate to 0xFFFFFFFF** (Type 14 and Type 15, as in v0.11):
+   - `DM(0x100000000)=ASTAT;` gives `117cffffffff`;
+   - `DM(0x10000C106)=CURLCNTR;` gives `1167ffffffff`;
+   - `DM(0x100000000,I3)=LCNTR;` gives `a768ffffffff`.
+3. **A negative Type 14 address is accepted** as two's complement: `DM(-1)=STKY;` gives
+   `117effffffff`. A negative Type 15 DATA is the mod-2³² modifier (`DM(-1,I5)=CURLCNTR;`
+   `ab67ffffffff`, equal to the TR word). However, **`DM(-2147483649,I6)=ASTAT;` gives `ad7c80000001`**:
+   the magnitude saturates to 2³¹−1 and is then negated, so the result is neither a wrap nor a
+   rejection.
+4. **P2 numeric RELADDR outside −32…31 wraps silently, mod 64:**
+   - `(PC, 32)` gives −32 (`090100001123`);
+   - `(PC, -33)` gives +31 (`0920f8001123`);
+   - `(PC, 0x100)` gives 0 (`090200081123`).
+   A **label** out of range is rejected ("PC relative short branch is out of range", at +32 and −33).
+5. **P2 to an extern or an undeclared label gives RELADDR 0, with no relocation and no message:**
+   - `IF EQ JUMP (PC, ret_sync), …` gives `090000001123` (as G4 x15);
+   - `IF EQ JUMP (PC, nowhere), …` gives the same word, **and links**.
+   The result is a silently wrong word.
+6. **ELSE without IF is accepted:** `JUMP (PC, 5), ELSE R1 = R2 + R3;` gives `093e2a001123` (E=1,
+   COND TRUE). TR A-48 requires a condition.
+7. **P5 `(PC, n)` outside the signed 24-bit range wraps:** `DO (PC, 0x800000) UNTIL EQ;` gives
+   `0e0000800000` (−2²³), and `DO (PC, -8388609) UNTIL NE;` gives `0e20007fffff`.
+8. **Undeclared names become implicit externs; only ld21k fails.** `DO nowhere UNTIL EQ;` gives
+   `0e0000000000` with R_PCRLONG against `nowhere`. `MODIFY (I0, M16);` is read as **Type 19
+   `MODIFY (I0, <symbol M16>)`**, giving `160000000000` with R_ADDR32 against `M16`. Both assemble
+   with 0 warnings.
+9. **A label spelled like a register hangs a21000.** `b0:` (base register B0) gives "Syntax Error b0:",
+   and a21000 then loops until the 20 s timeout. This is status `hang`, and the probe is `x_label_regname`.
+10. **Diagnostics are odd but correct.** `IF EQ DM(0xC106,I7)=LCNTR;` gives "Illegal data file register",
+    and `DM(I2,0xC106)=STKY;` gives the same message. `IF EQ DM(0xC106)=ASTAT;` gives "Syntax Error".
+11. **No TR-valid form tried is rejected** (REJECTED-TR-VALID 0). The 24 rejects are all forms the TR
+    excludes:
+    - DAG mixes, DM with I8 and PM with I0/I7;
+    - I16/M16 as index, R16 and `MODIFY (M0, I0)`;
+    - IF on Type 14/15 and a compute on Type 15;
+    - an immediate shifter op in a Type 9 cop;
+    - a data access in Type 9 without ELSE;
+    - unknown conditions;
+    - P2 labels out of range;
+    - compute-after spellings.
+
+**Lane tooling note:** `tr_check.py` builds `IF EQ DM(<addr32>) = ureg` as a Type 14 word and drops
+the IF. `probe_ext.py` adds that check (Type 14/15/19 have no COND field), together with the TR A-63
+negative-address check, the TR A-60 24-bit DO range and a Type 7 builder for `IF c compute, MODIFY`.
+`tr_check.py` itself is unchanged, so every older table regenerates byte-identically.
+
+**Consequences for lab-asm `--probe-ext`:**
+- range-check `<addr32>`, `<data32>`, `<reladdr6>` and `<reladdr24>` itself, and reject the
+  operands asm21k saturates or wraps (items 1–4 and 7);
+- reject undeclared labels (items 5 and 8);
+- compare P5 against asm21k's linked word.
+
+**Evidence:**
+- words, relocations, rejects and departures: OBS/TEST of g21k (route 2, two fresh runs
+  byte-identical);
+- field positions: DOC (TR, pdftotext layout, U1);
+- the cause of item 1: OBS of the lexer on ILP32.
+
+Execution of any probe-ext form is **not** evidenced by this lane.
+
 ## Remaining uncertainty
 
 - Everything rests on A-1 and A-4 (ISA-COMPATIBILITY, last section).

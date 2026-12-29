@@ -1,0 +1,97 @@
+source	line	text	asm21k	word	tr_word	tr_status	class
+c_p1_loads	6	ASTAT=DM(0xC106);	ok	107c0000c106	107c0000c106	word	agree
+c_p1_loads	7	STKY=DM(0xC106,I7);	ok	ae7e0000c106	ae7e0000c106	word	agree
+c_p1_loads	8	CURLCNTR=DM(0xC106);	ok	10670000c106	10670000c106	word	agree
+c_p1_loads	9	LCNTR=DM(0xC106,I2);	ok	a4680000c106	a4680000c106	word	agree
+c_p1_mode1	6	DM(0xC106)=MODE1;	ok	117b0000c106	117b0000c106	word	agree
+c_p1_mode1	7	DM(0xC106,I7)=MODE1;	ok	af7b0000c106	af7b0000c106	word	agree
+c_p1_mode1	8	DM(0xC106)=ASTAT;	ok	117c0000c106	117c0000c106	word	agree
+c_p1_spelling	6	dm( 0xC106 ) = astat;	ok	117c0000c106	117c0000c106	word	agree
+c_p1_spelling	7	dm( 0xC106 , i3 ) = stky;	ok	a77e0000c106	a77e0000c106	word	agree
+c_p1_spelling	8	dm(0xc106,i0)=curlcntr;	ok	a1670000c106	a1670000c106	word	agree
+c_p1_spelling	9	dm(0xC106)=lcntr;	ok	11680000c106	11680000c106	word	agree
+c_p2_else	6	IF EQ JUMP (PC, 5), ELSE R1 = R2 + R3;	ok	09002a001123	09002a001123	word	agree
+c_p2_else	7	IF GT JUMP (PC, 5), ELSE F1 = F2 + F3;	ok	09242a081123	09242a081123	word	agree
+c_p2_ext	7	IF EQ JUMP (PC, ret_sync), R1 = R2 + R3;	ok	090000001123	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	ACCEPTED-TR-EXCLUDES
+c_p2_mods	6	IF EQ JUMP (PC, 5) (DB), R1 = R2 + R3;	ok	09002c001123	09002c001123	word	agree
+c_p2_mods	7	IF NE JUMP (PC, 5) (LA), R1 = R2 + R3;	ok	096028001123	096028001123	word	agree
+c_p2_nocop	6	IF EQ JUMP (PC, 5);	ok	070000000005	070000000005	word	agree
+c_p2_nocop	7	IF EQ JUMP (PC, 0x100);	ok	070000000100	070000000100	word	agree
+c_p2_othercond	6	IF SV JUMP (PC, 5), R1 = R2 + R3;	ok	090e28001123	090e28001123	word	agree
+c_p2_othercond	7	IF NOT SZ JUMP (PC, 5), R1 = R2 + R3;	ok	093028001123	093028001123	word	agree
+c_p2_othercond	8	IF AC JUMP (PC, 5), R1 = R2 + R3;	ok	090628001123	090628001123	word	agree
+c_p2_true	6	JUMP (PC, 5), R1 = R2 + R3;	ok	093e28001123	093e28001123	word	agree
+c_p2_true	7	JUMP (PC, -32), F1 = F2 + F3;	ok	093f00081123	093f00081123	word	agree
+c_p3_cond	6	IF EQ MODIFY (I0, M0);	ok	040000000000	040000000000	word	agree
+c_p3_cond	7	IF GT MODIFY (I7, M1);	ok	0425c8000000	0425c8000000	word	agree
+c_p3_cond_cop	6	IF NE F1 = F2 + F3, MODIFY (I3, M4);	ok	0420e0081123	0420e0081123	word	agree
+c_p3_cop_after	7	MODIFY (I1, M2), R1 = R2 + R3;	reject: %asm21000 - c_p3_cop_after.is, line 7: Syntax Error MODIFY (I1, M2), R1 = R2 + R3; -----------------------^-------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	uncovered: multifunction form not in checker	agree-reject
+c_p3_cop_first	6	R1 = R2 + R3, MODIFY (I1, M2);	ok	043e50001123	043e50001123	word	agree
+c_p3_dag2	6	MODIFY (I8, M8);	ok	047e00000000	047e00000000	word	agree
+c_p3_dag2	7	MODIFY (I15, M15);	ok	047ff8000000	047ff8000000	word	agree
+c_p3_dag2	8	MODIFY (I12, M9);	ok	047f08000000	047f08000000	word	agree
+c_p3_imm	6	MODIFY (I0, 3);	ok	160000000003	160000000003	word	agree
+c_p3_imm	7	MODIFY (I7, -1);	ok	1607ffffffff	1607ffffffff	word	agree
+c_p4_compute	6	IF EQ R2 = R3 + R4, R1 = DM(I0, M0);	ok	500000801234	500000801234	word	agree
+c_p4_compute	7	IF LT F7 = F8 + F9, DM(I1, M1) = R6;	ok	524283081789	524283081789	word	agree
+c_p4_cop_after	7	IF EQ R1 = DM(I0, M0), R2 = R3 + R4;	reject: %asm21000 - c_p4_cop_after.is, line 7: Syntax Error IF EQ R1 = DM(I0, M0), R2 = R3 + R4; -----------------------------^-------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	uncovered: multifunction form not in checker	agree-reject
+c_p4_freg	6	IF GE F1 = DM(I0, M0);	ok	502200800000	502200800000	word	agree
+c_p4_freg	7	IF LE DM(I2, M3) = F14;	ok	54c487000000	54c487000000	word	agree
+c_p4_freg	8	IF GT DM(I4, M5) = ASTAT;	ok	5964be000000	5964be000000	word	agree
+c_p4_pm	6	IF EQ R1 = PM(I8, M8);	ok	500100800000	500100800000	word	agree
+c_p4_pm	7	IF NE PM(I9, M10) = R2;	ok	52a181000000	52a181000000	word	agree
+c_p4_premod	6	IF EQ R1 = DM(M0, I0);	ok	400000800000	400000800000	word	agree
+c_p4_premod	7	IF NE DM(M2, I1) = R5;	ok	42a082800000	42a082800000	word	agree
+c_p4_true	6	R1 = DM(I0, M0);	ok	503e00800000	503e00800000	word	agree
+c_p4_true	7	DM(I0, M0) = R1;	ok	503e80800000	503e80800000	word	agree
+c_p5_back	8	DO bk0 UNTIL EQ;	ok	0e0000ffffff	0e0000ffffff	word	agree
+c_p5_back	10	DO self UNTIL NE;	ok	0e2000000000	0e2000000000	word	agree
+c_p5_ext	7	DO ret_sync UNTIL EQ;	ok	0e0000fff192	0e0000fff192	word	agree
+c_p5_lce	6	DO e1 UNTIL LCE;	ok	0e1e00000001	0e1e00000001	word	agree
+c_p5_lce	9	DO e2 UNTIL FOREVER;	ok	0e3e00000001	0e3e00000001	word	agree
+c_p5_lce	12	DO e3 UNTIL SV;	ok	0e0e00000001	0e0e00000001	word	agree
+c_p5_lce	15	DO e4 UNTIL NOT AC;	ok	0e2600000001	0e2600000001	word	agree
+c_p5_pc	6	DO (PC, 1) UNTIL EQ;	ok	0e0000000001	0e0000000001	word	agree
+c_p5_pc	7	DO (PC, 8) UNTIL NE;	ok	0e2000000008	0e2000000008	word	agree
+c_p5_pc_max	6	DO (PC, 0x7FFFFF) UNTIL LT;	ok	0e02007fffff	0e02007fffff	word	agree
+c_p5_pc_min	6	DO (PC, -8388608) UNTIL GE;	ok	0e2200800000	0e2200800000	word	agree
+x_label_regname	7	DO b0 UNTIL EQ;	hang	-	-	undefined: B0 (neither defined nor .EXTERN in the probe)	HANG
+x_p1_addr33	6	DM(0x100000000)=ASTAT;	ok	117cffffffff	-	not-in-tr: address outside <addr32>/<addr24> (TR A-63)	ACCEPTED-TR-EXCLUDES
+x_p1_addr_neg	6	DM(-1)=STKY;	ok	117effffffff	-	not-in-tr: negative <addr32> (TR A-63)	ACCEPTED-TR-EXCLUDES
+x_p1_addr_wrap	6	DM(0x10000C106)=CURLCNTR;	ok	1167ffffffff	-	not-in-tr: address outside <addr32>/<addr24> (TR A-63)	ACCEPTED-TR-EXCLUDES
+x_p1_compute	7	DM(0xC106,I2)=ASTAT, R1=R2+R3;	reject: %asm21000 - x_p1_compute.is, line 7: Syntax Error DM(0xC106,I2)=ASTAT, R1=R2+R3; ---------------------------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	uncovered: multifunction form not in checker	agree-reject
+x_p1_cond_abs	7	IF EQ DM(0xC106)=ASTAT;	reject: %asm21000 - x_p1_cond_abs.is, line 7: Syntax Error IF EQ DM(0xC106)=ASTAT; -----------------------^------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	not-in-tr: T14 has no COND field (TR A-63/A-65/A-73)	agree-reject
+x_p1_cond_i	7	IF EQ DM(0xC106,I7)=LCNTR;	reject: %asm21000 - x_p1_cond_i.is, line 7: User Error IF EQ DM(0xC106,I7)=LCNTR; Illegal data file register. No object code or listing file has been produced.	-	-	not-in-tr: Type 15 has no COND field and <data6> is -32..31 (TR A-35/A-65)	agree-reject
+x_p1_data33	6	DM(0x100000000,I3)=LCNTR;	ok	a768ffffffff	-	not-in-tr: <data32> outside 32 bits (TR A-65)	ACCEPTED-TR-EXCLUDES
+x_p1_data_min	6	DM(-2147483649,I6)=ASTAT;	ok	ad7c80000001	-	not-in-tr: <data32> outside 32 bits (TR A-65)	ACCEPTED-TR-EXCLUDES
+x_p1_data_neg	6	DM(-1,I5)=CURLCNTR;	ok	ab67ffffffff	ab67ffffffff	word	agree
+x_p1_dec_2g	6	DM(2147483648)=STKY;	ok	117e7fffffff	117e80000000	word	VALUE-DIFFERS
+x_p1_dec_4g	6	DM(4294967295,I0)=ASTAT;	ok	a17c7fffffff	a17cffffffff	word	VALUE-DIFFERS
+x_p1_i16	7	DM(0xC106,I16)=STKY;	reject: %asm21000 - x_p1_i16.is, line 7: Syntax Error DM(0xC106,I16)=STKY; ------------------^--------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	not-in-tr: DM uses DAG1, PM uses DAG2	agree-reject
+x_p1_i8	7	DM(0xC106,I8)=ASTAT;	reject: %asm21000 - x_p1_i8.is, line 7: User Error DM(0xC106,I8)=ASTAT; Illegal data memory index register. No object code or listing file has been produced.	-	-	not-in-tr: DM uses DAG1, PM uses DAG2	agree-reject
+x_p1_pm_i7	7	PM(0xC106,I7)=STKY;	reject: %asm21000 - x_p1_pm_i7.is, line 7: User Error PM(0xC106,I7)=STKY; Illegal program memory index register. No object code or listing file has been produced.	-	-	not-in-tr: DM uses DAG1, PM uses DAG2	agree-reject
+x_p1_postmod	7	DM(I2,0xC106)=STKY;	reject: %asm21000 - x_p1_postmod.is, line 7: User Error DM(I2,0xC106)=STKY; Illegal data file register. No object code or listing file has been produced.	-	-	not-in-tr: Type 4 transfers a dreg R0-R15 only (TR A-35)	agree-reject
+x_p2_badcond	7	IF FOO JUMP (PC, 5), R1 = R2 + R3;	reject: %asm21000 - x_p2_badcond.is, line 7: Syntax Error IF FOO JUMP (PC, 5), R1 = R2 + R3; -----------^------------------------------ Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	uncovered: condition	agree-reject
+x_p2_dm	7	IF LE JUMP (PC, 5), R1 = DM(I0, M0);	reject: %asm21000 - x_p2_dm.is, line 7: Syntax Error IF LE JUMP (PC, 5), R1 = DM(I0, M0); ---------------------------------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	not-in-tr: Type 10 is IF COND JUMP ..., ELSE only, without DB/LA/CI (TR A-52)	agree-reject
+x_p2_else_true	6	JUMP (PC, 5), ELSE R1 = R2 + R3;	ok	093e2a001123	-	not-in-tr: ELSE without a condition (TR A-48)	ACCEPTED-TR-EXCLUDES
+x_p2_label32	42	IF EQ JUMP (PC, hi32), R1 = R2 + R3;	reject: %asm21000 - x_p2_label32.is, line 42: User Error PC relative short branch is out of range. No object code or listing file has been produced.	-	-	undefined: HI32 (neither defined nor .EXTERN in the probe)	agree-reject
+x_p2_label_m33	40	IF NE JUMP (PC, lo33), R1 = R2 + R3;	reject: %asm21000 - x_p2_label_m33.is, line 40: User Error PC relative short branch is out of range. No object code or listing file has been produced.	-	-	undefined: LO33 (neither defined nor .EXTERN in the probe)	agree-reject
+x_p2_rel32	6	IF EQ JUMP (PC, 32), R1 = R2 + R3;	ok	090100001123	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	ACCEPTED-TR-EXCLUDES
+x_p2_rel_big	6	IF LT JUMP (PC, 0x100), F1 = F2 + F3;	ok	090200081123	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	ACCEPTED-TR-EXCLUDES
+x_p2_rel_m33	6	IF NE JUMP (PC, -33), R1 = R2 + R3;	ok	0920f8001123	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	ACCEPTED-TR-EXCLUDES
+x_p2_shimm	7	IF GE JUMP (PC, 5), R1 = LSHIFT R2 BY 3;	reject: %asm21000 - x_p2_shimm.is, line 7: Syntax Error IF GE JUMP (PC, 5), R1 = LSHIFT R2 BY 3; ----------------------------------------------^- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	not-in-tr: immediate shifter operand outside Type 6: a COMPUTE field takes the y-input from the Register File (TR p. B-63)	agree-reject
+x_p2_undef	6	IF EQ JUMP (PC, nowhere), R1 = R2 + R3;	ok	090000001123	-	undefined: NOWHERE (neither defined nor .EXTERN in the probe)	ACCEPTED-UNDEFINED
+x_p3_i0_m8	7	MODIFY (I0, M8);	reject: %asm21000 - x_p3_i0_m8.is, line 7: User Error MODIFY (I0, M8); Illegal modify instruction. No object code or listing file has been produced.	-	-	not-in-tr: I and M from different DAGs	agree-reject
+x_p3_i16	7	MODIFY (I16, M0);	reject: %asm21000 - x_p3_i16.is, line 7: Syntax Error MODIFY (I16, M0); ----------------^-------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	not-in-tr: I and M from different DAGs	agree-reject
+x_p3_i8_m0	7	MODIFY (I8, M0);	reject: %asm21000 - x_p3_i8_m0.is, line 7: User Error MODIFY (I8, M0); Illegal modify instruction. No object code or listing file has been produced.	-	-	not-in-tr: I and M from different DAGs	agree-reject
+x_p3_m16	6	MODIFY (I0, M16);	link-fail: Undefined First referenced Symbol in file M16 x_p3_m16.obj %ld21000 - FATAL ERROR Undefined symbols encountered. %ld21000 - Completed with 0 Warnings and 1 Error. No executable has been produced.	160000000000	-	not-in-tr: I and M from different DAGs	LINK-FAIL
+x_p3_swap	7	MODIFY (M0, I0);	reject: %asm21000 - x_p3_swap.is, line 7: Syntax Error MODIFY (M0, I0); ----------------^------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	uncovered: compute form not in checker: MODIFY(M0,I0)	agree-reject
+x_p4_badcond	7	IF FOO R1 = DM(I0, M0);	reject: %asm21000 - x_p4_badcond.is, line 7: Syntax Error IF FOO R1 = DM(I0, M0); -----------^------------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	uncovered: condition	agree-reject
+x_p4_dm_i8	7	IF NE DM(I8, M8) = R1;	reject: %asm21000 - x_p4_dm_i8.is, line 7: User Error IF NE DM(I8, M8) = R1; Illegal data memory index register. %asm21000 - x_p4_dm_i8.is, line 7: User Error IF NE DM(I8, M8) = R1; Illegal data memory modify register. No object code or listing file has been produced.	-	-	not-in-tr: DM uses DAG1, PM uses DAG2	agree-reject
+x_p4_mixdag	7	IF EQ R1 = DM(I0, M8);	reject: %asm21000 - x_p4_mixdag.is, line 7: User Error IF EQ R1 = DM(I0, M8); Illegal data memory modify register. No object code or listing file has been produced.	-	-	not-in-tr: I and M from different DAGs	agree-reject
+x_p4_pm_i0	7	IF GE R1 = PM(I0, M0);	reject: %asm21000 - x_p4_pm_i0.is, line 7: User Error IF GE R1 = PM(I0, M0); Illegal program memory index register. %asm21000 - x_p4_pm_i0.is, line 7: User Error IF GE R1 = PM(I0, M0); Illegal program memory modify register. No object code or listing file has been produced.	-	-	not-in-tr: DM uses DAG1, PM uses DAG2	agree-reject
+x_p4_r16	7	IF LT R16 = DM(I0, M0);	reject: %asm21000 - x_p4_r16.is, line 7: Syntax Error IF LT R16 = DM(I0, M0); --------------^---------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	not-in-tr: no register R16 (TR Table A-9: numbers 0-15)	agree-reject
+x_p5_badcond	7	DO (PC, 1) UNTIL FOO;	reject: %asm21000 - x_p5_badcond.is, line 7: Syntax Error DO (PC, 1) UNTIL FOO; -------------------------^--- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	uncovered: term	agree-reject
+x_p5_pc_big	6	DO (PC, 0x800000) UNTIL EQ;	ok	0e0000800000	-	not-in-tr: RELADDR outside signed 24-bit range (TR A-60)	ACCEPTED-TR-EXCLUDES
+x_p5_pc_small	6	DO (PC, -8388609) UNTIL NE;	ok	0e20007fffff	-	not-in-tr: RELADDR outside signed 24-bit range (TR A-60)	ACCEPTED-TR-EXCLUDES
+x_p5_undef	6	DO nowhere UNTIL EQ;	link-fail: Undefined First referenced Symbol in file nowhere x_p5_undef.obj %ld21000 - FATAL ERROR Undefined symbols encountered. %ld21000 - Completed with 0 Warnings and 1 Error. No executable has been produced.	0e0000000000	-	undefined: NOWHERE (neither defined nor .EXTERN in the probe)	LINK-FAIL

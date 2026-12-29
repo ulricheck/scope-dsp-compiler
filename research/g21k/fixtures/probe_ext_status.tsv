@@ -1,0 +1,109 @@
+source	status	warnings	message	link
+c_p1_loads	ok	0	-	ok
+c_p1_mode1	ok	0	-	ok
+c_p1_spelling	ok	0	-	ok
+c_p2_else	ok	0	-	ok
+c_p2_ext	ok	0	-	ok
+c_p2_mods	ok	0	-	ok
+c_p2_nocop	ok	0	-	ok
+c_p2_othercond	ok	0	-	ok
+c_p2_true	ok	0	-	ok
+c_p3_cond	ok	0	-	ok
+c_p3_cond_cop	ok	0	-	ok
+c_p3_cop_after	reject	1	%asm21000 - c_p3_cop_after.is, line 7: Syntax Error MODIFY (I1, M2), R1 = R2 + R3; -----------------------^-------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+c_p3_cop_first	ok	0	-	ok
+c_p3_dag2	ok	0	-	ok
+c_p3_imm	ok	0	-	ok
+c_p4_compute	ok	0	-	ok
+c_p4_cop_after	reject	1	%asm21000 - c_p4_cop_after.is, line 7: Syntax Error IF EQ R1 = DM(I0, M0), R2 = R3 + R4; -----------------------------^-------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+c_p4_freg	ok	0	-	ok
+c_p4_pm	ok	0	-	ok
+c_p4_premod	ok	0	-	ok
+c_p4_true	ok	0	-	ok
+c_p5_back	ok	0	-	ok
+c_p5_ext	ok	0	-	ok
+c_p5_lce	ok	0	-	ok
+c_p5_pc	ok	0	-	ok
+c_p5_pc_max	ok	0	-	ok
+c_p5_pc_min	ok	0	-	ok
+p1_astat_abs	ok	0	-	ok
+p1_astat_data	ok	0	-	ok
+p1_astat_ireg	ok	0	-	ok
+p1_curlcntr_abs	ok	0	-	ok
+p1_curlcntr_data	ok	0	-	ok
+p1_curlcntr_ireg	ok	0	-	ok
+p1_lcntr_abs	ok	0	-	ok
+p1_lcntr_data	ok	0	-	ok
+p1_lcntr_ireg	ok	0	-	ok
+p1_stky_abs	ok	0	-	ok
+p1_stky_data	ok	0	-	ok
+p1_stky_ireg	ok	0	-	ok
+p2_eq_cops	ok	0	-	ok
+p2_ge_cops	ok	0	-	ok
+p2_gt_cops	ok	0	-	ok
+p2_label_bounds	ok	0	-	ok
+p2_labels	ok	0	-	ok
+p2_le_cops	ok	0	-	ok
+p2_lt_cops	ok	0	-	ok
+p2_ne_cops	ok	0	-	ok
+p3_i0	ok	0	-	ok
+p3_i1	ok	0	-	ok
+p3_i2	ok	0	-	ok
+p3_i3	ok	0	-	ok
+p3_i4	ok	0	-	ok
+p3_i5	ok	0	-	ok
+p3_i6	ok	0	-	ok
+p3_i7	ok	0	-	ok
+p4_eq	ok	0	-	ok
+p4_ge	ok	0	-	ok
+p4_gt	ok	0	-	ok
+p4_le	ok	0	-	ok
+p4_lt	ok	0	-	ok
+p4_ne	ok	0	-	ok
+p5_eq	ok	0	-	ok
+p5_far	ok	0	-	ok
+p5_ge	ok	0	-	ok
+p5_gt	ok	0	-	ok
+p5_le	ok	0	-	ok
+p5_lt	ok	0	-	ok
+p5_ne	ok	0	-	ok
+x_label_regname	hang	1	 %asm21000 - x_label_regname.is, line 7: Syntax Error b0: --^------------------------------------ [a21000 killed after 20 s]	-
+x_p1_addr33	ok	0	-	ok
+x_p1_addr_neg	ok	0	-	ok
+x_p1_addr_wrap	ok	0	-	ok
+x_p1_compute	reject	1	%asm21000 - x_p1_compute.is, line 7: Syntax Error DM(0xC106,I2)=ASTAT, R1=R2+R3; ---------------------------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_p1_cond_abs	reject	1	%asm21000 - x_p1_cond_abs.is, line 7: Syntax Error IF EQ DM(0xC106)=ASTAT; -----------------------^------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_p1_cond_i	reject	1	%asm21000 - x_p1_cond_i.is, line 7: User Error IF EQ DM(0xC106,I7)=LCNTR; Illegal data file register. No object code or listing file has been produced.	-
+x_p1_data33	ok	0	-	ok
+x_p1_data_min	ok	0	-	ok
+x_p1_data_neg	ok	0	-	ok
+x_p1_dec_2g	ok	0	-	ok
+x_p1_dec_4g	ok	0	-	ok
+x_p1_i16	reject	1	%asm21000 - x_p1_i16.is, line 7: Syntax Error DM(0xC106,I16)=STKY; ------------------^--------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_p1_i8	reject	1	%asm21000 - x_p1_i8.is, line 7: User Error DM(0xC106,I8)=ASTAT; Illegal data memory index register. No object code or listing file has been produced.	-
+x_p1_pm_i7	reject	1	%asm21000 - x_p1_pm_i7.is, line 7: User Error PM(0xC106,I7)=STKY; Illegal program memory index register. No object code or listing file has been produced.	-
+x_p1_postmod	reject	1	%asm21000 - x_p1_postmod.is, line 7: User Error DM(I2,0xC106)=STKY; Illegal data file register. No object code or listing file has been produced.	-
+x_p2_badcond	reject	1	%asm21000 - x_p2_badcond.is, line 7: Syntax Error IF FOO JUMP (PC, 5), R1 = R2 + R3; -----------^------------------------------ Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_p2_dm	reject	1	%asm21000 - x_p2_dm.is, line 7: Syntax Error IF LE JUMP (PC, 5), R1 = DM(I0, M0); ---------------------------------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_p2_else_true	ok	0	-	ok
+x_p2_label32	reject	1	%asm21000 - x_p2_label32.is, line 42: User Error PC relative short branch is out of range. No object code or listing file has been produced.	-
+x_p2_label_m33	reject	1	%asm21000 - x_p2_label_m33.is, line 40: User Error PC relative short branch is out of range. No object code or listing file has been produced.	-
+x_p2_rel32	ok	0	-	ok
+x_p2_rel_big	ok	0	-	ok
+x_p2_rel_m33	ok	0	-	ok
+x_p2_shimm	reject	1	%asm21000 - x_p2_shimm.is, line 7: Syntax Error IF GE JUMP (PC, 5), R1 = LSHIFT R2 BY 3; ----------------------------------------------^- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_p2_undef	ok	0	-	ok
+x_p3_i0_m8	reject	1	%asm21000 - x_p3_i0_m8.is, line 7: User Error MODIFY (I0, M8); Illegal modify instruction. No object code or listing file has been produced.	-
+x_p3_i16	reject	1	%asm21000 - x_p3_i16.is, line 7: Syntax Error MODIFY (I16, M0); ----------------^-------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_p3_i8_m0	reject	1	%asm21000 - x_p3_i8_m0.is, line 7: User Error MODIFY (I8, M0); Illegal modify instruction. No object code or listing file has been produced.	-
+x_p3_m16	ok	0	-	fail: Undefined First referenced Symbol in file M16 x_p3_m16.obj %ld21000 - FATAL ERROR Undefined symbols encountered. %ld21000 - Completed with 0 Warnings and 1 Error. No executable has been produced.
+x_p3_swap	reject	1	%asm21000 - x_p3_swap.is, line 7: Syntax Error MODIFY (M0, I0); ----------------^------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_p4_badcond	reject	1	%asm21000 - x_p4_badcond.is, line 7: Syntax Error IF FOO R1 = DM(I0, M0); -----------^------------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_p4_dm_i8	reject	1	%asm21000 - x_p4_dm_i8.is, line 7: User Error IF NE DM(I8, M8) = R1; Illegal data memory index register. %asm21000 - x_p4_dm_i8.is, line 7: User Error IF NE DM(I8, M8) = R1; Illegal data memory modify register. No object code or listing file has been produced.	-
+x_p4_mixdag	reject	1	%asm21000 - x_p4_mixdag.is, line 7: User Error IF EQ R1 = DM(I0, M8); Illegal data memory modify register. No object code or listing file has been produced.	-
+x_p4_pm_i0	reject	1	%asm21000 - x_p4_pm_i0.is, line 7: User Error IF GE R1 = PM(I0, M0); Illegal program memory index register. %asm21000 - x_p4_pm_i0.is, line 7: User Error IF GE R1 = PM(I0, M0); Illegal program memory modify register. No object code or listing file has been produced.	-
+x_p4_r16	reject	1	%asm21000 - x_p4_r16.is, line 7: Syntax Error IF LT R16 = DM(I0, M0); --------------^---------------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_p5_badcond	reject	1	%asm21000 - x_p5_badcond.is, line 7: Syntax Error DO (PC, 1) UNTIL FOO; -------------------------^--- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_p5_pc_big	ok	0	-	ok
+x_p5_pc_small	ok	0	-	ok
+x_p5_undef	ok	0	-	fail: Undefined First referenced Symbol in file nowhere x_p5_undef.obj %ld21000 - FATAL ERROR Undefined symbols encountered. %ld21000 - Completed with 0 Warnings and 1 Error. No executable has been produced.
