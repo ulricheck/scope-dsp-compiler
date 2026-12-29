@@ -90,7 +90,8 @@ assembler/ENCODING.md, TR pp. A-32..A-77) and takes the worst path through the c
 Refused (exit 1, no module): backward jumps (loops only through DO), jumps into or out of a loop body, calls into a
 loop body, a branch in the last three words of a loop or in a delay slot (UM p. 3-27), nested loops ending on the same
 word, recursion or any other cycle, a conditional or non-delayed exit, PM data accesses (cache effects, UM p. 13-2),
-RTS (LR), Type 1/5/7/10/13/16/18-20 words, `LCNTR = 0` and paths that fall off the end of the code.
+RTS (LR), Type 1/5/10/16/18-20 words, Type 7 other than `MODIFY (Ia, Mb)`, Type 13 with a termination code
+outside EQ NE LT GE LE GT, `LCNTR = 0` and paths that fall off the end of the code (Types 7 and 13: §6).
 All costs keep the memory preconditions of §1 (internal memory, no block conflict, checked at link time).
 
 `syncCycles = max(bound, seg_sync length)` (WRITER.md §8). Unit checks (`module.kmod.cycles`, programs assembled by
@@ -140,3 +141,59 @@ Per-kernel result (TEST, this commit; model bound / emitted syncCycles / seg_syn
 Not checked here: the coordinator's G4p rule "syncCycles ≥ the maximum step count of the oracle rows" (§5 of the
 interface). Every executed instruction costs at least 1 in the model, so the bound is at least the instruction count
 of any path the model accepts; the lab machine run is the coordinator's check.
+
+## 6. Probe-only forms P1–P5 (D-040, include/lab/PROBE-EXT.md)
+
+The T3 round 3 probe modules use five forms that only `lab-asm --probe-ext` emits. `flow_model.py` now classifies
+them; everything not listed here is unchanged (every pinned kernel and module keeps its syncCycles).
+
+| form | words | cycles | DAG use / write | evidence |
+|---|---|---|---|---|
+| P1 `DM(addr32) = S`, `DM(data32, Ia) = S`, S ∈ ASTAT STKY CURLCNTR LCNTR | Type 14 (top 0x11), Type 15 store (top 0xA1…0xAF odd) | 1 | Type 15: use; neither writes a DAG register | UM p. 13-1; read latency 0 for all four (UM Tables 3-2/3-3, pp. 3-8/3-9) (DOC). Already handled before; now tested |
+| P2 `IF c JUMP (PC, n), compute` (non-delayed, no ELSE) | Type 9 (top 0x09) | worse of taken 1 + 2 + target path and not taken 1 + fall-through | — | UM p. 13-1, Table 12-22 (DOC). Already handled before; now tested on both outcomes |
+| P3 `MODIFY (Ia, Mb)` | Type 7 (top 0x04), DAG1, COND TRUE, compute 0, blank bits 0 | 1 | use (a "modify instruction", UM pp. 4-16, 13-4: DOC) **and** write (HYP-C3) | DOC + HYP-C3 |
+| P4 `IF c Rn = DM(Ia, Mb)`, `IF c DM(Ia, Mb) = Rn` | Type 3 with COND ≠ TRUE | 1 on both outcomes | use; a Type 3 load into I/M/L/B is now also a write (UM p. 4-16; P4 itself only allows R registers) | DOC |
+| P5 `DO <label> UNTIL c`, c ∈ EQ NE LT GE LE GT | Type 13 (top 0x0E), TERM 37-33, RELADDR 23-0, blank bits 0 | 1 (DO) + N × worst pass, + 2 for a 1- or 2-word loop | as Type 12: loop end is a predecessor of the loop start | UM pp. 3-25/3-26 (Tables 3-9/3-10: a ≥ 3-word loop exits with no aborted fetch) (DOC); N = caller bound (HYP-C2); +2 (HYP-C4) |
+
+- **HYP-C3 (MODIFY counted as a DAG write).** The UM inserts the NOP when the first instruction *loads* a DAG register
+  (UM p. 4-16) or "writes" one (p. 13-4, example `L2 = 8`); it does not say whether the I update of MODIFY counts. The
+  model counts it, so a DAG-addressing word or MODIFY right after a MODIFY pays +1. Upper bound: at most 1 cycle too
+  many per such pair. A postmodify access (Type 3 `DM(Ia, Mb)`) is still not counted as a write (unchanged rule).
+- **HYP-C2 for condition loops.** A condition loop has no static count. `trips` / `--trip WORD=N` (word index of the
+  DO) must bound the **passes** the body executes; without it the model refuses. The pass count must already include
+  the extra passes the UM describes for short condition loops (p. 3-30: a 1-word loop runs 3 more times after the
+  condition becomes true, a 2-word loop 1 or 2 more). The declared bound is the worst case over 1…N passes: n × pass
+  + overhead grows with n, so it is taken at n = N.
+- **HYP-C4 (short condition loops).** For counter loops the UM gives the 2-cycle exit overhead (pp. 3-28/3-29, 13-4);
+  for 1- and 2-word condition loops it describes the extra passes (p. 3-30) but no exit cycle count. The model adds
+  +2 for every N (the counter-loop maximum). Loops of ≥ 3 words get no overhead (Table 3-10, p. 3-26).
+- **Nesting (DOC).** An outer condition loop must end at least two words after any inner loop (UM p. 3-30); otherwise
+  refused. The other loop restrictions (no branch in the last three words, no shared end word) apply unchanged.
+- **Refused:** Type 7 with a condition, a compute, DAG2 or a non-zero blank bit; Type 13 with LCE, FOREVER or any code
+  outside the six; a condition loop without a bound, a bound < 1, a bound on a word that is no such loop.
+
+Unit checks (`module.cycles.probeext.{modify,forms,dot,reject,mutation}`, programs assembled by `lab-asm --probe-ext`,
+hand-counted): MODIFY then DAG use 7, MODIFY then compute 6, DAG write then MODIFY 7, MODIFY then `DM(_out0, I7) =
+STKY` 7; P1 four Type 14 stores 8, four Type 15 stores 8, Type 15 at entry 5; P2 taken longer 8, fall-through longer 8;
+P4 7; a raw Type 3 load into I2 then DAG use 7 (6 with R1); condition loops: 3 words N = 1/4/7: 8/17/26 (+3 per pass for
+N = 1…8), 2 words N = 2: 11, 1 word N = 5: 12, MODIFY at e with DAG use at b, N = 3: 16, outer condition loop around
+a counted loop 22, counted loop around a condition loop 26; 5 source refusals and 7 raw-word refusals. The mutation
+check rebuilds the model with each of 8 wrong rules (MODIFY not a write / not a use / 2 cycles, condition loop counted
+once, no short overhead, conditional jump taken path only, non-delayed jump without +2, Type 3 DAG load not a write) and
+requires that each breaks at least one hand count.
+
+**T3 round 3 probes** (coordinator-owned, not edited; sources of coord/t3r3 `e2fc00e`, taken with `git show` into a
+scratch dir; `lab-asm --probe-ext --format obj`, then `writer/write_kernel_module.py OBJ ABI OUT.dsp [--trip]`; TEST):
+
+| probe | words | `--trip` | stalls (words) | loop | syncCycles |
+|---|---|---|---|---|---|
+| t3_lcnt | 63 | `25=3` (`LCNTR = R0`, R0 clamped to 1..3) | 26 (loop start after the MODIFY at e, every pass) | 3 words, pass 4 | 72 |
+| t3_modw | 32 | — | 17 (MODIFY after the I1 load) | — | 33 |
+| t3_dot | 34 | `20=8` (DO UNTIL EQ, at most k + 3 = 6 passes) | — | 3 words, pass 3 | 55 |
+| t3_dote1 | 34 | `20=8` | — | 3 words, pass 3 | 55 |
+| t3_dot4 | 35 | `20=8` | — | 4 words, pass 4 | 63 |
+| t3_dag7 | 15 | — | — | — | 15 |
+
+The bound 8 for the dot probes is the coordinator's (above the 6 passes the probe can run); with `20=6` each would
+declare 6 (t3_dot, t3_dote1) or 8 (t3_dot4) cycles less. At the base `9a2e675` (before the review) t3_cb7 gave 22,
+t3_modw 33, t3_lcnt 61 (`19=3`), t3_dot 32 (`10=4`), and all 13 listed modules built.

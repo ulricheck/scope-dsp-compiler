@@ -97,6 +97,13 @@ if(TARGET lab-asm)
     set_tests_properties(module.kmod.${_c} PROPERTIES TIMEOUT 600)
   endforeach()
   set_tests_properties(module.kmod.upstream PROPERTIES SKIP_RETURN_CODE 77)
+  # Flow cycle model on the probe-only forms P1-P5 (D-040, include/lab/PROBE-EXT.md), via lab-asm --probe-ext
+  foreach(_c IN ITEMS modify forms dot reject mutation)
+    add_test(NAME module.cycles.probeext.${_c}
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_probeext_cycles.py ${_c} --asm $<TARGET_FILE:lab-asm>
+                     --work ${_mod_out}/t_cycles.probeext.${_c})
+    set_tests_properties(module.cycles.probeext.${_c} PROPERTIES TIMEOUT 300)
+  endforeach()
   foreach(_c IN ITEMS upstream link rack)
     add_test(NAME module.kmod.${_c}_fork
              COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py ${_c} --asm $<TARGET_FILE:lab-asm>

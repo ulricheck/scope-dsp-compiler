@@ -23,12 +23,26 @@ in assembler/ENCODING.md, TR pp. A-32..A-77) and walks the control-flow graph:
 - N is the immediate LCNTR value (Type 12, DATA 39-24) or, for LCNTR = ureg,
   an upper bound given by the caller (`trips`, keyed by the word index of the
   DO). A register count without a bound is refused (HYP-C2: the bound is taken
-  from the kernel's guard, documented per kernel in kernels/modules.tsv).
+  from the kernel's guard, documented per kernel in kernels/modules.tsv);
+- a condition loop DO <label> UNTIL cond (Type 13, probe-only form P5 of
+  include/lab/PROBE-EXT.md; TERM EQ NE LT GE LE GT) has no static trip count:
+  it needs a caller bound N on its passes (`trips`, HYP-C2) and costs 1 + N x
+  the worst single pass, the worst case over 1..N passes (UM pp. 3-25/3-26:
+  the exit of a loop of >= 3 words has no overhead). 1- and 2-word condition
+  loops add 2 cycles for every N (HYP-C4, conservative). An outer condition
+  loop must end at least two words after an inner loop (UM p. 3-30);
+- MODIFY (Ia, Mb) (Type 7, probe-only form P3) costs 1, is a DAG use (a modify
+  instruction, UM pp. 4-16, 13-4) and is counted as a DAG write (HYP-C3,
+  conservative: the UM names only DAG register loads);
+- stores of ASTAT, STKY, CURLCNTR, LCNTR (Types 14/15, probe-only P1) cost 1
+  (read latency 0, UM Tables 3-2/3-3); a conditional Type 3 access (P4) costs
+  1 on both outcomes, and a conditional jump takes the worse of both outcomes.
 
 The model refuses what it cannot bound: backward branches (loops only through
 DO UNTIL), branches into or out of a loop body, branches in the last three
 words of a loop or in a delay slot, recursion, conditional exits, PM data
-accesses, Type 1/5/7/10/13/16/18-20 words, a zero loop count and any path that
+accesses, Type 1/5/10/16/18-20 words, Type 7 other than MODIFY (Ia, Mb), Type 13
+with another termination code, a zero loop count and any path that
 falls off the end of the code. All costs assume internal memory with no block
 conflict (cycle_model.CONDITIONS, checked at link time by check_placement).
 """
@@ -39,6 +53,8 @@ import json
 import sys
 
 COND_TRUE = 31
+# DO UNTIL termination codes accepted for Type 13 (UM Table 3-4, pp. 3-13..3-15; PROBE-EXT.md P5)
+TERM_ALLOWED = {0: "EQ", 1: "LT", 2: "LE", 16: "NE", 17: "GE", 18: "GT"}
 
 
 class FlowError(Exception):
@@ -85,8 +101,21 @@ def classify(i: int, w: int, reloc: dict | None, n: int) -> dict:
     elif 0x40 <= top <= 0x5F:
         if _bits(w, 32, 32):
             raise FlowError(f"word {i}: Type 3 PM data access not modelled")
-        ins["form"] = "T3 DM(Ik, Mk) access"
+        cond = _bits(w, 37, 33)
+        # A conditional access (P4) costs the same whether or not it executes (UM p. 13-1); a load
+        # into an I/M/L/B register is a DAG write (UM p. 4-16), counted even when COND may be false.
+        ins["form"] = "T3 DM(Ik, Mk) access" + ("" if cond == COND_TRUE else " (conditional)")
         ins["dag_use"] = True
+        ins["dag_write"] = not _bits(w, 31, 31) and _is_dag_ureg(_bits(w, 30, 23))
+    elif top == 0x04:
+        # Type 7, TR pp. A-42/A-43: only the probe form MODIFY (Ia, Mb) (PROBE-EXT.md P3)
+        if _bits(w, 38, 38) or _bits(w, 37, 33) != COND_TRUE or _bits(w, 22, 0) or _bits(w, 39, 39) \
+                or _bits(w, 26, 23):
+            raise FlowError(f"word {i}: Type 7 is modelled only as MODIFY (Ia, Mb) (DAG1, no condition, "
+                            "no compute)")
+        ins["form"] = f"T7 MODIFY (I{_bits(w, 32, 30)}, M{_bits(w, 29, 27)})"
+        ins["dag_use"] = True       # a modify instruction uses the DAG (UM pp. 4-16, 13-4)
+        ins["dag_write"] = True     # HYP-C3: its update of Ia is counted as a DAG register write
     elif 0x60 <= top <= 0x7F:
         if top & 1 or _bits(w, 44, 44):
             raise FlowError(f"word {i}: Type 4 PM data access not modelled")
@@ -129,6 +158,17 @@ def classify(i: int, w: int, reloc: dict | None, n: int) -> dict:
             ins["count_reg"] = _bits(w, 39, 32)
         if not i < ins["end"] < n:
             raise FlowError(f"word {i}: loop end {ins['end']} not after the DO inside the code")
+    elif top == 0x0E:
+        # Type 13, TR pp. A-60/A-61: DO <label> UNTIL cond (PROBE-EXT.md P5), relative addressing
+        term = _bits(w, 37, 33)
+        if _bits(w, 39, 38) or _bits(w, 32, 24):
+            raise FlowError(f"word {i}: Type 13 with non-zero blank bits")
+        if term not in TERM_ALLOWED:
+            raise FlowError(f"word {i}: DO UNTIL termination code {term} not modelled (EQ NE LT GE LE GT only)")
+        ins.update(kind="do", form=f"T13 DO UNTIL {TERM_ALLOWED[term]}", term=term,
+                   end=i + _sext(_bits(w, 23, 0), 24))
+        if not i < ins["end"] < n:
+            raise FlowError(f"word {i}: loop end {ins['end']} not after the DO inside the code")
     else:
         raise FlowError(f"word {i}: instruction type (top byte 0x{top:02x}) not covered by the model")
     return ins
@@ -154,7 +194,15 @@ def model_words(words: list[int], relocs: list[dict], trips: dict[int, int] | No
         if x["kind"] != "do":
             continue
         i, e = x["idx"], x["end"]
-        if "count" in x:
+        if "term" in x:
+            # condition loop: no static trip count; the caller bounds the passes (HYP-C2)
+            if i not in trips:
+                raise FlowError(f"word {i}: DO UNTIL {TERM_ALLOWED[x['term']]} needs a pass-count bound "
+                                f"(trips {i}=N)")
+            nmax, nmin, src = trips.pop(i), 1, "pass bound (HYP-C2)"
+            if nmax < 1:
+                raise FlowError(f"word {i}: trip bound must be >= 1")
+        elif "count" in x:
             if x["count"] == 0:
                 raise FlowError(f"word {i}: LCNTR = 0 is not modelled")
             nmax, nmin, src = x["count"], x["count"], "immediate"
@@ -167,9 +215,10 @@ def model_words(words: list[int], relocs: list[dict], trips: dict[int, int] | No
         for k in range(max(i + 1, e - 2), e + 1):
             if ins[k]["kind"] in control - {"do"}:
                 raise FlowError(f"word {k}: branch in the last three words of the loop at {i} (UM p. 3-27)")
-        loops[i] = {"do": i, "end": e, "length": e - i, "max": nmax, "min": nmin, "source": src}
+        loops[i] = {"do": i, "end": e, "length": e - i, "max": nmax, "min": nmin, "source": src,
+                    "type": "condition" if "term" in x else "counter"}
     if trips:
-        raise FlowError(f"trip bounds for words without LCNTR = ureg: {sorted(trips)}")
+        raise FlowError(f"trip bounds for words without LCNTR = ureg or DO UNTIL cond: {sorted(trips)}")
     spans = sorted((lp["do"], lp["end"]) for lp in loops.values())
     for a0, a1 in spans:
         for b0, b1 in spans:
@@ -177,6 +226,9 @@ def model_words(words: list[int], relocs: list[dict], trips: dict[int, int] | No
                 raise FlowError(f"loops at {a0} and {b0} overlap without nesting")
             if (a0, a1) != (b0, b1) and a1 == b1:
                 raise FlowError(f"nested loops at {a0} and {b0} end on the same word (UM p. 3-27)")
+            if a0 < b0 and b1 <= a1 and loops[a0]["type"] == "condition" and b1 > a1 - 2:
+                raise FlowError(f"condition loop at {a0} must end at least two words after the inner loop at "
+                                f"{b0} (UM p. 3-30)")
 
     def body_of(k):            # innermost loop whose body contains k
         best = None
@@ -265,7 +317,15 @@ def model_words(words: list[int], relocs: list[dict], trips: dict[int, int] | No
         else:  # do
             lp = loops[k]
             body = best(k + 1, ("body", k, lp["end"]))
-            short = 2 if (lp["length"] == 1 and lp["min"] <= 2) or (lp["length"] == 2 and lp["min"] == 1) else 0
+            if lp["type"] == "condition":
+                # HYP-C4: a 1- or 2-word condition loop may abort two fetches at exit (UM pp. 3-30..3-32
+                # describe the extra passes, not the exit cycles), so +2 is added for every pass count;
+                # loops of >= 3 words exit without overhead (UM p. 3-26, Table 3-10). Worst case over
+                # n = 1..N passes: n x pass + overhead is largest at n = N.
+                short = 2 if lp["length"] <= 2 else 0
+            else:
+                short = 2 if (lp["length"] == 1 and lp["min"] <= 2) or (lp["length"] == 2 and lp["min"] == 1) \
+                    else 0
             lp["pass_max"], lp["short_overhead"] = body, short
             r = c + lp["max"] * body + short + best(lp["end"] + 1, ctx)
         active.discard(key)
@@ -291,7 +351,13 @@ def model_words(words: list[int], relocs: list[dict], trips: dict[int, int] | No
             "loops": "UM pp. 3-28/3-29, 13-4: zero overhead, +2 for 1-word loops with N <= 2 and 2-word loops "
                      "with N = 1",
             "entry": "HYP-C1: the predecessor of word 0 is assumed to write a DAG register",
-            "trip_bounds": "HYP-C2: LCNTR = ureg bounds come from the kernel list (kernels/modules.tsv)",
+            "trip_bounds": "HYP-C2: LCNTR = ureg and DO UNTIL cond bounds come from the caller (kernel list "
+                           "kernels/modules.tsv, or --trip for probes)",
+            "condition_loops": "UM pp. 3-25/3-26, 3-30: DO UNTIL cond costs 1 + N x worst pass (N = caller "
+                               "bound on passes); HYP-C4: +2 for 1- and 2-word condition loops",
+            "modify": "UM pp. 4-16, 13-4: MODIFY (Ia, Mb) is a DAG use; HYP-C3: also counted as a DAG write",
+            "system_register_reads": "UM Tables 3-2/3-3 (pp. 3-8/3-9): ASTAT, STKY, CURLCNTR, LCNTR read "
+                                     "latency 0; a store of them is an ordinary 1-cycle Type 14/15 store",
         },
     }
 
