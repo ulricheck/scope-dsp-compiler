@@ -1,0 +1,8 @@
+# SHARC Lab T3 round 3 probe (original): DO UNTIL EQ.
+kernel t3_dot
+code_base 0x9000
+ret_sync 0x8192
+slot 0 k sync_in i32 0xC100
+slot 1 w state_array i32 0xC200 20
+slot 2 passes sync_out i32 0xC102
+slot 3 r1 sync_out i32 0xC104

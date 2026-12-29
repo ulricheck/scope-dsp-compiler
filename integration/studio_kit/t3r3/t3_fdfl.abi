@@ -1,0 +1,18 @@
+# SHARC Lab T3 round 3 probe (original): field-op flags.
+kernel t3_fdfl
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x sync_in i32 0xC100
+slot 1 y sync_in i32 0xC102
+slot 2 z sync_in i32 0xC104
+slot 3 a_pass sync_out i32 0xC106
+slot 4 a_dep sync_out i32 0xC108
+slot 5 a_dse sync_out i32 0xC10A
+slot 6 a_ext sync_out i32 0xC10C
+slot 7 a_xse sync_out i32 0xC10E
+slot 8 a_ord sync_out i32 0xC110
+slot 9 dep sync_out i32 0xC112
+slot 10 dse sync_out i32 0xC114
+slot 11 ext sync_out i32 0xC116
+slot 12 xse sync_out i32 0xC118
+slot 13 ord sync_out i32 0xC11A

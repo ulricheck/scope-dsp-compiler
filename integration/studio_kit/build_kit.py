@@ -38,6 +38,7 @@ from pathlib import Path
 root, labasm, encode, probe, fork_tools, out = (Path(p) for p in sys.argv[1:7])
 T2B = len(sys.argv) > 8 and sys.argv[7] == "--t2b"
 T3 = len(sys.argv) > 8 and sys.argv[7] == "--t3"
+PROBE_EXT = set()  # T3 modules assembled with lab-asm --probe-ext (D-040)
 T3DIR = (sys.argv[9] if len(sys.argv) > 9 else "t3") if T3 else None  # integration/studio_kit/<T3DIR>: t3 (round 1), t3r2
 V11PROBE = Path(sys.argv[8]) if (T2B or T3) else None
 MODE1_CARD = 0x000014FC  # lab::v11::mode1_pulsar2 (D-034, OBS T2b)
@@ -230,7 +231,7 @@ def main():
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
     mt = modules_tsv()
-    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ("D-038" if T3DIR == "t3r2" else "D-036") if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
+    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
           "fork_pin": ({"commit": "unpinned (offline replay only)", "files": {}} if str(fork_tools) == "-" else
                        {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}})}
@@ -276,13 +277,17 @@ def main():
         from v11run import ModuleRunner
         mr = ModuleRunner(str(root), str(V11PROBE), str(work / "v11"))
         lst = root / "integration/studio_kit" / T3DIR / "modules.txt"
-        names = lst.read_text().split() if lst.exists() else ["t3_shift", "t3_bit", "t3_fd", "t3_fix"]
-        kernels = [(k, "integration/studio_kit/%s/%s.s" % (T3DIR, k), "integration/studio_kit/%s/%s.abi" % (T3DIR, k), "-")
-                   for k in names]
+        # modules.txt: one module per line, optionally followed by "probe-ext" (assembled with lab-asm --probe-ext,
+        # include/lab/PROBE-EXT.md, D-040; lab::v11 cannot run such a module, so its rows are record-only)
+        lines = [l.split() for l in lst.read_text().splitlines() if l.strip()] if lst.exists() else \
+            [[k] for k in ("t3_shift", "t3_bit", "t3_fd", "t3_fix")]
+        PROBE_EXT.update(l[0] for l in lines if "probe-ext" in l[1:])
+        kernels = [(l[0], "integration/studio_kit/%s/%s.s" % (T3DIR, l[0]), "integration/studio_kit/%s/%s.abi" % (T3DIR, l[0]), "-")
+                   for l in lines]
     else:
         kernels = [(k, mt[k][1], mt[k][2], mt[k][3]) for k in T2]
     for k, src, abip, trips in kernels:
-        (work / f"{k}.json").write_text(sh(labasm, "--format", "obj", root / src))
+        (work / f"{k}.json").write_text(sh(labasm, *(["--probe-ext"] if k in PROBE_EXT else []), "--format", "obj", root / src))
         targs = [] if trips == "-" else sum((["--trip", t] for t in trips.split(",")), [])
         name = f"{k}.dsp" if T3 else f"lab_{k}.dsp"
         sh(py, "-B", root / "module/writer/write_kernel_module.py", work / f"{k}.json", root / abip, KIT / "modules" / name,

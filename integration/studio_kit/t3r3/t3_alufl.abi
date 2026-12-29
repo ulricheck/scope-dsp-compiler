@@ -1,0 +1,15 @@
+# SHARC Lab T3 round 3 probe (original): fixed ALU flags.
+kernel t3_alufl
+code_base 0x9000
+ret_sync 0x8192
+slot 0 a sync_in i32 0xC100
+slot 1 b sync_in i32 0xC102
+slot 2 s_in sync_out i32 0xC104
+slot 3 a_sub sync_out i32 0xC106
+slot 4 a_add sync_out i32 0xC108
+slot 5 a_sbc sync_out i32 0xC10A
+slot 6 a_cmp sync_out i32 0xC10C
+slot 7 s_out sync_out i32 0xC10E
+slot 8 sub sync_out i32 0xC110
+slot 9 add sync_out i32 0xC112
+slot 10 sbc sync_out i32 0xC114

@@ -1,0 +1,13 @@
+t3_fix
+t3_shfl probe-ext
+t3_btfl probe-ext
+t3_fdfl probe-ext
+t3_fixfl probe-ext
+t3_alufl probe-ext
+t3_mffl probe-ext
+t3_cb7 probe-ext
+t3_lcnt probe-ext
+t3_par probe-ext
+t3_modw probe-ext
+t3_cmov probe-ext
+t3_dot probe-ext

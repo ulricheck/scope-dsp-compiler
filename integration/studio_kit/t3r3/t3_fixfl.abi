@@ -1,0 +1,17 @@
+# SHARC Lab T3 round 3 probe (original): conversion and float flags.
+kernel t3_fixfl
+code_base 0x9000
+ret_sync 0x8192
+slot 0 a sync_in i32 0xC100
+slot 1 b sync_in f32 0xC102
+slot 2 s_in sync_out i32 0xC104
+slot 3 a_flt sync_out i32 0xC106
+slot 4 a_add sync_out i32 0xC108
+slot 5 a_fix sync_out i32 0xC10A
+slot 6 a_trc sync_out i32 0xC10C
+slot 7 a_mul sync_out i32 0xC10E
+slot 8 s_out sync_out i32 0xC110
+slot 9 fix sync_out i32 0xC112
+slot 10 trunc sync_out i32 0xC114
+slot 11 sum sync_out f32 0xC116
+slot 12 prod sync_out f32 0xC118

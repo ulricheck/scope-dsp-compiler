@@ -1,0 +1,14 @@
+# SHARC Lab T3 round 3 probe (original): bit-op flags.
+kernel t3_btfl
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x sync_in i32 0xC100
+slot 1 p sync_in i32 0xC102
+slot 2 a_pass sync_out i32 0xC104
+slot 3 a_set sync_out i32 0xC106
+slot 4 a_clr sync_out i32 0xC108
+slot 5 a_tgl sync_out i32 0xC10A
+slot 6 a_tst sync_out i32 0xC10C
+slot 7 set sync_out i32 0xC10E
+slot 8 clr sync_out i32 0xC110
+slot 9 tgl sync_out i32 0xC112

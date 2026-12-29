@@ -1,0 +1,16 @@
+# SHARC Lab T3 round 3 probe (original): shifter flags.
+kernel t3_shfl
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x sync_in i32 0xC100
+slot 1 n sync_in i32 0xC102
+slot 2 z sync_in i32 0xC104
+slot 3 a_pass sync_out i32 0xC106
+slot 4 a_lsh sync_out i32 0xC108
+slot 5 a_ash sync_out i32 0xC10A
+slot 6 a_rot sync_out i32 0xC10C
+slot 7 a_orl sync_out i32 0xC10E
+slot 8 lsh sync_out i32 0xC110
+slot 9 ash sync_out i32 0xC112
+slot 10 rot sync_out i32 0xC114
+slot 11 orl sync_out i32 0xC116
