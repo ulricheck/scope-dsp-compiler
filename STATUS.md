@@ -1572,3 +1572,11 @@ Merged through `integration/g2` into main at this commit.
 
 - The run repeats the draft's rows exactly and attributes MVS to a discarded overflowing product. The DOMAIN_V14 G3
   amendment makes mvs = 1. New tests: `integration.studio.t3r4run.flags_v13` and `integration.studio.t3r4run.condl_v13`.
+
+## 2026-12-29 · Contract v0.14 (D-044): INTEGRATED
+
+- Machine lab::v14 (2b034a2) and oracle lab.v14ops.v1 (b2a1867, sha256 d15957f8…) agree on all 5863 rows and 642
+  programs.
+- The round 3 and round 4 hardware records replay on lab::v14 with no difference and no unknown flag left in
+  round 4. Rulings: A14-1 and R14-1.
+- Open (DOMAIN_V14 §6): MVS of a written overflowing product, HV-cb7 (needs read-only IMASK and IRPTL first), HV-lbr.

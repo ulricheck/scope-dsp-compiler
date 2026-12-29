@@ -757,5 +757,14 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - **Amendment (same day, after the corrected round 4 run at 19:25):** the owner ran the released kit after a DSP 3
   reset. t4_mvd attributed MVS = 1 to a discarded overflowing product (MUS, MIS unchanged). G3 now covers both
   signs, with mvs = 1. Both lanes were told of the amendment while implementing.
+- **Integration (same day):** merged oracle b2a1867 and machine 2b034a2.
+  - Rulings: A14-1 (G2 covers immediate counts −31..31; |n| ≥ 32 stays `unsupported_number`) and R14-1 (§5 lists
+    mvs, mus, mis among the G3 flags).
+  - `integration.v14.ops`: lab::v14 equals the oracle on all 5863 rows and 642 programs; 24 programs are
+    unencodable, the same set as v0.13.
+  - The T3 round 3 and round 4 records replay on lab::v14 with no difference and, for round 4, no flag left
+    unknown.
+  - The machine lane's refinement test covers 300000 cases (seed 21065). Lane independence held: neither read the
+    other's folder.
 - **Build script:** build_studio_kit.sh no longer deletes foreign files in build-studio-kit/kit; a results
   tarball the owner copied there was lost to a rebuild on 2026-12-29 (the kept copy was intact).
