@@ -1,0 +1,75 @@
+"""oracle.v13.repeat: byte-identical regeneration, the pinned hash (also under python3.11 / python3.12 when
+installed), the committed oracle/v13/ops.json, seeds, the drawn rows as a prefix, bad arguments, the v0.12
+output unchanged, and Python 3.10 syntax for every v0.13 file."""
+import ast
+import hashlib
+import json
+import shutil
+import subprocess
+import unittest
+
+from common_v13 import ORACLE, ROWS_FILE, gen_v13, run_script
+from test_v12_repeat import SHA as V12_SHA
+
+SHA = "f4d9add1486376b5e89a9499ce9547e5a767063afd5ff522964b3cc5a0c3e302"
+ROWS, PROGRAMS = 12336, 623
+FILES = ("v13_exact.py", "generate_v13.py", "tests/v13_second.py", "tests/common_v13.py",
+         "tests/test_v13_exact.py", "tests/test_v13_second.py", "tests/test_v13_repeat.py",
+         "tests/test_v13_coverage.py", "tests/test_v13_equivalence.py", "tests/test_v13_studio.py")
+
+
+class RepeatV13(unittest.TestCase):
+    def test_pinned_and_committed(self):
+        a = gen_v13()
+        b = run_script("generate_v13.py", "--seed", 21065, "--count", 1024).stdout
+        self.assertEqual(a, b)
+        self.assertEqual(hashlib.sha256(a).hexdigest(), SHA)
+        self.assertEqual(ROWS_FILE.read_bytes(), a)
+        d = json.loads(a)
+        self.assertEqual((len(d["rows"]), len(d["programs"])), (ROWS, PROGRAMS))
+
+    def test_other_python(self):
+        exes = [e for e in (shutil.which("python3.10"), shutil.which("python3.11"), shutil.which("python3.12")) if e]
+        if not exes:
+            self.skipTest("no python3.10 / 3.11 / 3.12 installed")
+        for exe in exes:
+            out = subprocess.run([exe, "-I", "-B", str(ORACLE / "generate_v13.py"), "--seed", "21065", "--count",
+                                  "1024"], capture_output=True, check=True).stdout
+            self.assertEqual(hashlib.sha256(out).hexdigest(), SHA, exe)
+
+    def test_python310_syntax(self):
+        for f in FILES:
+            ast.parse((ORACLE / f).read_text(encoding="utf-8"), filename=f, feature_version=(3, 10))
+
+    def test_documented_hash(self):
+        for f in ("ORACLE.md", "HANDOFF.md"):
+            text = (ORACLE / f).read_text(encoding="utf-8")
+            self.assertIn(SHA, text, f)
+            self.assertIn(f"{ROWS} rows", text, f)
+            self.assertIn(f"{PROGRAMS} programs", text, f)
+
+    def test_seeds_and_prefix(self):
+        self.assertNotEqual(gen_v13(21065, 40), gen_v13(21066, 40))
+        short = json.loads(gen_v13(21065, 40))
+        long = json.loads(gen_v13(21065, 1024))
+        self.assertEqual(short["rows"], long["rows"][:len(short["rows"])])
+        self.assertEqual(short["programs"], long["programs"])
+        base = json.loads(gen_v13(21065, 0))["rows"]
+        self.assertEqual(len(short["rows"]) - len(base), 40)
+        self.assertTrue(all(r["tag"] != "draw" for r in base))
+        self.assertEqual(json.loads(gen_v13(21066, 0))["rows"], base)
+
+    def test_v12_output_unchanged(self):
+        out = run_script("generate_v12.py", "--seed", 21065, "--count", 1024).stdout
+        self.assertEqual(hashlib.sha256(out).hexdigest(), V12_SHA)
+
+    def test_bad_arguments(self):
+        for args in (("--seed", "-1", "--count", "1"), ("--seed", "1", "--count", "-1"),
+                     ("--seed", str(2 ** 64), "--count", "1"), ("--seed", "1")):
+            p = run_script("generate_v13.py", *args, check=False)
+            self.assertNotEqual(p.returncode, 0, args)
+            self.assertEqual(p.stdout, b"", args)
+
+
+if __name__ == "__main__":
+    unittest.main()

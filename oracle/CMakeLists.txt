@@ -110,3 +110,11 @@ foreach(t IN ITEMS exact repeat coverage v11 studio)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v12_${t}.py)
   set_tests_properties(oracle.v12.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
 endforeach()
+
+# Contract v0.13 (D-042): flag rules F1-F11, MODIFY, conditional moves, IF cond JUMP with a compute, DO UNTIL
+# (lab.v13ops.v1, oracle/ORACLE.md "Contract v0.13").
+foreach(t IN ITEMS exact second repeat coverage equivalence studio)
+  add_test(NAME oracle.v13.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v13_${t}.py)
+  set_tests_properties(oracle.v13.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
+endforeach()

@@ -1773,3 +1773,151 @@ computed result dag_out dm_out status_out`: lab.v11ops.v1 (oracle/V11-SCHEMA.md)
   seed 7 and for every v0.12 row with unknown empty.
 - oracle.v12.studio: T3 inputs, 361 outputs on both halves, the not-lifted replay rows, lifted forms
   exercised.
+
+## Contract v0.13 (D-042): flag rules F1-F11, MODIFY, conditional moves, IF cond JUMP with a compute, DO UNTIL (`lab.v13ops.v1`)
+
+Binding semantics: include/lab/DOMAIN_V13.md (with rulings A13-1…A13-6 and row F2i, 75ae906) and
+include/lab/contract_v13.hpp. No file under
+machine/ was read. From integration/ only the observed table t3r3-20261229-142157.tsv (data), the T3 round 3
+probe sources integration/studio_kit/t3r3/*.s and t3r3_model.py (for the probe bodies) were read.
+
+### Files
+
+| Path | Purpose |
+|---|---|
+| v13_exact.py | Primary model: v12_exact plus F1-F11 (sv per F1-F7, FIX/TRUNC ±2³¹, −0 product, discarded overflow), `modify`, conditional dm_load_post / dm_store_post, and a program model (`step`, `run`: pm, pc, slots, PC stack, loop stack with `term`/`ending`; jump_pc6, do_lce, do_lce_r, do_until, nop and every single-instruction op) |
+| generate_v13.py | `python3 -I -B oracle/generate_v13.py --seed S --count N` -> lab.v13ops.v1 on stdout |
+| v13/ops.json | The committed seed-21065 count-1024 output (checked byte-identical by oracle.v13.repeat) |
+| tests/v13_second.py | Second method: the v0.12 second method on a concrete status plus concrete F formulas (ashift sv from the redundant sign bits, field sv from the set of field bit positions, btst bit by bit, FIX ±2³¹ and products from signs), MODIFY as B + (I − B + M) mod L, brute force over the unknown flags; a separate program interpreter whose loop frames keep the e − 2 test outcome as a snapshot |
+| tests/test_v13_{exact,second,repeat,coverage,equivalence,studio}.py | CTest `oracle.v13.*` |
+
+### Canonical output (TEST, Python 3.11.15 and 3.12.3, byte-identical)
+
+~~~bash
+python3 -I -B oracle/generate_v13.py --seed 21065 --count 1024 | sha256sum
+# f4d9add1486376b5e89a9499ce9547e5a767063afd5ff522964b3cc5a0c3e302  (12336 rows, 623 programs)
+~~~
+
+### Format
+
+`{"schema": "lab.v13ops.v1", "mode": "v13-ops", "rows": [...], "programs": [...]}`.
+
+- **rows:** exactly the lab.v12ops.v1 row (keys, order, encodings; ORACLE.md "Contract v0.12"). New: op
+  `modify` (`ireg`, `mreg`; `in` holds only `unknown`; `dag_in` I/M/L/B; `dag_out` the four registers with
+  I updated) and `cond` ≠ always on dm_load_post / dm_store_post. A false condition gives `computed` false,
+  `dag_out` = `dm_out` = {}.
+- **programs:** keys `tag source pm state_in stop_pc max_steps status steps pc state_out`.
+  - `pm`: `[[addr6, word], ...]` in address order; a word is a logical Instruction with every field
+    `op cond rn rx ry ra rs rxa rya ireg mreg imm dag cop else delayed count` (`imm`, `count` 8 hex digits,
+    `cop` an op name or `nop`, `else`/`delayed` booleans). Decoding is not involved.
+  - `state_in` / `state_out`: the full Machine except pm: `r` (16 × hex8), `x` (16 × hex2), `mode1`,
+    `dag` (I0-I7, M0-M7, L0-L7, B0-B7), `status` (hex6), `unknown` (names), `pc` (hex6), `slots`, `target`
+    (hex6, pending_target), `dm`, `regions`, `pc_stack` (hex6, top last), `loop_stack` (innermost last;
+    `end` hex6, `remaining` hex8, `term` cond name, `always` for a counter loop, `ending` boolean).
+  - The outcome is DOMAIN_V2 run(m, stop_pc, max_steps): `status` (ok, step_limit or the error of the
+    failing step), `steps`, `pc`, and `state_out` (after the last successful step). Single-step rows use
+    `stop_pc` = ffffff and `max_steps` = 1, so they end `step_limit` after one step or with the error.
+
+### Sections
+
+Rows (tag): `hand` (61, asserted, including the I after MODIFY / postmodify and one row per A13-1, A13-2, A13-6); F rules `F<k>:<side>`; not
+changed `nc:*`; `B2:<case>`; `B3:<cond>:<true|false|unknown|unsupported>[:<DAG case>]`; `obs:t3r3` (the
+round 3 flag probes as chained rows); `v12:<tag>` (every lab.v12ops.v1 row of oracle/v12/ops.json under
+v0.13, all 6497); `draw` (count rows, SplitMix64 of
+seed ^ 0x5631330000000000, round robin over shift, bit, field, fix, mul0, prec, modify, cmove).
+
+- F1 ashift_r: 11 words × 22 counts (n = 1…256, 2³¹ − 1, 0, −1…−2³¹) under MODE1 0 and 0x14FC:
+  `F1:sv1`, `F1:sv0` (n > 0 without overflow), `F1:nle0`. F2 or_ashift_r: `F2:unknown` (n > 0),
+  `F2:nle0` (−31 ≤ n ≤ 0, sv 0), `F2:le_m32` (n ≤ −32, unknown; A13-1). F2i (A13-2) ashift_i / or_ashift_i:
+  `F2i:pos` (unknown), `F2i:nle0` (0). F3 lshift_r / or_lshift_r: `F3:pos`, `F3:nle0`, `:big` for |n| ≥ 32 (x = 0 included).
+- F4 bclr/bset/btgl and F5 btst_r: p = 0, 1, 5, 31, 32, 33, 63, 64, 127, 128, 255, 256, 2³¹ − 1, −1, −2,
+  −31, −32, −33, −128, −2³¹ on 4 words: `F4:in`/`out`, `F5:inside`/`lifted`.
+- F6 (fdep, fdep_se, or_fdep, fext, fext_se) and F7 (or_fdep_se): 30 specs including len6 = 0 with bit6
+  = 0, 4, 31, 32, 33, 40, 63 and y[31:12] ≠ 0: `F6:len_ge1`, `F6:len0_le32`, `F6:len0_gt32` (unknown),
+  `F7:inside`, `F7:unknown`.
+- F8: FIX/TRUNC of 2³¹ − ½, ±2³¹, −(2³¹ − ½) and neighbours, with avs/ais 0, 1 and unknown, under three
+  MODE1 values; the side (`F8:pos`/`neg`/`inside`) is taken from the result word. BY forms: `F8`.
+- F9: −0 products (mul_f32, multifunction written and discarded), `F9:rnd32_1` still rejected.
+- F10: positive and negative discarded overflowing products with MUL STKY 0, 1, unknown; `F10:neg:q13_2`
+  (ruling Q13-2: negative product with mus/mis known 0 or mixed; the v0.12 L8 rule, a known 0 becomes
+  unknown); `F10:rnd32_1`.
+- F11: 5 + (−5), −5 + 5, the dual-form zero difference (OBS) and other zero sums (HYP).
+- nc: the other `_i` forms (lshift_i, or_lshift_i, rot_i keep V10), rot, FIX above 2³¹, −0 operands, RND32 = 1 L6-L8,
+  the overflowing product written, M = −L, I7 postmodify.
+- B2 MODIFY: linear (also mod 2³²), wrap up, wrap down, inside, M = L, M = −L, |M| > L, I outside, L too
+  large, B + L > 2³², I7, bad registers, MODE1 required-0 bit, non-canonical input.
+- B3: both ops × six conditions × 16 status/unknown states (true, false, unknown-dependent, the D-020
+  unsupported cases), L = 0 and L ≠ 0; false conditions with a failing DAG check (I outside, M = −L,
+  |M| > L, bad address, I7: ok, nothing done); true ones fail; bad_register before the condition.
+
+Programs (tag): `obs:t3r3` (26: t3_par, t3_modw, t3_cmov, t3_dot, t3_dote1, t3_dot4), `B4:*` (427), `B1:*`
+(136), `A13-*` (34, one group per ruling):
+
+- `A13-3:short_body` (imm 0, −1, −2²³, 1, 2: e ≤ P and e < P + 3, bad_sequence), `:before_loop_stack`,
+  `:before_pc_stack`, `:before_nesting` (bad_sequence wins over those limits), `:end_range` (e ≥ 2²⁴ as V7).
+- `A13-4:<error>`: an instruction at e − 2 that is bad_register / unsupported_number / unsupported, with az
+  unknown (unsupported_state at the test) and known (the instruction's own error).
+- `A13-5:counter_ending`, `:until_remaining`, `:until_remaining_ending` (ignored input fields, entered at
+  P + 1 and at e), `:invalid_term` (unsupported_state at the test), `:slot_pending` (no test while a delay
+  slot is pending; az unknown), `:no_slot` (the same Machine with no slot: unsupported_state).
+- `A13-6:modify_<cop|delayed|count|else|dag|cond>` (unsupported), `:modify_ignored`, `:do_until_rx`
+  (unsupported), `:do_until_ignored`.
+
+- `B4:flag_e-<d>:len<n>`: every placement of PASS (the AZ writer), MODIFY (the pass counter) and the
+  halving shift in 3-, 4- and 5-instruction bodies, k = 1…3, so the flag is written at e − 4 … e.
+- `B4:cond:<c>` (HYP conditions): decrement/increment writers, six start values, three bodies.
+- `B4:unknown_at_test` (unsupported_state at the test, the state of that step), `B4:known_at_test` (the
+  same unknown overwritten at e − 3), `B4:unread_unknown`, `B4:cond_state` (D-020 cases at the test).
+- `B4:nest_in_counter`, `B4:counter_in_until`, `B4:until_in_until`; `B4:partial` and `B4:stop_inside`
+  (runs that stop inside a loop, `ending` visible); `B4:step_limit`.
+- Errors: `B4:short_body` (e = P + 1, P + 2: bad_sequence), `B4:field`, `B4:slot`, `B4:end_range`,
+  `B4:loop_stack_full`, `B4:pc_stack_full`, `B4:nesting`, `B4:mode1`, `B4:error_at_e-2`,
+  `B4:branch_in_loop`, `B4:end_top` (the V7 address bound at 0xFFFFFF).
+- `B1:<cond>:<label>`: jump_pc6 with six cops (add_i32, mul_f32, lshift_r, mf_mul_add, fix_f32 to +2³¹,
+  ashift_r overflowing) under the 16 states, targets +2, −2, +5; `:cop_error` (only when taken),
+  `:target_range` (after the compute), `:bad_register` (before the condition), `:delayed` (unsupported),
+  `B1:slot`, `B1:in_loop`, `B1:v6_form` (TRUE and ELSE forms), `B1:prog:<cond>` (the t3_par sequence).
+
+### Rulings applied (A13-1…A13-6, 75ae906)
+
+A13-1 or_ashift_r sv unknown for n ≤ −32 (was Q13-1); A13-2 F2i (ashift_i / or_ashift_i sv unknown for
+n > 0; was Q13-5); A13-3 e < P + 3 incl. e ≤ P bad_sequence at the V7 e ≤ P position (was Q13-3, Q13-4);
+A13-4 the test after MODE1, canonical, pc bound and fetch, before the instruction's checks (as R13-4);
+A13-5 ignored input loop fields, invalid term unsupported_state at the test, no test with a slot pending;
+A13-6 unused modify / do_until fields. Q13-2 (c830698): a negative discarded overflowing product keeps
+the v0.12 L8 rule (mn mv mu mi unknown; mvs mus mis unknown unless already 1).
+
+### Readings (implemented; no open question after ruling Q13-2)
+
+- R13-1 (B3): bad_register (rn > 15, ireg > 7, mreg > 7) before the condition; the condition before every
+  DAG check, I7 included, so a false condition with I7 is ok and does nothing ("a false condition never
+  fails a DAG check").
+- R13-2 (B1): the cop's register fields are checked (bad_register) before bad_sequence, the loop rule and
+  the condition, also when the cop will not execute (DOMAIN_V6 §3, step 0).
+- R13-3 (B1): IF cond JUMP (PC, n) (DB) with a compute and no ELSE is `unsupported` (not lifted; the
+  field-check class of the V6 rule it replaces).
+- R13-4 (B4): step() order: MODE1 check, canonical check, pm fetch (bad_address), the e − 2 test, then
+  the instruction. The test outcome is stored only if the instruction succeeds.
+- R13-5: (superseded by A13-2) the `_i` forms other than F2i keep the V10 sv.
+- R13-6: F8 at +2³¹ writes av = ai = 1 known while avs/ais are unknown unless already 1, as written.
+- R13-7: (superseded by A13-6) modify with cond ≠ always or a set cop/else/delayed/count/dag and DO UNTIL
+  with rx ≠ 0 are `unsupported`; their other fields are ignored.
+- R13-8: pending_target is left as it was when the slots run out (DOMAIN_V2 does not say); no program
+  completes a delayed branch.
+- The T3 round 3 replays start from an all-unknown ASTAT (and STKY except where out0 records it); the
+  probe's own priming instruction (PASS, FLOAT, COMP) makes the flags known. A row the contract rejects
+  (prec_ovf's written overflowing product) makes the flags it would write unknown for the next row.
+
+### Tests
+
+- oracle.v13.exact: top-level keys, row keys/widths/canonical form, hand rows, false conditions change
+  nothing, program format, programs re-run.
+- oracle.v13.second: every row and every program equals the second method; mutations (v0.12 ashift sv,
+  the test after e − 2) are caught.
+- oracle.v13.repeat: pinned hash and counts, committed file, python3.11 / 3.12, Python 3.10 grammar
+  (ast feature_version), seeds, prefix, the v0.12 hash unchanged, bad arguments.
+- oracle.v13.coverage: each F side recomputed from the inputs, the A13 ruling programs, MM-002 and or_ashift changes against
+  v12_exact, F8/F10 values, the not-changed list against v12_exact, B2/B3/B1/B4 items, error classes.
+- oracle.v13.equivalence: DOMAIN_V13 §6 (F2i included) on all 6497 lab.v12ops.v1 rows.
+- oracle.v13.studio: the round 3 inputs, every known flag (2000+ comparisons) and value on both halves,
+  the §1 OBS cells, the form programs' outputs and the DO UNTIL pass counts.
