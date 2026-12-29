@@ -1602,3 +1602,174 @@ in [A8-KERNELS-SCHEMA.md](A8-KERNELS-SCHEMA.md). The files are `a8/<kernel>.tsv`
 written by `generate_a8.py --seed 21065 --count 150 --out oracle/a8`. The primary is `a8_exact.py`
 (Fractions through v3_exact/v8_exact). The second is `tests/a8_second.py` (integers only, with no oracle
 imports). The CTests are `oracle.a8.rows`, `oracle.a8.second` and `oracle.a8.mutation`.
+
+## Contract v0.12 (D-039): lifted domains L1-L10, unknown flags (`lab.v12ops.v1`)
+
+Binding semantics: include/lab/DOMAIN_V12.md and include/lab/contract_v12.hpp at 7b06b53 (D-039 plus the
+coordinator rulings O12-1, O12-2, A12-1, A12-3…A12-6 and D12-1). No file under machine/ was read. From
+integration/ only the two observed T3 tables were read, as OBS data. One attempt to read the T3 probe
+listings was refused by the session's permission check, and they were not read (see "T3 replays").
+
+### Files
+
+| Path | Purpose |
+|---|---|
+| v12_exact.py | Primary model: the v11_exact state plus `unknown` (22-bit mask, Status order), conditions over the unknown az/an/af/av, the flag-group merge, L1-L10 |
+| generate_v12.py | `python3 -I -B oracle/generate_v12.py --seed S --count N` -> lab.v12ops.v1 on stdout |
+| v12/ops.json | The committed seed-21065 count-1024 output (checked byte-identical by oracle.v12.repeat) |
+| tests/v12_second.py | Second method: integer formulas for L1-L10 (big-int shifts, bit loops for ROT and the field ops, (sign, significand, exponent) integers for FIX/TRUNC and zero sums, B + (I − B + M) mod L), v11_exact for every v0.11 case, brute force over the unknown input flags |
+| tests/test_v12_{exact,repeat,coverage,v11,studio}.py | CTest `oracle.v12.exact`, `.repeat`, `.coverage`, `.v11`, `.studio` |
+
+### Canonical output (TEST, Python 3.11.15 and 3.12.3, byte-identical)
+
+~~~bash
+python3 -I -B oracle/generate_v12.py --seed 21065 --count 1024 | sha256sum
+# 59942e27738edc6dfeea91e0e8d7f21e98aad53a812cc5262c53b50ddb46aa17  (6497 rows)
+~~~
+
+### Row (keys in this order)
+
+`tag source op cond rn rx ry ra rs rxa rya ireg mreg imm dag mode1 in dag_in dm_in regions status_in status
+computed result dag_out dm_out status_out`: lab.v11ops.v1 (oracle/V11-SCHEMA.md) with two additions.
+
+- `unknown`: `in` ends with `"unknown": [names]` (the unknown input flags); the `result` of an ok row ends
+  with `"unknown": [names]` (after the instruction; for a false condition, the input list). Names are Status
+  field names in Status order (az av an ac as ai af mn mv mu mi aus avs aos ais mos mvs mus mis sv sz ss),
+  always present, possibly empty. Error rows are as before (`result` null). Status words are canonical,
+  except the `rule:A12-1` rows and two hand rows, which test non-canonical input.
+- `source`: null, or for a T3 replay row `{"table", "module", "tag", "outputs"}`. `outputs` maps observed
+  output columns to what the row gives: `"R5"` is the r field of R5; `"I1-B1"` is I1 after the row minus B1.
+
+### Sections (tag)
+
+1. `hand` (64): rows with an asserted expectation, at least one per L-case, per "not lifted" item, per
+   unknown rule and per ruling.
+2. Seed-independent coverage (MODE1 0x00000000 and 0x00010000; DAG rows 0x00000000 and 0x000014FC):
+   - `rule:O12-1` (38): add_ci_i32 / sub_ci_i32 with ac unknown under true, false and
+     unknown-dependent conditions, and with ac known. `rule:A12-1` (8): non-canonical input, also with a
+     required-0 MODE1 bit, a bad register and a false condition, on ALU, load_imm and DAG ops.
+   - `L<k>:inside` (v0.11 accepts), `L<k>:lifted` (v0.11 rejects, v0.12 accepts), `L<k>:notlifted` (both
+     reject with the same error), `L<k>:rnd32_1` (rejected under RND32 = 1, accepted with RND32 = 0). The
+     side is computed from the outcomes and checked again by oracle.v12.coverage. Values per case:
+     - L1: counts 0, 1, ±31, ±32, ±33, ±40, 63, −64, 0x100, 0x101, 0x1FF, 0xFFFFFF00, 2³¹ − 1, −2³¹, ±255;
+       `_i` counts ±32, 127, −128 (not lifted).
+     - L2: p = 0, 5, 31, 32, 127, 128, −1, −32, 0x100, 0x101, 2³¹ − 1, −2³¹; btst and the `_i` bit ops
+       outside 0…127 (not lifted).
+     - L3: 23 specs (len6 = 0, 1, 31, 32, 33, 40, 63; bit6 + len6 = 32, 33 and more; bit6 ≥ 32;
+       y[31:12] ≠ 0) on 4 words; `_i` fields out of range (not lifted).
+     - L4: FIX/TRUNC (and BY) at 2³¹ − 1, 2³¹ − ½, ±2³¹, −(2³¹ − ½), ±(2³¹ + 1), 2³², with STKY clear,
+       avs set, and all other STKY bits set.
+     - L5: TRUNC (and BY) of −1, −1 ± 2⁻³¹, −(1 − 2⁻²⁴), −½, −¼, −¾, −2⁻¹²⁶, and −2⁻¹²⁷ (tiny: not lifted).
+     - L6: x + (−x) and x − x for 9 pairs, nonzero results next to zero, tiny nonzero sums, −0 and
+       non-N0₄₀ operands, all four multifunction ALU parts with and without the product discarded.
+     - L7: +0 × negative in both orders, the multifunction product written and discarded, −0 operands.
+     - L8: three overflowing products (rn = ra; rn = rs for mf_mul_addsub) with various MUL STKY bits; the
+       largest finite product (inside); tiny and Inf products discarded, an overflow with an ALU
+       rejection, an overflow kept (not lifted).
+     - L9: L = 4 with M = 3, 4, −3, −4, 5; L = 1 and 8; L = 2³¹ − 1 with M = L; I7.
+     - L10: L = 0 (inside); L = 4 with d = +1, −1, +3, −3, ±4; L = 1, 8, 32, 33, 40; I outside; I7.
+   - `unk:*` (251): unknown flags produced (sv an av ai avs ais mn mv mu mi mvs mus mis), absorbed by a later
+     known write (12 writers over 6 unknown sets, one of them all 22 flags), carried by ops that write no
+     flag, unchanged by errors, sticky flags already 1 / 0 / unknown, known 0 and known 1 contributions,
+     and produce-then-absorb chains (`unk:chain:n:j`: the input of row j is the outcome of row j − 1).
+   - `cond:<cond>:<flags>:<same|differ|fixed>` (344): every condition with each of az, an, af, av unknown
+     alone over the 8 assignments of the other three, and pairs and all four over half of them, on 6 probe
+     ops. `same`: one supported outcome (row ok); `differ`: unsupported_state. `cond:<cond>:unread:same`:
+     unknown flags that no condition reads.
+3. `obs:t3` (238), `obs:t3r2` (105): the T3 replays (below).
+4. `v11:<v0.11 tag>` (3161): the regression slice, every row of the pinned v0.11 output (seed 21065, count
+   1024, sha256 fa628380…7b35) that v0.11 does not reject with unsupported_number or unsupported_state,
+   inputs unchanged and `unknown` empty; the generator asserts the v0.11 outcome.
+5. `draw`: `count` rows from SplitMix64(seed ^ 0x5631320000000000), the G1 PRNG of generate.py on a "V12"
+   stream. Kinds go round robin over shift, bit, field, fix, trunc, sum, mul0, prec, dag3, dag4, v11 (a
+   v0.11 draw_row, then an unknown set) and cond.
+   - All kinds except `cond` pick MODE1 from {0, 0, 0x00010000, 0x000014FC, 0x00001800}, a condition
+     (always with probability 2/3), a status (0, all set, or uniform) and, half the time, an unknown set
+     (each of az an af av sv mn mv mu mi avs mvs mus mis aos ac with probability 1/5). The status bits of
+     the unknown flags are cleared, so drawn inputs are canonical.
+   - `cond` draws a condition other than always, each condition flag unknown with probability 1/3, a
+     uniform status and one of the 6 probe ops.
+   - A draw that repeats an earlier row's inputs is drawn again. A shorter count gives a prefix; count 0
+     gives sections 1-4 for any seed.
+
+### Semantics as implemented (v12_exact.py)
+
+- **Order:** MODE1 required-0 bits; then non-canonical input → unsupported_state (A12-1); then the family's
+  v0.11 order: field checks, bad_register, the condition, the carry-in rule (O12-1), the numeric domain
+  with L1-L10 at the place of the old exclusions, memory.
+- **Conditions:** every assignment of the unknown az/an/af/av is evaluated with the DOMAIN_V3 rules,
+  including their unsupported_state cases. Anything but one common supported outcome is unsupported_state.
+- **Flag writes:** each family writes a fixed group with known values: float and fixed ALU ops ALU ASTAT;
+  mul_f32 and mul_ssfr MUL ASTAT; multifunction both (addsub_f32 ALU only); the shifter sv sz ss; memory ops
+  and MODE1 stores none. A known write clears unknown. Flags outside the group keep value and unknown bit,
+  through false conditions and errors too.
+- **Sticky flags (O12-2):** new = old OR contribution on known values. A known 1 gives a known 1, a known 0
+  changes nothing, an unknown contribution keeps a known 1 and otherwise gives unknown.
+- **L-cases:** DOMAIN_V12 §3 as written. Named points:
+  - L3: SE extends from bit w − 1 only when the field is not clipped (k = w, w < 32), so FEXT 28:8 (SE) of
+    a5c3f00f is 0000000a. sv is unknown whenever y is outside the V10 domain, y[31:12] ≠ 0 included (A12-6).
+  - L4: the domain is v = 0 or 2⁻¹²⁶ ≤ |v| ≤ 2³¹; R = ±2³¹ gives an, av unknown (an = 1 for −2³¹), ai
+    unknown, avs and ais unknown unless already 1, az = ac = as = 0, af = 1 (D12-1).
+  - L5: the 2⁻¹²⁶ lower bound stays (A12-5).
+  - L6 dual forms (A12-4): every ALU flag is ORed over the sum and the difference, so −1 ± −1 gives −2 and
+    +0 with az = an = 1.
+  - L8: the product is discarded only when rule 4 (overflow) alone rejects it; a discarded −0 is L7.
+  - L9/L10: the v0.9 check order (I7, L ≤ 2³¹ − 1, B + L ≤ 2³², B ≤ I < B + L, then |M| < L, or M = L for
+    Type 3 only; Type 4 M = L stays unsupported_state, A12-3).
+
+### Readings and rulings
+
+- **R12-1 (schema):** `unknown` is the last key of the `in` and `result` maps and is always present;
+  `source` is an added top-level key. Error rows carry no output unknown list.
+- **R12-2 (modes):** L4/L5 hold under RND32 = 1 too, L6-L8 only at RND32 = 0. Confirmed by DOMAIN_V12 §2
+  "Modes" (7b06b53). Value evidence is OBS at RND32 = 0 only.
+- **R12-3 (dual forms):** first read as "az ORed"; superseded by ruling A12-4 (all flags ORed). The rows
+  were re-checked: an = sign(sum) ∨ sign(difference) was already implemented, and the hand row −1 ± −1
+  now pins az = an = 1.
+- **R12-4 (carried flags):** confirmed by DOMAIN_V12 §1 "Carried flags".
+- **R12-5 (T3 replays):** the probe dataflow is inferred from the observed words, not read (below).
+- **Former open points, now ruled and covered:** O12-1 (carry op with ac unknown → unsupported_state,
+  rows `rule:O12-1`), O12-2 (sticky OR on known values, rows `unk:sticky_known1`, hand rows), A12-1
+  (non-canonical input, rows `rule:A12-1`).
+- **Coverage note (§4, conditions):** some (condition, flag) pairs have only one possible outcome (EQ/NE
+  with only an, af or av unknown never differ; EQ/NE with az, LT/GE with an, LE/GT with az or an always
+  differ). Every possible outcome is covered, and oracle.v12.coverage derives the possible set from the
+  DOMAIN_V3 condition table (v6_exact).
+
+### T3 replays (OBS inputs, R12-5)
+
+- Inputs are the measured words of `integration/studio_kit/observed/t3-20261228-224105.tsv` and
+  `t3r2-20261229-094758.tsv`, copied into generate_v12.T3_IN. oracle.v12.studio re-reads both tables,
+  checks the inputs, and checks every replayed output against both halves (I7 = 0 and 1). MODE1 is the
+  card's 0x000014FC (RND32 = 0), status 0, unknown empty.
+- **The probe dataflow was inferred, not read.** It comes from the observed words and HARDWARE-VALIDATION.md
+  ("T3 round 1", "T3 round 2"). It reproduces all 361 replayed outputs exactly; that is TEST evidence for
+  the inference, not a reading of the listings:
+  - t3_shift (x, y, z): LSHIFT, ASHIFT, ROT x BY y; z OR LSHIFT, z OR ASHIFT.
+  - t3_bit (x, p): BSET, BCLR, BTGL x BY p.
+  - t3_fd (x, y, z): FDEP, FDEP (SE), FEXT, FEXT (SE) x BY y; z OR FDEP, z OR FDEP (SE).
+  - t3_fix (a, b), both rounds: F = FLOAT a; FIX(F + b), TRUNC(F + b), F + b, F × b, FIX F, F (stored
+    words are the r field).
+  - t3_fadd (a, b): s = a + b; s − a; p = a × b; p − a.
+  - t3_prec (f0, f4, f8, f12): `F8 = F0 * F4, F8 = F8 + F12`.
+  - t3_dagc (off, M, L): `R = DM(I1, M1)` from I1 = B + off with L1 = L; out1 = I1' − B, out2 = the word
+    read. B is not in the table; the rows use B = 0xC200 with marker words 0x64 + k at B + k. out3-out6
+    (premodify and the L write, v0.11 forms) are not replayed.
+  - t3_dagi (off, -, L): `R = DM(I1, d)` for d = +1, −1, +3, each from I1 = B + off.
+  - t3_flow (control flow) has no ops row.
+- t3r2 t3_fix prod_pos_m0 (b = 80000000, i.e. −0) is not lifted: its F + b and F × b rows are
+  unsupported_number (the card gives 5 and 80000000), and the FIX/TRUNC rows reading F + b are not
+  generated.
+
+### Tests
+
+- oracle.v12.exact: keys, widths, canonical form, hand rows, every row equal to the second method, false
+  conditions, lifted rows need the formulas, the rulings.
+- oracle.v12.repeat: pinned hash and row count, committed v12/ops.json, python3.11 / 3.12, prefix, seeds,
+  the v0.11 hash unchanged, bad arguments.
+- oracle.v12.coverage: classes against v11_exact, both sides per op and at the bound, the not-lifted list
+  item by item, unknown produced / absorbed / carried / sticky already 1, conditions, counts.
+- oracle.v12.v11: the regression slice equals the v0.11 output and v11_exact; §5 for the v0.11 output of
+  seed 7 and for every v0.12 row with unknown empty.
+- oracle.v12.studio: T3 inputs, 361 outputs on both halves, the not-lifted replay rows, lifted forms
+  exercised.
