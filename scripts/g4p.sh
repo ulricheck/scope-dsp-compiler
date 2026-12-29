@@ -100,7 +100,7 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           module.cycles.probeext.dot module.cycles.probeext.forms module.cycles.probeext.modify module.cycles.probeext.mutation module.cycles.probeext.reject
           integration.probeext.asm integration.studio_kit.t3r3.rehearsal
           integration.studio.t3r3.flags integration.studio.t3r3.model
-          integration.studio_kit.t3r4.rehearsal integration.studio.t3r4.flags_v13 integration.studio.t3r4.condl_v13 integration.studio.t3r4run.flags_v13 integration.studio.t3r4run.condl_v13 contract.v14 contract.v13 integration.v13.ops integration.v13.asm integration.studio.t3r3.flags_v13
+          integration.studio_kit.t3r4.rehearsal integration.studio.t3r4.flags_v13 integration.studio.t3r4.condl_v13 integration.studio.t3r4run.flags_v13 integration.studio.t3r4run.condl_v13 contract.v14 integration.v14.ops integration.studio.t3r3.flags_v14 integration.studio.t3r4.flags_v14 integration.studio.t3r4run.flags_v14 integration.studio.t3r4run.condl_v14 machine.v14.flags machine.v14.refine oracle.v14.exact oracle.v14.repeat oracle.v14.coverage oracle.v14.diff contract.v13 integration.v13.ops integration.v13.asm integration.studio.t3r3.flags_v13
           decoder.v13.valid decoder.v13.invalid decoder.v13.sweep decoder.v13.v11_equiv decoder.v13.fixtures
           assembler.v13.encode assembler.v13.text assembler.v13.fixture assembler.v13.corpus assembler.v13.cli
           machine.v13.flags machine.v13.forms machine.v13.until machine.v13.brute machine.v13.v12same

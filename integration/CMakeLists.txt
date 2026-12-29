@@ -284,6 +284,9 @@ if(TARGET lab_assembler AND TARGET lab_machine AND EXISTS "${PROJECT_SOURCE_DIR}
     add_executable(integration_v13probe v13probe.cpp)  # D-042 (lab::v13: machine, decoder, assembler lanes)
     target_link_libraries(integration_v13probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
     target_compile_options(integration_v13probe PRIVATE -Wall -Wextra -Werror)
+    add_executable(integration_v14probe v14probe.cpp)  # D-044 (lab::v14: machine lane; types and decode v0.13)
+    target_link_libraries(integration_v14probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+    target_compile_options(integration_v14probe PRIVATE -Wall -Wextra -Werror)
   endif()
   add_executable(integration_v10probe v10probe.cpp)
   target_link_libraries(integration_v10probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
@@ -522,6 +525,37 @@ if(TARGET integration_v13probe AND TARGET lab-asm)
     set_tests_properties(integration.studio.t3r4.condl_v13 integration.studio.t3r4run.condl_v13 PROPERTIES TIMEOUT 900)
   endif()
   set_tests_properties(integration.studio.t3r4.flags_v13 integration.studio.t3r4run.flags_v13 PROPERTIES TIMEOUT 900)
+endif()
+
+# Contract v0.14 (D-044): lab.v14ops.v1 through lab::v14, and the T3 round 3/4 records replayed on lab::v14
+# (round 4: no flag may stay unknown).
+if(TARGET integration_v14probe AND TARGET lab-asm)
+  set(_obs ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed)
+  add_test(NAME integration.v14.ops
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v13.py ops --contract 14
+                   --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v14probe>)
+  add_test(NAME integration.studio.t3r3.flags_v14
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r3_compare.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v14probe> ${_obs}/t3r3-20261229-142157.tsv --contract 14)
+  add_test(NAME integration.studio.t3r4.flags_v14
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r3_compare.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v14probe> ${_obs}/t3r4draft-20261229-173158.tsv
+                   --contract 14 --round t3r4)
+  add_test(NAME integration.studio.t3r4run.flags_v14
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r3_compare.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v14probe> ${_obs}/t3r4-20261229-192501.tsv
+                   --contract 14 --round t3r4)
+  set(_t14 integration.v14.ops integration.studio.t3r3.flags_v14 integration.studio.t3r4.flags_v14
+           integration.studio.t3r4run.flags_v14)
+  if(TARGET lab_module_encode AND TARGET integration_v10probe AND TARGET integration_v11probe)
+    add_test(NAME integration.studio.t3r4run.condl_v14
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r4_condl.py ${PROJECT_SOURCE_DIR}
+                     $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                     $<TARGET_FILE:integration_v11probe> $<TARGET_FILE:integration_v14probe> ${_obs}/t3r4-20261229-192501.tsv
+                     ${CMAKE_CURRENT_BINARY_DIR}/studio_t3r4run_condl_v14 --contract 14)
+    list(APPEND _t14 integration.studio.t3r4run.condl_v14)
+  endif()
+  set_tests_properties(${_t14} PROPERTIES TIMEOUT 900)
 endif()
 
 # Contract v0.12 (D-039): the T3 observed tables and the T2 table replayed on lab::v12.

@@ -1,6 +1,8 @@
 """integration.studio.t3r4.condl_v13 (D-043): the round 4 conditional Type 3 probe replayed on lab::v13.
 
-Usage: t3r4_condl.py ROOT LAB_ASM LAB_MODULE_ENCODE V10PROBE V11PROBE V13PROBE OBSERVED.tsv WORK
+Usage: t3r4_condl.py ROOT LAB_ASM LAB_MODULE_ENCODE V10PROBE V11PROBE V13PROBE OBSERVED.tsv WORK [--contract 14]
+
+With --contract 14 (D-044) the probe given as V13PROBE is integration/v14probe and the run is on lab::v14.
 
 Builds the round 4 kit from the committed sources (build_kit.py --t3 V11PROBE t3r4). It checks that t4_condl and
 the t3_fix control are byte-identical to the modules the card ran: the draft kit's hashes are below, and the
@@ -21,7 +23,8 @@ import subprocess
 import sys
 
 root, labasm, encode, v10, v11, v13, obs, work = sys.argv[1:9]
-NAME = "integration.studio.t3r4.condl_v13"
+CONTRACT = sys.argv[sys.argv.index("--contract") + 1] if "--contract" in sys.argv else "13"
+NAME = f"integration.studio.t3r4.condl_v{CONTRACT}"
 RAN = {  # sha256 of the linked modules in the draft kit the card ran (results 20261229-173218)
     "t4_condl.dsp": "c8ee8b3108b1bf88750d45be60cc8912c243ca43b6a645ce0ff31bab22fbe4ec",
     "t3_fix.dsp": "89e7e5da7b46ea35cebd99364da135c67f8fee870af70770b42120f9e1149322",
@@ -54,9 +57,9 @@ for line in open(obs):
     st, out = mr.run(os.path.join(mods, mod), [int(x, 16) for x in ins.split(",")], MODE1)
     rows += 1
     if out is None:
-        fail.append(f"{mod} {tag}: lab::v13 {st}")
+        fail.append(f"{mod} {tag}: lab::v{CONTRACT} {st}")
     elif out != card:
-        fail.append(f"{mod} {tag}: card {card} lab::v13 {out}")
+        fail.append(f"{mod} {tag}: card {card} lab::v{CONTRACT} {out}")
     else:
         print(f"{mod} {tag}: equal ({hv})")
 
