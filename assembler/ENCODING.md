@@ -293,3 +293,55 @@ with a diagnostic.
 The 2337 accepted corpus rows match the TR-derived words bit for bit (2319 before v0.9; the 9 new v1
 rows per table are the Type 3/4/17 rows of f05_memory.asm and f01_moves.asm). Every disagreement with
 asm21k is a row that is rejected on purpose and listed above.
+
+## Probe-only extension (`lab-asm --probe-ext`, D-040, include/lab/PROBE-EXT.md)
+
+These five forms are **not contract forms**. lab-asm accepts them only with `--probe-ext` (API:
+`Options::probe_ext`, `assemble_statement(..., probe_ext = true)`), for hardware probe modules. Without
+the option every one of them is rejected with the same diagnostic as before (pinned in
+`assembler.probeext.reject`), and every other statement assembles byte-identically with or without it.
+The words come from `encode_probe(const ProbeInstruction&)` (`include/lab_assembler/probe_ext.hpp`,
+`src/probe_ext.cpp`), not from `encode()`: the contract encoder still rejects them. A probe item has
+`Item::probe` set; its contract views `ins11` / `ins10` / `ins` hold op 255 / 127 / 63, which name no
+enumerator. All fields below were read from the TR rev 2.0 page renders (PDF page = A-page + 20).
+
+| form | text | TR type, page | bits |
+|---|---|---|---|
+| P1 | `DM(<addr32>) = S` | Type 14, p. A-63 | 47-42 = `000 100`, G 41 = 0, D 40 = 1, UREG 39-32 = S, ADDR 31-0 |
+| P1 | `DM(<data32>, Ia) = S` | Type 15, p. A-66 (syntax A-65) | 47-45 = `101`, G 44 = 0, I 43-41, D 40 = 1, UREG 39-32 = S, DATA 31-0 |
+| P2 | `IF c JUMP (PC, <reladdr6>\|<label>), <compute>` | Type 9 PC-relative, p. A-50 (fields A-50/A-51, function A-48) | 47-40 = `000 01001`, B 39 = 0, A 38 = 0, COND 37-33 = c, RELADDR 32-27, J 26 = 0, E 25 = 0, CI 24 = 0, 23 = 0, COMPUTE 22-0 |
+| P3 | `MODIFY (Ia, Mb)` | Type 7, p. A-42 (fields A-43) | 47-40 = `000 00100`, 39 blank, G 38 = 0, COND 37-33 = TRUE (31), I 32-30, M 29-27, 26-23 blank, COMPUTE 22-0 = 0 |
+| P4 | `IF c Rn = DM(Ia, Mb)`, `IF c DM(Ia, Mb) = Rn` | Type 3, p. A-34 (syntax A-33) | 47-45 = `010`, U 44 = 1, I 43-41, M 40-38, COND 37-33 = c, G 32 = 0, D 31 (0 load, 1 store), UREG 30-23 = Rn, COMPUTE 22-0 = 0 |
+| P5 | `DO <label> UNTIL c` | Type 13 (relative addressing), p. A-60 (fields A-61) | 47-40 = `000 01110`, 39-38 blank, TERM 37-33 = c, 32-24 blank, RELADDR 23-0 |
+
+- **S (UREG, TR Table A-9, p. A-26; bits 7-4 = column, bits 3-0 = row):** ASTAT = 0x7C (0111 1100),
+  STKY = 0x7E (0111 1110), CURLCNTR = 0x67 (0110 0111), LCNTR = 0x68 (0110 1000). MODE1 (0x7B) is the
+  contract form and unchanged; every other system register stays rejected.
+- **G, D, U, B, J, E, A, CI:** TR Table A-5 (pp. A-19…A-22): G 0 = DAG1 or data memory, DMD/D 1 = write,
+  U 1 = postmodify with update (DM(Ia, Mb) is the postmodify spelling, p. A-33), B 0 = jump, J 0 =
+  nondelayed, E 0 = no ELSE.
+- **COND and TERM codes:** TR Table A-5 gives both as 5-bit codes 0-31 (pp. A-20, A-22) and Table A-2
+  (pp. A-13/A-14, "Condition and termination codes (IF & DO UNTIL)") the names; the numbers are in UM
+  Table 3-4 ("Condition and loop termination codes", pp. 3-13…3-15), one numbering for both: EQ 0, LT 1,
+  LE 2, NE 16, GE 17, GT 18, TRUE 31. The two codes that differ between IF and DO UNTIL (15 LCE / NOT
+  LCE, 31 FOREVER / TRUE) are not in the probe set.
+- **P2 COMPUTE:** the same 23-bit field as Types 2/9/11 (TR p. B-2, Appendix B), produced by
+  `encode_compute()` for exactly the existing cop set (`is_compute_op`): no Type 6 immediate shifts, no
+  compute with a data move. A word equals the contract `jump_pc6` + cop word with COND changed from
+  TRUE to c (checked in `assembler.probeext.encode`). Only JUMP, no CALL/RTS, no `(DB)`, no ELSE (an ELSE
+  form is the contract form). The TR states that a compute without ELSE runs in parallel with a
+  conditional jump (p. A-48); what the hardware does is HV-par.
+- **P3:** no condition (also not `IF TRUE`) and no compute: the probe text is exactly `MODIFY (Ia, Mb)`.
+  `MODIFY (Ia, <data32>)` is Type 19 and stays rejected.
+- **P4:** `DM(Ia, Mb)` only (postmodify); `DM(Mb, Ia)`, `DM(Ia, <data6>)`, F registers, DAG2 and any
+  non-R register are rejected. With `IF TRUE` (or no IF) it is the contract v0.9 form, unchanged. A P4
+  word equals the contract `dm_*_post` word with COND changed (checked).
+- **P5:** the end is a label (as `LCNTR = n, DO <label> UNTIL LCE`); RELADDR = label − DO address, 24-bit
+  two's complement, range −0x800000…0x7FFFFF. `DO (PC, n)`, a numeric end, IF, a compute and modifiers are
+  rejected. Like `do_lce`, an end symbol resolves through labels or, in an absolute frame, `--extern`; in
+  `--object` the field holds the raw symbol value; in `--format obj` a label carries no relocation and an
+  extern is rejected.
+- **Operands and relocation:** P1 takes the `DM(...)` address/modifier syntax and ranges of the MODE1
+  stores, including `sym [+|- k]` (abs32 fixup; lab.obj.v1 type 3 relocation, addend in the field). P2/P5
+  labels are PC-relative (pcrel6 / pcrel24) and resolved at assembly. Conditions: EQ NE LT GE LE GT only.
+- **TR ambiguities:** none found for these fields; see HANDOFF.md.

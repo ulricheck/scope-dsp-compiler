@@ -5,7 +5,7 @@ set(LAB_ASM_WARNINGS
   $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Werror>
   $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX>)
 
-add_library(lab_assembler STATIC src/encode.cpp src/assemble.cpp)
+add_library(lab_assembler STATIC src/encode.cpp src/assemble.cpp src/probe_ext.cpp)
 target_include_directories(lab_assembler PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(lab_assembler PUBLIC lab_contract)
 target_compile_features(lab_assembler PUBLIC cxx_std_20)
@@ -81,3 +81,33 @@ else()
   add_test(NAME assembler.v11.decode COMMAND assembler_v11_test decode)
 endif()
 set_tests_properties(assembler.v11.decode PROPERTIES SKIP_RETURN_CODE 77)
+
+# Probe-only extension (include/lab/PROBE-EXT.md, D-040): lab-asm --probe-ext forms P1-P5. encode/text:
+# TR-derived words for every form x register x condition x S, rejections with and without the option,
+# seeded properties; decode: every probe word is still rejected by lab::v11::decode (SKIP without the
+# decoder); cli: lab-asm in every output format against tests/probe_ext_expected.tsv, lab.obj.v1
+# relocations, rejections; normal: every repository source assembles identically with and without the
+# option.
+add_executable(assembler_probeext_test tests/probe_ext.cpp)
+target_link_libraries(assembler_probeext_test PRIVATE lab_assembler)
+set_target_properties(assembler_probeext_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(assembler_probeext_test PRIVATE ${LAB_ASM_WARNINGS})
+foreach(_c IN ITEMS encode text)
+  add_test(NAME assembler.probeext.${_c} COMMAND assembler_probeext_test ${_c} 4040 5000)
+endforeach()
+if(_lab_asm_v11_decode)
+  add_executable(assembler_probeext_decode_test tests/probe_ext.cpp)
+  target_link_libraries(assembler_probeext_decode_test PRIVATE lab_assembler lab_decoder)
+  target_compile_definitions(assembler_probeext_decode_test PRIVATE LAB_ASM_V11_DECODE)
+  set_target_properties(assembler_probeext_decode_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(assembler_probeext_decode_test PRIVATE ${LAB_ASM_WARNINGS})
+  add_test(NAME assembler.probeext.decode COMMAND assembler_probeext_decode_test decode 4040 5000)
+else()
+  add_test(NAME assembler.probeext.decode COMMAND assembler_probeext_test decode)
+endif()
+set_tests_properties(assembler.probeext.decode PROPERTIES SKIP_RETURN_CODE 77)
+foreach(_c IN ITEMS fixture obj reject normal)
+  add_test(NAME assembler.probeext.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/probe_ext.py
+                   ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> ${_c})
+endforeach()

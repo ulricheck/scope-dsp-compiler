@@ -5,6 +5,7 @@
 // accepted syntax and every rejection decision.
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "lab/contract_v9.hpp"
 #include "lab/contract_v10.hpp"
 #include "lab/contract_v11.hpp"
+#include "lab_assembler/probe_ext.hpp"
 
 namespace lab::assembler {
 
@@ -35,6 +37,9 @@ struct Options {
   // Continue after a rejected statement: it keeps its PM slot (word 0, ok = false) so that later
   // labels and addresses stay aligned. Program::ok() is still false.
   bool keep_going = false;
+  // Probe-only extension (include/lab/PROBE-EXT.md, D-040; lab-asm --probe-ext): also accept the
+  // forms P1-P5, which are outside every contract. Off: every statement assembles exactly as before.
+  bool probe_ext = false;
 };
 
 enum class RelocKind {
@@ -78,6 +83,10 @@ struct Item {
   // lab::v9::decode). For a v0.10/v0.11-only op (shifter, MODE1 store) it holds an op value outside lab::v9::Op, so it
   // never equals a v0.9 instruction.
   lab::v9::Instruction ins{};
+  // Set iff the statement is a probe-only form (Options::probe_ext). Then `word` is
+  // encode_probe(*probe), and ins11 / ins10 / ins hold op values that name no enumerator (255 / 127 /
+  // 63), so they never equal a decoded contract instruction.
+  std::optional<ProbeInstruction> probe;
 };
 
 struct Diagnostic {
@@ -104,7 +113,7 @@ Program assemble(std::string_view source, const Options& options = {});
 // plus `labels`. Convenience for tests and probes.
 Item assemble_statement(std::string_view statement, std::uint32_t addr,
                         const std::map<std::string, std::uint32_t>& labels = {},
-                        const Frame& frame = {});
+                        const Frame& frame = {}, bool probe_ext = false);
 
 const char* kind_name(RelocKind k);         // abs24 pcrel24 pcrel6 abs32
 std::string listing(const Program& p);      // "ADDR WORD  line  text" per word, then relocations
