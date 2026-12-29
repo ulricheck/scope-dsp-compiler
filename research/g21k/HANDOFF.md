@@ -361,3 +361,65 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 - **Uncertainty:** the TR has no plain D entry in Table A-5; read 0 / write 1 comes from DMD/PMD (as since v0.9), and asm21k agrees. The Type 15 I-field / DAG pairing (Ia = I0…7 for DM) comes from the syntax and G text, not a table. Decimal operands above 2³¹−1 (`atol`, `lex_yy.c:146`) were not probed.
 - **Blockers:** none.
 - **Next checks:** the decoder lane can diff its v0.11 words against `v11_mode1_fields.tsv` (`m*` rows and `c10_small_data` are `ok` mode1_store(_abs), `c03_r1_i7` is the v0.9 `ok` dm_store, and the other `c*` rows are `unsupported`). The lab assembler must range-check `<addr32>` / `<data32>` itself, since asm21k saturates silently. HV of MODE1 stores is the T2b read-back module (D-033), not this lane.
+
+## D-040 probe-ext P1–P5 (T3 round 3, coordinator): OBS, 2026-12-29
+
+- **Base.** `git merge --ff-only 27281e1` (`coord/t3r3`, "D-040 T3 round 3: PROBE-EXT.md"), on top of lab/g21k `f179cf8`. The fast-forward succeeded.
+- **Inputs:**
+  - AGENTS.md, SPEC.md, `include/lab/PROBE-EXT.md` and D-040;
+  - this lane's v0.11 tooling;
+  - the TR, pp. A-33, A-42, A-48…A-51, A-60, A-63 and A-65 (`pdftotext -layout`).
+- **Independence:** `assembler/` was not read and lab-asm was not run. One exception: a `grep SKIP_RETURN_CODE` over all CMakeLists printed a single CTest-property line from `assembler/CMakeLists.txt`. It contains no encoding.
+- **g21k:** `sergev/g21k` `4a1ac30113973f051941b1b6a4645f8eb1622011`, route-2 build `<projects>/sharc-lab-external/g21k/runall/build-m32` (`a21000` sha256 `17ba9bfd6ea5a7f3…`). It was read only, and nothing was written into `sharc-lab-external/`.
+- **Paths changed** (all under `research/g21k/`):
+  - new:
+    - `build/gen_probe_ext.py` (the probe generator, with `--check`);
+    - `fixtures/probe_ext/*.s` (108 original probes, generated);
+    - `build/assemble_probe_ext.sh`;
+    - `build/probe_ext.py` (TR-only decode, TR word and departures);
+    - `tests/check_probe_ext.py`.
+  - outputs: `fixtures/probe_ext_{status,words,relocs,symbols,linked,fields,departures}.tsv`. **The fixture is `fixtures/probe_ext_words.tsv`, with 529 word rows.** Of these, 261 are P1–P5 form rows, 197 are NOP fillers that set label distances, and 71 are neighbour or negative words.
+  - edited:
+    - `CMakeLists.txt` (`research.g21k.probeext.{probes,fixture,consistency,fields,findings}`, SKIP_RETURN_CODE 77);
+    - `build/run_all.sh` (it now runs `assemble_probe_ext.sh` last);
+    - BUILD.md (1 line);
+    - REPORT.md ("Probe-ext");
+    - TEST-RESULTS.md (R20);
+    - this file.
+- **Exact asm21k invocation**, per probe K in one `--network none` container `sharc-lab-g21k-multilib:1` (`build/reloc_table.sh`):
+  1. `ADI_DSP=/o/adi asm21k -pp K.s`, then `cp K.cpp K.is`;
+  2. `timeout 20 a21000 -adsp21060 -l -o K.obj K.is`;
+  3. `cdump K.obj`;
+  4. `ld21k -a reloc_lab.ach -o K.exe K.obj reloc_stub.obj`.
+- **Commands:**
+  - `research/g21k/build/assemble_probe_ext.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>`: run twice from fresh directories, and all 7 tables "same";
+  - `python3 -B -I research/g21k/tests/check_probe_ext.py . {probes|fixture|consistency|fields|findings}`: 4 pass, and `fixture` exits 77 without the toolchain. With `LAB_G21K_BUILD=…/build-m32`, `fixture` passes ("all 7 tables byte-identical"). Hand mutations fail as expected: one word in `probe_ext_words.tsv` (consistency, fields and findings fail), one agree cell in fields (fields fails), and one edited probe source (probes fails).
+- **`CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 100% passed, 0 failed out of 542** (521 run and passed, 21 skipped). The skips are 20 by design (module upstream/fork/rack, studio-kit rehearsals) plus `research.g21k.probeext.fixture`, which exits 77 because `LAB_G21K_BUILD` is unset. `research.g21k.probeext.{probes,consistency,fields,findings}` pass.
+- **Results:** 261/261 form rows are equal to the lane's TR encoder, with 0 DISAGREE and no reserved bit set. The field layouts, relocations and departures are in REPORT.md "Probe-ext". These are the departures:
+  - decimal ≥ 2³¹ → 0x7FFFFFFF (TR-valid values; new);
+  - hex > 2³²−1 → 0xFFFFFFFF;
+  - negative Type 14 addresses accepted;
+  - `-2147483649` → 0x80000001;
+  - P2 numeric RELADDR wraps mod 64 (labels out of range are rejected);
+  - P2 to an extern or an undeclared label → RELADDR 0 with no relocation (the undeclared case even links);
+  - ELSE without IF accepted;
+  - P5 `(PC, n)` wraps at 24 bits;
+  - undeclared names become implicit externs (`DO nowhere`, and `MODIFY (I0, M16)` → Type 19 with symbol `M16`);
+  - the label `b0:` hangs a21000.
+
+  No TR-valid form was rejected.
+- **Surprise relative to PROBE-EXT "PC-relative labels resolved at assembly":** asm21k resolves P2 labels at assembly but emits **R_PCRLONG for P5**. Its object field is the label's section offset, and the linked field is label − DO address. That is the same as do_lce (v0.7/G4). Compare lab-asm P5 words with `probe_ext_linked.tsv`, not with the object words.
+- **Evidence:**
+  - OBS/TEST of asm21k: words, relocations, rejects and departures;
+  - DOC: TR field positions;
+  - OBS of the ILP32 lexer: the cause of the decimal saturation (`asm/lex_yy.c:146` `atol`).
+
+  No execution is evidenced.
+- **Uncertainty:**
+  - Table A-5 has no plain D entry, so D read 0 / write 1 is read from DMD/PMD, as since v0.9.
+  - The P2 RELADDR base (the jump's own address) is D-023. Type 13's base is stated by TR A-60.
+  - The 20 s hang is timeout-bounded and appears in two runs. Its message prefix is stable.
+  - Only route 2 was run; routes 1 and 3 were not rerun.
+  - `tr_check.py` misses IF on Type 14. `probe_ext.py` covers this, and the gap is noted in REPORT.
+- **Blockers:** none. No disagreement between asm21k and the TR, so nothing to stop on.
+- **Next check:** the coordinator diffs lab-asm `--probe-ext` words against `probe_ext_fields.tsv`, using column `linked` for relocated rows. It also checks that lab-asm rejects every `x_` text, including those asm21k accepts.

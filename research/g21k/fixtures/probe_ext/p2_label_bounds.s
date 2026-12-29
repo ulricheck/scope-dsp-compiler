@@ -1,0 +1,74 @@
+/* SHARC Lab g21k lane, original synthetic probe-ext (D-040) probe (2026-12-29).
+ * P2 IF cond JUMP (PC, <label>), <compute>: labels at the 6-bit bounds +31 and -32.
+ * Not a kernel; never run. */
+.SEGMENT /PM seg_sync;
+.GLOBAL sync;
+sync:
+lo32:
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        IF LT JUMP (PC, lo32), R1 = LSHIFT R2 BY R3;
+        IF GE JUMP (PC, hi31), R1 = R2 + R3;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+        NOP;
+hi31:
+        NOP;
+.ENDSEG;

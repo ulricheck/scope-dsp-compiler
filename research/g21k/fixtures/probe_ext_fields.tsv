@@ -1,0 +1,530 @@
+source	index	form	text	word	linked	type	cond	g	d	u	i	m	ureg	ureg_name	imm	reladdr	compute	flags	rsv	tr_word	tr_status	agree
+c_p1_loads	0	nbr	ASTAT=DM(0xC106);	107c0000c106	107c0000c106	T14	-	dm	read	-	-	-	7c	ASTAT	0000c106	-	-	-	000000000000	107c0000c106	word	agree
+c_p1_loads	1	nbr	STKY=DM(0xC106,I7);	ae7e0000c106	ae7e0000c106	T15	-	dm	read	-	7	-	7e	STKY	0000c106	-	-	-	000000000000	ae7e0000c106	word	agree
+c_p1_loads	2	nbr	CURLCNTR=DM(0xC106);	10670000c106	10670000c106	T14	-	dm	read	-	-	-	67	CURLCNTR	0000c106	-	-	-	000000000000	10670000c106	word	agree
+c_p1_loads	3	nbr	LCNTR=DM(0xC106,I2);	a4680000c106	a4680000c106	T15	-	dm	read	-	2	-	68	LCNTR	0000c106	-	-	-	000000000000	a4680000c106	word	agree
+c_p1_mode1	0	nbr	DM(0xC106)=MODE1;	117b0000c106	117b0000c106	T14	-	dm	write	-	-	-	7b	MODE1	0000c106	-	-	-	000000000000	117b0000c106	word	agree
+c_p1_mode1	1	nbr	DM(0xC106,I7)=MODE1;	af7b0000c106	af7b0000c106	T15	-	dm	write	-	7	-	7b	MODE1	0000c106	-	-	-	000000000000	af7b0000c106	word	agree
+c_p1_mode1	2	nbr	DM(0xC106)=ASTAT;	117c0000c106	117c0000c106	T14	-	dm	write	-	-	-	7c	ASTAT	0000c106	-	-	-	000000000000	117c0000c106	word	agree
+c_p1_spelling	0	nbr	dm( 0xC106 ) = astat;	117c0000c106	117c0000c106	T14	-	dm	write	-	-	-	7c	ASTAT	0000c106	-	-	-	000000000000	117c0000c106	word	agree
+c_p1_spelling	1	nbr	dm( 0xC106 , i3 ) = stky;	a77e0000c106	a77e0000c106	T15	-	dm	write	-	3	-	7e	STKY	0000c106	-	-	-	000000000000	a77e0000c106	word	agree
+c_p1_spelling	2	nbr	dm(0xc106,i0)=curlcntr;	a1670000c106	a1670000c106	T15	-	dm	write	-	0	-	67	CURLCNTR	0000c106	-	-	-	000000000000	a1670000c106	word	agree
+c_p1_spelling	3	nbr	dm(0xC106)=lcntr;	11680000c106	11680000c106	T14	-	dm	write	-	-	-	68	LCNTR	0000c106	-	-	-	000000000000	11680000c106	word	agree
+c_p2_else	0	nbr	IF EQ JUMP (PC, 5), ELSE R1 = R2 + R3;	09002a001123	09002a001123	T9	EQ	-	-	-	-	-	-	-	-	5	001123	E	000000000000	09002a001123	word	agree
+c_p2_else	1	nbr	IF GT JUMP (PC, 5), ELSE F1 = F2 + F3;	09242a081123	09242a081123	T9	GT	-	-	-	-	-	-	-	-	5	081123	E	000000000000	09242a081123	word	agree
+c_p2_ext	0	nbr	IF EQ JUMP (PC, ret_sync), R1 = R2 + R3;	090000001123	090000001123	T9	EQ	-	-	-	-	-	-	-	-	0	001123	-	000000000000	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	-
+c_p2_mods	0	nbr	IF EQ JUMP (PC, 5) (DB), R1 = R2 + R3;	09002c001123	09002c001123	T9	EQ	-	-	-	-	-	-	-	-	5	001123	J	000000000000	09002c001123	word	agree
+c_p2_mods	1	nbr	IF NE JUMP (PC, 5) (LA), R1 = R2 + R3;	096028001123	096028001123	T9	NE	-	-	-	-	-	-	-	-	5	001123	A	000000000000	096028001123	word	agree
+c_p2_nocop	0	nbr	IF EQ JUMP (PC, 5);	070000000005	070000000005	T8	EQ	-	-	-	-	-	-	-	-	5	-	REL	000000000000	070000000005	word	agree
+c_p2_nocop	1	nbr	IF EQ JUMP (PC, 0x100);	070000000100	070000000100	T8	EQ	-	-	-	-	-	-	-	-	256	-	REL	000000000000	070000000100	word	agree
+c_p2_othercond	0	nbr	IF SV JUMP (PC, 5), R1 = R2 + R3;	090e28001123	090e28001123	T9	SV	-	-	-	-	-	-	-	-	5	001123	-	000000000000	090e28001123	word	agree
+c_p2_othercond	1	nbr	IF NOT SZ JUMP (PC, 5), R1 = R2 + R3;	093028001123	093028001123	T9	NOTSZ	-	-	-	-	-	-	-	-	5	001123	-	000000000000	093028001123	word	agree
+c_p2_othercond	2	nbr	IF AC JUMP (PC, 5), R1 = R2 + R3;	090628001123	090628001123	T9	AC	-	-	-	-	-	-	-	-	5	001123	-	000000000000	090628001123	word	agree
+c_p2_true	0	nbr	JUMP (PC, 5), R1 = R2 + R3;	093e28001123	093e28001123	T9	TRUE	-	-	-	-	-	-	-	-	5	001123	-	000000000000	093e28001123	word	agree
+c_p2_true	1	nbr	JUMP (PC, -32), F1 = F2 + F3;	093f00081123	093f00081123	T9	TRUE	-	-	-	-	-	-	-	-	-32	081123	-	000000000000	093f00081123	word	agree
+c_p3_cond	0	nbr	IF EQ MODIFY (I0, M0);	040000000000	040000000000	T7	EQ	dm	-	-	0	0	-	-	-	-	000000	-	000000000000	040000000000	word	agree
+c_p3_cond	1	nbr	IF GT MODIFY (I7, M1);	0425c8000000	0425c8000000	T7	GT	dm	-	-	7	1	-	-	-	-	000000	-	000000000000	0425c8000000	word	agree
+c_p3_cond_cop	0	nbr	IF NE F1 = F2 + F3, MODIFY (I3, M4);	0420e0081123	0420e0081123	T7	NE	dm	-	-	3	4	-	-	-	-	081123	-	000000000000	0420e0081123	word	agree
+c_p3_cop_first	0	nbr	R1 = R2 + R3, MODIFY (I1, M2);	043e50001123	043e50001123	T7	TRUE	dm	-	-	1	2	-	-	-	-	001123	-	000000000000	043e50001123	word	agree
+c_p3_dag2	0	nbr	MODIFY (I8, M8);	047e00000000	047e00000000	T7	TRUE	pm	-	-	0	0	-	-	-	-	000000	-	000000000000	047e00000000	word	agree
+c_p3_dag2	1	nbr	MODIFY (I15, M15);	047ff8000000	047ff8000000	T7	TRUE	pm	-	-	7	7	-	-	-	-	000000	-	000000000000	047ff8000000	word	agree
+c_p3_dag2	2	nbr	MODIFY (I12, M9);	047f08000000	047f08000000	T7	TRUE	pm	-	-	4	1	-	-	-	-	000000	-	000000000000	047f08000000	word	agree
+c_p3_imm	0	nbr	MODIFY (I0, 3);	160000000003	160000000003	T19	-	dm	-	-	0	-	-	-	00000003	-	-	-	000000000000	160000000003	word	agree
+c_p3_imm	1	nbr	MODIFY (I7, -1);	1607ffffffff	1607ffffffff	T19	-	dm	-	-	7	-	-	-	ffffffff	-	-	-	000000000000	1607ffffffff	word	agree
+c_p4_compute	0	nbr	IF EQ R2 = R3 + R4, R1 = DM(I0, M0);	500000801234	500000801234	T3	EQ	dm	read	1	0	0	01	R1	-	-	001234	-	000000000000	500000801234	word	agree
+c_p4_compute	1	nbr	IF LT F7 = F8 + F9, DM(I1, M1) = R6;	524283081789	524283081789	T3	LT	dm	write	1	1	1	06	R6	-	-	081789	-	000000000000	524283081789	word	agree
+c_p4_freg	0	nbr	IF GE F1 = DM(I0, M0);	502200800000	502200800000	T3	GE	dm	read	1	0	0	01	R1	-	-	000000	-	000000000000	502200800000	word	agree
+c_p4_freg	1	nbr	IF LE DM(I2, M3) = F14;	54c487000000	54c487000000	T3	LE	dm	write	1	2	3	0e	R14	-	-	000000	-	000000000000	54c487000000	word	agree
+c_p4_freg	2	nbr	IF GT DM(I4, M5) = ASTAT;	5964be000000	5964be000000	T3	GT	dm	write	1	4	5	7c	ASTAT	-	-	000000	-	000000000000	5964be000000	word	agree
+c_p4_pm	0	nbr	IF EQ R1 = PM(I8, M8);	500100800000	500100800000	T3	EQ	pm	read	1	0	0	01	R1	-	-	000000	-	000000000000	500100800000	word	agree
+c_p4_pm	1	nbr	IF NE PM(I9, M10) = R2;	52a181000000	52a181000000	T3	NE	pm	write	1	1	2	02	R2	-	-	000000	-	000000000000	52a181000000	word	agree
+c_p4_premod	0	nbr	IF EQ R1 = DM(M0, I0);	400000800000	400000800000	T3	EQ	dm	read	0	0	0	01	R1	-	-	000000	-	000000000000	400000800000	word	agree
+c_p4_premod	1	nbr	IF NE DM(M2, I1) = R5;	42a082800000	42a082800000	T3	NE	dm	write	0	1	2	05	R5	-	-	000000	-	000000000000	42a082800000	word	agree
+c_p4_true	0	nbr	R1 = DM(I0, M0);	503e00800000	503e00800000	T3	TRUE	dm	read	1	0	0	01	R1	-	-	000000	-	000000000000	503e00800000	word	agree
+c_p4_true	1	nbr	DM(I0, M0) = R1;	503e80800000	503e80800000	T3	TRUE	dm	write	1	0	0	01	R1	-	-	000000	-	000000000000	503e80800000	word	agree
+c_p5_back	0	nbr	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+c_p5_back	1	nbr	DO bk0 UNTIL EQ;	0e0000000000	0e0000ffffff	T13	EQ	-	-	-	-	-	-	-	-	-1	-	-	000000000000	0e0000ffffff	word	agree
+c_p5_back	2	nbr	DO self UNTIL NE;	0e2000000002	0e2000000000	T13	NE	-	-	-	-	-	-	-	-	0	-	-	000000000000	0e2000000000	word	agree
+c_p5_ext	0	nbr	DO ret_sync UNTIL EQ;	0e0000000000	0e0000fff192	T13	EQ	-	-	-	-	-	-	-	-	-3694	-	-	000000000000	0e0000fff192	word	agree
+c_p5_lce	0	nbr	DO e1 UNTIL LCE;	0e1e00000001	0e1e00000001	T13	LCE	-	-	-	-	-	-	-	-	1	-	-	000000000000	0e1e00000001	word	agree
+c_p5_lce	1	nbr	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+c_p5_lce	2	nbr	DO e2 UNTIL FOREVER;	0e3e00000003	0e3e00000001	T13	TRUE	-	-	-	-	-	-	-	-	1	-	-	000000000000	0e3e00000001	word	agree
+c_p5_lce	3	nbr	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+c_p5_lce	4	nbr	DO e3 UNTIL SV;	0e0e00000005	0e0e00000001	T13	SV	-	-	-	-	-	-	-	-	1	-	-	000000000000	0e0e00000001	word	agree
+c_p5_lce	5	nbr	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+c_p5_lce	6	nbr	DO e4 UNTIL NOT AC;	0e2600000007	0e2600000001	T13	NOTAC	-	-	-	-	-	-	-	-	1	-	-	000000000000	0e2600000001	word	agree
+c_p5_lce	7	nbr	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+c_p5_pc	0	nbr	DO (PC, 1) UNTIL EQ;	0e0000000001	0e0000000001	T13	EQ	-	-	-	-	-	-	-	-	1	-	-	000000000000	0e0000000001	word	agree
+c_p5_pc	1	nbr	DO (PC, 8) UNTIL NE;	0e2000000008	0e2000000008	T13	NE	-	-	-	-	-	-	-	-	8	-	-	000000000000	0e2000000008	word	agree
+c_p5_pc_max	0	nbr	DO (PC, 0x7FFFFF) UNTIL LT;	0e02007fffff	0e02007fffff	T13	LT	-	-	-	-	-	-	-	-	8388607	-	-	000000000000	0e02007fffff	word	agree
+c_p5_pc_min	0	nbr	DO (PC, -8388608) UNTIL GE;	0e2200800000	0e2200800000	T13	GE	-	-	-	-	-	-	-	-	-8388608	-	-	000000000000	0e2200800000	word	agree
+p1_astat_abs	0	p1	DM(0xC106)=ASTAT;	117c0000c106	117c0000c106	T14	-	dm	write	-	-	-	7c	ASTAT	0000c106	-	-	-	000000000000	117c0000c106	word	agree
+p1_astat_abs	1	p1	DM(0)=ASTAT;	117c00000000	117c00000000	T14	-	dm	write	-	-	-	7c	ASTAT	00000000	-	-	-	000000000000	117c00000000	word	agree
+p1_astat_abs	2	p1	DM(0xFFFFFFFF)=ASTAT;	117cffffffff	117cffffffff	T14	-	dm	write	-	-	-	7c	ASTAT	ffffffff	-	-	-	000000000000	117cffffffff	word	agree
+p1_astat_abs	3	p1	DM(_out0)=ASTAT;	117c00000000	117c0000c010	T14	-	dm	write	-	-	-	7c	ASTAT	0000c010	-	-	-	000000000000	117c0000c010	word	agree
+p1_astat_abs	4	p1	DM(_out0+1)=ASTAT;	117c00000001	117c0000c011	T14	-	dm	write	-	-	-	7c	ASTAT	0000c011	-	-	-	000000000000	117c0000c011	word	agree
+p1_astat_data	0	p1	DM(0,I0)=ASTAT;	a17c00000000	a17c00000000	T15	-	dm	write	-	0	-	7c	ASTAT	00000000	-	-	-	000000000000	a17c00000000	word	agree
+p1_astat_data	1	p1	DM(0xFFFFFFFF,I7)=ASTAT;	af7cffffffff	af7cffffffff	T15	-	dm	write	-	7	-	7c	ASTAT	ffffffff	-	-	-	000000000000	af7cffffffff	word	agree
+p1_astat_data	2	p1	DM(_out0,I7)=ASTAT;	af7c00000000	af7c0000c010	T15	-	dm	write	-	7	-	7c	ASTAT	0000c010	-	-	-	000000000000	af7c0000c010	word	agree
+p1_astat_data	3	p1	DM(_out0+3,I1)=ASTAT;	a37c00000003	a37c0000c013	T15	-	dm	write	-	1	-	7c	ASTAT	0000c013	-	-	-	000000000000	a37c0000c013	word	agree
+p1_astat_data	4	p1	DM(5,I4)=ASTAT;	a97c00000005	a97c00000005	T15	-	dm	write	-	4	-	7c	ASTAT	00000005	-	-	-	000000000000	a97c00000005	word	agree
+p1_astat_ireg	0	p1	DM(0xC106,I0)=ASTAT;	a17c0000c106	a17c0000c106	T15	-	dm	write	-	0	-	7c	ASTAT	0000c106	-	-	-	000000000000	a17c0000c106	word	agree
+p1_astat_ireg	1	p1	DM(0xC106,I1)=ASTAT;	a37c0000c106	a37c0000c106	T15	-	dm	write	-	1	-	7c	ASTAT	0000c106	-	-	-	000000000000	a37c0000c106	word	agree
+p1_astat_ireg	2	p1	DM(0xC106,I2)=ASTAT;	a57c0000c106	a57c0000c106	T15	-	dm	write	-	2	-	7c	ASTAT	0000c106	-	-	-	000000000000	a57c0000c106	word	agree
+p1_astat_ireg	3	p1	DM(0xC106,I3)=ASTAT;	a77c0000c106	a77c0000c106	T15	-	dm	write	-	3	-	7c	ASTAT	0000c106	-	-	-	000000000000	a77c0000c106	word	agree
+p1_astat_ireg	4	p1	DM(0xC106,I4)=ASTAT;	a97c0000c106	a97c0000c106	T15	-	dm	write	-	4	-	7c	ASTAT	0000c106	-	-	-	000000000000	a97c0000c106	word	agree
+p1_astat_ireg	5	p1	DM(0xC106,I5)=ASTAT;	ab7c0000c106	ab7c0000c106	T15	-	dm	write	-	5	-	7c	ASTAT	0000c106	-	-	-	000000000000	ab7c0000c106	word	agree
+p1_astat_ireg	6	p1	DM(0xC106,I6)=ASTAT;	ad7c0000c106	ad7c0000c106	T15	-	dm	write	-	6	-	7c	ASTAT	0000c106	-	-	-	000000000000	ad7c0000c106	word	agree
+p1_astat_ireg	7	p1	DM(0xC106,I7)=ASTAT;	af7c0000c106	af7c0000c106	T15	-	dm	write	-	7	-	7c	ASTAT	0000c106	-	-	-	000000000000	af7c0000c106	word	agree
+p1_curlcntr_abs	0	p1	DM(0xC106)=CURLCNTR;	11670000c106	11670000c106	T14	-	dm	write	-	-	-	67	CURLCNTR	0000c106	-	-	-	000000000000	11670000c106	word	agree
+p1_curlcntr_abs	1	p1	DM(0)=CURLCNTR;	116700000000	116700000000	T14	-	dm	write	-	-	-	67	CURLCNTR	00000000	-	-	-	000000000000	116700000000	word	agree
+p1_curlcntr_abs	2	p1	DM(0xFFFFFFFF)=CURLCNTR;	1167ffffffff	1167ffffffff	T14	-	dm	write	-	-	-	67	CURLCNTR	ffffffff	-	-	-	000000000000	1167ffffffff	word	agree
+p1_curlcntr_abs	3	p1	DM(_out0)=CURLCNTR;	116700000000	11670000c010	T14	-	dm	write	-	-	-	67	CURLCNTR	0000c010	-	-	-	000000000000	11670000c010	word	agree
+p1_curlcntr_abs	4	p1	DM(_out0+1)=CURLCNTR;	116700000001	11670000c011	T14	-	dm	write	-	-	-	67	CURLCNTR	0000c011	-	-	-	000000000000	11670000c011	word	agree
+p1_curlcntr_data	0	p1	DM(0,I0)=CURLCNTR;	a16700000000	a16700000000	T15	-	dm	write	-	0	-	67	CURLCNTR	00000000	-	-	-	000000000000	a16700000000	word	agree
+p1_curlcntr_data	1	p1	DM(0xFFFFFFFF,I7)=CURLCNTR;	af67ffffffff	af67ffffffff	T15	-	dm	write	-	7	-	67	CURLCNTR	ffffffff	-	-	-	000000000000	af67ffffffff	word	agree
+p1_curlcntr_data	2	p1	DM(_out0,I7)=CURLCNTR;	af6700000000	af670000c010	T15	-	dm	write	-	7	-	67	CURLCNTR	0000c010	-	-	-	000000000000	af670000c010	word	agree
+p1_curlcntr_data	3	p1	DM(_out0+3,I1)=CURLCNTR;	a36700000003	a3670000c013	T15	-	dm	write	-	1	-	67	CURLCNTR	0000c013	-	-	-	000000000000	a3670000c013	word	agree
+p1_curlcntr_data	4	p1	DM(5,I4)=CURLCNTR;	a96700000005	a96700000005	T15	-	dm	write	-	4	-	67	CURLCNTR	00000005	-	-	-	000000000000	a96700000005	word	agree
+p1_curlcntr_ireg	0	p1	DM(0xC106,I0)=CURLCNTR;	a1670000c106	a1670000c106	T15	-	dm	write	-	0	-	67	CURLCNTR	0000c106	-	-	-	000000000000	a1670000c106	word	agree
+p1_curlcntr_ireg	1	p1	DM(0xC106,I1)=CURLCNTR;	a3670000c106	a3670000c106	T15	-	dm	write	-	1	-	67	CURLCNTR	0000c106	-	-	-	000000000000	a3670000c106	word	agree
+p1_curlcntr_ireg	2	p1	DM(0xC106,I2)=CURLCNTR;	a5670000c106	a5670000c106	T15	-	dm	write	-	2	-	67	CURLCNTR	0000c106	-	-	-	000000000000	a5670000c106	word	agree
+p1_curlcntr_ireg	3	p1	DM(0xC106,I3)=CURLCNTR;	a7670000c106	a7670000c106	T15	-	dm	write	-	3	-	67	CURLCNTR	0000c106	-	-	-	000000000000	a7670000c106	word	agree
+p1_curlcntr_ireg	4	p1	DM(0xC106,I4)=CURLCNTR;	a9670000c106	a9670000c106	T15	-	dm	write	-	4	-	67	CURLCNTR	0000c106	-	-	-	000000000000	a9670000c106	word	agree
+p1_curlcntr_ireg	5	p1	DM(0xC106,I5)=CURLCNTR;	ab670000c106	ab670000c106	T15	-	dm	write	-	5	-	67	CURLCNTR	0000c106	-	-	-	000000000000	ab670000c106	word	agree
+p1_curlcntr_ireg	6	p1	DM(0xC106,I6)=CURLCNTR;	ad670000c106	ad670000c106	T15	-	dm	write	-	6	-	67	CURLCNTR	0000c106	-	-	-	000000000000	ad670000c106	word	agree
+p1_curlcntr_ireg	7	p1	DM(0xC106,I7)=CURLCNTR;	af670000c106	af670000c106	T15	-	dm	write	-	7	-	67	CURLCNTR	0000c106	-	-	-	000000000000	af670000c106	word	agree
+p1_lcntr_abs	0	p1	DM(0xC106)=LCNTR;	11680000c106	11680000c106	T14	-	dm	write	-	-	-	68	LCNTR	0000c106	-	-	-	000000000000	11680000c106	word	agree
+p1_lcntr_abs	1	p1	DM(0)=LCNTR;	116800000000	116800000000	T14	-	dm	write	-	-	-	68	LCNTR	00000000	-	-	-	000000000000	116800000000	word	agree
+p1_lcntr_abs	2	p1	DM(0xFFFFFFFF)=LCNTR;	1168ffffffff	1168ffffffff	T14	-	dm	write	-	-	-	68	LCNTR	ffffffff	-	-	-	000000000000	1168ffffffff	word	agree
+p1_lcntr_abs	3	p1	DM(_out0)=LCNTR;	116800000000	11680000c010	T14	-	dm	write	-	-	-	68	LCNTR	0000c010	-	-	-	000000000000	11680000c010	word	agree
+p1_lcntr_abs	4	p1	DM(_out0+1)=LCNTR;	116800000001	11680000c011	T14	-	dm	write	-	-	-	68	LCNTR	0000c011	-	-	-	000000000000	11680000c011	word	agree
+p1_lcntr_data	0	p1	DM(0,I0)=LCNTR;	a16800000000	a16800000000	T15	-	dm	write	-	0	-	68	LCNTR	00000000	-	-	-	000000000000	a16800000000	word	agree
+p1_lcntr_data	1	p1	DM(0xFFFFFFFF,I7)=LCNTR;	af68ffffffff	af68ffffffff	T15	-	dm	write	-	7	-	68	LCNTR	ffffffff	-	-	-	000000000000	af68ffffffff	word	agree
+p1_lcntr_data	2	p1	DM(_out0,I7)=LCNTR;	af6800000000	af680000c010	T15	-	dm	write	-	7	-	68	LCNTR	0000c010	-	-	-	000000000000	af680000c010	word	agree
+p1_lcntr_data	3	p1	DM(_out0+3,I1)=LCNTR;	a36800000003	a3680000c013	T15	-	dm	write	-	1	-	68	LCNTR	0000c013	-	-	-	000000000000	a3680000c013	word	agree
+p1_lcntr_data	4	p1	DM(5,I4)=LCNTR;	a96800000005	a96800000005	T15	-	dm	write	-	4	-	68	LCNTR	00000005	-	-	-	000000000000	a96800000005	word	agree
+p1_lcntr_ireg	0	p1	DM(0xC106,I0)=LCNTR;	a1680000c106	a1680000c106	T15	-	dm	write	-	0	-	68	LCNTR	0000c106	-	-	-	000000000000	a1680000c106	word	agree
+p1_lcntr_ireg	1	p1	DM(0xC106,I1)=LCNTR;	a3680000c106	a3680000c106	T15	-	dm	write	-	1	-	68	LCNTR	0000c106	-	-	-	000000000000	a3680000c106	word	agree
+p1_lcntr_ireg	2	p1	DM(0xC106,I2)=LCNTR;	a5680000c106	a5680000c106	T15	-	dm	write	-	2	-	68	LCNTR	0000c106	-	-	-	000000000000	a5680000c106	word	agree
+p1_lcntr_ireg	3	p1	DM(0xC106,I3)=LCNTR;	a7680000c106	a7680000c106	T15	-	dm	write	-	3	-	68	LCNTR	0000c106	-	-	-	000000000000	a7680000c106	word	agree
+p1_lcntr_ireg	4	p1	DM(0xC106,I4)=LCNTR;	a9680000c106	a9680000c106	T15	-	dm	write	-	4	-	68	LCNTR	0000c106	-	-	-	000000000000	a9680000c106	word	agree
+p1_lcntr_ireg	5	p1	DM(0xC106,I5)=LCNTR;	ab680000c106	ab680000c106	T15	-	dm	write	-	5	-	68	LCNTR	0000c106	-	-	-	000000000000	ab680000c106	word	agree
+p1_lcntr_ireg	6	p1	DM(0xC106,I6)=LCNTR;	ad680000c106	ad680000c106	T15	-	dm	write	-	6	-	68	LCNTR	0000c106	-	-	-	000000000000	ad680000c106	word	agree
+p1_lcntr_ireg	7	p1	DM(0xC106,I7)=LCNTR;	af680000c106	af680000c106	T15	-	dm	write	-	7	-	68	LCNTR	0000c106	-	-	-	000000000000	af680000c106	word	agree
+p1_stky_abs	0	p1	DM(0xC106)=STKY;	117e0000c106	117e0000c106	T14	-	dm	write	-	-	-	7e	STKY	0000c106	-	-	-	000000000000	117e0000c106	word	agree
+p1_stky_abs	1	p1	DM(0)=STKY;	117e00000000	117e00000000	T14	-	dm	write	-	-	-	7e	STKY	00000000	-	-	-	000000000000	117e00000000	word	agree
+p1_stky_abs	2	p1	DM(0xFFFFFFFF)=STKY;	117effffffff	117effffffff	T14	-	dm	write	-	-	-	7e	STKY	ffffffff	-	-	-	000000000000	117effffffff	word	agree
+p1_stky_abs	3	p1	DM(_out0)=STKY;	117e00000000	117e0000c010	T14	-	dm	write	-	-	-	7e	STKY	0000c010	-	-	-	000000000000	117e0000c010	word	agree
+p1_stky_abs	4	p1	DM(_out0+1)=STKY;	117e00000001	117e0000c011	T14	-	dm	write	-	-	-	7e	STKY	0000c011	-	-	-	000000000000	117e0000c011	word	agree
+p1_stky_data	0	p1	DM(0,I0)=STKY;	a17e00000000	a17e00000000	T15	-	dm	write	-	0	-	7e	STKY	00000000	-	-	-	000000000000	a17e00000000	word	agree
+p1_stky_data	1	p1	DM(0xFFFFFFFF,I7)=STKY;	af7effffffff	af7effffffff	T15	-	dm	write	-	7	-	7e	STKY	ffffffff	-	-	-	000000000000	af7effffffff	word	agree
+p1_stky_data	2	p1	DM(_out0,I7)=STKY;	af7e00000000	af7e0000c010	T15	-	dm	write	-	7	-	7e	STKY	0000c010	-	-	-	000000000000	af7e0000c010	word	agree
+p1_stky_data	3	p1	DM(_out0+3,I1)=STKY;	a37e00000003	a37e0000c013	T15	-	dm	write	-	1	-	7e	STKY	0000c013	-	-	-	000000000000	a37e0000c013	word	agree
+p1_stky_data	4	p1	DM(5,I4)=STKY;	a97e00000005	a97e00000005	T15	-	dm	write	-	4	-	7e	STKY	00000005	-	-	-	000000000000	a97e00000005	word	agree
+p1_stky_ireg	0	p1	DM(0xC106,I0)=STKY;	a17e0000c106	a17e0000c106	T15	-	dm	write	-	0	-	7e	STKY	0000c106	-	-	-	000000000000	a17e0000c106	word	agree
+p1_stky_ireg	1	p1	DM(0xC106,I1)=STKY;	a37e0000c106	a37e0000c106	T15	-	dm	write	-	1	-	7e	STKY	0000c106	-	-	-	000000000000	a37e0000c106	word	agree
+p1_stky_ireg	2	p1	DM(0xC106,I2)=STKY;	a57e0000c106	a57e0000c106	T15	-	dm	write	-	2	-	7e	STKY	0000c106	-	-	-	000000000000	a57e0000c106	word	agree
+p1_stky_ireg	3	p1	DM(0xC106,I3)=STKY;	a77e0000c106	a77e0000c106	T15	-	dm	write	-	3	-	7e	STKY	0000c106	-	-	-	000000000000	a77e0000c106	word	agree
+p1_stky_ireg	4	p1	DM(0xC106,I4)=STKY;	a97e0000c106	a97e0000c106	T15	-	dm	write	-	4	-	7e	STKY	0000c106	-	-	-	000000000000	a97e0000c106	word	agree
+p1_stky_ireg	5	p1	DM(0xC106,I5)=STKY;	ab7e0000c106	ab7e0000c106	T15	-	dm	write	-	5	-	7e	STKY	0000c106	-	-	-	000000000000	ab7e0000c106	word	agree
+p1_stky_ireg	6	p1	DM(0xC106,I6)=STKY;	ad7e0000c106	ad7e0000c106	T15	-	dm	write	-	6	-	7e	STKY	0000c106	-	-	-	000000000000	ad7e0000c106	word	agree
+p1_stky_ireg	7	p1	DM(0xC106,I7)=STKY;	af7e0000c106	af7e0000c106	T15	-	dm	write	-	7	-	7e	STKY	0000c106	-	-	-	000000000000	af7e0000c106	word	agree
+p2_eq_cops	0	p2	IF EQ JUMP (PC, 5), F1 = F2 + F3;	090028081123	090028081123	T9	EQ	-	-	-	-	-	-	-	-	5	081123	-	000000000000	090028081123	word	agree
+p2_eq_cops	1	p2	IF EQ JUMP (PC, 5), R1 = R2 + R3;	090028001123	090028001123	T9	EQ	-	-	-	-	-	-	-	-	5	001123	-	000000000000	090028001123	word	agree
+p2_eq_cops	2	p2	IF EQ JUMP (PC, 5), R1 = LSHIFT R2 BY R3;	090028200123	090028200123	T9	EQ	-	-	-	-	-	-	-	-	5	200123	-	000000000000	090028200123	word	agree
+p2_eq_cops	3	p2	IF EQ JUMP (PC, 5), F4 = F5 * F6;	090028130456	090028130456	T9	EQ	-	-	-	-	-	-	-	-	5	130456	-	000000000000	090028130456	word	agree
+p2_eq_cops	4	p2	IF EQ JUMP (PC, -32), R1 = R2 + R3;	090100001123	090100001123	T9	EQ	-	-	-	-	-	-	-	-	-32	001123	-	000000000000	090100001123	word	agree
+p2_eq_cops	5	p2	IF EQ JUMP (PC, 31), F1 = F2 + F3;	0900f8081123	0900f8081123	T9	EQ	-	-	-	-	-	-	-	-	31	081123	-	000000000000	0900f8081123	word	agree
+p2_eq_cops	6	p2	IF EQ JUMP (PC, 0), R1 = LSHIFT R2 BY R3;	090000200123	090000200123	T9	EQ	-	-	-	-	-	-	-	-	0	200123	-	000000000000	090000200123	word	agree
+p2_eq_cops	7	p2	IF EQ JUMP (PC, 0x1F), R1 = R2 + R3;	0900f8001123	0900f8001123	T9	EQ	-	-	-	-	-	-	-	-	31	001123	-	000000000000	0900f8001123	word	agree
+p2_ge_cops	0	p2	IF GE JUMP (PC, 5), F1 = F2 + F3;	092228081123	092228081123	T9	GE	-	-	-	-	-	-	-	-	5	081123	-	000000000000	092228081123	word	agree
+p2_ge_cops	1	p2	IF GE JUMP (PC, 5), R1 = R2 + R3;	092228001123	092228001123	T9	GE	-	-	-	-	-	-	-	-	5	001123	-	000000000000	092228001123	word	agree
+p2_ge_cops	2	p2	IF GE JUMP (PC, 5), R1 = LSHIFT R2 BY R3;	092228200123	092228200123	T9	GE	-	-	-	-	-	-	-	-	5	200123	-	000000000000	092228200123	word	agree
+p2_ge_cops	3	p2	IF GE JUMP (PC, 5), F4 = F5 * F6;	092228130456	092228130456	T9	GE	-	-	-	-	-	-	-	-	5	130456	-	000000000000	092228130456	word	agree
+p2_ge_cops	4	p2	IF GE JUMP (PC, -32), R1 = R2 + R3;	092300001123	092300001123	T9	GE	-	-	-	-	-	-	-	-	-32	001123	-	000000000000	092300001123	word	agree
+p2_ge_cops	5	p2	IF GE JUMP (PC, 31), F1 = F2 + F3;	0922f8081123	0922f8081123	T9	GE	-	-	-	-	-	-	-	-	31	081123	-	000000000000	0922f8081123	word	agree
+p2_ge_cops	6	p2	IF GE JUMP (PC, 0), R1 = LSHIFT R2 BY R3;	092200200123	092200200123	T9	GE	-	-	-	-	-	-	-	-	0	200123	-	000000000000	092200200123	word	agree
+p2_ge_cops	7	p2	IF GE JUMP (PC, 0x1F), R1 = R2 + R3;	0922f8001123	0922f8001123	T9	GE	-	-	-	-	-	-	-	-	31	001123	-	000000000000	0922f8001123	word	agree
+p2_gt_cops	0	p2	IF GT JUMP (PC, 5), F1 = F2 + F3;	092428081123	092428081123	T9	GT	-	-	-	-	-	-	-	-	5	081123	-	000000000000	092428081123	word	agree
+p2_gt_cops	1	p2	IF GT JUMP (PC, 5), R1 = R2 + R3;	092428001123	092428001123	T9	GT	-	-	-	-	-	-	-	-	5	001123	-	000000000000	092428001123	word	agree
+p2_gt_cops	2	p2	IF GT JUMP (PC, 5), R1 = LSHIFT R2 BY R3;	092428200123	092428200123	T9	GT	-	-	-	-	-	-	-	-	5	200123	-	000000000000	092428200123	word	agree
+p2_gt_cops	3	p2	IF GT JUMP (PC, 5), F4 = F5 * F6;	092428130456	092428130456	T9	GT	-	-	-	-	-	-	-	-	5	130456	-	000000000000	092428130456	word	agree
+p2_gt_cops	4	p2	IF GT JUMP (PC, -32), R1 = R2 + R3;	092500001123	092500001123	T9	GT	-	-	-	-	-	-	-	-	-32	001123	-	000000000000	092500001123	word	agree
+p2_gt_cops	5	p2	IF GT JUMP (PC, 31), F1 = F2 + F3;	0924f8081123	0924f8081123	T9	GT	-	-	-	-	-	-	-	-	31	081123	-	000000000000	0924f8081123	word	agree
+p2_gt_cops	6	p2	IF GT JUMP (PC, 0), R1 = LSHIFT R2 BY R3;	092400200123	092400200123	T9	GT	-	-	-	-	-	-	-	-	0	200123	-	000000000000	092400200123	word	agree
+p2_gt_cops	7	p2	IF GT JUMP (PC, 0x1F), R1 = R2 + R3;	0924f8001123	0924f8001123	T9	GT	-	-	-	-	-	-	-	-	31	001123	-	000000000000	0924f8001123	word	agree
+p2_label_bounds	0	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	1	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	2	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	3	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	4	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	5	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	6	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	7	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	8	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	9	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	10	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	11	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	12	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	13	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	14	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	15	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	16	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	17	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	18	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	19	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	20	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	21	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	22	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	23	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	24	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	25	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	26	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	27	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	28	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	29	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	30	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	31	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	32	p2	IF LT JUMP (PC, lo32), R1 = LSHIFT R2 BY R3;	090300200123	090300200123	T9	LT	-	-	-	-	-	-	-	-	-32	200123	-	000000000000	090300200123	word	agree
+p2_label_bounds	33	p2	IF GE JUMP (PC, hi31), R1 = R2 + R3;	0922f8001123	0922f8001123	T9	GE	-	-	-	-	-	-	-	-	31	001123	-	000000000000	0922f8001123	word	agree
+p2_label_bounds	34	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	35	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	36	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	37	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	38	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	39	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	40	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	41	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	42	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	43	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	44	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	45	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	46	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	47	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	48	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	49	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	50	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	51	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	52	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	53	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	54	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	55	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	56	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	57	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	58	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	59	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	60	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	61	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	62	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	63	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_label_bounds	64	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_labels	0	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_labels	1	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_labels	2	p2	IF EQ JUMP (PC, back2), R1 = R2 + R3;	0901f0001123	0901f0001123	T9	EQ	-	-	-	-	-	-	-	-	-2	001123	-	000000000000	0901f0001123	word	agree
+p2_labels	3	p2	IF NE JUMP (PC, fwd3), F1 = F2 + F3;	092018081123	092018081123	T9	NE	-	-	-	-	-	-	-	-	3	081123	-	000000000000	092018081123	word	agree
+p2_labels	4	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_labels	5	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_labels	6	p2	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p2_le_cops	0	p2	IF LE JUMP (PC, 5), F1 = F2 + F3;	090428081123	090428081123	T9	LE	-	-	-	-	-	-	-	-	5	081123	-	000000000000	090428081123	word	agree
+p2_le_cops	1	p2	IF LE JUMP (PC, 5), R1 = R2 + R3;	090428001123	090428001123	T9	LE	-	-	-	-	-	-	-	-	5	001123	-	000000000000	090428001123	word	agree
+p2_le_cops	2	p2	IF LE JUMP (PC, 5), R1 = LSHIFT R2 BY R3;	090428200123	090428200123	T9	LE	-	-	-	-	-	-	-	-	5	200123	-	000000000000	090428200123	word	agree
+p2_le_cops	3	p2	IF LE JUMP (PC, 5), F4 = F5 * F6;	090428130456	090428130456	T9	LE	-	-	-	-	-	-	-	-	5	130456	-	000000000000	090428130456	word	agree
+p2_le_cops	4	p2	IF LE JUMP (PC, -32), R1 = R2 + R3;	090500001123	090500001123	T9	LE	-	-	-	-	-	-	-	-	-32	001123	-	000000000000	090500001123	word	agree
+p2_le_cops	5	p2	IF LE JUMP (PC, 31), F1 = F2 + F3;	0904f8081123	0904f8081123	T9	LE	-	-	-	-	-	-	-	-	31	081123	-	000000000000	0904f8081123	word	agree
+p2_le_cops	6	p2	IF LE JUMP (PC, 0), R1 = LSHIFT R2 BY R3;	090400200123	090400200123	T9	LE	-	-	-	-	-	-	-	-	0	200123	-	000000000000	090400200123	word	agree
+p2_le_cops	7	p2	IF LE JUMP (PC, 0x1F), R1 = R2 + R3;	0904f8001123	0904f8001123	T9	LE	-	-	-	-	-	-	-	-	31	001123	-	000000000000	0904f8001123	word	agree
+p2_lt_cops	0	p2	IF LT JUMP (PC, 5), F1 = F2 + F3;	090228081123	090228081123	T9	LT	-	-	-	-	-	-	-	-	5	081123	-	000000000000	090228081123	word	agree
+p2_lt_cops	1	p2	IF LT JUMP (PC, 5), R1 = R2 + R3;	090228001123	090228001123	T9	LT	-	-	-	-	-	-	-	-	5	001123	-	000000000000	090228001123	word	agree
+p2_lt_cops	2	p2	IF LT JUMP (PC, 5), R1 = LSHIFT R2 BY R3;	090228200123	090228200123	T9	LT	-	-	-	-	-	-	-	-	5	200123	-	000000000000	090228200123	word	agree
+p2_lt_cops	3	p2	IF LT JUMP (PC, 5), F4 = F5 * F6;	090228130456	090228130456	T9	LT	-	-	-	-	-	-	-	-	5	130456	-	000000000000	090228130456	word	agree
+p2_lt_cops	4	p2	IF LT JUMP (PC, -32), R1 = R2 + R3;	090300001123	090300001123	T9	LT	-	-	-	-	-	-	-	-	-32	001123	-	000000000000	090300001123	word	agree
+p2_lt_cops	5	p2	IF LT JUMP (PC, 31), F1 = F2 + F3;	0902f8081123	0902f8081123	T9	LT	-	-	-	-	-	-	-	-	31	081123	-	000000000000	0902f8081123	word	agree
+p2_lt_cops	6	p2	IF LT JUMP (PC, 0), R1 = LSHIFT R2 BY R3;	090200200123	090200200123	T9	LT	-	-	-	-	-	-	-	-	0	200123	-	000000000000	090200200123	word	agree
+p2_lt_cops	7	p2	IF LT JUMP (PC, 0x1F), R1 = R2 + R3;	0902f8001123	0902f8001123	T9	LT	-	-	-	-	-	-	-	-	31	001123	-	000000000000	0902f8001123	word	agree
+p2_ne_cops	0	p2	IF NE JUMP (PC, 5), F1 = F2 + F3;	092028081123	092028081123	T9	NE	-	-	-	-	-	-	-	-	5	081123	-	000000000000	092028081123	word	agree
+p2_ne_cops	1	p2	IF NE JUMP (PC, 5), R1 = R2 + R3;	092028001123	092028001123	T9	NE	-	-	-	-	-	-	-	-	5	001123	-	000000000000	092028001123	word	agree
+p2_ne_cops	2	p2	IF NE JUMP (PC, 5), R1 = LSHIFT R2 BY R3;	092028200123	092028200123	T9	NE	-	-	-	-	-	-	-	-	5	200123	-	000000000000	092028200123	word	agree
+p2_ne_cops	3	p2	IF NE JUMP (PC, 5), F4 = F5 * F6;	092028130456	092028130456	T9	NE	-	-	-	-	-	-	-	-	5	130456	-	000000000000	092028130456	word	agree
+p2_ne_cops	4	p2	IF NE JUMP (PC, -32), R1 = R2 + R3;	092100001123	092100001123	T9	NE	-	-	-	-	-	-	-	-	-32	001123	-	000000000000	092100001123	word	agree
+p2_ne_cops	5	p2	IF NE JUMP (PC, 31), F1 = F2 + F3;	0920f8081123	0920f8081123	T9	NE	-	-	-	-	-	-	-	-	31	081123	-	000000000000	0920f8081123	word	agree
+p2_ne_cops	6	p2	IF NE JUMP (PC, 0), R1 = LSHIFT R2 BY R3;	092000200123	092000200123	T9	NE	-	-	-	-	-	-	-	-	0	200123	-	000000000000	092000200123	word	agree
+p2_ne_cops	7	p2	IF NE JUMP (PC, 0x1F), R1 = R2 + R3;	0920f8001123	0920f8001123	T9	NE	-	-	-	-	-	-	-	-	31	001123	-	000000000000	0920f8001123	word	agree
+p3_i0	0	p3	MODIFY (I0, M0);	043e00000000	043e00000000	T7	TRUE	dm	-	-	0	0	-	-	-	-	000000	-	000000000000	043e00000000	word	agree
+p3_i0	1	p3	MODIFY (I0, M1);	043e08000000	043e08000000	T7	TRUE	dm	-	-	0	1	-	-	-	-	000000	-	000000000000	043e08000000	word	agree
+p3_i0	2	p3	MODIFY (I0, M2);	043e10000000	043e10000000	T7	TRUE	dm	-	-	0	2	-	-	-	-	000000	-	000000000000	043e10000000	word	agree
+p3_i0	3	p3	MODIFY (I0, M3);	043e18000000	043e18000000	T7	TRUE	dm	-	-	0	3	-	-	-	-	000000	-	000000000000	043e18000000	word	agree
+p3_i0	4	p3	MODIFY (I0, M4);	043e20000000	043e20000000	T7	TRUE	dm	-	-	0	4	-	-	-	-	000000	-	000000000000	043e20000000	word	agree
+p3_i0	5	p3	MODIFY (I0, M5);	043e28000000	043e28000000	T7	TRUE	dm	-	-	0	5	-	-	-	-	000000	-	000000000000	043e28000000	word	agree
+p3_i0	6	p3	MODIFY (I0, M6);	043e30000000	043e30000000	T7	TRUE	dm	-	-	0	6	-	-	-	-	000000	-	000000000000	043e30000000	word	agree
+p3_i0	7	p3	MODIFY (I0, M7);	043e38000000	043e38000000	T7	TRUE	dm	-	-	0	7	-	-	-	-	000000	-	000000000000	043e38000000	word	agree
+p3_i1	0	p3	MODIFY (I1, M0);	043e40000000	043e40000000	T7	TRUE	dm	-	-	1	0	-	-	-	-	000000	-	000000000000	043e40000000	word	agree
+p3_i1	1	p3	MODIFY (I1, M1);	043e48000000	043e48000000	T7	TRUE	dm	-	-	1	1	-	-	-	-	000000	-	000000000000	043e48000000	word	agree
+p3_i1	2	p3	MODIFY (I1, M2);	043e50000000	043e50000000	T7	TRUE	dm	-	-	1	2	-	-	-	-	000000	-	000000000000	043e50000000	word	agree
+p3_i1	3	p3	MODIFY (I1, M3);	043e58000000	043e58000000	T7	TRUE	dm	-	-	1	3	-	-	-	-	000000	-	000000000000	043e58000000	word	agree
+p3_i1	4	p3	MODIFY (I1, M4);	043e60000000	043e60000000	T7	TRUE	dm	-	-	1	4	-	-	-	-	000000	-	000000000000	043e60000000	word	agree
+p3_i1	5	p3	MODIFY (I1, M5);	043e68000000	043e68000000	T7	TRUE	dm	-	-	1	5	-	-	-	-	000000	-	000000000000	043e68000000	word	agree
+p3_i1	6	p3	MODIFY (I1, M6);	043e70000000	043e70000000	T7	TRUE	dm	-	-	1	6	-	-	-	-	000000	-	000000000000	043e70000000	word	agree
+p3_i1	7	p3	MODIFY (I1, M7);	043e78000000	043e78000000	T7	TRUE	dm	-	-	1	7	-	-	-	-	000000	-	000000000000	043e78000000	word	agree
+p3_i2	0	p3	MODIFY (I2, M0);	043e80000000	043e80000000	T7	TRUE	dm	-	-	2	0	-	-	-	-	000000	-	000000000000	043e80000000	word	agree
+p3_i2	1	p3	MODIFY (I2, M1);	043e88000000	043e88000000	T7	TRUE	dm	-	-	2	1	-	-	-	-	000000	-	000000000000	043e88000000	word	agree
+p3_i2	2	p3	MODIFY (I2, M2);	043e90000000	043e90000000	T7	TRUE	dm	-	-	2	2	-	-	-	-	000000	-	000000000000	043e90000000	word	agree
+p3_i2	3	p3	MODIFY (I2, M3);	043e98000000	043e98000000	T7	TRUE	dm	-	-	2	3	-	-	-	-	000000	-	000000000000	043e98000000	word	agree
+p3_i2	4	p3	MODIFY (I2, M4);	043ea0000000	043ea0000000	T7	TRUE	dm	-	-	2	4	-	-	-	-	000000	-	000000000000	043ea0000000	word	agree
+p3_i2	5	p3	MODIFY (I2, M5);	043ea8000000	043ea8000000	T7	TRUE	dm	-	-	2	5	-	-	-	-	000000	-	000000000000	043ea8000000	word	agree
+p3_i2	6	p3	MODIFY (I2, M6);	043eb0000000	043eb0000000	T7	TRUE	dm	-	-	2	6	-	-	-	-	000000	-	000000000000	043eb0000000	word	agree
+p3_i2	7	p3	MODIFY (I2, M7);	043eb8000000	043eb8000000	T7	TRUE	dm	-	-	2	7	-	-	-	-	000000	-	000000000000	043eb8000000	word	agree
+p3_i3	0	p3	MODIFY (I3, M0);	043ec0000000	043ec0000000	T7	TRUE	dm	-	-	3	0	-	-	-	-	000000	-	000000000000	043ec0000000	word	agree
+p3_i3	1	p3	MODIFY (I3, M1);	043ec8000000	043ec8000000	T7	TRUE	dm	-	-	3	1	-	-	-	-	000000	-	000000000000	043ec8000000	word	agree
+p3_i3	2	p3	MODIFY (I3, M2);	043ed0000000	043ed0000000	T7	TRUE	dm	-	-	3	2	-	-	-	-	000000	-	000000000000	043ed0000000	word	agree
+p3_i3	3	p3	MODIFY (I3, M3);	043ed8000000	043ed8000000	T7	TRUE	dm	-	-	3	3	-	-	-	-	000000	-	000000000000	043ed8000000	word	agree
+p3_i3	4	p3	MODIFY (I3, M4);	043ee0000000	043ee0000000	T7	TRUE	dm	-	-	3	4	-	-	-	-	000000	-	000000000000	043ee0000000	word	agree
+p3_i3	5	p3	MODIFY (I3, M5);	043ee8000000	043ee8000000	T7	TRUE	dm	-	-	3	5	-	-	-	-	000000	-	000000000000	043ee8000000	word	agree
+p3_i3	6	p3	MODIFY (I3, M6);	043ef0000000	043ef0000000	T7	TRUE	dm	-	-	3	6	-	-	-	-	000000	-	000000000000	043ef0000000	word	agree
+p3_i3	7	p3	MODIFY (I3, M7);	043ef8000000	043ef8000000	T7	TRUE	dm	-	-	3	7	-	-	-	-	000000	-	000000000000	043ef8000000	word	agree
+p3_i4	0	p3	MODIFY (I4, M0);	043f00000000	043f00000000	T7	TRUE	dm	-	-	4	0	-	-	-	-	000000	-	000000000000	043f00000000	word	agree
+p3_i4	1	p3	MODIFY (I4, M1);	043f08000000	043f08000000	T7	TRUE	dm	-	-	4	1	-	-	-	-	000000	-	000000000000	043f08000000	word	agree
+p3_i4	2	p3	MODIFY (I4, M2);	043f10000000	043f10000000	T7	TRUE	dm	-	-	4	2	-	-	-	-	000000	-	000000000000	043f10000000	word	agree
+p3_i4	3	p3	MODIFY (I4, M3);	043f18000000	043f18000000	T7	TRUE	dm	-	-	4	3	-	-	-	-	000000	-	000000000000	043f18000000	word	agree
+p3_i4	4	p3	MODIFY (I4, M4);	043f20000000	043f20000000	T7	TRUE	dm	-	-	4	4	-	-	-	-	000000	-	000000000000	043f20000000	word	agree
+p3_i4	5	p3	MODIFY (I4, M5);	043f28000000	043f28000000	T7	TRUE	dm	-	-	4	5	-	-	-	-	000000	-	000000000000	043f28000000	word	agree
+p3_i4	6	p3	MODIFY (I4, M6);	043f30000000	043f30000000	T7	TRUE	dm	-	-	4	6	-	-	-	-	000000	-	000000000000	043f30000000	word	agree
+p3_i4	7	p3	MODIFY (I4, M7);	043f38000000	043f38000000	T7	TRUE	dm	-	-	4	7	-	-	-	-	000000	-	000000000000	043f38000000	word	agree
+p3_i5	0	p3	MODIFY (I5, M0);	043f40000000	043f40000000	T7	TRUE	dm	-	-	5	0	-	-	-	-	000000	-	000000000000	043f40000000	word	agree
+p3_i5	1	p3	MODIFY (I5, M1);	043f48000000	043f48000000	T7	TRUE	dm	-	-	5	1	-	-	-	-	000000	-	000000000000	043f48000000	word	agree
+p3_i5	2	p3	MODIFY (I5, M2);	043f50000000	043f50000000	T7	TRUE	dm	-	-	5	2	-	-	-	-	000000	-	000000000000	043f50000000	word	agree
+p3_i5	3	p3	MODIFY (I5, M3);	043f58000000	043f58000000	T7	TRUE	dm	-	-	5	3	-	-	-	-	000000	-	000000000000	043f58000000	word	agree
+p3_i5	4	p3	MODIFY (I5, M4);	043f60000000	043f60000000	T7	TRUE	dm	-	-	5	4	-	-	-	-	000000	-	000000000000	043f60000000	word	agree
+p3_i5	5	p3	MODIFY (I5, M5);	043f68000000	043f68000000	T7	TRUE	dm	-	-	5	5	-	-	-	-	000000	-	000000000000	043f68000000	word	agree
+p3_i5	6	p3	MODIFY (I5, M6);	043f70000000	043f70000000	T7	TRUE	dm	-	-	5	6	-	-	-	-	000000	-	000000000000	043f70000000	word	agree
+p3_i5	7	p3	MODIFY (I5, M7);	043f78000000	043f78000000	T7	TRUE	dm	-	-	5	7	-	-	-	-	000000	-	000000000000	043f78000000	word	agree
+p3_i6	0	p3	MODIFY (I6, M0);	043f80000000	043f80000000	T7	TRUE	dm	-	-	6	0	-	-	-	-	000000	-	000000000000	043f80000000	word	agree
+p3_i6	1	p3	MODIFY (I6, M1);	043f88000000	043f88000000	T7	TRUE	dm	-	-	6	1	-	-	-	-	000000	-	000000000000	043f88000000	word	agree
+p3_i6	2	p3	MODIFY (I6, M2);	043f90000000	043f90000000	T7	TRUE	dm	-	-	6	2	-	-	-	-	000000	-	000000000000	043f90000000	word	agree
+p3_i6	3	p3	MODIFY (I6, M3);	043f98000000	043f98000000	T7	TRUE	dm	-	-	6	3	-	-	-	-	000000	-	000000000000	043f98000000	word	agree
+p3_i6	4	p3	MODIFY (I6, M4);	043fa0000000	043fa0000000	T7	TRUE	dm	-	-	6	4	-	-	-	-	000000	-	000000000000	043fa0000000	word	agree
+p3_i6	5	p3	MODIFY (I6, M5);	043fa8000000	043fa8000000	T7	TRUE	dm	-	-	6	5	-	-	-	-	000000	-	000000000000	043fa8000000	word	agree
+p3_i6	6	p3	MODIFY (I6, M6);	043fb0000000	043fb0000000	T7	TRUE	dm	-	-	6	6	-	-	-	-	000000	-	000000000000	043fb0000000	word	agree
+p3_i6	7	p3	MODIFY (I6, M7);	043fb8000000	043fb8000000	T7	TRUE	dm	-	-	6	7	-	-	-	-	000000	-	000000000000	043fb8000000	word	agree
+p3_i7	0	p3	MODIFY (I7, M0);	043fc0000000	043fc0000000	T7	TRUE	dm	-	-	7	0	-	-	-	-	000000	-	000000000000	043fc0000000	word	agree
+p3_i7	1	p3	MODIFY (I7, M1);	043fc8000000	043fc8000000	T7	TRUE	dm	-	-	7	1	-	-	-	-	000000	-	000000000000	043fc8000000	word	agree
+p3_i7	2	p3	MODIFY (I7, M2);	043fd0000000	043fd0000000	T7	TRUE	dm	-	-	7	2	-	-	-	-	000000	-	000000000000	043fd0000000	word	agree
+p3_i7	3	p3	MODIFY (I7, M3);	043fd8000000	043fd8000000	T7	TRUE	dm	-	-	7	3	-	-	-	-	000000	-	000000000000	043fd8000000	word	agree
+p3_i7	4	p3	MODIFY (I7, M4);	043fe0000000	043fe0000000	T7	TRUE	dm	-	-	7	4	-	-	-	-	000000	-	000000000000	043fe0000000	word	agree
+p3_i7	5	p3	MODIFY (I7, M5);	043fe8000000	043fe8000000	T7	TRUE	dm	-	-	7	5	-	-	-	-	000000	-	000000000000	043fe8000000	word	agree
+p3_i7	6	p3	MODIFY (I7, M6);	043ff0000000	043ff0000000	T7	TRUE	dm	-	-	7	6	-	-	-	-	000000	-	000000000000	043ff0000000	word	agree
+p3_i7	7	p3	MODIFY (I7, M7);	043ff8000000	043ff8000000	T7	TRUE	dm	-	-	7	7	-	-	-	-	000000	-	000000000000	043ff8000000	word	agree
+p4_eq	0	p4	IF EQ R0 = DM(I0, M0);	500000000000	500000000000	T3	EQ	dm	read	1	0	0	00	R0	-	-	000000	-	000000000000	500000000000	word	agree
+p4_eq	1	p4	IF EQ DM(I0, M0) = R0;	500080000000	500080000000	T3	EQ	dm	write	1	0	0	00	R0	-	-	000000	-	000000000000	500080000000	word	agree
+p4_eq	2	p4	IF EQ R5 = DM(I1, M2);	528002800000	528002800000	T3	EQ	dm	read	1	1	2	05	R5	-	-	000000	-	000000000000	528002800000	word	agree
+p4_eq	3	p4	IF EQ DM(I1, M2) = R5;	528082800000	528082800000	T3	EQ	dm	write	1	1	2	05	R5	-	-	000000	-	000000000000	528082800000	word	agree
+p4_eq	4	p4	IF EQ R15 = DM(I7, M7);	5fc007800000	5fc007800000	T3	EQ	dm	read	1	7	7	0f	R15	-	-	000000	-	000000000000	5fc007800000	word	agree
+p4_eq	5	p4	IF EQ DM(I7, M7) = R15;	5fc087800000	5fc087800000	T3	EQ	dm	write	1	7	7	0f	R15	-	-	000000	-	000000000000	5fc087800000	word	agree
+p4_eq	6	p4	IF EQ R9 = DM(I3, M6);	578004800000	578004800000	T3	EQ	dm	read	1	3	6	09	R9	-	-	000000	-	000000000000	578004800000	word	agree
+p4_eq	7	p4	IF EQ DM(I3, M6) = R9;	578084800000	578084800000	T3	EQ	dm	write	1	3	6	09	R9	-	-	000000	-	000000000000	578084800000	word	agree
+p4_ge	0	p4	IF GE R0 = DM(I0, M0);	502200000000	502200000000	T3	GE	dm	read	1	0	0	00	R0	-	-	000000	-	000000000000	502200000000	word	agree
+p4_ge	1	p4	IF GE DM(I0, M0) = R0;	502280000000	502280000000	T3	GE	dm	write	1	0	0	00	R0	-	-	000000	-	000000000000	502280000000	word	agree
+p4_ge	2	p4	IF GE R5 = DM(I1, M2);	52a202800000	52a202800000	T3	GE	dm	read	1	1	2	05	R5	-	-	000000	-	000000000000	52a202800000	word	agree
+p4_ge	3	p4	IF GE DM(I1, M2) = R5;	52a282800000	52a282800000	T3	GE	dm	write	1	1	2	05	R5	-	-	000000	-	000000000000	52a282800000	word	agree
+p4_ge	4	p4	IF GE R15 = DM(I7, M7);	5fe207800000	5fe207800000	T3	GE	dm	read	1	7	7	0f	R15	-	-	000000	-	000000000000	5fe207800000	word	agree
+p4_ge	5	p4	IF GE DM(I7, M7) = R15;	5fe287800000	5fe287800000	T3	GE	dm	write	1	7	7	0f	R15	-	-	000000	-	000000000000	5fe287800000	word	agree
+p4_ge	6	p4	IF GE R9 = DM(I3, M6);	57a204800000	57a204800000	T3	GE	dm	read	1	3	6	09	R9	-	-	000000	-	000000000000	57a204800000	word	agree
+p4_ge	7	p4	IF GE DM(I3, M6) = R9;	57a284800000	57a284800000	T3	GE	dm	write	1	3	6	09	R9	-	-	000000	-	000000000000	57a284800000	word	agree
+p4_gt	0	p4	IF GT R0 = DM(I0, M0);	502400000000	502400000000	T3	GT	dm	read	1	0	0	00	R0	-	-	000000	-	000000000000	502400000000	word	agree
+p4_gt	1	p4	IF GT DM(I0, M0) = R0;	502480000000	502480000000	T3	GT	dm	write	1	0	0	00	R0	-	-	000000	-	000000000000	502480000000	word	agree
+p4_gt	2	p4	IF GT R5 = DM(I1, M2);	52a402800000	52a402800000	T3	GT	dm	read	1	1	2	05	R5	-	-	000000	-	000000000000	52a402800000	word	agree
+p4_gt	3	p4	IF GT DM(I1, M2) = R5;	52a482800000	52a482800000	T3	GT	dm	write	1	1	2	05	R5	-	-	000000	-	000000000000	52a482800000	word	agree
+p4_gt	4	p4	IF GT R15 = DM(I7, M7);	5fe407800000	5fe407800000	T3	GT	dm	read	1	7	7	0f	R15	-	-	000000	-	000000000000	5fe407800000	word	agree
+p4_gt	5	p4	IF GT DM(I7, M7) = R15;	5fe487800000	5fe487800000	T3	GT	dm	write	1	7	7	0f	R15	-	-	000000	-	000000000000	5fe487800000	word	agree
+p4_gt	6	p4	IF GT R9 = DM(I3, M6);	57a404800000	57a404800000	T3	GT	dm	read	1	3	6	09	R9	-	-	000000	-	000000000000	57a404800000	word	agree
+p4_gt	7	p4	IF GT DM(I3, M6) = R9;	57a484800000	57a484800000	T3	GT	dm	write	1	3	6	09	R9	-	-	000000	-	000000000000	57a484800000	word	agree
+p4_le	0	p4	IF LE R0 = DM(I0, M0);	500400000000	500400000000	T3	LE	dm	read	1	0	0	00	R0	-	-	000000	-	000000000000	500400000000	word	agree
+p4_le	1	p4	IF LE DM(I0, M0) = R0;	500480000000	500480000000	T3	LE	dm	write	1	0	0	00	R0	-	-	000000	-	000000000000	500480000000	word	agree
+p4_le	2	p4	IF LE R5 = DM(I1, M2);	528402800000	528402800000	T3	LE	dm	read	1	1	2	05	R5	-	-	000000	-	000000000000	528402800000	word	agree
+p4_le	3	p4	IF LE DM(I1, M2) = R5;	528482800000	528482800000	T3	LE	dm	write	1	1	2	05	R5	-	-	000000	-	000000000000	528482800000	word	agree
+p4_le	4	p4	IF LE R15 = DM(I7, M7);	5fc407800000	5fc407800000	T3	LE	dm	read	1	7	7	0f	R15	-	-	000000	-	000000000000	5fc407800000	word	agree
+p4_le	5	p4	IF LE DM(I7, M7) = R15;	5fc487800000	5fc487800000	T3	LE	dm	write	1	7	7	0f	R15	-	-	000000	-	000000000000	5fc487800000	word	agree
+p4_le	6	p4	IF LE R9 = DM(I3, M6);	578404800000	578404800000	T3	LE	dm	read	1	3	6	09	R9	-	-	000000	-	000000000000	578404800000	word	agree
+p4_le	7	p4	IF LE DM(I3, M6) = R9;	578484800000	578484800000	T3	LE	dm	write	1	3	6	09	R9	-	-	000000	-	000000000000	578484800000	word	agree
+p4_lt	0	p4	IF LT R0 = DM(I0, M0);	500200000000	500200000000	T3	LT	dm	read	1	0	0	00	R0	-	-	000000	-	000000000000	500200000000	word	agree
+p4_lt	1	p4	IF LT DM(I0, M0) = R0;	500280000000	500280000000	T3	LT	dm	write	1	0	0	00	R0	-	-	000000	-	000000000000	500280000000	word	agree
+p4_lt	2	p4	IF LT R5 = DM(I1, M2);	528202800000	528202800000	T3	LT	dm	read	1	1	2	05	R5	-	-	000000	-	000000000000	528202800000	word	agree
+p4_lt	3	p4	IF LT DM(I1, M2) = R5;	528282800000	528282800000	T3	LT	dm	write	1	1	2	05	R5	-	-	000000	-	000000000000	528282800000	word	agree
+p4_lt	4	p4	IF LT R15 = DM(I7, M7);	5fc207800000	5fc207800000	T3	LT	dm	read	1	7	7	0f	R15	-	-	000000	-	000000000000	5fc207800000	word	agree
+p4_lt	5	p4	IF LT DM(I7, M7) = R15;	5fc287800000	5fc287800000	T3	LT	dm	write	1	7	7	0f	R15	-	-	000000	-	000000000000	5fc287800000	word	agree
+p4_lt	6	p4	IF LT R9 = DM(I3, M6);	578204800000	578204800000	T3	LT	dm	read	1	3	6	09	R9	-	-	000000	-	000000000000	578204800000	word	agree
+p4_lt	7	p4	IF LT DM(I3, M6) = R9;	578284800000	578284800000	T3	LT	dm	write	1	3	6	09	R9	-	-	000000	-	000000000000	578284800000	word	agree
+p4_ne	0	p4	IF NE R0 = DM(I0, M0);	502000000000	502000000000	T3	NE	dm	read	1	0	0	00	R0	-	-	000000	-	000000000000	502000000000	word	agree
+p4_ne	1	p4	IF NE DM(I0, M0) = R0;	502080000000	502080000000	T3	NE	dm	write	1	0	0	00	R0	-	-	000000	-	000000000000	502080000000	word	agree
+p4_ne	2	p4	IF NE R5 = DM(I1, M2);	52a002800000	52a002800000	T3	NE	dm	read	1	1	2	05	R5	-	-	000000	-	000000000000	52a002800000	word	agree
+p4_ne	3	p4	IF NE DM(I1, M2) = R5;	52a082800000	52a082800000	T3	NE	dm	write	1	1	2	05	R5	-	-	000000	-	000000000000	52a082800000	word	agree
+p4_ne	4	p4	IF NE R15 = DM(I7, M7);	5fe007800000	5fe007800000	T3	NE	dm	read	1	7	7	0f	R15	-	-	000000	-	000000000000	5fe007800000	word	agree
+p4_ne	5	p4	IF NE DM(I7, M7) = R15;	5fe087800000	5fe087800000	T3	NE	dm	write	1	7	7	0f	R15	-	-	000000	-	000000000000	5fe087800000	word	agree
+p4_ne	6	p4	IF NE R9 = DM(I3, M6);	57a004800000	57a004800000	T3	NE	dm	read	1	3	6	09	R9	-	-	000000	-	000000000000	57a004800000	word	agree
+p4_ne	7	p4	IF NE DM(I3, M6) = R9;	57a084800000	57a084800000	T3	NE	dm	write	1	3	6	09	R9	-	-	000000	-	000000000000	57a084800000	word	agree
+p5_eq	0	p5	DO e_eq_1 UNTIL EQ;	0e0000000001	0e0000000001	T13	EQ	-	-	-	-	-	-	-	-	1	-	-	000000000000	0e0000000001	word	agree
+p5_eq	1	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	2	p5	DO e_eq_2 UNTIL EQ;	0e0000000004	0e0000000002	T13	EQ	-	-	-	-	-	-	-	-	2	-	-	000000000000	0e0000000002	word	agree
+p5_eq	3	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	4	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	5	p5	DO e_eq_3 UNTIL EQ;	0e0000000008	0e0000000003	T13	EQ	-	-	-	-	-	-	-	-	3	-	-	000000000000	0e0000000003	word	agree
+p5_eq	6	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	7	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	8	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	9	p5	DO e_eq_8 UNTIL EQ;	0e0000000011	0e0000000008	T13	EQ	-	-	-	-	-	-	-	-	8	-	-	000000000000	0e0000000008	word	agree
+p5_eq	10	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	11	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	12	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	13	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	14	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	15	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	16	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_eq	17	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	0	p5	DO far40 UNTIL GT;	0e2400000028	0e2400000028	T13	GT	-	-	-	-	-	-	-	-	40	-	-	000000000000	0e2400000028	word	agree
+p5_far	1	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	2	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	3	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	4	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	5	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	6	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	7	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	8	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	9	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	10	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	11	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	12	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	13	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	14	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	15	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	16	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	17	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	18	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	19	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	20	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	21	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	22	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	23	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	24	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	25	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	26	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	27	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	28	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	29	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	30	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	31	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	32	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	33	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	34	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	35	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	36	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	37	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	38	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	39	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_far	40	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	0	p5	DO e_ge_1 UNTIL GE;	0e2200000001	0e2200000001	T13	GE	-	-	-	-	-	-	-	-	1	-	-	000000000000	0e2200000001	word	agree
+p5_ge	1	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	2	p5	DO e_ge_2 UNTIL GE;	0e2200000004	0e2200000002	T13	GE	-	-	-	-	-	-	-	-	2	-	-	000000000000	0e2200000002	word	agree
+p5_ge	3	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	4	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	5	p5	DO e_ge_3 UNTIL GE;	0e2200000008	0e2200000003	T13	GE	-	-	-	-	-	-	-	-	3	-	-	000000000000	0e2200000003	word	agree
+p5_ge	6	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	7	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	8	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	9	p5	DO e_ge_8 UNTIL GE;	0e2200000011	0e2200000008	T13	GE	-	-	-	-	-	-	-	-	8	-	-	000000000000	0e2200000008	word	agree
+p5_ge	10	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	11	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	12	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	13	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	14	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	15	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	16	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ge	17	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	0	p5	DO e_gt_1 UNTIL GT;	0e2400000001	0e2400000001	T13	GT	-	-	-	-	-	-	-	-	1	-	-	000000000000	0e2400000001	word	agree
+p5_gt	1	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	2	p5	DO e_gt_2 UNTIL GT;	0e2400000004	0e2400000002	T13	GT	-	-	-	-	-	-	-	-	2	-	-	000000000000	0e2400000002	word	agree
+p5_gt	3	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	4	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	5	p5	DO e_gt_3 UNTIL GT;	0e2400000008	0e2400000003	T13	GT	-	-	-	-	-	-	-	-	3	-	-	000000000000	0e2400000003	word	agree
+p5_gt	6	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	7	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	8	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	9	p5	DO e_gt_8 UNTIL GT;	0e2400000011	0e2400000008	T13	GT	-	-	-	-	-	-	-	-	8	-	-	000000000000	0e2400000008	word	agree
+p5_gt	10	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	11	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	12	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	13	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	14	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	15	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	16	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_gt	17	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	0	p5	DO e_le_1 UNTIL LE;	0e0400000001	0e0400000001	T13	LE	-	-	-	-	-	-	-	-	1	-	-	000000000000	0e0400000001	word	agree
+p5_le	1	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	2	p5	DO e_le_2 UNTIL LE;	0e0400000004	0e0400000002	T13	LE	-	-	-	-	-	-	-	-	2	-	-	000000000000	0e0400000002	word	agree
+p5_le	3	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	4	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	5	p5	DO e_le_3 UNTIL LE;	0e0400000008	0e0400000003	T13	LE	-	-	-	-	-	-	-	-	3	-	-	000000000000	0e0400000003	word	agree
+p5_le	6	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	7	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	8	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	9	p5	DO e_le_8 UNTIL LE;	0e0400000011	0e0400000008	T13	LE	-	-	-	-	-	-	-	-	8	-	-	000000000000	0e0400000008	word	agree
+p5_le	10	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	11	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	12	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	13	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	14	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	15	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	16	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_le	17	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	0	p5	DO e_lt_1 UNTIL LT;	0e0200000001	0e0200000001	T13	LT	-	-	-	-	-	-	-	-	1	-	-	000000000000	0e0200000001	word	agree
+p5_lt	1	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	2	p5	DO e_lt_2 UNTIL LT;	0e0200000004	0e0200000002	T13	LT	-	-	-	-	-	-	-	-	2	-	-	000000000000	0e0200000002	word	agree
+p5_lt	3	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	4	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	5	p5	DO e_lt_3 UNTIL LT;	0e0200000008	0e0200000003	T13	LT	-	-	-	-	-	-	-	-	3	-	-	000000000000	0e0200000003	word	agree
+p5_lt	6	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	7	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	8	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	9	p5	DO e_lt_8 UNTIL LT;	0e0200000011	0e0200000008	T13	LT	-	-	-	-	-	-	-	-	8	-	-	000000000000	0e0200000008	word	agree
+p5_lt	10	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	11	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	12	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	13	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	14	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	15	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	16	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_lt	17	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	0	p5	DO e_ne_1 UNTIL NE;	0e2000000001	0e2000000001	T13	NE	-	-	-	-	-	-	-	-	1	-	-	000000000000	0e2000000001	word	agree
+p5_ne	1	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	2	p5	DO e_ne_2 UNTIL NE;	0e2000000004	0e2000000002	T13	NE	-	-	-	-	-	-	-	-	2	-	-	000000000000	0e2000000002	word	agree
+p5_ne	3	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	4	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	5	p5	DO e_ne_3 UNTIL NE;	0e2000000008	0e2000000003	T13	NE	-	-	-	-	-	-	-	-	3	-	-	000000000000	0e2000000003	word	agree
+p5_ne	6	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	7	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	8	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	9	p5	DO e_ne_8 UNTIL NE;	0e2000000011	0e2000000008	T13	NE	-	-	-	-	-	-	-	-	8	-	-	000000000000	0e2000000008	word	agree
+p5_ne	10	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	11	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	12	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	13	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	14	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	15	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	16	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+p5_ne	17	p5	NOP;	000000000000	000000000000	NOP	-	-	-	-	-	-	-	-	-	-	-	-	-	-	filler	-
+x_p1_addr33	0	neg	DM(0x100000000)=ASTAT;	117cffffffff	117cffffffff	T14	-	dm	write	-	-	-	7c	ASTAT	ffffffff	-	-	-	000000000000	-	not-in-tr: address outside <addr32>/<addr24> (TR A-63)	-
+x_p1_addr_neg	0	neg	DM(-1)=STKY;	117effffffff	117effffffff	T14	-	dm	write	-	-	-	7e	STKY	ffffffff	-	-	-	000000000000	-	not-in-tr: negative <addr32> (TR A-63)	-
+x_p1_addr_wrap	0	neg	DM(0x10000C106)=CURLCNTR;	1167ffffffff	1167ffffffff	T14	-	dm	write	-	-	-	67	CURLCNTR	ffffffff	-	-	-	000000000000	-	not-in-tr: address outside <addr32>/<addr24> (TR A-63)	-
+x_p1_data33	0	neg	DM(0x100000000,I3)=LCNTR;	a768ffffffff	a768ffffffff	T15	-	dm	write	-	3	-	68	LCNTR	ffffffff	-	-	-	000000000000	-	not-in-tr: <data32> outside 32 bits (TR A-65)	-
+x_p1_data_min	0	neg	DM(-2147483649,I6)=ASTAT;	ad7c80000001	ad7c80000001	T15	-	dm	write	-	6	-	7c	ASTAT	80000001	-	-	-	000000000000	-	not-in-tr: <data32> outside 32 bits (TR A-65)	-
+x_p1_data_neg	0	neg	DM(-1,I5)=CURLCNTR;	ab67ffffffff	ab67ffffffff	T15	-	dm	write	-	5	-	67	CURLCNTR	ffffffff	-	-	-	000000000000	ab67ffffffff	word	agree
+x_p1_dec_2g	0	neg	DM(2147483648)=STKY;	117e7fffffff	117e7fffffff	T14	-	dm	write	-	-	-	7e	STKY	7fffffff	-	-	-	000000000000	117e80000000	word	DISAGREE
+x_p1_dec_4g	0	neg	DM(4294967295,I0)=ASTAT;	a17c7fffffff	a17c7fffffff	T15	-	dm	write	-	0	-	7c	ASTAT	7fffffff	-	-	-	000000000000	a17cffffffff	word	DISAGREE
+x_p2_else_true	0	neg	JUMP (PC, 5), ELSE R1 = R2 + R3;	093e2a001123	093e2a001123	T9	TRUE	-	-	-	-	-	-	-	-	5	001123	E	000000000000	-	not-in-tr: ELSE without a condition (TR A-48)	-
+x_p2_rel32	0	neg	IF EQ JUMP (PC, 32), R1 = R2 + R3;	090100001123	090100001123	T9	EQ	-	-	-	-	-	-	-	-	-32	001123	-	000000000000	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	-
+x_p2_rel_big	0	neg	IF LT JUMP (PC, 0x100), F1 = F2 + F3;	090200081123	090200081123	T9	LT	-	-	-	-	-	-	-	-	0	081123	-	000000000000	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	-
+x_p2_rel_m33	0	neg	IF NE JUMP (PC, -33), R1 = R2 + R3;	0920f8001123	0920f8001123	T9	NE	-	-	-	-	-	-	-	-	31	001123	-	000000000000	-	not-in-tr: RELADDR outside 6-bit two's complement range (TR A-51/A-54)	-
+x_p2_undef	0	neg	IF EQ JUMP (PC, nowhere), R1 = R2 + R3;	090000001123	090000001123	T9	EQ	-	-	-	-	-	-	-	-	0	001123	-	000000000000	-	undefined: NOWHERE (neither defined nor .EXTERN in the probe)	-
+x_p3_m16	0	neg	MODIFY (I0, M16);	160000000000	-	T19	-	dm	-	-	0	-	-	-	00000000	-	-	-	000000000000	-	not-in-tr: I and M from different DAGs	-
+x_p5_pc_big	0	neg	DO (PC, 0x800000) UNTIL EQ;	0e0000800000	0e0000800000	T13	EQ	-	-	-	-	-	-	-	-	-8388608	-	-	000000000000	-	not-in-tr: RELADDR outside signed 24-bit range (TR A-60)	-
+x_p5_pc_small	0	neg	DO (PC, -8388609) UNTIL NE;	0e20007fffff	0e20007fffff	T13	NE	-	-	-	-	-	-	-	-	8388607	-	-	000000000000	-	not-in-tr: RELADDR outside signed 24-bit range (TR A-60)	-
+x_p5_undef	0	neg	DO nowhere UNTIL EQ;	0e0000000000	-	T13	EQ	-	-	-	-	-	-	-	-	0	-	-	000000000000	-	undefined: NOWHERE (neither defined nor .EXTERN in the probe)	-

@@ -40,6 +40,7 @@ It exits 0 only if all 8 committed tables regenerate byte-identically (result 20
 - `v5_words.tsv` (29 rows), `v5_check.tsv`, `asm21k_words_v5.tsv` (76), `asm21k_relocs_v5.tsv` (17), `asm21k_linked_v5.tsv` (76), `tr_check_v5.tsv`, `asm21k_reject_v5.tsv` (45); inputs `v5/*.asm`, `f13_v5.asm` and `reject_v5.tsv`: see R11. `assemble_fixtures.sh` also skips `*_v5.asm`.
 - `v4_words.tsv` (78 rows), `v4_check.tsv`, `asm21k_words_v4.tsv` (57), `tr_check_v4.tsv`, `asm21k_reject_v4.tsv` (66), `pcrel_probe.tsv` (19); inputs `v4/*.asm`, `f12_v4.asm`, `reject_v4.tsv` and `pcrel/pcrel_probe.asm`: see R10. `f12_v4.asm` is not part of the 268-row v1 corpus. `assemble_fixtures.sh` skips `*_v4.asm`.
 - `v11_mode1_{status,words,relocs,symbols,linked,fields}.tsv` (33 sources, 33 words, 3 relocations); inputs `v11/*.s` and the G4 stub `reloc/link/`: see R19.
+- `probe_ext_{status,words,relocs,symbols,linked,fields,departures}.tsv` (108 sources, 529 words, 50 relocations); inputs `probe_ext/*.s` (from `build/gen_probe_ext.py`) and the G4 stub `reloc/link/`: see R20.
 - `asm21k_reject.tsv`, `tr_check.tsv`, `lane_compare.tsv`, `cc/kernels.{c,s}`, `cc/kernels_words.tsv`.
 
 Extraction uses our own COFF reader (`build/coff21k.py`). `make_tsv.py` fails unless the following all match for every row:
@@ -605,6 +606,33 @@ TEST: 4/4 pass (fixture both with and without `LAB_G21K_BUILD`); `CC=gcc-13 CXX=
 - Accepted silently although the TR excludes the operand: hex > 2³²−1 saturates to 0xFFFFFFFF (Type 14 and 15), −1 is written as 0xFFFFFFFF.
 
 **Offline CTests** (`tests/check_v11.py`): `research.g21k.v11.{fixture,consistency,fields,findings}`. `fixture` reruns g21k with `LAB_G21K_BUILD` (else consistency); `consistency` is the R17 table check over the v11 set; `fields` regenerates `v11_mode1_fields.tsv` and re-derives G/D/I/UREG/imm from each `DM(…)=MODE1` text; `findings` pins the words, relocations, rejects and saturations above.
+
+### R20. D-040 probe-ext P1–P5 through route 2 (`coord/t3r3` `27281e1`, 2026-12-29)
+
+**Repro:** `research/g21k/build/assemble_probe_ext.sh <route-2 build> <fresh out dir>` (also the last step of `run_all.sh`). It runs:
+1. `gen_probe_ext.py --check`;
+2. `reloc_table.sh <build> fixtures/probe_ext <out> fixtures/reloc/link`;
+3. `probe_ext.py` (TR-only field decode, the `tr_check.py` word, and the departures table);
+4. a byte comparison with `fixtures/probe_ext_{status,words,relocs,symbols,linked,fields,departures}.tsv`.
+
+TEST: two fresh runs, and all 7 tables are byte-identical.
+
+- **108 probes:** 83 assembled with 0 warnings, and 81 of them linked. Two have an undeclared name, which asm21k takes as an extern, so the link fails. 24 were rejected and 1 hangs (`b0:` label). There are 529 words and 50 relocations: 16 R_ADDR32 `_out0` (P1), 31 internal R_PCRLONG (DO labels), 1 R_PCRLONG to the extern `ret_sync`, and the 2 on undeclared names. Every link_check agrees.
+- **There are 261 P1–P5 form rows** (P1 72, P2 52, P3 64, P4 48, P5 25). **Every one decodes from TR bit positions as its text says, and is equal to the `tr_check.py` word: 0 DISAGREE, 0 reserved bits set.**
+- **Departures:**
+  - ACCEPTED-TR-EXCLUDES 12: saturating or wrapping operands, RELADDR wrap, ELSE without IF, and P2 to an extern;
+  - VALUE-DIFFERS 2: decimal ≥ 2³¹ saturates to 0x7FFFFFFF;
+  - ACCEPTED-UNDEFINED 1;
+  - LINK-FAIL 2;
+  - HANG 1;
+  - REJECTED-TR-VALID 0.
+  The details are in REPORT.md "Probe-ext".
+
+**Offline CTests** (`tests/check_probe_ext.py`): `research.g21k.probeext.{probes,fixture,consistency,fields,findings}`.
+- `fixture` reruns g21k with `LAB_G21K_BUILD`. Without it, it exits 77, which CTest counts as skipped.
+- `consistency` is the R17 table check over the probe-ext set.
+- `fields` regenerates fields and departures and re-derives every field of each form row from its text.
+- `findings` pins the words, departures, rejects and relocations.
 
 ## Uncertainties
 
