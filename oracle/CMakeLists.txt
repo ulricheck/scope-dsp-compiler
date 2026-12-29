@@ -103,3 +103,10 @@ foreach(t IN ITEMS rows studio repeat second mutation)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_a8v11_${t}.py)
   set_tests_properties(oracle.a8v11.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
 endforeach()
+
+# Contract v0.12 (D-039): lifted domains L1-L10, unknown flags (lab.v12ops.v1, oracle/ORACLE.md "Contract v0.12").
+foreach(t IN ITEMS exact repeat coverage v11 studio)
+  add_test(NAME oracle.v12.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v12_${t}.py)
+  set_tests_properties(oracle.v12.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
+endforeach()

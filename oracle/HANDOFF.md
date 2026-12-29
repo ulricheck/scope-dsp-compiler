@@ -1574,3 +1574,73 @@ None.
 Coordinator: compare studio_t2_predicted.json `out` with T2b observations
 (MODE1 = 0) and the existing column 6; run lab.v11ops.v1 and lab.a8v11.v1
 three-way against the machine lane.
+
+# Oracle handoff (contract v0.12: lab.v12ops.v1)
+
+- Base commit: 7b06b53 (fast-forwarded from coord/v12; DOMAIN_V12 with rulings O12-1, O12-2, A12-1,
+  A12-3…A12-6, D12-1), branch lab/oracle.
+- Paths changed: oracle/ only. New: v12_exact.py, generate_v12.py, v12/ops.json, tests/v12_second.py,
+  tests/common_v12.py, tests/test_v12_{exact,repeat,coverage,v11,studio}.py. Modified: CMakeLists.txt
+  (CTest oracle.v12.*), ORACLE.md (section "Contract v0.12"), HANDOFF.md.
+- Dependencies: none beyond the Python 3.10+ stdlib.
+- Independence: no file under machine/ was read. From integration/, only the observed tables
+  t3-20261228-224105.tsv and t3r2-20261229-094758.tsv were read, as data. No *_model.py, replay script,
+  v12probe or probe listing was read.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v12.py --seed 21065 --count 1024 | sha256sum
+cmp <(python3 -I -B oracle/generate_v12.py --seed 21065 --count 1024) oracle/v12/ops.json
+LAB_JOBS=4 bash scripts/test.sh
+# the build stops at integration_v12probe (see Blockers); to run CTest anyway:
+cmake --build build --parallel 4 -- -k; ctest --test-dir build --output-on-failure --parallel 4
+~~~
+
+## Results (TEST)
+
+2026-12-29, Ubuntu 24.04, GCC 13, Python 3.11.15 (CMake) and 3.12.3.
+
+- lab.v12ops.v1: oracle/v12/ops.json, 6497 rows,
+  sha256 59942e27738edc6dfeea91e0e8d7f21e98aad53a812cc5262c53b50ddb46aa17, byte-identical under 3.11 and 3.12.
+  Sections: hand 64, rule:O12-1 38, rule:A12-1 8, L1-L10 coverage 1494, unk 251, cond 344, obs:t3 238,
+  obs:t3r2 105, v11 slice 3161, draw 1024.
+- `LAB_JOBS=4 bash scripts/test.sh`: the build fails at integration_v12probe (link). With `-k`, then
+  ctest on the 524 tests: 522 of 524 pass. After this file was written, `ctest -R '^oracle\.'` passed 64/64,
+  including oracle.v12.{exact,repeat,coverage,v11,studio}. integration.studio.t3.replay_v12
+  and integration.studio.t2.replay_v12 fail, because they need integration_v12probe. The 40 skips are
+  the usual hardware/upstream ones.
+- Second method: agrees with the primary on every row (oracle.v12.exact).
+- The v0.11 pinned hash is unchanged. The slice equals the v0.11 output, and §5 holds for seed 7 and for
+  every v0.12 row with unknown empty.
+
+## Evidence
+
+- TEST: two independent methods agree on every row, and coverage is checked against v11_exact.
+- OBS: the T3 replay rows reproduce all 361 observed outputs, on both halves. The probe dataflow is
+  inferred from the observed words and HARDWARE-VALIDATION.md, not read from the listings (see
+  ORACLE.md "T3 replays").
+
+## Uncertainty
+
+- The T3 probe dataflow is an inference. It matches all 361 words, but it was not read from the listings.
+  A listing that differs in an unobserved way (e.g. a register reused across rows) would not show up here.
+- t3_dagc: B is not in the table, so the rows use B = 0xC200 with marker words. Only offsets and read
+  words are compared. out3-out6 are not replayed.
+- t3r2 prod_pos_m0 (b = −0) is outside L6/L7 and stays unsupported_number. The card's words (5,
+  80000000) are recorded, not modelled.
+- R12-3 was read as "az ORed" before A12-4. The implementation already ORed all flags, and a hand row now
+  pins −1 ± −1.
+
+## Blockers
+
+- Base 7b06b53 does not build: integration/v12probe.cpp:132/135 references lab::v12::execute and
+  lab::v12::run, which are not on main or this branch yet (machine lane). Minimal example: a fresh build
+  of 7b06b53 with `LAB_JOBS=4 bash scripts/test.sh` fails at the integration_v12probe link. The oracle lane
+  is not blocked by this.
+
+## Next check
+
+Coordinator: run lab.v12ops.v1 three-way against the machine lane's lab::v12 once it is merged. Compare
+the unknown lists as well as the values, and in particular the rule:O12-1, rule:A12-1, D12-1 (L4 ai/ais)
+and unk:sticky_known1 rows.
