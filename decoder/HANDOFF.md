@@ -725,7 +725,7 @@ Fields: RN 11-8, RX 7-4, RY 3-0. For the BY forms, RX holds the operand and RY t
 - `decoder/tests/decoder_v8_test.cpp`: `decoder.v8.valid`, `decoder.v8.invalid`, `decoder.v8.sweep`, `decoder.v8.v7_equiv`.
 - `decoder/CMakeLists.txt`: the source, the test executable and 4 CTest entries.
 
-No new dependencies. The TSV generator and the mutation script are scratch-only and not committed (task instruction): `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v8/gen_cases_v8.py` and `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v8/mutants_v8.py`.
+No new dependencies. The TSV generator and the mutation script were scratch-only and are not committed (task instruction).
 
 ## Test oracle (independent of decode_v8.cpp)
 
@@ -734,7 +734,7 @@ The test has its own copy of the 22 opcodes and their register uses. For a Type 
 ## Commands and results (GCC 13.3, 2026-12-27)
 
     CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh                       # Debug: 273/273 passed (3 module.* skip as before)
-    LAB_JOBS=4 python3 /tmp/claude-1000/s/467824994861/scratchpad/decoder-v8/mutants_v8.py <fresh dir>
+    LAB_JOBS=4 python3 <scratch>/mutants_v8.py <fresh dir>   # scratch-only script, not committed
 
 - **decoder.v8.valid:** 1452 checks, 0 failures.
   - Each ok row is checked against the decoder, against the oracle and against the v7 rule.
@@ -823,7 +823,7 @@ Confirmed: no disagreement, nothing ambiguous.
 - `decoder/tests/decoder_v9_test.cpp`: `decoder.v9.valid`, `.invalid`, `.sweep`, `.v8_equiv`.
 - `decoder/CMakeLists.txt`: the source, the test executable and 4 CTest entries.
 
-No new dependencies. The TSV generator and the mutation script are in scratch only and not committed: `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v9/gen_cases_v9.py` and `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v9/mutants_v9.py`.
+No new dependencies. The TSV generator and the mutation script were scratch-only and are not committed.
 
 ## Test oracle (independent of decode_v9.cpp)
 
@@ -832,7 +832,7 @@ The oracle re-encodes. It reads a candidate v0.9 instruction off the field posit
 ## Commands and results (GCC 13.3, 2026-12-27)
 
     CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh     # 342/342 passed (3 module.* skipped as before)
-    LAB_JOBS=4 python3 /tmp/claude-1000/s/467824994861/scratchpad/decoder-v9/mutants_v9.py <fresh dir>
+    LAB_JOBS=4 python3 <scratch>/mutants_v9.py <fresh dir>   # scratch-only script, not committed
 
 - **decoder.v9.valid:** 1950 checks, 0 failures.
   - Each ok row is checked against the decoder, the oracle and the v8 rule, and must re-encode to its word.
@@ -923,9 +923,7 @@ No contradiction.
 - `decoder/tests/decoder_v10_test.cpp`: `decoder.v10.valid`, `.invalid`, `.sweep` and `.v9_equiv`.
 - `decoder/CMakeLists.txt`: the source, the test executable and 4 CTest entries.
 
-No new dependencies. The TSV composer and the mutation script are in scratch only and not committed:
-- `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v10/gen_cases_v10.py`;
-- `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v10/mutants_v10.py`. It works on a copy of the tree, restores the source in a `finally`, and writes the log `mut2.log`.
+No new dependencies. The TSV composer and the mutation script were scratch-only and are not committed. The mutation script works on a copy of the tree, restores the source in a `finally`, and writes the log `mut2.log`.
 
 ## Test oracle (independent of decode_v10.cpp)
 
@@ -939,7 +937,7 @@ Every other word must equal the lifted `lab::v9::decode`.
 ## Commands and results (GCC 13.3, 2026-12-28)
 
     CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh     # 364/364 passed (3 module.* skipped as before)
-    LAB_JOBS=4 python3 /tmp/claude-1000/s/467824994861/scratchpad/decoder-v10/mutants_v10.py <fresh dir>
+    LAB_JOBS=4 python3 <scratch>/mutants_v10.py <fresh dir>   # scratch-only script, not committed
 
 - **decoder.v10.valid:** 3472 checks, 0 failures.
   - Each ok row is checked against the decoder, the oracle and the v9 rule. Each new-form row must also re-encode to its word.
@@ -1047,7 +1045,7 @@ None that blocks. Every bit of both layouts is named on the renders. The only so
 - `decoder/tests/decoder_v11_test.cpp`: `decoder.v11.valid`, `.invalid`, `.sweep`, `.v10_equiv`.
 - `decoder/CMakeLists.txt`: the source, the test executable and 4 CTest entries.
 
-No new dependencies. TSV composer (scratch only, not committed): `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v11/gen_cases_v11.py`.
+No new dependencies. The TSV composer was scratch-only and is not committed.
 
 ## Test oracle (independent of decode_v11.cpp)
 
@@ -1120,7 +1118,7 @@ None. No root change needed.
 - `decoder/tests/decoder_v13_test.cpp`: `decoder.v13.valid`, `.invalid`, `.sweep`, `.v11_equiv`, `.fixtures`.
 - `decoder/CMakeLists.txt`: the source, the test executable and 5 CTest entries.
 
-No new dependencies. Scratch only, not committed: the TSV composer `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v13/gen_cases_v13.py` and the mutation script `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v13/mutants_v13.py`.
+No new dependencies. The TSV composer and the mutation script were scratch-only and are not committed.
 
 ## Test oracle (independent of decode_v13.cpp)
 
