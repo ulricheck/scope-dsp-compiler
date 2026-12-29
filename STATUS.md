@@ -1486,3 +1486,27 @@ Merged through `integration/g2` into main at this commit.
 - **Settled:** HV-pcrel, HV-call, HV-short, HV-tie (32-bit), HV-prec (value), HV-fixtie, HV-truncneg,
   the zero sign, HV-circ, HV-premod, HV-lwrite and HV-imm6wrap.
 - **Contract:** unchanged. The new behaviours are candidates for v0.12 (owner decision).
+
+## 2026-12-29 · Contract v0.12 (D-039): ACCEPTED
+
+- **Scope:** the values measured in T3 rounds 1/2, brought into the contract (DOMAIN_V12 L1–L10).
+  - Shift, bit and field ops for every register count.
+  - FIX/TRUNC to ±2³¹ (0xFFFFFFFF / 0x80000000).
+  - TRUNC of −1 < v < 0 (0).
+  - Exact zero sums (+0), −0 products and discarded overflowing products, under RND32 = 0.
+  - Type 3 with M = L, and Type 4 circular postmodify.
+  - **New state:** `Machine::unknown`. Flags the card did not show are unknown, and a condition that
+    depends on one is `unsupported_state`.
+  - No new forms or encodings.
+- **Rulings:** O12-1/2, A12-1…6 and D12-1 (TR pp. B-39/B-40 checked: the +2³¹ value agrees; AI is
+  unknown).
+- **Lanes merged:**
+  - machine 0f11a00: lab::v12, 12 machine.v12.* tests, 16 mutants caught. The first cross-lane run caught a
+    bug: bclr_i/bset_i/btgl_i lifted by mistake; now fixed.
+  - oracle 4ce0098: lab.v12ops.v1, 6497 rows, sha256 59942e27…; second method; oracle.v12.*.
+- **Coordinator (TEST, against OBS):**
+  - `integration.v12.ops`: 6497/6497 rows, 1437 of them with unknown flags, with negative controls.
+  - `integration.studio.t3.replay_v12`: 79/80 T3 rows reproduced through the real modules; 42 of them
+    were newly supported. The 80th has a −0 operand, which is not lifted.
+  - `integration.studio.t2.replay_v12`: 136/136.
+- **Open:** the unknown flags (round 3 probes), the −0 operands, and the immediate shifter forms.
