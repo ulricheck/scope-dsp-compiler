@@ -10,6 +10,6 @@ t3_lcnt probe-ext trip=25=3
 t3_par probe-ext
 t3_modw probe-ext
 t3_cmov probe-ext
-t3_dot probe-ext trip=20=8
-t3_dote1 probe-ext trip=20=8
-t3_dot4 probe-ext trip=20=8
+t3_dot probe-ext trip=19=8
+t3_dote1 probe-ext trip=19=8
+t3_dot4 probe-ext trip=19=8

@@ -18,7 +18,6 @@ t3_dot4_sync:
         R0 = MAX(R0, R12);
         R0 = MIN(R0, R13);                /* clamp to 1..3 */
         R4 = 1;
-        R5 = -1;
         R0 = R0 - R4;
         R1 = LSHIFT R4 BY R0;
         R9 = -1;

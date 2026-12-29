@@ -20,7 +20,13 @@ Fifteen modules run one at a time:
 | t3_dot, t3_dote1, t3_dot4 | DO UNTIL EQ with the flag written at e−2, e−1 and e−3 (HV-dot) |
 
 Safety properties (reviewed independently before the kit was released):
-- No module writes I7, M7, L7, B7 or any system register. t3_dag7 only reads them.
+- No module writes I7, M7, L7, B7 or any system register except LCNTR: t3_lcnt's `LCNTR = k, DO` leaves
+  LCNTR = k (1..3). The OS's own loops load LCNTR together with their DO (fork docs/dsp_boot_analysis.md,
+  DOC-3P), so this is not expected to matter. t3_dag7 only reads the DAG7 registers.
+- Rows deliberately raise fixed-point overflow, FIX overflow and float overflow. Their STKY bits stay set until
+  the DSP is reset. The matching exception interrupts are masked during the sync chain (IMASK = EP1I only,
+  fork docs/dsp_boot_analysis.md, DOC-3P), and rounds 1 and 2 ran FIX-overflow rows with DSP 3 back at its
+  baseline (OBS).
 - The modules that use a DAG use only I1, M1, L1 and B1, save them on entry and restore them (B first) before
   the exit jump. Every memory access goes to the module's own slots or its 20-word private buffer.
 - Every input that sets a loop count or a buffer offset is clamped in the code (loops 1..3, offsets 0..5), so
@@ -29,9 +35,15 @@ Safety properties (reviewed independently before the kit was released):
 
 Reading the records (for the analysis, not for the operator):
 - STKY bits stay set until cleared, and a module runs thousands of times per row. `s_in`/`s_out` therefore
-  hold the running total of all earlier rows and modules; a sticky bit is attributable only to the first row
-  whose `s_out` shows it.
-- ASTAT FLG0–3, BTF and CACC are not primed by the probes and must be masked.
+  hold the running total of all earlier rows and modules. A sticky bit is attributable only to the first row
+  whose `s_out` shows it, or to the input transition into that row (pads are set one at a time while the
+  module keeps running).
+- In each ASTAT word, mask every flag the probed operation's unit does not write: FLG0–3, BTF and CACC always,
+  the multiplier flags in the shifter, bit, field and fixed-ALU probes, the shifter flags in the ALU,
+  conversion and multifunction probes.
+- Some outputs may differ between the two halves (I7 = 0 / 1 samples) without a fault: t3_lcnt's entry
+  baselines and its last-pass e−1 value reflect the interrupted code's loop. Such a row prints
+  `RECORD FAIL`; it is data, not an abort criterion. t3_dag7 clears I7 bit 0 (wclk parity) so its halves agree.
 - t3_lcnt's post-loop CURLCNTR/LCNTR are compared with its entry baseline (`*_in`), which reflects any loop the
   interrupted code was in.
 

@@ -55,9 +55,9 @@ t3_cmov_sync:
         R8 = DM(_priv + 19);
         R8 = R8 - R3;
         I1 = DM(_priv + 18);
-        R10 = DM(I1, 0);
-        R11 = DM(I1, 1);
-        R14 = DM(I1, 2);
+        R10 = DM(0, I1);                    /* premodify, no update: B + off */
+        R11 = DM(1, I1);                    /* B + off + 1 */
+        R14 = DM(2, I1);                    /* B + off + 2 (<= B + 7) */
         B1 = DM(_priv + 11);                /* B first: writing B also sets I */
         I1 = DM(_priv + 8);
         M1 = DM(_priv + 9);

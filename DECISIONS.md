@@ -638,6 +638,11 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   - t3_dot now takes AZ from a value that stays 0 once reached, so the loop ends under every timing reading,
     and two variants (flag at e−1, 4-instruction body with the flag at e−3) separate the readings.
   - Recorded STKY words are running totals over rows; only the first row that shows a bit is attributable.
+- **Second review (same day):** no memory-safety or termination fault for any 32-bit input. Fixed: the t3_cmov
+  readback used postmodify loads (now premodify), t3_dag7 now clears I7 bit 0 so its halves agree, clamp rows
+  for negative and 0x80000000 inputs added. Documented: t3_lcnt leaves LCNTR = k; the arithmetic exception
+  interrupts are masked during the sync chain (DOC-3P, fork docs/dsp_boot_analysis.md) and earlier overflow
+  rows ran safely (OBS); the ASTAT masking rule and STKY attribution in README_T3R3.md.
 
 **D-041 · 2026-12-29 · Owner decision: corpus survey of local Scope modules, handled as snd-pulsar does (amends D-010).**
 - Owner instructions: "run the coverage survey on my local modules"; policy "the same thing as the snd-pulsar driver

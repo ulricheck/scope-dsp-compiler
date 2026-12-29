@@ -83,3 +83,9 @@ t3_dot4	k1	00000001	HV-dot
 t3_dot4	k2	00000002	HV-dot
 t3_dot4	k3	00000003	HV-dot
 t3_dot	k0_clamp	00000000	HV-dot (clamp to 1)
+t3_lcnt	kneg_clamp	ffffffff	HV-lcnt (clamp to 1)
+t3_lcnt	kmin_clamp	80000000	HV-lcnt (clamp to 1)
+t3_dot	kneg_clamp	ffffffff	HV-dot (clamp to 1)
+t3_dot	kmin_clamp	80000000	HV-dot (clamp to 1)
+t3_cmov	t_offneg	00000003,00000003,ffffffff	HV-condmove (off clamp to 0)
+t3_cmov	t_offbig	00000003,00000003,7fffffff	HV-condmove (off clamp to 5)
