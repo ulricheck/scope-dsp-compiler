@@ -395,3 +395,35 @@ add_test(NAME machine.v12.v10vec.shift COMMAND machine_v12_v10vec_shift_test)
 add_test(NAME machine.v12.v10vec.cop COMMAND machine_v12_v10vec_cop_test)
 add_test(NAME machine.v12.v10vec.fields COMMAND machine_v12_v10vec_fields_test)
 add_test(NAME machine.v12.v10vec.random COMMAND machine_v12_v10vec_random_test 21065 200000)
+
+# ---- G3l: contract v0.13 (lab::v13::execute/step/run, D-042) -----------------
+# execute_v13.cpp references lab::v13::decode (decoder lane) as an external
+# symbol; the tests use a TEST-ONLY v13 stub decoder (made-up words).
+target_sources(lab_machine PRIVATE execute_v13.cpp)
+
+add_library(machine_stub_decoder_v13 STATIC tests/stub_decoder_v13.cpp)
+target_link_libraries(machine_stub_decoder_v13 PUBLIC lab_contract)
+set_target_properties(machine_stub_decoder_v13 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder_v13 PRIVATE ${LAB_MACHINE_WARNINGS})
+
+foreach(t IN ITEMS flags forms until brute)
+  add_executable(machine_v13_${t}_test tests/${t}_v13.cpp)
+  target_link_libraries(machine_v13_${t}_test PRIVATE lab_machine machine_stub_decoder_v13)
+  set_target_properties(machine_v13_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v13_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v13_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+add_test(NAME machine.v13.flags COMMAND machine_v13_flags_test)
+add_test(NAME machine.v13.forms COMMAND machine_v13_forms_test)
+add_test(NAME machine.v13.until COMMAND machine_v13_until_test)
+add_test(NAME machine.v13.brute COMMAND machine_v13_brute_test 21065 300000)
+
+# machine.v13.v12same: seeded v0.12 equivalence (DOMAIN_V13 §6) against the
+# real lab::v12 (gen10 and through it v9..v7 objects need their stub decoders).
+add_executable(machine_v13_v12same_test tests/v12same_v13.cpp)
+target_link_libraries(machine_v13_v12same_test PRIVATE lab_machine machine_stub_decoder_v13 machine_stub_decoder_v11
+                      machine_stub_decoder_v10 machine_stub_decoder_v9 machine_stub_decoder_v8 machine_stub_decoder_v7)
+set_target_properties(machine_v13_v12same_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v13_v12same_test PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v13_v12same_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME machine.v13.v12same COMMAND machine_v13_v12same_test 21065 250000)
