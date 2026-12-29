@@ -2,9 +2,95 @@
 
 - **Branch:** lab/assembler
 - **Worktree:** <projects>/sharc-lab-workers/assembler
-- **Base commit:** a954055 (coord/t3r3, fast-forwarded for the probe-ext follow-up); the probe-ext
+- **Base commit:** 5627bc4 (main, contract v0.13, D-042; `git merge main` fast-forwarded from 76e2212) for the
+  v0.13 section; a954055 (coord/t3r3, fast-forwarded for the probe-ext follow-up); the probe-ext
   section was on 27281e1 (main + PROBE-EXT.md, D-040), fast-forwarded from eabc907;
   the v0.11 section below was on 8801cce, earlier sections on 5d5b489
+
+## Contract v0.13: PROBE-EXT P2-P5 as ordinary forms (D-042, DOMAIN_V13 s.2)
+
+- **What changed:** lab-asm without `--probe-ext` accepts B1 = P2 `IF c JUMP (PC, n|label), <compute>;`, B2 = P3
+  `MODIFY (Ia, Mb);`, B3 = P4 `IF c Rn = DM(Ia, Mb);` / `IF c DM(Ia, Mb) = Rn;`, B4 = P5 `DO label UNTIL c;`, with
+  the same parse and the same words as the `--probe-ext` path. P1 (stores of ASTAT, STKY, CURLCNTR, LCNTR) still
+  needs the option.
+- **Encoder API:** new `encode(const lab::v13::Instruction&)`, `op_name(lab::v13::Op)`, `op_from_name_v13`
+  (encode.hpp). Ops `modify` (ireg, mreg) and `do_until` (imm = raw RELADDR24, cond = termination), jump_pc6 with
+  cond + cop and no ELSE / (DB), conditional dm_load_post / dm_store_post; every other v0.11-range instruction
+  goes through `encode(lab::v11::Instruction)` unchanged. B2/B4 words come from `encode_probe` (P3/P5); B1/B3 are
+  the TRUE-form word with COND 37-33 replaced. `finish()` cross-checks every v0.13 word against `encode_probe`.
+  `Item::ins13` (new) holds the v0.13 instruction; for P2-P5 items `ins11/ins10/ins` hold op 255/127/63.
+  `lab-asm --encode` now reads lab::v13 names (a superset; v0.11 lines unchanged).
+- **Rejections (narrower than the hardware, each with a diagnostic):** B1 with `(DB)`, CALL, RTS or an absolute
+  target; `IF c` with Type 3 premodify `DM(Mb, Ia)` (new message "conditional Type 3 premodify move ...
+  DOMAIN_V13 B3") or Type 4; DO UNTIL outside EQ NE LT GE LE GT (LCE keeps the old "without an LCNTR load"
+  message); **DO UNTIL with end label < DO address + 3** ("the loop body must hold at least 3 instructions (end
+  label >= DO address + 3, DOMAIN_V13 B4); here end - DO = n"), in every frame (with `--object` the check uses
+  the label distance, not the raw field).
+- **Decision / departure (please confirm):** with `--probe-ext`, a DO UNTIL whose body is under 3 instructions
+  (including self and backward ends) is still accepted, as a probe-only item (`Item::probe` set). Reason: the
+  PROBE-EXT P5 spec has no body rule, and the g21k corpus (p5_eq.s ... p5_ne.s: end distances 1 and 2) and
+  tests/probe_ext_expected.tsv (p5_eq, p5_ne, p5_self) compare those words with asm21k. So `--probe-ext` = v0.13
+  + P1 + short DO UNTIL; every statement accepted without the option gives the same word with it. If the
+  coordinator wants short bodies rejected with the option too, it is a one-line change in `finish()`.
+- **Paths changed** (assembler/ only): `include/lab_assembler/{encode,assemble}.hpp`, `src/{encode,assemble,main}.cpp`,
+  `tests/{check.py,unit.cpp,probe_ext.cpp,probe_ext.py}`, new `tests/v13.cpp`, `tests/v13.py`, `CMakeLists.txt`,
+  `ENCODING.md` (new section "Contract v0.13"), `README.md`, this file.
+- **Tests:**
+  - new `assembler.v13.encode` (22527 checks, seed 1313, 20000 seeded): B1 7 compute classes x 6 conds x 5
+    RELADDR, B2 64, B3 768, B4 48 against TR field builders and `encode_probe`; 40 rejections; name round trip;
+    seeded differential: 19821 v0.11-range instructions give the same word, error and reason as
+    `encode(v11)`, 179 B1/B3 cases give the TRUE word with COND.
+  - new `assembler.v13.text` (27099 checks): every form without the option (word, `ins13`, no probe item, same word
+    with the option), the rejections above for every condition, body lengths 0/1/2/-1/-5 rejected (and probe
+    items with the option), 3/4/40 accepted, `--keep-going` slot, lab.obj.v1 (no relocations), `--object`, an
+    extern end, P1 still rejected, `ins13` = `ins11` for older forms, 20000 seeded statements.
+  - new `assembler.v13.fixture`: tests/probe_ext_expected.tsv without the option: 44 P2-P5 rows same word in 6
+    output variants, 44 P1 and 3 short P5 rows rejected (pinned counts).
+  - new `assembler.v13.corpus`: the g21k probe corpus without the option (placement as integration.probeext.asm):
+    108 sources: 27 accepted, all equal to the asm21k linked words (281 words) and equal to the `--probe-ext`
+    words; 17 rejected only for P1, 8 only for a short DO UNTIL, 56 rejected with and without the option
+    (pinned; SKIP 77 without the corpus).
+  - new `assembler.v13.cli`: `--encode` with modify, do_until, conditional dm_*_post, jump_pc6 + cop; 10 rejections.
+  - `assembler.probeext.text`: P2-P5 checked with and without the option (same word, no probe item without it);
+    P1 and short DO rejected without it; seeded property split the same way. `assembler.probeext.reject`: P1 and
+    short-P5 fixture rows keep pinned diagnostics, the other 44 rows give the same word. `assembler.probeext.normal`
+    (as asked): a source may differ with the flag only if it is declared probe-ext and every differing error line is
+    a P1 or short-DO diagnostic. Result: 98 sources x 7 option sets = 686 runs; of the 14 declared t3r3 modules 8
+    still need the flag (P1), **6 use only v0.13 forms** and assemble identically without it.
+  - pins updated for the newly accepted asm21k rows, all bit-exact (OBS): `assembler.corpus` v1 118 -> 120
+    (f05_memory.asm 30 `MODIFY (I0, M1);` 043e08000000, 33 `IF EQ R0 = DM(I0, M0);` 500000000000), v9 734 -> 742
+    (f16_v9.asm 766-786 `IF <c> R4 = DM(I5, M2);`, 791/792 MODIFY); `assembler.reject` asm21k_reject_v6.tsv 3 -> 4
+    (`IF EQ JUMP (PC, 2), R1 = R1 + R2;` 090010001112 = TR word). The 44 v8 and 30 v10 HV-par rows stay rejected
+    (all have (DB), CALL or RTS). Two V9_REJECT probes and three unit probes that v0.13 lifts became accept checks;
+    still-excluded neighbours replaced them.
+- **Differential vs the base build (TEST, scratch):** lab-asm from 5627bc4 vs this build on 316 sources
+  (assembler/tests, experimental, integration, module, research/g21k) x 8 option sets = 2528 runs: 512 differ, all
+  only in statements of the affected families (MODIFY, DO, IF c RTS/CALL/JUMP, IF c ... DM(...)); none elsewhere.
+- **Results:** `LAB_JOBS=4 bash scripts/test.sh` (gcc-13, Debug): 565 tests, 539 passed, 22 skipped (module
+  upstream/fork, studio_kit rehearsals, research.g21k.probeext.fixture: environment), **4 failed, all coordinator
+  integration tests** (below). 0 compiler warnings (-Werror). Every `assembler.*` test passes (25).
+- **Integration breakage (expected, not edited; integration/ is coordinator-owned):** these tests check lab-asm
+  against the frozen v9/v10/v11 decoders or a fixed comparable set, so lab-asm accepting the v0.13 forms is
+  reported as a disagreement. In every case the lab-asm word equals the asm21k word.
+  - `integration.v9.asm`, `integration.v10.asm`, `integration.v11.asm` (g3v9/g3v10/g3v11.py asm): minimal example
+    `printf 'MODIFY (I0, M1);\n' | lab-asm --format words -` -> `043e08000000` (asm21k f05_memory.asm 30), which
+    `lab::v11::decode` reports `unsupported`. 8 rows (v9) / 10 rows (v10, v11): the MODIFY and `IF c R4 = DM(I5,
+    M2)` rows listed above. Fix on the coordinator side: compare those rows with `lab::v13::decode` (once the
+    decoder lane has it), or exclude the v0.13 forms from the older-contract checks.
+  - `integration.g4.reloc.synthetic` (g4_reloc.py): `x14_type9_pcrel` (`IF EQ JUMP (PC, t9l), R0 = R0 + R1;`) is
+    now accepted; it is outside the COMPARABLE list. lab-asm `--format obj` words `090010001001 ...` and the linked
+    words at 0x9000 equal reloc_g4_linked.tsv (asm21k), relocation `ret_sync` type 2 at word 3 equal. Fix: add
+    `x14_type9_pcrel` to the comparable list in integration/CMakeLists.txt.
+  - `integration.probeext.asm` and the t3r3 kit build still pass: plain and `--probe-ext` words are equal when
+    both accept. `build_kit.py` keeps passing `--probe-ext` for the 6 modules that no longer need it; harmless.
+- **Evidence classes:** words DOC (TR rev 2.0: Type 9 p. A-50, Type 7 p. A-42, Type 3 p. A-34, Type 13 p. A-60;
+  UM Table 3-4 codes), TEST (three derivations agree: `encode(v13)`, `encode_probe`, the C++/Python field
+  builders), OBS (asm21k: the 11 corpus rows above and the 27 g21k probe sources, bit-exact). The body-length
+  rule and the rejection set are DOMAIN_V13 (DOC, contract). Hardware meaning: not claimed by this lane.
+- **Uncertainty:** none on encodings. Open choice: short DO UNTIL with `--probe-ext` (above).
+- **Blockers:** none in this lane; the 4 integration tests need the coordinator's update.
+- **Next check:** round trip `lab-asm` -> `lab::v13::decode` -> `encode(v13)` once the decoder lane ships v0.13
+  (an `assembler.v13.decode` test like `assembler.v11.decode`, built only when that source is present).
 
 ## Probe-only extension `lab-asm --probe-ext` (D-040, include/lab/PROBE-EXT.md)
 

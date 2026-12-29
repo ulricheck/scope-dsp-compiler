@@ -104,18 +104,23 @@ PINNED: dict[str, tuple[int, int]] = {
     # Type 17 L7/I0), all bit-exact against asm21k. v0.10 accepts 7 more (f04_fixed.asm 52-57 and 60:
     # LSHIFT/ASHIFT/ROT/BSET/BCLR/FEXT/BTST, Types 2 and 6); EXP, LEFTZ (58, 59), FPACK, FUNPACK
     # (f10_misc.asm 20, 21) stay rejected (DOMAIN_V10 s.1).
-    "v1 words": (268, 118), "v1 linked": (268, 118), "v4 words": (57, 57),
+    # v0.13 (D-042, DOMAIN_V13 B2/B3) accepts 2 more: f05_memory.asm 30 `MODIFY (I0, M1);` -> 043e08000000 and
+    # 33 `IF EQ R0 = DM(I0, M0);` -> 500000000000, both bit-exact against asm21k.
+    "v1 words": (268, 120), "v1 linked": (268, 120), "v4 words": (57, 57),
     "v5 words": (76, 76), "v5 linked": (76, 76), "v6 words": (126, 126), "v6 linked": (126, 126),
     "v7 words": (176, 176), "v7 linked": (176, 176),
-    # v8: the 44 rejected rows are the conditional branch + parallel compute (no ELSE) probes, HV-par.
+    # v8: the 44 rejected rows are the conditional branch + parallel compute (no ELSE) probes, HV-par. Under
+    # v0.13 every one of them still has (DB), CALL or RTS, which B1 does not lift.
     "v8 words": (695, 651), "v8 linked": (695, 651),
     # v9 (g21k lane f70c830, applied only when the tables are present): the 67 rejected rows are PM/DAG2,
     # COND != TRUE, MODIFY, compute + move and non-DAG1 uregs (DOMAIN_V9 s.1), reviewed row by row.
     # v0.11 (D-033) accepts one more: f16_v9.asm 814 `DM(0xC100) = MODE1;` -> 117b0000c100, bit-exact
     # against asm21k (mode1_store_abs, Type 14 UREG 0x7B). `MODE1 = DM(I0, M0)` (809) stays rejected.
-    "v9 words": (800, 734), "v9 linked": (800, 734),
+    # v0.13 (D-042) accepts 8 more, bit-exact against asm21k: f16_v9.asm 766-786 `IF <c> R4 = DM(I5, M2);` for
+    # EQ NE LT GE LE GT (B3) and 791/792 `MODIFY(I1, M2);` / `MODIFY(I7, M0);` (B2).
+    "v9 words": (800, 742), "v9 linked": (800, 742),
     # v10 (g21k lane af5e9e7, applied only when present): the 100 rejected rows are conditional branch +
-    # parallel compute without ELSE (30, HV-par), shifter + data access (16), EXP/LEFTZ/LEFTO/FPACK/FUNPACK
+    # parallel compute without ELSE (30, HV-par; all RTS, CALL or (DB) forms, still excluded in v0.13), shifter + data access (16), EXP/LEFTZ/LEFTO/FPACK/FUNPACK
     # (29) and the SV/SZ/NOT SV/NOT SZ conditions (25), DOMAIN_V10 s.1, reviewed by diagnostic class.
     "v10 words": (1625, 1525), "v10 linked": (1625, 1525),
 }
@@ -201,7 +206,8 @@ REJECT_TABLES = ["asm21k_reject.tsv", "asm21k_reject_v4.tsv", "asm21k_reject_v5.
 OPTIONAL_REJECT = {"asm21k_reject_v9.tsv", "asm21k_reject_v10.tsv"}
 # DOMAIN_V9 s.1 exclusions: (probe, expected diagnostic substring, source).
 V9_REJECT = [
-    ("IF EQ R0 = DM(I0, M0);", "COND != TRUE", "DOMAIN_V9 s.1 A9-6, TR p. A-33"),
+    # `IF EQ R0 = DM(I0, M0);` and `MODIFY (I0, M1);` are contract v0.13 forms (DOMAIN_V13 B3/B2).
+    ("IF EQ R0 = DM(M0, I0);", "COND != TRUE", "DOMAIN_V9 s.1 A9-6, TR p. A-33; DOMAIN_V13 B3 lifts postmodify only"),
     ("IF LT DM(M2, I1) = R3;", "COND != TRUE", "A9-6, TR p. A-33"),
     ("IF GE R1 = DM(I2, -4);", "COND != TRUE", "A9-6, TR p. A-35"),
     ("R0 = PM(I8, M8);", "PM data", "G = 1, TR p. A-33"),
@@ -210,7 +216,7 @@ V9_REJECT = [
     ("R0 = DM(I8, M8);", "DAG2", "TR p. A-20/A-22 DMI/DMM 0-7"),
     ("R0 = DM(I3, M12);", "DAG2", "TR p. A-22"),
     ("R0 = DM(I9, 2);", "DAG2", "TR p. A-35"),
-    ("MODIFY (I0, M1);", "MODIFY", "Type 7, A9-3"),
+    ("MODIFY (I8, M8);", "MODIFY", "Type 7 DAG2, DOMAIN_V13 B2 is DAG1 only"),
     ("MODIFY (I2, 5);", "MODIFY", "Type 19, A9-3"),
     ("BITREV (I1, 5);", "BITREV", "DOMAIN_V9 out of scope"),
     ("F0 = F1 * F2, F3 = DM(I0, M0);", "parallel data move", "COMPUTE = 0, TR p. A-33"),
@@ -302,6 +308,8 @@ REJECT_PINNED = {"asm21k_reject.tsv": (12, 1), "asm21k_reject_v4.tsv": (66, 10),
 # v0.10 changes: asm21k_reject_v6.tsv accepts `JUMP (PC, 3), R2 = LSHIFT R3 BY R4;` (shifter cop, 093e18200234);
 # asm21k_reject_v8.tsv accepts the 9 Type 2 shifter rows and the 2 Type 6 rows (LSHIFT BY 4, BCLR BY 3).
 REJECT_PINNED["asm21k_reject_v6.tsv"] = (60, 3)
+# v0.13 (D-042, DOMAIN_V13 B1): asm21k_reject_v6.tsv accepts `IF EQ JUMP (PC, 2), R1 = R1 + R2;` (090010001112 = TR word).
+REJECT_PINNED["asm21k_reject_v6.tsv"] = (60, 4)
 REJECT_PINNED["asm21k_reject_v8.tsv"] = (85, 25)
 # v10 (g21k lane af5e9e7, applied when present): 15 accepted = data8/bit6:len6 edge values, IF TRUE, and
 # spelling rows (`BY +3`, `BY -0`, `BY 8 : 8`, `BY 0x08:010`, spacing/case of `BY -3`), all equal to the TR word

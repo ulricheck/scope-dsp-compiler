@@ -111,3 +111,21 @@ foreach(_c IN ITEMS fixture obj reject normal)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/probe_ext.py
                    ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> ${_c})
 endforeach()
+
+# Contract v0.13 (D-042, DOMAIN_V13 s.2): PROBE-EXT P2-P5 as ordinary forms (B1-B4), lab::v13::Instruction encoder.
+# encode/text: TR-derived words, encode(v13) = encode_probe = the v0.11 TRUE form with COND, the v0.13 rejections,
+# seeded properties; fixture/cli: lab-asm without --probe-ext against tests/probe_ext_expected.tsv and the g21k
+# probe_ext corpus (research/g21k/fixtures/probe_ext_*.tsv), and --encode with the v0.13 names.
+add_executable(assembler_v13_test tests/v13.cpp)
+target_link_libraries(assembler_v13_test PRIVATE lab_assembler)
+set_target_properties(assembler_v13_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(assembler_v13_test PRIVATE ${LAB_ASM_WARNINGS})
+foreach(_c IN ITEMS encode text)
+  add_test(NAME assembler.v13.${_c} COMMAND assembler_v13_test ${_c} 1313 20000)
+endforeach()
+foreach(_c IN ITEMS fixture corpus cli)
+  add_test(NAME assembler.v13.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/v13.py
+                   ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> ${_c})
+endforeach()
+set_tests_properties(assembler.v13.corpus PROPERTIES SKIP_RETURN_CODE 77)

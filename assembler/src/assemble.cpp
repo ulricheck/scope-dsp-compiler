@@ -758,8 +758,10 @@ struct Fixup {
 struct Parsed {
   Instruction ins{};
   std::optional<Fixup> fix;
-  // A probe-only form (Options::probe_ext, include/lab/PROBE-EXT.md); `ins` is then unused. A fixup
-  // resolves into probe->imm instead of ins.imm.
+  // A PROBE-EXT.md form; `ins` is then unused. A fixup resolves into probe->imm instead of ins.imm.
+  // P1 (only with Options::probe_ext) stays probe-only. P2-P5 are contract v0.13 forms (DOMAIN_V13 B1-B4):
+  // finish() turns them into a lab::v13::Instruction, except a DO UNTIL body shorter than 3 instructions,
+  // which is rejected (B4), or kept as a probe-only form with Options::probe_ext.
   std::optional<ProbeInstruction> probe;
 };
 
@@ -863,7 +865,7 @@ bool parse_modifiers(Cursor& c, bool call, bool rts) {
   return db;
 }
 
-Parsed parse_branch(const std::vector<std::vector<Tok>>& clauses, Cond cond, bool explicit_if, bool probe) {
+Parsed parse_branch(const std::vector<std::vector<Tok>>& clauses, Cond cond, bool explicit_if) {
   Parsed r;
   Instruction& i = r.ins;
   Cursor c(clauses[0]);
@@ -892,11 +894,12 @@ Parsed parse_branch(const std::vector<std::vector<Tok>>& clauses, Cond cond, boo
   if (has_else && (!explicit_if || cond == Cond::always))
     fail("ELSE requires a condition other than TRUE (TR pp. A-48, A-55)");
   if (has_compute && !has_else && cond != Cond::always) {
-    if (!probe) fail("conditional branch with a parallel compute (no ELSE) is outside the contract (DOMAIN_V6 s.2, HV-par)");
-    // --probe-ext P2 (PROBE-EXT.md): IF c JUMP (PC, <reladdr6>|<label>), <compute>; JUMP only, no (DB).
+    // Contract v0.13 B1 (DOMAIN_V13 s.2, PROBE-EXT.md P2): IF c JUMP (PC, <reladdr6>|<label>), <compute>;
+    // JUMP only, no (DB).
     if (rts || call || !tg.pc || db)
-      fail("--probe-ext P2 is IF c JUMP (PC, <reladdr6>), <compute> only (no CALL, RTS, absolute target or (DB)); "
-           "any other conditional branch with a parallel compute stays outside the contract (HV-par)");
+      fail("a conditional branch with a parallel compute and no ELSE is P2 (DOMAIN_V13 B1): IF c JUMP (PC, "
+           "<reladdr6>), <compute> only (no CALL, RTS, absolute target or (DB)); any other such branch stays "
+           "outside the contract (HV-par)");
     ProbeInstruction pr;
     pr.form = ProbeForm::jump_pc6_cond;
     pr.cond = cond;
@@ -1240,16 +1243,19 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
     }
     if (k == DmKind::abs || k == DmKind::t15) {
       no_cond(dm_type_name(k));
-    } else if (cond != Cond::always && !(probe && k == DmKind::post_m)) {
+    } else if (k == DmKind::pre_m && cond != Cond::always) {
+      fail("conditional Type 3 premodify move DM(Mb, Ia) (COND != TRUE) is outside the contract: v0.13 allows a "
+           "condition on the postmodify DM(Ia, Mb) only (DOMAIN_V13 B3)");
+    } else if (cond != Cond::always && k != DmKind::post_m) {
       fail(std::string("conditional ") + dm_type_name(k) +
            " move (COND != TRUE) is outside contract v0.9 (DOMAIN_V9 s.1, A9-6)");
     }
   };
-  // --probe-ext P4 (PROBE-EXT.md): IF c Rn = DM(Ia, Mb) / IF c DM(Ia, Mb) = Rn, Type 3 with COND != TRUE.
+  // Contract v0.13 B3 (PROBE-EXT.md P4): IF c Rn = DM(Ia, Mb) / IF c DM(Ia, Mb) = Rn, Type 3 with COND != TRUE.
   auto probe_p4 = [&](const DmAddr& a, const Tok& reg, bool store) {
     const auto d = dreg_of(reg);
     if (!d || d->p != 'R')
-      fail("--probe-ext P4 moves R0-R15 only: IF c Rn = DM(Ia, Mb) / IF c DM(Ia, Mb) = Rn, got " + reg.raw);
+      fail("a conditional Type 3 move (P4, DOMAIN_V13 B3) moves R0-R15 only: IF c Rn = DM(Ia, Mb) / IF c DM(Ia, Mb) = Rn, got " + reg.raw);
     ProbeInstruction pr;
     pr.form = ProbeForm::dm_post_cond;
     pr.cond = cond;
@@ -1278,7 +1284,7 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
       c.expect_end("after the store source register");
       move_cond(a);
       dm_fix(a);
-      if (probe && a.kind == DmKind::post_m && cond != Cond::always) {
+      if (a.kind == DmKind::post_m && cond != Cond::always) {
         probe_p4(a, src, true);
         return r;
       }
@@ -1324,7 +1330,7 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
         c.expect_end("after DM(...)");
         move_cond(a);
         dm_fix(a);
-        if (probe && a.kind == DmKind::post_m && cond != Cond::always) {
+        if (a.kind == DmKind::post_m && cond != Cond::always) {
           probe_p4(a, c0[0], false);
           return r;
         }
@@ -1406,22 +1412,22 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
   return r;
 }
 
-// --probe-ext P3 (PROBE-EXT.md): MODIFY (Ia, Mb); Type 7, DAG1, no condition, no compute.
+// Contract v0.13 B2 (PROBE-EXT.md P3): MODIFY (Ia, Mb); Type 7, DAG1, no condition, no compute.
 Parsed parse_probe_modify(const std::vector<std::vector<Tok>>& clauses, bool explicit_if) {
-  if (explicit_if) fail("--probe-ext P3 is MODIFY (Ia, Mb) without a condition");
-  if (clauses.size() != 1) fail("--probe-ext P3 is MODIFY (Ia, Mb) without a parallel compute");
+  if (explicit_if) fail("MODIFY (P3, DOMAIN_V13 B2) is MODIFY (Ia, Mb) without a condition");
+  if (clauses.size() != 1) fail("MODIFY (P3, DOMAIN_V13 B2) is MODIFY (Ia, Mb) without a parallel compute");
   Cursor c(clauses[0]);
   c.next();
   c.expect("(", "'(' after MODIFY");
   const Tok& it = c.next();
   if (auto d = dag_reg_of(it); !d || d->cls != 'I' || d->n > 7)
-    fail("--probe-ext P3 is MODIFY (Ia, Mb) with Ia = I0-I7 (DAG1), got '" + it.raw + "'");
+    fail("MODIFY (P3, DOMAIN_V13 B2) is MODIFY (Ia, Mb) with Ia = I0-I7 (DAG1), got '" + it.raw + "'");
   c.expect(",", "',' in MODIFY (Ia, Mb)");
   const Tok& mt = c.next();
   if (auto d = dag_reg_of(mt); !d || d->cls != 'M' || d->n > 7) {
     if (mt.kind == Tok::num || mt.up == "-" || mt.up == "+" || is_symbol(mt))
-      fail("MODIFY (Ia, <data32>) is Type 19, outside --probe-ext (PROBE-EXT.md: P3 is MODIFY (Ia, Mb))");
-    fail("--probe-ext P3 is MODIFY (Ia, Mb) with Mb = M0-M7 (DAG1), got '" + mt.raw + "'");
+      fail("MODIFY (Ia, <data32>) is Type 19: MODIFY is outside the contract except MODIFY (Ia, Mb) (P3, DOMAIN_V13 B2 and s.4)");
+    fail("MODIFY (P3, DOMAIN_V13 B2) is MODIFY (Ia, Mb) with Mb = M0-M7 (DAG1), got '" + mt.raw + "'");
   }
   c.expect(")", "')' after MODIFY (Ia, Mb");
   c.expect_end("after MODIFY (Ia, Mb)");
@@ -1434,21 +1440,23 @@ Parsed parse_probe_modify(const std::vector<std::vector<Tok>>& clauses, bool exp
   return r;
 }
 
-// --probe-ext P5 (PROBE-EXT.md): DO <label> UNTIL c; Type 13, RELADDR = label - DO address (as do_lce).
+// Contract v0.13 B4 (PROBE-EXT.md P5): DO <label> UNTIL c; Type 13, RELADDR = label - DO address (as do_lce).
+// The body-length rule (label >= DO address + 3) is checked in finish(), once the label is resolved.
 Parsed parse_probe_do_until(const std::vector<std::vector<Tok>>& clauses, bool explicit_if) {
   if (explicit_if) fail("Type 13 has no condition field; IF is not allowed on a DO (TR p. A-60)");
-  if (clauses.size() != 1) fail("--probe-ext P5 is DO <label> UNTIL c; Type 13 has no compute field or extra clause (TR p. A-60)");
+  if (clauses.size() != 1) fail("DO UNTIL (P5, DOMAIN_V13 B4) is DO <label> UNTIL c; Type 13 has no compute field or extra clause (TR p. A-60)");
   Cursor d(clauses[0]);
   d.next();
   if (!is_symbol(d.peek()))
-    fail("--probe-ext P5 is DO <label> UNTIL c with a label as the loop end (no (PC, n) or numeric address)");
+    fail("DO UNTIL (P5, DOMAIN_V13 B4) is DO <label> UNTIL c with a label as the loop end (no (PC, n) or numeric address)");
   const std::string label = d.next().raw;
   if (d.end()) fail("missing UNTIL <condition> (TR p. A-60)");
   d.expect("UNTIL", "UNTIL");
   if (d.end()) fail("missing termination after UNTIL");
   const Tok& t = d.peek();
   if (t.up != "EQ" && t.up != "NE" && t.up != "LT" && t.up != "GE" && t.up != "LE" && t.up != "GT")
-    fail("--probe-ext P5 terminates on EQ NE LT GE LE GT only; UNTIL " + t.raw + " is outside the probe set");
+    fail("DO <label> UNTIL (P5, DOMAIN_V13 B4) terminates on EQ NE LT GE LE GT only; UNTIL " + t.raw +
+         " is outside the contract (LCE needs an LCNTR load, Type 12)");
   const Cond cond = parse_cond(d);
   if (d.is("(")) fail("Type 13 has no modifiers (TR p. A-60)");
   d.expect_end("after UNTIL <condition>");
@@ -1481,10 +1489,12 @@ Parsed parse_instruction(const std::vector<Tok>& toks, bool probe = false) {
     for (const auto& cl : clauses)
       for (const auto& t : cl)
         if (t.up == "LCNTR") fail("the LCNTR load must come first: LCNTR = <n>, DO <end> UNTIL LCE");
-    if (probe) return parse_probe_do_until(clauses, explicit_if);
-    fail("DO ... UNTIL without an LCNTR load (Type 13) is outside the contract (DOMAIN_V7 s.1)");
+    for (std::size_t k = 0; k + 1 < clauses[0].size(); ++k)
+      if (clauses[0][k].up == "UNTIL" && clauses[0][k + 1].up == "LCE")
+        fail("DO ... UNTIL without an LCNTR load (Type 13) is outside the contract (DOMAIN_V7 s.1)");
+    return parse_probe_do_until(clauses, explicit_if);
   }
-  if (w == "JUMP" || w == "CALL" || w == "RTS") return parse_branch(clauses, cond, explicit_if, probe);
+  if (w == "JUMP" || w == "CALL" || w == "RTS") return parse_branch(clauses, cond, explicit_if);
   if (w == "RTI") fail("RTI is outside the contract (DOMAIN_V6)");
   if (w == "NOP") {
     if (clauses.size() != 1 || clauses[0].size() != 1) fail("NOP takes no operands or parallel operations");
@@ -1496,7 +1506,7 @@ Parsed parse_instruction(const std::vector<Tok>& toks, bool probe = false) {
   if (w == "ELSE") fail("ELSE is only allowed after a JUMP/CALL (PC, n) or RTS clause");
   static const std::set<std::string> other = {"IDLE", "IDLE16", "EMUIDLE", "RFRAME", "CJUMP", "MODIFY", "BITREV",
                                               "PUSH", "POP", "BIT", "FLUSH", "UNTIL"};
-  if (probe && w == "MODIFY") return parse_probe_modify(clauses, explicit_if);
+  if (w == "MODIFY") return parse_probe_modify(clauses, explicit_if);
   if (other.count(w)) fail(clauses[0][0].raw + " is outside the contract");
   return parse_move_or_compute(clauses, cond, explicit_if, probe);
 }
@@ -1615,8 +1625,60 @@ lab::v9::Instruction v9_projection(const Instruction& i) {
 using Lookup = std::function<std::optional<std::pair<std::uint32_t, bool>>(const std::string&)>;
 
 // Resolves a fixup and encodes. Throws AsmError.
+// Item::ins13 of a v0.11 instruction: the same op values (lab::v13::Op extends lab::v11::Op).
+lab::v13::Instruction v13_projection(const Instruction& i) {
+  lab::v13::Instruction r{};
+  r.op = static_cast<lab::v13::Op>(static_cast<int>(i.op));
+  r.cond = i.cond;
+  r.rn = i.rn; r.rx = i.rx; r.ry = i.ry; r.ireg = i.ireg; r.imm = i.imm; r.delayed = i.delayed;
+  r.ra = i.ra; r.rs = i.rs; r.rxa = i.rxa; r.rya = i.rya;
+  r.cop = static_cast<lab::v13::Op>(static_cast<int>(i.cop));
+  r.else_compute = i.else_compute; r.count = i.count; r.mreg = i.mreg;
+  r.dag = i.dag;
+  return r;
+}
+
+// The contract v0.13 instruction of a P2-P5 form (DOMAIN_V13 B1-B4, contract_v13.hpp field usage).
+lab::v13::Instruction v13_of_probe(const ProbeInstruction& p) {
+  using O13 = lab::v13::Op;
+  lab::v13::Instruction r{};
+  switch (p.form) {
+    case ProbeForm::jump_pc6_cond:
+      // As the TRUE form built by parse_branch: the compute's fields, cop = its op.
+      r = v13_projection(p.compute);
+      r.cop = r.op;
+      r.op = O13::jump_pc6;
+      r.cond = p.cond;
+      r.imm = p.imm;
+      r.delayed = false;
+      r.else_compute = false;
+      break;
+    case ProbeForm::modify:
+      r.op = O13::modify;
+      r.ireg = p.ireg;
+      r.mreg = p.mreg;
+      break;
+    case ProbeForm::dm_post_cond:
+      r.op = p.store ? O13::dm_store_post : O13::dm_load_post;
+      r.cond = p.cond;
+      r.rn = p.rn;
+      r.ireg = p.ireg;
+      r.mreg = p.mreg;
+      break;
+    case ProbeForm::do_until:
+      r.op = O13::do_until;
+      r.cond = p.cond;
+      r.imm = p.imm;
+      break;
+    default:
+      fail("internal: P1 has no contract instruction");
+  }
+  return r;
+}
+
 void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, const Frame& frame, std::vector<Reloc>* relocs,
-            std::size_t index) {
+            std::size_t index, bool probe_ext) {
+  std::int64_t fix_rel = 0;  // symbol - P of the fixup (DO UNTIL body-length rule)
   if (fix) {
     auto v = lookup(fix->symbol);
     if (!v) {
@@ -1626,6 +1688,7 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
     const std::uint32_t value = v->first;
     const bool external = v->second;
     const std::int64_t rel = static_cast<std::int64_t>(value) - static_cast<std::int64_t>(it.addr);
+    fix_rel = rel;
     const std::int64_t k = fix->addend;
     const std::string expr = fix->symbol + (k > 0 ? " + " + hexs(k) : k < 0 ? " - " + hexs(-k) : std::string());
     // The resolved field: Instruction::imm, or ProbeInstruction::imm for a probe-only form.
@@ -1684,6 +1747,34 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
     }
     if (relocs) relocs->push_back(Reloc{it.addr, index, fix->symbol, fix->kind, external, value, k});
   }
+  if (it.probe && it.probe->form != ProbeForm::ureg_store_abs && it.probe->form != ProbeForm::ureg_store) {
+    // P2-P5: contract v0.13 forms (DOMAIN_V13 B1-B4), encoded by encode(lab::v13::Instruction). B4 needs a
+    // loop body of at least three instructions (end >= DO address + 3; the machine reports bad_sequence
+    // otherwise). With --probe-ext a shorter DO UNTIL stays a probe-only form (PROBE-EXT.md P5).
+    const bool short_do = it.probe->form == ProbeForm::do_until && fix && fix_rel < 3;
+    if (short_do && !probe_ext)
+      fail("DO " + fix->symbol + " UNTIL: the loop body must hold at least 3 instructions (end label >= DO address + 3, "
+           "DOMAIN_V13 B4); here end - DO = " + std::to_string(fix_rel));
+    if (!short_do) {
+      const lab::v13::Instruction v = v13_of_probe(*it.probe);
+      const Encoded e = encode(v);
+      if (e.error != EncodeError::ok) fail(std::string("internal encoder rejection (") + to_string(e.error) + "): " + e.reason);
+      // Cross-check with the PROBE-EXT encoder (the same TR fields, derived per form).
+      const Encoded pe = encode_probe(*it.probe);
+      if (pe.error != EncodeError::ok || *pe.word != *e.word)
+        fail("internal: encode(v13) " + hex12(*e.word) + " differs from encode_probe " + (pe.word ? hex12(*pe.word) : "-"));
+      it.probe.reset();
+      it.word = *e.word;
+      it.ok = true;
+      it.ins13 = v;
+      // The v0.11/v0.10/v0.9 views: op values that name no enumerator (not a form of those contracts).
+      it.ins11 = Instruction{};
+      it.ins11.op = static_cast<Op>(255);
+      it.ins10 = v10_projection(it.ins11);
+      it.ins = v9_projection(it.ins11);
+      return;
+    }
+  }
   if (it.probe) {
     // Probe-only form: the contract views get op values that name no enumerator (see Item::probe).
     const Encoded pe = encode_probe(*it.probe);
@@ -1692,6 +1783,8 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
     it.ok = true;
     it.ins11 = Instruction{};
     it.ins11.op = static_cast<Op>(255);
+    it.ins13 = lab::v13::Instruction{};
+    it.ins13.op = static_cast<lab::v13::Op>(255);
     it.ins10 = v10_projection(it.ins11);
     it.ins = v9_projection(it.ins11);
     return;
@@ -1700,6 +1793,7 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
   if (e.error != EncodeError::ok) fail(std::string("internal encoder rejection (") + to_string(e.error) + "): " + e.reason);
   it.word = *e.word;
   it.ok = true;
+  it.ins13 = v13_projection(it.ins11);
   it.ins10 = v10_projection(it.ins11);
   it.ins = v9_projection(it.ins11);
 }
@@ -1731,7 +1825,7 @@ Item assemble_statement(std::string_view statement, std::uint32_t addr, const st
         if (upper(k) == upper(sym)) return std::make_pair(frame.object_style ? 0u : v, true);
       return std::nullopt;
     };
-    finish(it, p.fix, lookup, frame, nullptr, 0);
+    finish(it, p.fix, lookup, frame, nullptr, 0, probe_ext);
   } catch (const AsmError& e) {
     it.ok = false;
     it.word = 0;
@@ -1912,7 +2006,7 @@ Program assemble(std::string_view source, const Options& opt) {
     Pending& p = pend[n];
     if (p.item.error.empty()) {
       try {
-        finish(p.item, p.fix, lookup, frame, &prog.relocs, n);
+        finish(p.item, p.fix, lookup, frame, &prog.relocs, n, opt.probe_ext);
       } catch (const AsmError& e) {
         p.item.error = e.what();
         p.item.ok = false;

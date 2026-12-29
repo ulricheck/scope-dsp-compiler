@@ -11,14 +11,17 @@ fixture  tests/probe_ext_expected.tsv (id, text, word) equals rows() below, whos
          assembled at PM 0x9000 (lab-asm default frame); the other statements only place labels.
 obj      lab.obj.v1 objects with probe forms: P1 symbolic operands give type 3 relocations exactly as the
          MODE1 stores do; P2/P5 labels are PC-relative and carry none.
-reject   every fixture text without --probe-ext is rejected (exit 1) with the pre-D-040 diagnostic,
-         pinned in full; out-of-range and non-probe texts are rejected with --probe-ext too.
+reject   contract v0.13 (D-042): without --probe-ext, every P1 fixture text is rejected (exit 1) with the
+         pre-D-040 diagnostic, and every P5 text whose loop body is under 3 instructions with the
+         DOMAIN_V13 B4 diagnostic, both pinned in full; every other P2-P5 text gives the same word as
+         with the option. Out-of-range and non-probe texts are rejected with and without the option.
 normal   every .s/.asm source in assembler/tests, experimental/, integration/ and module/ gives
          byte-identical stdout, stderr and exit status with and without --probe-ext, in 7 option sets,
-         except the sources declared `<module> probe-ext` in integration/studio_kit/*/modules.txt
-         (source = <dir>/<module>.s): each of those must be rejected without the flag in every option
-         set and accepted with it in --format obj (they are lab.obj.v1 module sources); a declared
-         module without its source fails.
+         except where the flag is needed: then the source must be declared `<module> probe-ext` in
+         integration/studio_kit/*/modules.txt (source = <dir>/<module>.s), be rejected without the flag
+         only with a P1 or short-DO-UNTIL diagnostic, and every declared source must be accepted with the
+         flag in --format obj (they are lab.obj.v1 module sources); a declared module without its source
+         fails. Since v0.13 a declared module that uses only P2-P5 needs no flag (counted, not a failure).
          (research/g21k is left out on purpose: this lane derives the probe words without reading it;
          its corpora stay covered by assembler.corpus/reject/kernels.)
 
@@ -288,14 +291,33 @@ PROBE_REJECT = [
 ]
 
 
+# Contract v0.13 (D-042, DOMAIN_V13 B4): a DO UNTIL with end - DO < 3, without --probe-ext.
+SHORT_DO = ("DO {lbl} UNTIL: the loop body must hold at least 3 instructions (end label >= DO address + 3, "
+            "DOMAIN_V13 B4); here end - DO = {rel}")
+
+
 def check_reject() -> None:
-    n = 0
+    n = n_same = 0
     for r in read_tsv():
         form = r["id"][:2]
         src = source(r["text"])
         p = run(["--format", "words"], src)
-        s = next((k for k in UREG if r["text"].endswith(f"= {k};")), "")
-        want = NO_PROBE[form].format(s=s)
+        word = int(r["word"], 16)
+        rel = word & 0xFFFFFF
+        rel = rel - (1 << 24) if rel & 0x800000 else rel
+        if form in ("p2", "p3", "p4") or (form == "p5" and rel >= 3):
+            # A v0.13 contract form: the same word without the option.
+            if p.returncode != 0 or p.stdout.split()[:1] != [r["word"]] or p.stderr:
+                fail(f"{r['id']} without --probe-ext: exit {p.returncode}, {p.stdout.split()[:1]}, want {r['word']} {p.stderr!r}")
+            n += 1
+            n_same += 1
+            continue
+        if form == "p5":
+            lbl = r["text"].split(": ", 1)[-1].split()[1] if r["text"].split()[0].endswith(":") else r["text"].split()[1]
+            want = SHORT_DO.format(lbl=lbl, rel=rel)
+        else:
+            s = next((k for k in UREG if r["text"].endswith(f"= {k};")), "")
+            want = NO_PROBE[form].format(s=s)
         line = r["text"].split(";")[0].strip() + ";"
         line = line.split(": ", 1)[1] if ": " in line.split("(")[0] else line
         expect = f"-:1: error: {want}  [{line}]\n"
@@ -310,7 +332,7 @@ def check_reject() -> None:
         if p0.returncode != 1:
             fail(f"without --probe-ext {text!r}: exit {p0.returncode}")
         n += 1
-    print(f"reject: {n} texts")
+    print(f"reject: {n} texts ({n_same} fixture texts are v0.13 contract forms with the same word without the option)")
 
 
 OPTION_SETS = [
@@ -352,32 +374,42 @@ def check_normal() -> None:
         fail(m)
     runs = 0
     n_exempt = 0
+    needs_flag: set[Path] = set()
     for path in srcs:
-        if path.resolve() in exempt:
-            # Declared probe-ext: must need the flag (rejected without it, accepted with it), so the
-            # exemption cannot hide a contract source.
-            n_exempt += 1
-            for opts in OPTION_SETS:
-                a = subprocess.run([ASM] + opts + [str(path)], capture_output=True, text=True, timeout=60)
-                b = subprocess.run([ASM, "--probe-ext"] + opts + [str(path)], capture_output=True, text=True, timeout=60)
-                runs += 1
-                if a.returncode != 1:
-                    fail(f"{path.relative_to(ROOT)} {' '.join(opts)}: declared probe-ext but accepted without --probe-ext")
-                # Probe modules are lab.obj.v1 sources (externs without addresses): they must assemble
-                # with the flag in --format obj; the absolute formats may still fail on the externs.
-                if opts == ["--format", "obj"] and b.returncode != 0:
-                    fail(f"{path.relative_to(ROOT)} {' '.join(opts)}: declared probe-ext but rejected with it: {b.stderr.strip()[:200]}")
-            continue
+        declared = path.resolve() in exempt
+        n_exempt += declared
         for opts in OPTION_SETS:
             a = subprocess.run([ASM] + opts + [str(path)], capture_output=True, text=True, timeout=60)
             b = subprocess.run([ASM, "--probe-ext"] + opts + [str(path)], capture_output=True, text=True, timeout=60)
             runs += 1
-            if (a.returncode, a.stdout, a.stderr) != (b.returncode, b.stdout, b.stderr):
+            # Probe modules are lab.obj.v1 sources (externs without addresses): they must assemble with the
+            # flag in --format obj; the absolute formats may still fail on the externs.
+            if declared and opts == ["--format", "obj"] and b.returncode != 0:
+                fail(f"{path.relative_to(ROOT)} {' '.join(opts)}: declared probe-ext but rejected with it: {b.stderr.strip()[:200]}")
+            if (a.returncode, a.stdout, a.stderr) == (b.returncode, b.stdout, b.stderr):
+                continue
+            # The flag made a difference: only a declared source may need it, and only for P1 or a short
+            # DO UNTIL (the only probe-only forms left in v0.13), never for a different word.
+            # Per source line: an error that changes or disappears with the flag must be a probe-only
+            # diagnostic without it (with the flag the line may still fail, e.g. on an extern without an
+            # address); the flag must not add an error on a line that had none.
+            ea = dict(ln.split(": error: ", 1) for ln in a.stderr.splitlines() if ": error: " in ln)
+            eb = dict(ln.split(": error: ", 1) for ln in b.stderr.splitlines() if ": error: " in ln)
+            why = [f"{k}: error: {v}" for k, v in ea.items() if eb.get(k) != v]
+            probe_only = bool(why) and all(k in ea for k in eb) and all(("is not in the contract" in ln and
+                                            any(f"= {u};" in ln or f"={u};" in ln for u in UREG)) or
+                                           "at least 3 instructions" in ln for ln in why)
+            if not declared:
                 fail(f"{path.relative_to(ROOT)} {' '.join(opts)}: output differs with --probe-ext")
+            elif a.returncode != 1 or not probe_only:
+                fail(f"{path.relative_to(ROOT)} {' '.join(opts)}: differs with --probe-ext beyond P1 / short DO UNTIL: "
+                     f"exit {a.returncode} {a.stderr.strip()[:200]}")
+            else:
+                needs_flag.add(path)
     if n_exempt != len(exempt):
         fail(f"{len(exempt) - n_exempt} declared probe-ext sources outside the scanned directories")
-    print(f"normal: {len(srcs) - n_exempt} contract sources identical and {n_exempt} declared probe-ext sources "
-          f"(rejected without the flag, --format obj accepted with it) x {len(OPTION_SETS)} option sets = {runs} runs")
+    print(f"normal: {len(srcs)} sources ({n_exempt} declared probe-ext: {len(needs_flag)} need the flag for P1 or a short "
+          f"DO UNTIL, {n_exempt - len(needs_flag)} use only v0.13 forms) x {len(OPTION_SETS)} option sets = {runs} runs")
 
 
 def write() -> None:

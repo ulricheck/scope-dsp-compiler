@@ -2,15 +2,16 @@
 //
 //   lab-asm [--base ADDR] [--extern SYM=ADDR]... [--object] [--keep-going] [--probe-ext]
 //           [--format listing|words|tsv|relocs] FILE|-
-//   --probe-ext  also accept the probe-only forms P1-P5 of include/lab/PROBE-EXT.md (D-040), in every
-//                output format including obj; they are outside every contract (hardware probes only)
+//   --probe-ext  also accept the probe-only forms of include/lab/PROBE-EXT.md (D-040) in every output
+//                format including obj: P1, and DO UNTIL loops with a body under 3 instructions. P2-P5
+//                are contract v0.13 forms (D-042) and need no option.
 //   lab-asm [--probe-ext] --format obj FILE|-  (lab.obj.v1 relocatable object, include/lab/MODULE-PACKAGING.md
 //                                 s.3; --base, --extern and --object are usage errors with it)
 //   lab-asm --encode            (stdin: one logical instruction per line, runner field order
 //                                op cond rn rx ry ireg imm8 delayed ra rs rxa rya cop else count8
 //                                [mreg dag]; the two v0.9 fields are optional, default 0 none;
-//                                ops and cops by their lab::v11 names, e.g. fdep_se_i,
-//                                mode1_store_abs)
+//                                ops and cops by their lab::v13 names, e.g. fdep_se_i,
+//                                mode1_store_abs, modify, do_until)
 //
 // Exit status: 0 on success, 1 if any statement is rejected, 2 on usage errors.
 #include <cstdio>
@@ -65,10 +66,10 @@ int encode_mode() {
       ++bad;
       continue;
     }
-    lab::v11::Instruction i{};
-    auto op = la::op_from_name_v11(f[0]);
+    lab::v13::Instruction i{};  // contract v0.13 (D-042): the v0.11 names plus modify, do_until
+    auto op = la::op_from_name_v13(f[0]);
     auto cond = la::cond_from_name_v11(f[1]);
-    auto cop = la::op_from_name_v11(f[12]);
+    auto cop = la::op_from_name_v13(f[12]);
     unsigned rn, rx, ry, ireg, imm, del, ra, rs, rxa, rya, el, count;
     if (!op || !cond || !cop || !parse_field(f[2], rn) || !parse_field(f[3], rx) || !parse_field(f[4], ry) ||
         !parse_field(f[5], ireg) || !parse_field(f[6], imm, 16) || !parse_field(f[7], del) || !parse_field(f[8], ra) ||
