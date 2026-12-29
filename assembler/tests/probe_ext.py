@@ -14,7 +14,11 @@ obj      lab.obj.v1 objects with probe forms: P1 symbolic operands give type 3 r
 reject   every fixture text without --probe-ext is rejected (exit 1) with the pre-D-040 diagnostic,
          pinned in full; out-of-range and non-probe texts are rejected with --probe-ext too.
 normal   every .s/.asm source in assembler/tests, experimental/, integration/ and module/ gives
-         byte-identical stdout, stderr and exit status with and without --probe-ext, in 7 option sets.
+         byte-identical stdout, stderr and exit status with and without --probe-ext, in 7 option sets,
+         except the sources declared `<module> probe-ext` in integration/studio_kit/*/modules.txt
+         (source = <dir>/<module>.s): each of those must be rejected without the flag in every option
+         set and accepted with it in --format obj (they are lab.obj.v1 module sources); a declared
+         module without its source fails.
          (research/g21k is left out on purpose: this lane derives the probe words without reading it;
          its corpora stay covered by assembler.corpus/reject/kernels.)
 
@@ -320,21 +324,60 @@ OPTION_SETS = [
 ]
 
 
+def probe_ext_sources() -> tuple[set[Path], list[str]]:
+    """Sources declared probe-ext: `<module> probe-ext ...` in integration/studio_kit/*/modules.txt."""
+    exempt: set[Path] = set()
+    missing: list[str] = []
+    for mt in sorted((ROOT / "integration" / "studio_kit").glob("*/modules.txt")):
+        for ln in mt.read_text().splitlines():
+            tok = ln.split("#", 1)[0].split()
+            if len(tok) < 2 or "probe-ext" not in tok[1:]:
+                continue
+            src = mt.parent / f"{tok[0]}.s"
+            if src.is_file():
+                exempt.add(src.resolve())
+            else:
+                missing.append(f"{mt.relative_to(ROOT)}: {tok[0]} (probe-ext) has no source {src.name}")
+    return exempt, missing
+
+
 def check_normal() -> None:
     srcs = []
     for d in ["assembler/tests", "experimental", "integration", "module"]:
         srcs += sorted(p for p in (ROOT / d).rglob("*") if p.suffix in (".s", ".asm") and p.is_file())
     if len(srcs) < 50:
         fail(f"only {len(srcs)} sources found")
+    exempt, missing = probe_ext_sources()
+    for m in missing:
+        fail(m)
     runs = 0
+    n_exempt = 0
     for path in srcs:
+        if path.resolve() in exempt:
+            # Declared probe-ext: must need the flag (rejected without it, accepted with it), so the
+            # exemption cannot hide a contract source.
+            n_exempt += 1
+            for opts in OPTION_SETS:
+                a = subprocess.run([ASM] + opts + [str(path)], capture_output=True, text=True, timeout=60)
+                b = subprocess.run([ASM, "--probe-ext"] + opts + [str(path)], capture_output=True, text=True, timeout=60)
+                runs += 1
+                if a.returncode != 1:
+                    fail(f"{path.relative_to(ROOT)} {' '.join(opts)}: declared probe-ext but accepted without --probe-ext")
+                # Probe modules are lab.obj.v1 sources (externs without addresses): they must assemble
+                # with the flag in --format obj; the absolute formats may still fail on the externs.
+                if opts == ["--format", "obj"] and b.returncode != 0:
+                    fail(f"{path.relative_to(ROOT)} {' '.join(opts)}: declared probe-ext but rejected with it: {b.stderr.strip()[:200]}")
+            continue
         for opts in OPTION_SETS:
             a = subprocess.run([ASM] + opts + [str(path)], capture_output=True, text=True, timeout=60)
             b = subprocess.run([ASM, "--probe-ext"] + opts + [str(path)], capture_output=True, text=True, timeout=60)
             runs += 1
             if (a.returncode, a.stdout, a.stderr) != (b.returncode, b.stdout, b.stderr):
                 fail(f"{path.relative_to(ROOT)} {' '.join(opts)}: output differs with --probe-ext")
-    print(f"normal: {len(srcs)} sources x {len(OPTION_SETS)} option sets = {runs} runs identical")
+    if n_exempt != len(exempt):
+        fail(f"{len(exempt) - n_exempt} declared probe-ext sources outside the scanned directories")
+    print(f"normal: {len(srcs) - n_exempt} contract sources identical and {n_exempt} declared probe-ext sources "
+          f"(rejected without the flag, --format obj accepted with it) x {len(OPTION_SETS)} option sets = {runs} runs")
 
 
 def write() -> None:

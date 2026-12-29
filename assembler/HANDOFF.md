@@ -2,10 +2,27 @@
 
 - **Branch:** lab/assembler
 - **Worktree:** <projects>/sharc-lab-workers/assembler
-- **Base commit:** 27281e1 (coord/t3r3: main + PROBE-EXT.md, D-040), fast-forwarded from eabc907;
+- **Base commit:** a954055 (coord/t3r3, fast-forwarded for the probe-ext follow-up); the probe-ext
+  section was on 27281e1 (main + PROBE-EXT.md, D-040), fast-forwarded from eabc907;
   the v0.11 section below was on 8801cce, earlier sections on 5d5b489
 
 ## Probe-only extension `lab-asm --probe-ext` (D-040, include/lab/PROBE-EXT.md)
+
+### Follow-up: probe-ext module sources in `assembler.probeext.normal` (coordinator request, base a954055)
+
+- **Why:** on coord/t3r3 (a954055) the T3 round 3 probe modules in integration/studio_kit/t3r3 are
+  written for `--probe-ext`, so "identical with and without the flag" failed for them (e.g.
+  `lab-asm --format words integration/studio_kit/t3r3/t3_shfl.s` rejects `DM(_out0, I7) = ASTAT;`).
+- **Change (tests/probe_ext.py only):** a source is exempt from the identity check iff an
+  `integration/studio_kit/*/modules.txt` lists it with the token `probe-ext` (`<module> [probe-ext]
+  [trip=W=N]...`, source `<dir>/<module>.s`). Each exempt source must instead be rejected (exit 1) without
+  the flag in all 7 option sets and be accepted with it in `--format obj`. These are lab.obj.v1 sources
+  whose externs have no address, so the absolute formats can still fail with the flag. A listed probe-ext
+  module without a source, or one outside the scanned directories, fails.
+- **Result:** 84 contract sources identical + 14 declared probe-ext sources (t3r3) x 7 option sets = 686
+  runs, PASS. Scratch check: a contract source listed as probe-ext (`NOP;`) and a missing source are
+  both reported as failures.
+- **Debug:** `LAB_JOBS=4 bash scripts/test.sh` on a954055 + this change: 556/556 passed (22 skipped: module upstream/fork, studio_kit rehearsals), 0 warnings.
 
 - **Scope:** forms P1-P5 exactly, only with `--probe-ext` (`Options::probe_ext`), in every output format
   including `--format obj`. Not contract forms: `encode()` and the decoder still reject them; the words
