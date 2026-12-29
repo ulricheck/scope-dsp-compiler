@@ -1644,3 +1644,100 @@ cmake --build build --parallel 4 -- -k; ctest --test-dir build --output-on-failu
 Coordinator: run lab.v12ops.v1 three-way against the machine lane's lab::v12 once it is merged. Compare
 the unknown lists as well as the values, and in particular the rule:O12-1, rule:A12-1, D12-1 (L4 ai/ais)
 and unk:sticky_known1 rows.
+
+# Oracle handoff (contract v0.13: lab.v13ops.v1)
+
+- Base commit: 75ae906 (main merged into lab/oracle twice: 5627bc4 DOMAIN_V13 / contract_v13.hpp / D-042,
+  then 75ae906 rulings A13-1…A13-6 and F2i), on top of the v0.12 oracle 4ce0098.
+- Paths changed: oracle/ only. New: v13_exact.py, generate_v13.py, v13/ops.json, tests/v13_second.py,
+  tests/common_v13.py, tests/test_v13_{exact,second,repeat,coverage,equivalence,studio}.py. Modified:
+  CMakeLists.txt (CTest oracle.v13.*), ORACLE.md (section "Contract v0.13"), HANDOFF.md.
+- Dependencies: none beyond the Python 3.10+ stdlib (no 3.11+/3.12-only syntax; checked with
+  ast.parse(feature_version=(3, 10)) in oracle.v13.repeat; python3.10 itself is not installed here).
+- Independence: no file under machine/ was read. From integration/ only the round 3 observed table
+  (t3r3-20261229-142157.tsv, as data), the probe sources studio_kit/t3r3/*.s and studio_kit/t3r3_model.py
+  (for the loop bodies and the clamps) were read.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v13.py --seed 21065 --count 1024 | sha256sum
+cmp <(python3 -I -B oracle/generate_v13.py --seed 21065 --count 1024) oracle/v13/ops.json
+LAB_JOBS=4 bash scripts/test.sh
+ctest --test-dir build -R '^oracle\.v13\.' --output-on-failure
+~~~
+
+## Results (TEST)
+
+2026-12-29, Ubuntu 24.04, GCC 13, Python 3.11.15 (CMake) and 3.12.3.
+
+- lab.v13ops.v1: oracle/v13/ops.json, 12198 rows and 623 programs,
+  sha256 d8acb37067b0e496c891d2598a973c61738be8feea93be23c974b354907f40b2, byte-identical under 3.11 and 3.12.
+- Rows: hand 61; F1 484, F2 484, F2i 72, F3 968, F4 480, F5 160, F6 300, F7 60, F8 276, F9 93, F10 312, F11 14;
+  nc (not changed) 301; B2 148; B3 232; obs:t3r3 250; v12 slice 6479 (of 6497; 18 on the open point
+  Q13-2); draw 1024.
+- Programs: B4 427 (flag at e − 4 … e in 3/4/5-instruction bodies 270, other conditions 108, nesting 9,
+  unknown/known at the test 5, errors and limits 35), B1 136, obs:t3r3 26, ruling pins 34 (A13-3 9,
+  A13-4 6, A13-5 10, A13-6 9).
+- CTest: oracle.v13.exact (6 tests), .second (3), .repeat (7), .coverage (11), .equivalence (2),
+  .studio (3): 32 unittest cases in 6 CTest entries; all pass. Full suite: `LAB_JOBS=4 bash scripts/test.sh`
+  : 100% tests passed, 0 failed out of 566 (oracle.v13.* included; skips are the hardware/rehearsal tests).
+- Second method: agrees with the primary on every row and every program; two mutations (v0.12 ashift sv;
+  the DO UNTIL test after e − 2) are detected.
+- Equivalence (§6) holds on all 6479 comparable v0.12 rows; the only differences are the listed F flags
+  (MM-002 in both directions, or_ashift_r and F2i sv known → unknown, unknown → known for F3/F4/F6/F8-F10), and the
+  only v0.12 rejection v0.13 lifts on those rows is btst_r (F5).
+
+## Evidence
+
+- OBS (replayed): every flag v0.13 reports known after the round 3 shifter, bit, field, conversion, ALU and
+  multifunction probes equals the record on both slot halves: 2387 flag comparisons (1283 flags unknown in
+  the replay, not compared), 201 values. This includes every §1 OBS cell (MM-002 rows, F3-F6, F8-F10, F11)
+  and the alufl rows (v0.11 sub/add/carry/comp flags, also equal).
+- OBS (form programs): t3_par, t3_modw, t3_cmov and the three DO UNTIL probes reproduce every recorded
+  output; pass counts k + 2 (t3_dot) and k + 1 (t3_dote1, t3_dot4) for k = 1…3, clamps included.
+- TEST: two methods on every row and program; §6 against the committed v0.12 output; coverage recomputed
+  from the inputs.
+- HYP (as DOMAIN_V13 lists them): F1 x = 0 or other x with n ≥ 32; F3 x = 0 with n ≥ 32; F11 other zero
+  sums; B1 other conditions/cops; B3 other conditions and L ≠ 0; B4 the other five conditions.
+
+## Rulings applied (A13-1…A13-6)
+
+- Q13-1 → A13-1 (or_ashift_r n ≤ −32 sv unknown: `F2:le_m32`, hand row); Q13-5 → A13-2 (F2i: `F2i:pos`,
+  `F2i:nle0`, hand rows; lshift_i 0 BY 1 keeps sv = 1); Q13-3 and Q13-4 → A13-3 (e < P + 3 incl. e ≤ P
+  bad_sequence before the loop-stack, PC-stack and nesting checks; `A13-3:*`); A13-4 (`A13-4:*`, as my
+  R13-4 order); A13-5 (`A13-5:*`); A13-6 (`A13-6:*`, hand rows: modify ignores rn…imm, cond/dag unsupported).
+
+## Question for the coordinator (open; not emitted; minimal example)
+
+- **Q13-2 (F10, negative discarded overflowing product, mus/mis):** "mus, mis: unchanged (HYP: mu = mi = 0
+  contribute 0)" — for a negative product mu/mi stay unknown, so does "unchanged" mean "not changed by
+  the op" or "v0.12 rule unchanged (unknown unless 1)"? Example: F0 = 0xFF000000 (−2¹²⁷), F4 = 2.0,
+  F8 = F12 = 1.0, STKY mus = mis = 0 known, `F8 = F0 * F4, F8 = F8 + F12`: mus after = 0 or unknown?
+  (Equal when the flag is already 1 or unknown; only the known-0 case is skipped: 18 v0.12 rows.)
+
+## Readings (implemented; ORACLE.md "Contract v0.13", R13-1…R13-8)
+
+B3 condition before every DAG check including I7 (false + I7 = ok); B1 cop registers before bad_sequence;
+B1 delayed form `unsupported`; F8 av = ai = 1 with avs/ais unknown unless 1; pending_target kept after the
+slots; replays from an all-unknown status. (R13-4, R13-5, R13-7 are now rulings A13-4, A13-2, A13-6.)
+
+## Uncertainty
+
+- Program rows are logical (no decoder). The machine lane's step() must accept the same Instruction fields;
+  `cop` is an op name, `else` and `delayed` booleans.
+- The flag replays chain one row's outcome into the next; when a row is rejected (prec_ovf instruction 1),
+  the flags it would write become unknown, so instruction 2 is compared on ASTAT only where v0.13 knows it.
+- ASTAT/STKY bit positions in oracle.v13.studio are the ADSP-2106x layout (az 0 … ss 13; aus 0, avs 1,
+  aos 2, ais 5, mos 6, mvs 7, mus 8, mis 9). The 2387 matching comparisons are TEST evidence for that map.
+
+## Blockers
+
+None.
+
+## Next check
+
+Coordinator: rule on Q13-2, then run lab.v13ops.v1 against lab::v13 (machine lane) on rows and
+programs, comparing `unknown` as well as values, in particular the F2/F6 unknown rows, the F10 sticky
+cases, B3 false-with-failing-DAG rows and the B4 `partial` / `unknown_at_test` programs (state of the
+failing step) and the A13-* ruling programs.
