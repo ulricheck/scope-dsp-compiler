@@ -413,3 +413,26 @@ or SZ conditions are added to any contract.
   (linear, L7 = 0). **STKY.CB7S (bit 17) is set**; it was clear in round 3. The CB7 condition fires with L7 = 0,
   as UM p. 4-13 says. The circular-buffer interrupt CB7I is then probably latched in IRPTL. It is masked during
   the run (DOC-3P, not measured), and a DSP reset clears it. HV-cb7 stays deferred (D-043 review amendment).
+
+## T3 round 4 corrected kit (D-043): run 2026-12-29 19:25 (OBS)
+
+- **Run:** DSP 3, after a reset (STKY 0x04000000 at the first STKY read: no sticky flag set), operator
+  sharc-lab-verification01, released kit sha256 78f585ec… (SHA256SUMS 05867530…, the hash the log records).
+  Results tarball sha256 622b2672… (kept outside the repository). Preflight, T0 and cleanup PASS; DSP 3 status
+  after the run equals the baseline (903 values).
+- **Rows:** 51 in `integration/studio_kit/observed/t3r4-20261229-192501.tsv`; 2 judged (t3_fix, both equal), 49
+  recorded. `RESULT FAIL (5)`: six CACC-only half differences in unprimed ASTAT words. Not a fault.
+- **Repeat of the draft run:** every t4_ashi, t4_shz, t4_zsum and t4_condl row the two runs share gives the same
+  words.
+  - `integration.studio.t3r4run.flags_v13`: 672 flags and 115 values equal lab::v13, no difference. All 44
+    unknown sv values follow F1, including the new or_pm32 row (0x12345678 by −32 → 0).
+  - The new add-form cancellations (±1.5, ±2⁻¹²⁶, ±2¹²⁶, ∓1e30) give AZ = 1, AN = 0, as F11.
+  - `integration.studio.t3r4run.condl_v13`: 9 of 9 rows equal.
+- **MVS of a discarded overflowing product, attributed (t4_mvd):**
+  - After the non-overflowing gate row (−2 × 3), STKY is 0x04000000.
+  - At the next row, 1e38 × −1e38 with the product discarded (F8 = 2.0, the ALU result), MVS is set. MOS, MUS
+    and MIS stay 0.
+  - Multiplier flags: MN = sign, MV = 1, MU = MI = 0 for all four sign orders, as in the draft.
+  - Contract: DOMAIN_V14 G3 amended (mvs = 1).
+- **Written overflowing product (t4_mvw):** ±Inf (round to nearest), MN = sign, MV = 1, MU = MI = 0. MVS was
+  already set by t4_mvd, so it is not attributable here. It stays outside the contract (DOMAIN_V14 §3).

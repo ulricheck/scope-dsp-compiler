@@ -1567,3 +1567,8 @@ Merged through `integration/g2` into main at this commit.
 - The round 4 corrected kit (sha256 78f585ec…) is built and reviewed, and not run. Run it at the owner's choice;
   reset DSP 3 first.
 - v0.14: DOMAIN_V14.md, contract_v14.hpp, `contract.v14`. Machine and oracle lanes briefed; integration next.
+
+## 2026-12-29 · T3 round 4 corrected kit (D-043): run 19:25, RECORDED
+
+- The run repeats the draft's rows exactly and attributes MVS to a discarded overflowing product. The DOMAIN_V14 G3
+  amendment makes mvs = 1. New tests: `integration.studio.t3r4run.flags_v13` and `integration.studio.t3r4run.condl_v13`.

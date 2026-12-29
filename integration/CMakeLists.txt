@@ -502,6 +502,10 @@ if(TARGET integration_v13probe AND TARGET lab-asm)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r3_compare.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v13probe>
                    ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r4draft-20261229-173158.tsv --contract 13 --round t3r4)
+  add_test(NAME integration.studio.t3r4run.flags_v13
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r3_compare.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v13probe>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r4-20261229-192501.tsv --contract 13 --round t3r4)
   if(TARGET lab_module_encode AND TARGET integration_v10probe AND TARGET integration_v11probe)
     add_test(NAME integration.studio.t3r4.condl_v13
              COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r4_condl.py ${PROJECT_SOURCE_DIR}
@@ -509,9 +513,15 @@ if(TARGET integration_v13probe AND TARGET lab-asm)
                      $<TARGET_FILE:integration_v11probe> $<TARGET_FILE:integration_v13probe>
                      ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r4draft-20261229-173158.tsv
                      ${CMAKE_CURRENT_BINARY_DIR}/studio_t3r4_condl)
-    set_tests_properties(integration.studio.t3r4.condl_v13 PROPERTIES TIMEOUT 900)
+    add_test(NAME integration.studio.t3r4run.condl_v13
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r4_condl.py ${PROJECT_SOURCE_DIR}
+                     $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                     $<TARGET_FILE:integration_v11probe> $<TARGET_FILE:integration_v13probe>
+                     ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r4-20261229-192501.tsv
+                     ${CMAKE_CURRENT_BINARY_DIR}/studio_t3r4run_condl)
+    set_tests_properties(integration.studio.t3r4.condl_v13 integration.studio.t3r4run.condl_v13 PROPERTIES TIMEOUT 900)
   endif()
-  set_tests_properties(integration.studio.t3r4.flags_v13 PROPERTIES TIMEOUT 900)
+  set_tests_properties(integration.studio.t3r4.flags_v13 integration.studio.t3r4run.flags_v13 PROPERTIES TIMEOUT 900)
 endif()
 
 # Contract v0.12 (D-039): the T3 observed tables and the T2 table replayed on lab::v12.

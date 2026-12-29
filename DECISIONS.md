@@ -753,6 +753,9 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   Types and decode are lab::v13's; v0.14 refines v0.13 (DOMAIN_V14 §5).
 - **Lanes:** machine (lab::v14 step/run/execute) and oracle (lab.v14ops.v1), independently, as v0.13. The decoder
   and assembler have no v0.14 work.
-- **Left open:** the written overflowing product, MVS of a discarded product, HV-cb7 and HV-lbr (DOMAIN_V14 §3, §6).
+- **Left open:** the written overflowing product, HV-cb7 and HV-lbr (DOMAIN_V14 §3, §6).
+- **Amendment (same day, after the corrected round 4 run at 19:25):** the owner ran the released kit after a DSP 3
+  reset. t4_mvd attributed MVS = 1 to a discarded overflowing product (MUS, MIS unchanged). G3 now covers both
+  signs, with mvs = 1. Both lanes were told of the amendment while implementing.
 - **Build script:** build_studio_kit.sh no longer deletes foreign files in build-studio-kit/kit; a results
   tarball the owner copied there was lost to a rebuild on 2026-12-29 (the kept copy was intact).

@@ -7,7 +7,8 @@
 // Changes (flags only, DOMAIN_V14 section 1):
 //   G1  or_ashift_r sv as F1 for every n (v0.13: unknown for n > 0 and n <= -32)
 //   G2  ashift_i, or_ashift_i sv as F1 (v0.13: unknown for n > 0)
-//   G3  a negative discarded overflowing product: mn = 1, mv = 1, mu = 0, mi = 0 (v0.13: unknown)
+//   G3  a discarded overflowing product, either sign: mn = sign, mv = 1, mu = mi = 0, mvs = 1, mus/mis unchanged
+//       (amended 2026-12-29 after the T3 round 4 run: mvs attributed)
 // Every type is lab::v13's; decode is lab::v13::decode. Only the semantics (step/run/execute) are new.
 #include "lab/contract_v13.hpp"
 
