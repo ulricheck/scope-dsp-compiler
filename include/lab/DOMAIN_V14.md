@@ -67,8 +67,8 @@ Unchanged: contract_v14.hpp reuses every lab::v13 type (Op, Instruction, Loop, M
 ## 5. Equivalence with v0.13
 
 For every Machine and every instruction, v0.14 agrees with v0.13 on error, registers, memory, PC, stacks and
-status, **except** the flags of §1: where v0.13 marks sv (G1, G2) or mn, mv, mu, mi (G3) unknown, v0.14 writes the
-listed known value. No v0.13 known value changes. So the v0.14 state refines the v0.13 state: same errors, and
+status, **except** the flags of §1: where v0.13 marks sv (G1, G2) or mn, mv, mu, mi, mvs, mus, mis (G3) unknown,
+v0.14 writes the listed known value (ruling R14-1: mvs becomes 1; mus and mis keep their value). No v0.13 known value changes. So the v0.14 state refines the v0.13 state: same errors, and
 `unknown_v14 ⊆ unknown_v13`, with the known bits of v0.13 equal in v0.14.
 
 ## 6. Hardware checks (open)

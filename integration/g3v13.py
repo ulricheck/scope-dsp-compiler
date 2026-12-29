@@ -13,7 +13,10 @@ lab::v13::decode.
   asm   Every asm21k corpus row (g3v10 corpus_rows) and every probe_ext fixture word through `asmdec`: rows lab-asm
         accepts must give the asm21k word and decode under lab::v13 to an equal Instruction; rows it rejects must not
         decode, except words that are another valid encoding (the decoder reads bits; listed and counted).
-Usage: g3v13.py {ops|asm} --root ROOT --probe V13PROBE
+Usage: g3v13.py {ops|asm} --root ROOT --probe V13PROBE [--contract 14]
+
+--contract 14 (D-044, ops only): lab.v14ops.v1 (oracle/generate_v14.py, pinned hash) through lab::v14
+(integration/v14probe). Types and decode are v0.13's, so the row and program checks are unchanged.
 """
 import argparse
 import hashlib
@@ -26,8 +29,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from g3v10 import LABELLED, corpus_rows  # noqa: E402
 
-OPS_SHA256 = "f4d9add1486376b5e89a9499ce9547e5a767063afd5ff522964b3cc5a0c3e302"
-SEED, COUNT = 21065, 1024
+OPS = {"13": ("generate_v13.py", 21065, 1024, "f4d9add1486376b5e89a9499ce9547e5a767063afd5ff522964b3cc5a0c3e302"),
+       "14": ("generate_v14.py", 21414, 512, "d15957f8719e33dfbfa9b45f599aa165b7db8f1e0d0a4ed2ea68cc0c6736c2ff")}
 NAMES = "az av an ac as ai af mn mv mu mi aus avs aos ais mos mvs mus mis sv sz ss".split()
 CONDS = ["always", "eq", "ne", "lt", "ge", "le", "gt", "invalid"]  # "invalid": a term outside Cond (A13-5), sent as 7
 FIELDS = ("op", "cond", "rn", "rx", "ry", "ra", "rs", "rxa", "rya", "ireg", "mreg", "imm", "dag")
@@ -171,11 +174,12 @@ def run_program(pr, p, override_out=None):
 
 
 def cmd_ops(a):
-    raw = subprocess.run([sys.executable, "-I", "-B", str(Path(a.root) / "oracle/generate_v13.py"), "--seed", str(SEED),
-                          "--count", str(COUNT)], capture_output=True, check=True).stdout
+    gen, seed, count, pin = OPS[a.contract]
+    raw = subprocess.run([sys.executable, "-I", "-B", str(Path(a.root) / "oracle" / gen), "--seed", str(seed),
+                          "--count", str(count)], capture_output=True, check=True).stdout
     h = hashlib.sha256(raw).hexdigest()
-    if h != OPS_SHA256:
-        fail(f"oracle v13 ops hash {h} differs from the pin {OPS_SHA256}")
+    if h != pin:
+        fail(f"oracle v{a.contract} ops hash {h} differs from the pin {pin}")
     d = json.loads(raw)
     pr = Probe(a.probe)
     bad, counts = 0, {}
@@ -274,6 +278,7 @@ def main():
     ap.add_argument("cmd", choices=("ops", "asm"))
     ap.add_argument("--root", required=True)
     ap.add_argument("--probe", required=True)
+    ap.add_argument("--contract", choices=("13", "14"), default="13")
     a = ap.parse_args()
     (cmd_ops if a.cmd == "ops" else cmd_asm)(a)
     return 0
