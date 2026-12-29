@@ -470,3 +470,13 @@ if(TARGET integration_v12probe AND TARGET integration_v11probe)
                    --probe $<TARGET_FILE:integration_v12probe> --probe11 $<TARGET_FILE:integration_v11probe>)
   set_tests_properties(integration.v12.ops PROPERTIES TIMEOUT 900)
 endif()
+
+# Corpus tooling (D-041): the decode helper and a synthetic test. No vendor file is read by any test.
+if(TARGET lab_decoder AND TARGET lab_contract)
+  add_executable(integration_corpus_decode corpus/corpus_decode.cpp)
+  target_link_libraries(integration_corpus_decode PRIVATE lab_decoder lab_contract)
+  target_compile_options(integration_corpus_decode PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME integration.corpus.tools
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/corpus/tests/test_corpus.py
+                   $<TARGET_FILE:integration_corpus_decode> ${CMAKE_CURRENT_BINARY_DIR}/corpus_test)
+endif()

@@ -13,3 +13,4 @@ __pycache__/
 *.exe
 *.zip
 /SHA256SUMS
+/corpus/

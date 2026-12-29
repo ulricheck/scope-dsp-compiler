@@ -603,3 +603,23 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   - AI is set on overflow there, so L4 has ai/ais unknown.
   - −2³¹ is ambiguous in the TR; OBS governs its value.
   - The earlier "no manuals on this host" was wrong: they have been in `~/sharc-manuals` since the project start (manuals.sha256).
+
+**D-041 · 2026-12-29 · Owner decision: corpus survey of local Scope modules, handled as snd-pulsar does (amends D-010).**
+- Owner instructions: "run the coverage survey on my local modules"; policy "the same thing as the snd-pulsar driver
+  we depend on .. provide the tooling to extract the relevant data, store / use it outside of the repo (or
+  gitignored)"; answer "Yes, unlicensed only" to descrambling under the conditions below.
+- **Amends D-010 for `integration/corpus/` only:** the survey may descramble the owner's local copies of SC/XG
+  modules. It runs the pinned upstream `tools/sc_decode.py` (snd-pulsar fork 739a2a6, sha256 de105941…) as an
+  external program, as the snd-pulsar loader does at load time. No upstream code is copied into the repository, and
+  the lab writer still has no scrambling path (`module.writer.no_scrambled`).
+- **Licence gate untouched:** a module with a `seg_id` section is deleted as soon as it is identified; only the fact
+  "licensed, skipped" is kept. No licence key file, serial number or unlock code is read, requested or used, and
+  `pulsar_license.py` is never run. The owner's offer of serial numbers is declined.
+- **Data stays outside the repository:** every vendor-derived byte (raw copies, unpacked installers, decoded COFF,
+  per-word tables, summaries) lives in `$LAB_CORPUS` (default `../sharc-lab-external/corpus`). The tool refuses a
+  corpus directory inside the checkout. Committing any derived figure needs a separate owner decision.
+- **Installers** are unpacked with innoextract (installed by the owner) and never executed.
+- **Untrusted metadata:** archive member names and module strings are recorded as sanitised data and never used as
+  paths (raw files are stored by sha256).
+- **Tests** use synthetic, lab-made inputs only (`integration.corpus.tools`); no test needs a corpus.
+- Evidence class of survey figures: OBS-local (owner's files, not reproducible from the repository).
