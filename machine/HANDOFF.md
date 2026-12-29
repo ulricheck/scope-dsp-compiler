@@ -1770,3 +1770,106 @@ Observations only, each with a minimal example in NOTES_V7.md:
 - Results (TEST, 2026-12-29, g++-13): Debug `LAB_JOBS=4 bash scripts/test.sh` 529/529 passed, 0 failed;
   clean Release build-release 529/529 passed, 0 failed; 20 environment skips each, no compiler warnings;
   all 12 machine.v12.* pass.
+
+# Machine lane handoff (contract v0.13, D-042)
+
+- **Branch:** lab/machine. **Base commit:** main 5627bc4 (Contract v0.13, D-042), reached with
+  `git merge main` (fast-forward from 0f11a00).
+- **What this implements:** `lab::v13::execute / step / run` (include/lab/contract_v13.hpp) per
+  DOMAIN_V13.md.
+  - Part A flag rules F1–F11.
+  - Part B forms:
+    - B1: jump_pc6 IF cond with a cop and no ELSE;
+    - B2: modify;
+    - B3: conditional dm_load_post / dm_store_post;
+    - B4: do_until, with the e − 2 termination test in step().
+- Readings, rule table, error order, the six ambiguities and the mutation check are in
+  machine/NOTES_V13.md.
+- **Paths changed (machine/ only):**
+  - new: execute_v13.cpp, NOTES_V13.md, tests/check_v13.hpp, tests/stub13.hpp,
+    tests/stub_decoder_v13.cpp (TEST-ONLY stub of lab::v13::decode), tests/flags_v13.cpp,
+    tests/forms_v13.cpp, tests/until_v13.cpp, tests/brute_v13.cpp, tests/v12same_v13.cpp;
+  - changed: CMakeLists.txt (G3l block, appended) and HANDOFF.md. execute_v2…v12.cpp and every older
+    test are unchanged.
+- No new dependencies. `lab::v13::decode` is referenced as an external symbol (decoder lane).
+  Integration must link lab_decoder's v13 decode, not the stub.
+
+## Commands
+
+    cd <worktree>
+    LAB_JOBS=4 bash scripts/test.sh                                   # Debug, ./build, gcc-13
+    rm -rf build-release
+    CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+    cmake --build build-release --parallel 4
+    ctest --test-dir build-release --output-on-failure --parallel 4
+    ctest --test-dir build -R 'machine\.v13\.'                        # the v0.13 lane tests only
+    ./build/machine/machine_v13_v12same_test <seed> <count>           # extra seeded runs
+    ./build/machine/machine_v13_brute_test <seed> <count>
+
+## Results (TEST, 2026-12-29, Ubuntu 24.04, GCC 13.3.0, both trees /usr/bin/g++-13)
+
+- **Debug** (`LAB_JOBS=4 bash scripts/test.sh`): 565/565 passed, 0 failed, no compiler warnings (536 s).
+  - 22 tests were skipped, all environment-dependent and none from machine/: the 13 module upstream /
+    fork / sharc_dis tests, research.g21k.probeext.fixture, and 8 integration.studio_kit rehearsal
+    tests.
+  - The 5 new machine.v13.* tests pass.
+- **Release** (clean build-release, -O3 -DNDEBUG, g++-13): 565/565 passed, 0 failed, no compiler warnings
+  (267 s), with the same 22 environment skips.
+- **After the full runs**, two test-only edits were made:
+  - three more until_v13 cases (A13-3/4/5);
+  - the v12same wild-op exclusion (see NOTES_V13.md).
+  - Both trees were rebuilt, and `ctest -R 'machine\.v13\.'` passed 5/5 in Debug and in Release.
+- **Seeds and counts:**
+  - machine.v13.v12same, seed 21065, 250000 cases: 157183 v12-domain rows, 44945 of them with §1 flag
+    changes; 28166 new-form rows; 64651 rejected by v12; 83357 with a random unknown set.
+  - Extra v12same runs: seeds 7 and 99, 400000 cases each, pass.
+  - machine.v13.brute, seed 21065, 300000 cases: 260476 with sv known, 39524 with sv unknown. Also
+    seed 7 with 1000000 cases: pass.
+- **Round 3 rows reproduced (OBS → TEST):**
+  - The 46 flag-row runs of t3_shfl / t3_btfl / t3_fdfl / t3_fixfl / t3_mffl: 2248 known flag bits
+    equal the record, and every flag a probe writes is known.
+  - The t3_par, t3_cmov and t3_modw rows.
+  - All 12 t3_dot / t3_dote1 / t3_dot4 rows. For k = 1..3, t3_dot gives k + 2 passes; t3_dote1 and
+    t3_dot4 give k + 1.
+- **Mutation check:** 20 mutants of execute_v13.cpp. 19 are caught. 1 (M17) is equivalent, so no test
+  can catch it.
+
+## Evidence
+
+- **TEST:** the commands above at this commit.
+- **OBS (data, not run):** integration/studio_kit/observed/t3r3-20261229-142157.tsv and the probe
+  sources integration/studio_kit/t3r3/*.s. The row values are copied into the tests as data.
+- **HYP:** the rules DOMAIN_V13 marks HYP are implemented as stated:
+  - the other five conditions of B1/B3/B4;
+  - B3 with L ≠ 0;
+  - x = 0 with n ≥ 32 for F1/F3;
+  - avs/ais at −2³¹;
+  - mus/mis in F10.
+- No manual text is quoted. oracle/ and the integration model / compare scripts were not read.
+
+## Uncertainty
+
+- Six ambiguities, A13-1 … A13-6 (NOTES_V13.md). Each was implemented on its literal or conservative
+  reading and needs a ruling.
+  - **A13-1:** or_ashift_r sv for n ≤ −32 is now known 0.
+  - **A13-2:** the `_i` ashift / or_ashift forms keep the V10 sv rule that MM-002 refutes for the
+    register form.
+  - **A13-3:** do_until with e ≤ P is `bad_sequence`, not `unsupported_state`, and it comes before
+    the DO domain checks.
+  - **A13-4:** the e − 2 test sits after fetch / decode and before the instruction's own checks.
+  - **A13-5:** inconsistent Loop records in input Machines.
+  - **A13-6:** unused fields on modify / do_until.
+- Only EQ (and L = 0 for B3) is observed for the new forms.
+
+## Blockers
+
+- None for the machine lane.
+- The real `lab::v13::decode` (decoder lane) is needed for the integration runs; this lane tests
+  through a stub.
+
+## Next check
+
+- Integration: replay the round 3 kernels through lab_decoder + lab::v13.
+- Oracle lane: lab.v13ops.v1 rows, especially A13-1, A13-3 and A13-4.
+- Coordinator: rulings on A13-1 … A13-6, A13-2 first.
+- Hardware: an `_i` ASHIFT row, and the DOMAIN_V13 §7 checks.
