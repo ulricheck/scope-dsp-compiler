@@ -1,6 +1,6 @@
 /* SHARC Lab T3 round 3 probe (original): CURLCNTR inside a counter loop (HV-lcnt). k = input0 (1..3 passes).
  * Body: e-2 stores CURLCNTR to _priv + 0 + pass, e-1 stores it to _priv + 4 + pass, e advances the pass counter I1
- * (MODIFY, no memory access; I1 counts from 0, L1 = 0). Outputs: the six stored words (unused words 0), LCNTR and
+ * (MODIFY, no memory access; I1 = B + pass, L1 = 0). Outputs: the six stored words (unused words 0), LCNTR and
  * CURLCNTR after the loop, and the passes. Uses --probe-ext (P1, P3).
  */
 .SEGMENT /PM seg_sync;
@@ -22,16 +22,21 @@ t3_lcnt_sync:
         DM(_priv + 6) = R6;
         DM(_priv + 7) = R6;
         L1 = 0;
-        B1 = 0;                             /* also sets I1 = 0 */
+        B1 = _priv + 0;                     /* also sets I1 = B */
+        DM(_priv + 19) = B1;
+        R3 = DM(_priv + 19);                /* B */
         M1 = 1;
         LCNTR = R0, DO t3l_e UNTIL LCE;
-        DM(_priv + 0, I1) = CURLCNTR;
-        DM(_priv + 4, I1) = CURLCNTR;
+        DM(0, I1) = CURLCNTR;               /* B + pass */
+        DM(4, I1) = CURLCNTR;               /* B + 4 + pass */
 t3l_e:
         MODIFY (I1, M1);
         DM(_priv + 12) = LCNTR;
         DM(_priv + 13) = CURLCNTR;
         DM(_priv + 14) = I1;
+        R2 = DM(_priv + 14);
+        R2 = R2 - R3;                       /* passes = I - B */
+        DM(_priv + 14) = R2;
         B1 = DM(_priv + 11);                /* B first: writing B also sets I */
         I1 = DM(_priv + 8);
         M1 = DM(_priv + 9);

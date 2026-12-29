@@ -445,6 +445,15 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11prob
   set_tests_properties(integration.studio_kit.t3r2.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
 
+# T3 kit round 3 (D-040): flag and form probes (lab-asm --probe-ext); only the control module is judged.
+if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11probe AND TARGET lab_module_encode)
+  add_test(NAME integration.studio_kit.t3r3.rehearsal
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                   "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r3 --t3 $<TARGET_FILE:integration_v11probe> t3r3)
+  set_tests_properties(integration.studio_kit.t3r3.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()
+
 # T3 round 2 results (D-038, OBS): the observation model must reproduce every row and rule out each alternative.
 add_test(NAME integration.studio.t3r2.model
          COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r2_model.py
@@ -469,4 +478,11 @@ if(TARGET integration_v12probe AND TARGET integration_v11probe)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v12.py ops --root ${PROJECT_SOURCE_DIR}
                    --probe $<TARGET_FILE:integration_v12probe> --probe11 $<TARGET_FILE:integration_v11probe>)
   set_tests_properties(integration.v12.ops PROPERTIES TIMEOUT 900)
+endif()
+
+# D-040: lab-asm --probe-ext (assembler lane, from the TR) against asm21k observations (g21k lane).
+if(TARGET lab-asm)
+  add_test(NAME integration.probeext.asm
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/probeext_asm.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm>)
 endif()

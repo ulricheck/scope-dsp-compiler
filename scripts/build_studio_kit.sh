@@ -2,6 +2,7 @@
 # Build the studio kit (D-032: T0/T1/T2 on DSP 3) into build-studio-kit/ and rehearse it offline.
 # Needs the read-only clone of the owner's snd-pulsar fork for the pin and the T0 rehearsal:
 #   LAB_SNDPULSAR_FORK_DIR=<clone>  (default: ../sharc-lab-external/studio/fork-739a2a6, the kit pin)
+# With --t3r3 it builds the T3 round 3 kit (D-040): build-studio-kit/kit/sharc-lab-studio-kit-t3r3.tar.gz.
 # With --t3r2 it builds the T3 round 2 kit (D-038): build-studio-kit/kit/sharc-lab-studio-kit-t3r2.tar.gz.
 # With --t3 it builds the T3 probe kit (D-036): build-studio-kit/kit/sharc-lab-studio-kit-t3.tar.gz.
 # With --t2b it builds the T2b kit (D-033) instead: build-studio-kit/kit/sharc-lab-studio-kit-t2b.tar.gz.
@@ -15,6 +16,7 @@ T2B=""; T3=""
 [[ ${1:-} == --t2b ]] && T2B=1
 [[ ${1:-} == --t3 ]] && T3=t3
 [[ ${1:-} == --t3r2 ]] && T3=t3r2
+[[ ${1:-} == --t3r3 ]] && T3=t3r3
 B=build-studio-kit
 rm -rf "$B"
 CC=${CC:-gcc-13} CXX=${CXX:-g++-13} cmake -S . -B "$B" -DCMAKE_BUILD_TYPE=Release -DLAB_SNDPULSAR_FORK_DIR="$LAB_SNDPULSAR_FORK_DIR" >/dev/null

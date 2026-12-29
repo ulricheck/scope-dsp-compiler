@@ -214,6 +214,10 @@ def t3_rows(k, dsp, pads, outs, mr):
             raise SystemExit("t3 %s %s: %d inputs, module has %d pads" % (k, tag, len(ins), len(pads)))
         st, o = mr.run(str(dsp), ins, MODE1_CARD)
         judged = st == "ok" and all(h[0] == h[1] for h in o)
+        if judged and k in PROBE_EXT:
+            raise SystemExit("t3 %s %s: a --probe-ext module must never be judged (D-040)" % (k, tag))
+        if hv == "control" and k in PROBE_EXT:
+            raise SystemExit("t3 %s %s: control rows belong in modules without probe-ext forms (D-040)" % (k, tag))
         if hv == "control" and not judged:
             raise SystemExit("t3 %s %s: control row not predicted by lab::v11 (%s)" % (k, tag, st))
         src = ("lab::v11 at MODE1 %08x" % MODE1_CARD) if judged else ("record only: lab::v11 %s" % st)

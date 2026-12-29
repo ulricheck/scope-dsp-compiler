@@ -40,6 +40,7 @@ t3_cmov_sync:
         I1 = DM(_priv + 18);
         R5 = 77;
         R9 = 55;
+        R11 = 1;
         COMP(R0, R1);
         IF EQ R5 = DM(I1, M1);
         DM(_priv + 19) = I1;
@@ -51,7 +52,7 @@ t3_cmov_sync:
         R8 = DM(_priv + 19);
         R8 = R8 - R3;
         R6 = R3 + R2;
-        R6 = R6 + 1;
+        R6 = R6 + R11;                      /* R11 = 1 */
         DM(_priv + 19) = R6;
         I1 = DM(_priv + 19);
         R10 = DM(I1, 0);
