@@ -12,7 +12,13 @@ Per flag the outcome is one of: equal, DIFF (lab::v12 known and different: a con
 (lab::v12 has the flag unknown, D-039; the card value is recorded as a v0.13 candidate). STKY words are not
 compared: the card's STKY was already saturated by earlier rounds (s_in shows the bits set), so only bits that
 appear for the first time are informative; they are listed.
-Usage: t3r3_compare.py ROOT LAB_ASM V12PROBE OBSERVED_TSV [--list]
+Usage: t3r3_compare.py ROOT LAB_ASM V12PROBE OBSERVED_TSV [--list] [--contract 13] [--round t3r4]
+
+--round t3r4 (D-043, with --contract 13): the round 4 shifter and zero-sum probes (t4_ashi, t4_shz, t4_zsum) of
+observed/t3r4draft-*.tsv. Their modules are byte-identical in the draft kit the card ran and in the committed
+sources. The only expected difference is t4_zsum big (a float add that overflows, outside the contract). Every sv
+that lab::v13 has unknown (F2, F2i) must follow the register-form rule F1 (sv iff n > 0 and the shift overflows),
+the v0.14 candidate; a row that does not fails the check.
 """
 from __future__ import annotations
 
@@ -43,6 +49,21 @@ LIST = "--list" in sys.argv
 if V13:
     EXPECTED = {"t3_mffl prec_ovf: lab::v13 does not run 'F1 = F0 * F4, F2 = F8 + F12, F3 = F8 - F12;'"}
 MODULES = ("t3_shfl", "t3_btfl", "t3_fdfl", "t3_fixfl", "t3_alufl", "t3_mffl")
+ROUND, MIN_FLAGS, MIN_VALUES = "t3r3", 1000, 150
+if "--round" in sys.argv and sys.argv[sys.argv.index("--round") + 1] == "t3r4":
+    if not V13:
+        raise SystemExit("--round t3r4 needs --contract 13")
+    ROUND, MIN_FLAGS, MIN_VALUES = "t3r4", 500, 90
+    NAME = "integration.studio.t3r4.flags_v13"
+    MODULES = ("t4_ashi", "t4_shz", "t4_zsum")
+    EXPECTED = {"t4_zsum big: lab::v13 does not run 'F2 = F0 + F1;'"}
+SHIFT_N = re.compile(r"(?:R\d+ = R\d+ OR |R\d+ = )ASHIFT R(\d+) BY (R(\d+)|-?\d+);")
+
+
+def f1_sv(x: int, n: int) -> int:
+    """F1 (DOMAIN_V13): sv iff n > 0 and the signed result does not fit in 32 bits (for n >= 32 iff x != 0)."""
+    sx = x - (1 << 32) if x >> 31 else x
+    return int(n > 0 and not -(1 << 31) <= sx * (1 << min(n, 64)) < (1 << 31))
 LAB_BITS = ["az", "av", "an", "ac", "as", "ai", "af", "mn", "mv", "mu", "mi",
             "aus", "avs", "aos", "ais", "mos", "mvs", "mus", "mis", "sv", "sz", "ss"]   # DOMAIN_V10 §5 order
 ASTAT = {"az": 0, "av": 1, "an": 2, "ac": 3, "as": 4, "ai": 5, "mn": 6, "mv": 7, "mu": 8, "mi": 9, "af": 10,
@@ -71,7 +92,7 @@ def word(text: str) -> str:
 
 def program(module: str):
     """(steps, input_regs): steps are ('op', text, word) / ('astat', out) / ('stky', out) / ('reg', out, reg)."""
-    src = (Path(ROOT) / "integration/studio_kit/t3r3" / f"{module}.s").read_text()
+    src = (Path(ROOT) / "integration/studio_kit" / ROUND / f"{module}.s").read_text()
     body = src.split(f"{module}_sync:", 1)[1].split(".ENDSEG", 1)[0]
     steps, inregs = [], {}
     for raw in body.splitlines():
@@ -115,7 +136,7 @@ class V12:
 def main() -> int:
     abi = {}
     for m in MODULES:
-        abi[m] = [l.split()[2] for l in (Path(ROOT) / "integration/studio_kit/t3r3" / f"{m}.abi").read_text().splitlines()
+        abi[m] = [l.split()[2] for l in (Path(ROOT) / "integration/studio_kit" / ROUND / f"{m}.abi").read_text().splitlines()
                   if l.startswith("slot") and " sync_out " in l]
     progs = {m: program(m) for m in MODULES}
     v = V12()
@@ -134,9 +155,12 @@ def main() -> int:
         steps, inregs = progs[m]
         regs = {f"R{r}": inputs[i] for r, i in inregs.items()}
         st, unk = 0, (1 << len(LAB_BITS)) - 1
-        last_units, ok = (), True
+        last_units, ok, last_n = (), True, None
         for s in steps:
             if s[0] == "op":
+                mm = SHIFT_N.fullmatch(s[1])
+                last_n = None if not mm else (regs.get(f"R{mm.group(1)}"),
+                                              int(mm.group(2)) if mm.group(3) is None else regs.get(f"R{mm.group(3)}"))
                 res = v.run(s[2], regs, st, unk)
                 if res is None:
                     tally[f"{LAB} does not run the step"] += 1
@@ -154,6 +178,16 @@ def main() -> int:
                         unknown[f"{f}={cv}"] += 1
                         unk_rows.append(f"{m} {tag} {abi[m][s[1]]}: {f}={cv}")
                         tally[f"flag unknown in {LAB}"] += 1
+                        if ROUND == "t3r4":
+                            n = last_n and last_n[1]
+                            if f == "sv" and last_n and None not in last_n:
+                                n = n - (1 << 32) if n >> 31 else n
+                                if f1_sv(last_n[0], n) == cv:
+                                    tally["unknown sv follows F1"] += 1
+                                else:
+                                    diffs.append(f"{m} {tag} {abi[m][s[1]]}: sv card {cv} F1 {f1_sv(last_n[0], n)}")
+                            else:
+                                diffs.append(f"{m} {tag} {abi[m][s[1]]}: {f} unknown outside the F1 check")
                     elif (st >> b & 1) == cv:
                         tally["flag equal"] += 1
                     else:
@@ -193,7 +227,7 @@ def main() -> int:
             print("MISSING " + d)
         print(f"{NAME}: FAIL")
         return 1
-    if tally["flag equal"] < 1000 or tally["value equal"] < 150:
+    if tally["flag equal"] < MIN_FLAGS or tally["value equal"] < MIN_VALUES:
         print(f"{NAME}: FAIL (too few comparisons)")
         return 1
     print(f"{NAME}: PASS")

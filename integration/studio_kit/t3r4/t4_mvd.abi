@@ -1,0 +1,12 @@
+# SHARC Lab T3 round 4 probe (original): a discarded overflowing product.
+kernel t4_mvd
+code_base 0x9000
+ret_sync 0x8192
+slot 0 f0 sync_in f32 0xC100
+slot 1 f4 sync_in f32 0xC102
+slot 2 f8 sync_in f32 0xC104
+slot 3 f12 sync_in f32 0xC106
+slot 4 s_in sync_out i32 0xC108
+slot 5 a_disc sync_out i32 0xC10A
+slot 6 s_out sync_out i32 0xC10C
+slot 7 f8 sync_out f32 0xC10E

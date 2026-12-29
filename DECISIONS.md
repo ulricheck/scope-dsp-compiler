@@ -726,3 +726,12 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   - Rows added: add-form cancellations x + (−x) at ±1.5, large, tiny and 1e30 (replacing an overflowing 'big' row),
     and OR ASHIFT of a positive x by −32 (bits lost).
   - The kit is built from committed sources (`lab_commit` names them).
+- **Draft run (same day, 17:31):** the owner ran the unreviewed draft kit (sha256 92f54cb6…, with t4_cb7), copied
+  from the handover path before the review finished. Nothing hung, and DSP 3 equals its baseline afterwards.
+  t4_cb7 set STKY.CB7S, so the CB7 condition does fire with L7 = 0. The owner is advised to reset DSP 3 before the
+  next run. Results: HARDWARE-VALIDATION.md, round 4 draft. Process change: drafts are built outside
+  build-studio-kit/kit, and a kit path is given only after its review.
+- **Corrected kit after the draft run:** the draft showed that STKY words are read at steady state, so an `s_mid`
+  word cannot separate two products in one module. t4_mvneg is split into t4_mvd (discarded product) and t4_mvw
+  (written product). Alphabetical run order puts t4_mvd after the modules without a multiplier op and before
+  t4_mvw; its first row does not overflow. Second independent review before the kit is handed over.

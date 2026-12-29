@@ -34,11 +34,6 @@ t4_zsum	p15_cancel	3fc00000,bfc00000	HV-zsum (add cancels)
 t4_zsum	e30_cancel	f149f2ca,7149f2ca	HV-zsum (add cancels, negative first)
 t4_zsum	e30	7149f2ca,7149f2ca	HV-zsum
 t4_zsum	c3	40400000,3fc00000	HV-zsum (nonzero control)
-t4_mvneg	neg	7e967699,fe967699,3f800000,3f800000	HV-mvneg
-t4_mvneg	neg_swap	fe967699,7e967699,3f800000,3f800000	HV-mvneg
-t4_mvneg	pos	7e967699,7e967699,3f800000,3f800000	HV-mvneg (positive, as round 3)
-t4_mvneg	pos_negneg	fe967699,fe967699,3f800000,3f800000	HV-mvneg
-t4_mvneg	small_neg	c0000000,40400000,3f800000,3f800000	HV-mvneg (no overflow control)
 t4_condl	eq_off0	00000005,00000005,00000000,00000001	HV-condL
 t4_condl	eq_wrap	00000005,00000005,00000003,00000001	HV-condL
 t4_condl	eq_m3	00000005,00000005,00000002,00000003	HV-condL
@@ -48,3 +43,11 @@ t4_condl	clamp_neg	00000005,00000005,ffffffff,ffffffff	HV-condL (clamps)
 t4_condl	clamp_min	00000005,00000005,80000000,80000000	HV-condL (clamps)
 t4_condl	clamp_big	00000005,00000005,7fffffff,7fffffff	HV-condL (clamps)
 t4_condl	clamp_m0	00000005,00000005,00000001,00000000	HV-condL (clamps)
+t4_mvd	small_neg	c0000000,40400000,3f800000,3f800000	HV-mvneg (no overflow control)
+t4_mvd	neg	7e967699,fe967699,3f800000,3f800000	HV-mvneg
+t4_mvd	neg_swap	fe967699,7e967699,3f800000,3f800000	HV-mvneg
+t4_mvd	pos	7e967699,7e967699,3f800000,3f800000	HV-mvneg (positive, as round 3)
+t4_mvd	pos_negneg	fe967699,fe967699,3f800000,3f800000	HV-mvneg
+t4_mvw	small_neg	c0000000,40400000,3f800000,3f800000	HV-mvneg (no overflow control)
+t4_mvw	neg	7e967699,fe967699,3f800000,3f800000	HV-mvneg
+t4_mvw	pos	7e967699,7e967699,3f800000,3f800000	HV-mvneg (positive, as round 3)

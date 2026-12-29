@@ -497,6 +497,21 @@ if(TARGET integration_v13probe AND TARGET lab-asm)
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v13probe>
                    ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r3-20261229-142157.tsv --contract 13)
   set_tests_properties(integration.v13.ops integration.v13.asm integration.studio.t3r3.flags_v13 PROPERTIES TIMEOUT 900)
+  # T3 round 4 (D-043): the draft-kit run 20261229-173158 replayed on lab::v13 (shifter/zero-sum flags; t4_condl).
+  add_test(NAME integration.studio.t3r4.flags_v13
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r3_compare.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v13probe>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r4draft-20261229-173158.tsv --contract 13 --round t3r4)
+  if(TARGET lab_module_encode AND TARGET integration_v10probe AND TARGET integration_v11probe)
+    add_test(NAME integration.studio.t3r4.condl_v13
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r4_condl.py ${PROJECT_SOURCE_DIR}
+                     $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                     $<TARGET_FILE:integration_v11probe> $<TARGET_FILE:integration_v13probe>
+                     ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r4draft-20261229-173158.tsv
+                     ${CMAKE_CURRENT_BINARY_DIR}/studio_t3r4_condl)
+    set_tests_properties(integration.studio.t3r4.condl_v13 PROPERTIES TIMEOUT 900)
+  endif()
+  set_tests_properties(integration.studio.t3r4.flags_v13 PROPERTIES TIMEOUT 900)
 endif()
 
 # Contract v0.12 (D-039): the T3 observed tables and the T2 table replayed on lab::v12.

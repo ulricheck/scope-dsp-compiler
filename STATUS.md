@@ -1549,3 +1549,15 @@ Merged through `integration/g2` into main at this commit.
 - Lanes: decoder a688b70, assembler 0332fe4, machine e844b38, oracle e098a98. Rulings A13-1…A13-6, Q13-2.
 - Round 3 on lab::v13: no flag difference, no unknown flag (`integration.studio.t3r3.flags_v13`).
 - Open: HV-ashi, HV-ashsv0, HV-mvneg, HV-condL, HV-cb7 (DOMAIN_V13 §7); P1 stays probe-only.
+
+## 2026-12-29 · T3 round 4 (D-043): draft run RECORDED; corrected kit in review
+
+- The owner ran the unreviewed draft kit (17:31). Results are in HARDWARE-VALIDATION.md (round 4 draft):
+  - the immediate and OR ASHIFT sv follow F1 (43/43);
+  - HV-condL is closed for EQ/GE;
+  - zero sums are as F11;
+  - a discarded overflowing product gives MN = sign and MV = 1 for both signs;
+  - t4_cb7 set CB7S.
+- Tests: `integration.studio.t3r4.flags_v13` and `integration.studio.t3r4.condl_v13`.
+- Corrected kit: t4_cb7 dropped, and t4_mvneg split into t4_mvd and t4_mvw. Pending a second independent review.
+  DSP 3 needs a reset before it runs.

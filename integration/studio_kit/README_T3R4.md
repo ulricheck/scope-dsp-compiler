@@ -4,7 +4,7 @@ T3 round 4 records the flags and behaviour that contract v0.13 (D-042) still mar
 DOMAIN_V13 §7). The flag probes store ASTAT/STKY with `lab-asm --probe-ext` (include/lab/PROBE-EXT.md P1); their
 rows are recorded only. t4_condl uses contract v0.13 forms only and is assembled without the flag.
 
-Six modules run one at a time:
+Seven modules run one at a time, in alphabetical order (the order matters for STKY, below):
 
 | module | probes |
 |---|---|
@@ -12,10 +12,14 @@ Six modules run one at a time:
 | t4_ashi | ASTAT after ASHIFT / OR ASHIFT / LSHIFT by an immediate count (HV-ashi, F2i) |
 | t4_shz | ASTAT after ASHIFT and LSHIFT of 0 by n ≥ 32, and OR ASHIFT for n > 0 and n ≤ −32 (HV-ashsv0, F2, A13-1) |
 | t4_zsum | ASTAT after exact zero sums and differences: ±1.5, +0, large, tiny (HV-zsum, F11) |
-| t4_mvneg | ASTAT and STKY around a discarded and a written overflowing product of either sign, STKY stored between them (HV-mvneg, F10) |
+| t4_mvd | ASTAT and STKY around a discarded overflowing product of either sign (HV-mvneg, F10) |
+| t4_mvw | ASTAT and STKY around a written overflowing product of either sign (recorded only) |
 | t4_condl | conditional Type 3 load (IF EQ) and store (IF GE) on a circular buffer, L1 = 4 (HV-condL, B3) |
 
 Safety properties (reviewed independently before the kit is released):
+- **Before this run, reset DSP 3 (power-cycle the card).** The round 4 draft kit (run 2026-12-29 17:31, with
+  t4_cb7) set STKY.CB7S, and probably latched the circular-buffer interrupt CB7I in IRPTL. It is masked, but it
+  would fire as soon as anything unmasks it. A reset clears both, and gives t4_mvd a clear MVS.
 - No module changes I7, M7, L7 or B7 (HV-cb7 is deferred again, see D-043), and none writes STKY, MODE1 or any
   other system register explicitly. Computes set ASTAT, and the float-overflow rows set sticky bits in STKY.
 - No module uses a DAG register except t4_condl (I1, M1, L1, B1).
@@ -23,15 +27,18 @@ Safety properties (reviewed independently before the kit is released):
   L1 = 4 is in effect only between the setup and the readback; every access goes to the module's 20-word private
   buffer (words B+0..B+7). Its offset and modifier inputs are clamped in the code (offset 0..3, M 1..3, so
   |M| < L), so an unconnected input (before `set`) or a wrong row cannot reach outside the buffer.
-- Rows deliberately raise float overflow (t4_mvneg). As in rounds 1–3, the exception interrupts are masked during
+- Rows deliberately raise float overflow (t4_mvd, t4_mvw). As in rounds 1–3, the exception interrupts are masked during
   the sync chain, and STKY bits stay set until the DSP is reset.
 - No module contains a loop or a branch other than the exit jump.
 
 Reading the records (for the analysis, not for the operator):
-- STKY bits are running totals, as in round 3 (README_T3R3): a sticky bit is attributable only to the first row
-  that shows it. MVS was set by round 3; t4_mvneg can attribute it (to the discarded product via `s_mid`, or to the
-  written one via `s_out`) only if `s_in` of its first row shows MVS clear, i.e. the DSP was reset since round 3.
-  Otherwise the MVS part of HV-mvneg stays open; the multiplier flags in ASTAT are recorded either way.
+- STKY bits are running totals, as in round 3 (README_T3R3), and every row is read after it has run for thousands
+  of samples, so a STKY word also holds the bits that earlier samples of the same module set. A sticky bit is
+  attributable only to the first row (in run order) that shows it. Run order is alphabetical by module, rows in
+  rows.tsv order. t4_mvd runs after t3_fix, t4_ashi and t4_condl, none of which has a multiplier op, and its first
+  row (small_neg) does not overflow. So if that row's `s_out` shows MVS clear (the DSP was reset since round 3 and
+  its round 4 draft run), the next row's `s_out` attributes MVS to the discarded product alone. If MVS is already
+  set there, the MVS part of HV-mvneg stays open; the multiplier flags in ASTAT are recorded either way.
 - t4_zsum: the dual combines the flags of the sum and the difference (AN = AN_sum OR AN_diff, TR pp. B-98/B-99),
   so a zero difference's AN is read from `a_sub`, not from `a_dual`.
 - Mask the flags the probed unit does not write, as in round 3 (FLG0–3, BTF, CACC always; multiplier flags in the

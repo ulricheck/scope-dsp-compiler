@@ -381,3 +381,35 @@ or SZ conditions are added to any contract.
 - **DAG7 at sync entry:** L7 = 0, M7 = −1, B7 = 0xFFFFFFFF, I7 = wclk & 1 (prerequisite for HV-cb7).
 - **Open:** HV-cb7 (now designable: with B7 = 0xFFFFFFFF and L7 = 0 the CB7 test I + M ≥ B + L cannot fire for
   I7 ∈ {0, 1}; still needs the round-4 review), HV-lbr, MUS, clearing STKY for attributable sticky bits.
+
+## T3 round 4 draft kit (D-043): run 2026-12-29 17:31 (OBS)
+
+- **Run:** DSP 3, operator sharc-lab-verification01, with the **unreviewed draft kit** (sha256 92f54cb6…; it
+  still held t4_cb7, which the independent review then blocked). Results tarball sha256 6e7d7c34… (kept outside
+  the repository). Preflight, T0 and cleanup PASS; DSP 3 status after the run equals the baseline (902 values).
+- **Rows:** 45 in `integration/studio_kit/observed/t3r4draft-20261229-173158.tsv`; 2 judged (t3_fix controls,
+  both equal), 43 recorded. The T3 step printed `RESULT FAIL (14)`; every one is a CACC-only half difference in
+  an unprimed ASTAT word (bits 24–31), as in round 3. Not a fault.
+- **Shifter flags** (`integration.studio.t3r4.flags_v13`, t4_ashi and t4_shz replayed on lab::v13): 552 flags and
+  96 values equal; no difference. The 43 sv values lab::v13 leaves unknown (F2i: immediate ASHIFT and OR ASHIFT
+  for n > 0; F2: OR ASHIFT for n > 0 and n ≤ −32) **all follow the register-form rule F1** (sv iff n > 0 and the
+  signed result does not fit; 0 for right shifts). The TR wording (sv = n > 0) fits only 20 of the 43. ASHIFT
+  and LSHIFT of 0 by n ≥ 32 (HV-ashsv0) match the v0.13 F1/F3 values. v0.14 candidate: F2 and F2i = F1.
+- **Zero sums** (t4_zsum, same test): every compared flag equals lab::v13. x − x at ±1.5, ±2⁻¹²⁶ and 1e30, and
+  0 + 0, give AZ = 1, AN = 0 (F11 HYP rows now OBS). The dual add/subtract ORs AN of both results. Not run: `big`
+  (the float sum overflows to +Inf, outside the contract; replaced in the corrected kit).
+- **Conditional Type 3 with L = 4** (`integration.studio.t3r4.condl_v13`, the whole t4_condl module on lab::v13,
+  both halves): 9 rows equal, every output word. A true IF EQ load and a true IF GE store wrap the postmodify in
+  the circular buffer; a false condition makes no access and no postmodify; the clamps hold for 0, −1, 0x80000000
+  and 0x7FFFFFFF. HV-condL closed for EQ and GE: the B3 HYP rows are OBS.
+- **Multiplier flags** (t4_mvneg as drafted, recorded only): a discarded overflowing product gives MV = 1,
+  MU = MI = 0 and MN = the sign of the product (1 for either negative order, 0 for both positive orders). The
+  written product gives the same flags and ±Inf. MN = 1, MV = 0 for −2 × 3. v0.14 candidate: F10 for both signs.
+  The draft loaded no R8, so its ALU flags and F8/F10 are not interpretable (F8 differs between the halves).
+  MVS cannot be attributed: STKY is read at steady state, and both products overflow in one module.
+- **STKY:** at t4_cb7 (the third module) STKY = 0x04020266. AUS and MVS are clear, but both were set at the end
+  of round 3, so DSP 3 was reset in between. MVS appears in t4_mvneg.
+- **I7 modify (t4_cb7, outside every contract):** MODIFY (I7, M7) twice gives I7 − 1 and I7 − 2 in both halves
+  (linear, L7 = 0). **STKY.CB7S (bit 17) is set**; it was clear in round 3. The CB7 condition fires with L7 = 0,
+  as UM p. 4-13 says. The circular-buffer interrupt CB7I is then probably latched in IRPTL. It is masked during
+  the run (DOC-3P, not measured), and a DSP reset clears it. HV-cb7 stays deferred (D-043 review amendment).

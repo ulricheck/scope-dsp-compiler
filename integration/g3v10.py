@@ -50,7 +50,9 @@ class Probe:
         head = dict(zip(out[0:10:2], out[1:10:2]))
         kv = {}
         for t in out[10:]:
-            k, v = t.split("=")
+            k, v = t.split("=", 1)
+            if k in ("PSV", "LSV", "SL", "TG"):  # v13probe stack and tag keys (not hex words), always printed
+                continue
             kv[k] = int(v, 16)
         return head, kv
 
