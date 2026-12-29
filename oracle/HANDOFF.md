@@ -1025,8 +1025,8 @@ a796842aaefeef8fbfbcfac3e199461720e73b9a94d0178673d68fbf2753d805  shaper2.tsv
     afterwards). The committed files are never modified, and no mutant is
     committed.
   - I also ran it by hand with
-    `TMPDIR=/tmp/claude-1000/s/467824994861/scratchpad/oracle-a8`; the log is
-    `/tmp/claude-1000/s/467824994861/scratchpad/oracle-a8/mutation.log`.
+    `TMPDIR=<scratch>/oracle-a8`;
+    (the log stayed in a scratch directory, not committed).
 
 ## Evidence
 
