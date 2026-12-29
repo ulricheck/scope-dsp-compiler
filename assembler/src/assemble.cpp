@@ -758,6 +758,9 @@ struct Fixup {
 struct Parsed {
   Instruction ins{};
   std::optional<Fixup> fix;
+  // A probe-only form (Options::probe_ext, include/lab/PROBE-EXT.md); `ins` is then unused. A fixup
+  // resolves into probe->imm instead of ins.imm.
+  std::optional<ProbeInstruction> probe;
 };
 
 Cond parse_cond(Cursor& c) {
@@ -860,7 +863,7 @@ bool parse_modifiers(Cursor& c, bool call, bool rts) {
   return db;
 }
 
-Parsed parse_branch(const std::vector<std::vector<Tok>>& clauses, Cond cond, bool explicit_if) {
+Parsed parse_branch(const std::vector<std::vector<Tok>>& clauses, Cond cond, bool explicit_if, bool probe) {
   Parsed r;
   Instruction& i = r.ins;
   Cursor c(clauses[0]);
@@ -888,8 +891,26 @@ Parsed parse_branch(const std::vector<std::vector<Tok>>& clauses, Cond cond, boo
   }
   if (has_else && (!explicit_if || cond == Cond::always))
     fail("ELSE requires a condition other than TRUE (TR pp. A-48, A-55)");
-  if (has_compute && !has_else && cond != Cond::always)
-    fail("conditional branch with a parallel compute (no ELSE) is outside the contract (DOMAIN_V6 s.2, HV-par)");
+  if (has_compute && !has_else && cond != Cond::always) {
+    if (!probe) fail("conditional branch with a parallel compute (no ELSE) is outside the contract (DOMAIN_V6 s.2, HV-par)");
+    // --probe-ext P2 (PROBE-EXT.md): IF c JUMP (PC, <reladdr6>|<label>), <compute>; JUMP only, no (DB).
+    if (rts || call || !tg.pc || db)
+      fail("--probe-ext P2 is IF c JUMP (PC, <reladdr6>), <compute> only (no CALL, RTS, absolute target or (DB)); "
+           "any other conditional branch with a parallel compute stays outside the contract (HV-par)");
+    ProbeInstruction pr;
+    pr.form = ProbeForm::jump_pc6_cond;
+    pr.cond = cond;
+    pr.compute = comp;
+    pr.compute.cond = Cond::always;
+    if (tg.sym) {
+      r.fix = Fixup{RelocKind::pcrel6, tg.symbol};
+    } else {
+      if (tg.num < -32 || tg.num > 31) fail("6-bit PC-relative offset " + std::to_string(tg.num) + " outside -32..31 (TR p. A-51)");
+      pr.imm = static_cast<std::uint32_t>(tg.num) & 0x3Fu;
+    }
+    r.probe = pr;
+    return r;
+  }
 
   if (has_compute) {
     if (!rts && !tg.pc) fail("a branch with a compute needs JUMP/CALL (PC, <reladdr6>) (Type 9); direct targets are Type 8 only");
@@ -1194,7 +1215,7 @@ std::uint32_t float_bits(const std::string& raw, bool neg) {
   return b;
 }
 
-Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond cond, bool explicit_if) {
+Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond cond, bool explicit_if, bool probe) {
   Parsed r;
   Instruction& i = r.ins;
   const auto& c0 = clauses[0];
@@ -1219,10 +1240,24 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
     }
     if (k == DmKind::abs || k == DmKind::t15) {
       no_cond(dm_type_name(k));
-    } else if (cond != Cond::always) {
+    } else if (cond != Cond::always && !(probe && k == DmKind::post_m)) {
       fail(std::string("conditional ") + dm_type_name(k) +
            " move (COND != TRUE) is outside contract v0.9 (DOMAIN_V9 s.1, A9-6)");
     }
+  };
+  // --probe-ext P4 (PROBE-EXT.md): IF c Rn = DM(Ia, Mb) / IF c DM(Ia, Mb) = Rn, Type 3 with COND != TRUE.
+  auto probe_p4 = [&](const DmAddr& a, const Tok& reg, bool store) {
+    const auto d = dreg_of(reg);
+    if (!d || d->p != 'R')
+      fail("--probe-ext P4 moves R0-R15 only: IF c Rn = DM(Ia, Mb) / IF c DM(Ia, Mb) = Rn, got " + reg.raw);
+    ProbeInstruction pr;
+    pr.form = ProbeForm::dm_post_cond;
+    pr.cond = cond;
+    pr.ireg = a.ireg;
+    pr.mreg = a.mreg;
+    pr.rn = d->n;
+    pr.store = store;
+    r.probe = pr;
   };
   // A symbolic DM address or modifier becomes an abs32 fixup on the Type 14/15 data field.
   auto dm_fix = [&](const DmAddr& a) {
@@ -1243,6 +1278,31 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
       c.expect_end("after the store source register");
       move_cond(a);
       dm_fix(a);
+      if (probe && a.kind == DmKind::post_m && cond != Cond::always) {
+        probe_p4(a, src, true);
+        return r;
+      }
+      if (probe) {
+        // --probe-ext P1 (PROBE-EXT.md): DM(<addr32>) = S (Type 14), DM(<data32>, Ia) = S (Type 15).
+        std::optional<ProbeUreg> u;
+        if (src.up == "ASTAT") u = ProbeUreg::astat;
+        else if (src.up == "STKY") u = ProbeUreg::stky;
+        else if (src.up == "CURLCNTR") u = ProbeUreg::curlcntr;
+        else if (src.up == "LCNTR") u = ProbeUreg::lcntr;
+        if (u) {
+          if (a.kind != DmKind::abs && a.kind != DmKind::t15)
+            fail(std::string("--probe-ext P1 stores ") + probe_ureg_name(*u) + " only with DM(<addr32>) = " +
+                 probe_ureg_name(*u) + " (Type 14) or DM(<data32>, Ia) = " + probe_ureg_name(*u) + " (Type 15); " +
+                 dm_type_name(a.kind) + " is not a probe form");
+          ProbeInstruction pr;
+          pr.form = (a.kind == DmKind::abs) ? ProbeForm::ureg_store_abs : ProbeForm::ureg_store;
+          pr.ureg = *u;
+          pr.ireg = (a.kind == DmKind::abs) ? 0 : a.ireg;
+          pr.imm = a.value;
+          r.probe = pr;
+          return r;
+        }
+      }
       if (set_mode1_dm(i, a, src)) return r;
       if (set_dag_dm(i, a, true, src)) return r;
       if (other_uregs().count(src.up))
@@ -1264,6 +1324,10 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
         c.expect_end("after DM(...)");
         move_cond(a);
         dm_fix(a);
+        if (probe && a.kind == DmKind::post_m && cond != Cond::always) {
+          probe_p4(a, c0[0], false);
+          return r;
+        }
         if (set_dag_dm(i, a, false, c0[0])) return r;
         Reg reg = data_register(c0[0], "load destination");
         set_dm(i, a, false, reg.n);
@@ -1342,7 +1406,62 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
   return r;
 }
 
-Parsed parse_instruction(const std::vector<Tok>& toks) {
+// --probe-ext P3 (PROBE-EXT.md): MODIFY (Ia, Mb); Type 7, DAG1, no condition, no compute.
+Parsed parse_probe_modify(const std::vector<std::vector<Tok>>& clauses, bool explicit_if) {
+  if (explicit_if) fail("--probe-ext P3 is MODIFY (Ia, Mb) without a condition");
+  if (clauses.size() != 1) fail("--probe-ext P3 is MODIFY (Ia, Mb) without a parallel compute");
+  Cursor c(clauses[0]);
+  c.next();
+  c.expect("(", "'(' after MODIFY");
+  const Tok& it = c.next();
+  if (auto d = dag_reg_of(it); !d || d->cls != 'I' || d->n > 7)
+    fail("--probe-ext P3 is MODIFY (Ia, Mb) with Ia = I0-I7 (DAG1), got '" + it.raw + "'");
+  c.expect(",", "',' in MODIFY (Ia, Mb)");
+  const Tok& mt = c.next();
+  if (auto d = dag_reg_of(mt); !d || d->cls != 'M' || d->n > 7) {
+    if (mt.kind == Tok::num || mt.up == "-" || mt.up == "+" || is_symbol(mt))
+      fail("MODIFY (Ia, <data32>) is Type 19, outside --probe-ext (PROBE-EXT.md: P3 is MODIFY (Ia, Mb))");
+    fail("--probe-ext P3 is MODIFY (Ia, Mb) with Mb = M0-M7 (DAG1), got '" + mt.raw + "'");
+  }
+  c.expect(")", "')' after MODIFY (Ia, Mb");
+  c.expect_end("after MODIFY (Ia, Mb)");
+  Parsed r;
+  ProbeInstruction pr;
+  pr.form = ProbeForm::modify;
+  pr.ireg = dag_reg_of(it)->n;
+  pr.mreg = dag_reg_of(mt)->n;
+  r.probe = pr;
+  return r;
+}
+
+// --probe-ext P5 (PROBE-EXT.md): DO <label> UNTIL c; Type 13, RELADDR = label - DO address (as do_lce).
+Parsed parse_probe_do_until(const std::vector<std::vector<Tok>>& clauses, bool explicit_if) {
+  if (explicit_if) fail("Type 13 has no condition field; IF is not allowed on a DO (TR p. A-60)");
+  if (clauses.size() != 1) fail("--probe-ext P5 is DO <label> UNTIL c; Type 13 has no compute field or extra clause (TR p. A-60)");
+  Cursor d(clauses[0]);
+  d.next();
+  if (!is_symbol(d.peek()))
+    fail("--probe-ext P5 is DO <label> UNTIL c with a label as the loop end (no (PC, n) or numeric address)");
+  const std::string label = d.next().raw;
+  if (d.end()) fail("missing UNTIL <condition> (TR p. A-60)");
+  d.expect("UNTIL", "UNTIL");
+  if (d.end()) fail("missing termination after UNTIL");
+  const Tok& t = d.peek();
+  if (t.up != "EQ" && t.up != "NE" && t.up != "LT" && t.up != "GE" && t.up != "LE" && t.up != "GT")
+    fail("--probe-ext P5 terminates on EQ NE LT GE LE GT only; UNTIL " + t.raw + " is outside the probe set");
+  const Cond cond = parse_cond(d);
+  if (d.is("(")) fail("Type 13 has no modifiers (TR p. A-60)");
+  d.expect_end("after UNTIL <condition>");
+  Parsed r;
+  ProbeInstruction pr;
+  pr.form = ProbeForm::do_until;
+  pr.cond = cond;
+  r.probe = pr;
+  r.fix = Fixup{RelocKind::pcrel24, label};
+  return r;
+}
+
+Parsed parse_instruction(const std::vector<Tok>& toks, bool probe = false) {
   if (toks.empty()) fail("empty statement");
   Cursor c(toks);
   Cond cond = Cond::always;
@@ -1362,9 +1481,10 @@ Parsed parse_instruction(const std::vector<Tok>& toks) {
     for (const auto& cl : clauses)
       for (const auto& t : cl)
         if (t.up == "LCNTR") fail("the LCNTR load must come first: LCNTR = <n>, DO <end> UNTIL LCE");
+    if (probe) return parse_probe_do_until(clauses, explicit_if);
     fail("DO ... UNTIL without an LCNTR load (Type 13) is outside the contract (DOMAIN_V7 s.1)");
   }
-  if (w == "JUMP" || w == "CALL" || w == "RTS") return parse_branch(clauses, cond, explicit_if);
+  if (w == "JUMP" || w == "CALL" || w == "RTS") return parse_branch(clauses, cond, explicit_if, probe);
   if (w == "RTI") fail("RTI is outside the contract (DOMAIN_V6)");
   if (w == "NOP") {
     if (clauses.size() != 1 || clauses[0].size() != 1) fail("NOP takes no operands or parallel operations");
@@ -1376,8 +1496,9 @@ Parsed parse_instruction(const std::vector<Tok>& toks) {
   if (w == "ELSE") fail("ELSE is only allowed after a JUMP/CALL (PC, n) or RTS clause");
   static const std::set<std::string> other = {"IDLE", "IDLE16", "EMUIDLE", "RFRAME", "CJUMP", "MODIFY", "BITREV",
                                               "PUSH", "POP", "BIT", "FLUSH", "UNTIL"};
+  if (probe && w == "MODIFY") return parse_probe_modify(clauses, explicit_if);
   if (other.count(w)) fail(clauses[0][0].raw + " is outside the contract");
-  return parse_move_or_compute(clauses, cond, explicit_if);
+  return parse_move_or_compute(clauses, cond, explicit_if, probe);
 }
 
 // ---------------------------------------------------------------- source splitting
@@ -1507,6 +1628,8 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
     const std::int64_t rel = static_cast<std::int64_t>(value) - static_cast<std::int64_t>(it.addr);
     const std::int64_t k = fix->addend;
     const std::string expr = fix->symbol + (k > 0 ? " + " + hexs(k) : k < 0 ? " - " + hexs(-k) : std::string());
+    // The resolved field: Instruction::imm, or ProbeInstruction::imm for a probe-only form.
+    std::uint32_t& field = it.probe ? it.probe->imm : it.ins11.imm;
     switch (fix->kind) {
       case RelocKind::abs24:
         // Type 2 relocation, bits 23:0 (MODULE-PACKAGING.md s.1/s.3).
@@ -1515,14 +1638,14 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
           // Relocated against the extern (value 0) or against `sync` (value = label offset).
           const std::int64_t a = static_cast<std::int64_t>(value) + k;
           if (a < -0x800000 || a > 0x7FFFFF) fail("relocation addend of " + expr + " = " + hexs(a) + " outside the 24-bit two's-complement range");
-          it.ins11.imm = static_cast<std::uint32_t>(a) & 0xFFFFFFu;
+          field = static_cast<std::uint32_t>(a) & 0xFFFFFFu;
         } else if (k == 0) {
           if (value > 0xFFFFFF) fail("branch target " + fix->symbol + " = " + hexs(value) + " outside 24 bits");
-          it.ins11.imm = value;
+          field = value;
         } else {
           const std::int64_t t = static_cast<std::int64_t>(value) + k;
           if (t < 0 || t > 0xFFFFFF) fail("branch target " + expr + " = " + hexs(t) + " outside 0..0xFFFFFF (TR p. A-46)");
-          it.ins11.imm = static_cast<std::uint32_t>(t);
+          field = static_cast<std::uint32_t>(t);
         }
         break;
       case RelocKind::abs32: {
@@ -1532,12 +1655,12 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
                "(type 3, MODULE-PACKAGING.md s.3)");
         if (k < -0x80000000LL || k > 0x7FFFFFFFLL) fail("addend of " + expr + " outside the 32-bit two's-complement range");
         if (frame.relocatable) {
-          it.ins11.imm = static_cast<std::uint32_t>(k);
+          field = static_cast<std::uint32_t>(k);
         } else {
           const std::int64_t t = static_cast<std::int64_t>(value) + k;
           if (fix->unsigned_field ? (t < 0 || t > 0xFFFFFFFFLL) : (t < -0x80000000LL || t > 0xFFFFFFFFLL))
             fail("value of " + expr + " = " + hexs(t) + (fix->unsigned_field ? " outside 0..0xFFFFFFFF (TR p. A-63)" : " does not fit in 32 bits"));
-          it.ins11.imm = static_cast<std::uint32_t>(t);
+          field = static_cast<std::uint32_t>(t);
         }
         break;
       }
@@ -1547,19 +1670,31 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
                " would need a type 6 relocation, which lab.obj.v1 does not emit (MODULE-PACKAGING.md s.3)");
         if (frame.object_style) {
           if (value > 0xFFFFFF) fail("symbol " + fix->symbol + " outside 24 bits");
-          it.ins11.imm = value;  // asm21k object field: raw symbol value, linker subtracts P
+          field = value;  // asm21k object field: raw symbol value, linker subtracts P
         } else {
           if (rel < -0x800000 || rel > 0x7FFFFF) fail("PC-relative distance to " + fix->symbol + " outside the 24-bit range");
-          it.ins11.imm = static_cast<std::uint32_t>(rel) & 0xFFFFFFu;
+          field = static_cast<std::uint32_t>(rel) & 0xFFFFFFu;
         }
         break;
       case RelocKind::pcrel6:
         if (external) fail("6-bit PC-relative branch to external symbol " + fix->symbol + " is not supported");
         if (rel < -32 || rel > 31) fail("6-bit PC-relative distance to " + fix->symbol + " = " + std::to_string(rel) + " outside -32..31 (TR p. A-51)");
-        it.ins11.imm = static_cast<std::uint32_t>(rel) & 0x3Fu;
+        field = static_cast<std::uint32_t>(rel) & 0x3Fu;
         break;
     }
     if (relocs) relocs->push_back(Reloc{it.addr, index, fix->symbol, fix->kind, external, value, k});
+  }
+  if (it.probe) {
+    // Probe-only form: the contract views get op values that name no enumerator (see Item::probe).
+    const Encoded pe = encode_probe(*it.probe);
+    if (pe.error != EncodeError::ok) fail(std::string("internal probe encoder rejection (") + to_string(pe.error) + "): " + pe.reason);
+    it.word = *pe.word;
+    it.ok = true;
+    it.ins11 = Instruction{};
+    it.ins11.op = static_cast<Op>(255);
+    it.ins10 = v10_projection(it.ins11);
+    it.ins = v9_projection(it.ins11);
+    return;
   }
   Encoded e = encode(it.ins11);
   if (e.error != EncodeError::ok) fail(std::string("internal encoder rejection (") + to_string(e.error) + "): " + e.reason);
@@ -1578,7 +1713,7 @@ std::string hex12(std::uint64_t w) {
 }
 
 Item assemble_statement(std::string_view statement, std::uint32_t addr, const std::map<std::string, std::uint32_t>& labels,
-                        const Frame& frame) {
+                        const Frame& frame, bool probe_ext) {
   Item it;
   it.addr = addr;
   std::string s(statement);
@@ -1586,8 +1721,9 @@ Item assemble_statement(std::string_view statement, std::uint32_t addr, const st
   it.text = normalise(s) + ";";
   try {
     const auto toks = lex(s, 1);
-    Parsed p = parse_instruction(toks);
+    Parsed p = parse_instruction(toks, probe_ext);
     it.ins11 = p.ins;
+    it.probe = p.probe;
     Lookup lookup = [&](const std::string& sym) -> std::optional<std::pair<std::uint32_t, bool>> {
       for (const auto& [k, v] : labels)
         if (upper(k) == upper(sym)) return std::make_pair(v, false);
@@ -1724,8 +1860,9 @@ Program assemble(std::string_view source, const Options& opt) {
     p.item.line = line;
     p.item.text = text;
     try {
-      Parsed parsed = parse_instruction(body);
+      Parsed parsed = parse_instruction(body, opt.probe_ext);
       p.item.ins11 = parsed.ins;
+      p.item.probe = parsed.probe;
       p.fix = parsed.fix;
     } catch (const AsmError& e) {
       p.item.error = e.what();

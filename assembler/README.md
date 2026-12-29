@@ -11,7 +11,10 @@ Owned by lab/assembler. See DECISIONS.md D-028 and roles/assembler.md.
     accepts them in every output format.
   - `assemble(text)` runs the text assembler: labels, PC-relative fixups, a relocation list and a
     listing.
-- `lab-asm` CLI: `lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going] [--format listing|words|tsv|relocs] FILE|-`.
+- `lab-asm` CLI: `lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going] [--probe-ext] [--format listing|words|tsv|relocs] FILE|-`.
+  `--probe-ext` also accepts the probe-only forms P1-P5 of include/lab/PROBE-EXT.md (D-040) in every
+  output format, including `--format obj`; they are outside every contract (ENCODING.md "Probe-only
+  extension", `encode_probe` in include/lab_assembler/probe_ext.hpp).
   `lab-asm --format obj FILE|-` writes the `lab.obj.v1` relocatable object of include/lab/MODULE-PACKAGING.md
   s.3 (D-031); see ENCODING.md "Symbolic operands".
   `lab-asm --encode` reads logical fields, one instruction per line, 15 fields or 17 with the v0.9
@@ -20,4 +23,6 @@ Owned by lab/assembler. See DECISIONS.md D-028 and roles/assembler.md.
   syntax and the cases where TR and asm21k differ. HANDOFF.md has the lane status.
 - Tests: `assembler.unit`, `assembler.roundtrip`, `assembler.corpus`, `assembler.reject`, `assembler.kernels`,
   `assembler.obj.forms`, `assembler.obj.reject`, `assembler.obj.property` (tests/obj.py, sources in tests/obj/),
-  `assembler.v11.encode|text|decode` (tests/v11.cpp) and `assembler.v11.fixtures|obj` (tests/v11.py).
+  `assembler.v11.encode|text|decode` (tests/v11.cpp) and `assembler.v11.fixtures|obj` (tests/v11.py),
+  `assembler.probeext.encode|text|decode` (tests/probe_ext.cpp) and
+  `assembler.probeext.fixture|obj|reject|normal` (tests/probe_ext.py, fixture tests/probe_ext_expected.tsv).

@@ -1,8 +1,10 @@
 // lab-asm: SHARC Lab text assembler / encoder front end (assembler lane, D-028).
 //
-//   lab-asm [--base ADDR] [--extern SYM=ADDR]... [--object] [--keep-going]
+//   lab-asm [--base ADDR] [--extern SYM=ADDR]... [--object] [--keep-going] [--probe-ext]
 //           [--format listing|words|tsv|relocs] FILE|-
-//   lab-asm --format obj FILE|-  (lab.obj.v1 relocatable object, include/lab/MODULE-PACKAGING.md
+//   --probe-ext  also accept the probe-only forms P1-P5 of include/lab/PROBE-EXT.md (D-040), in every
+//                output format including obj; they are outside every contract (hardware probes only)
+//   lab-asm [--probe-ext] --format obj FILE|-  (lab.obj.v1 relocatable object, include/lab/MODULE-PACKAGING.md
 //                                 s.3; --base, --extern and --object are usage errors with it)
 //   lab-asm --encode            (stdin: one logical instruction per line, runner field order
 //                                op cond rn rx ry ireg imm8 delayed ra rs rxa rya cop else count8
@@ -28,9 +30,9 @@ namespace la = lab::assembler;
 namespace {
 
 int usage() {
-  std::cerr << "usage: lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going]\n"
+  std::cerr << "usage: lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going] [--probe-ext]\n"
                "               [--format listing|words|tsv|relocs] FILE|-\n"
-               "       lab-asm [--keep-going] --format obj FILE|-\n"
+               "       lab-asm [--keep-going] [--probe-ext] --format obj FILE|-\n"
                "       lab-asm --encode < fields\n";
   return 2;
 }
@@ -111,6 +113,7 @@ int main(int argc, char** argv) {
     if (a == "--encode") return encode_mode();
     if (a == "--object") { opt.frame.object_style = true; frame_options = true; continue; }
     if (a == "--keep-going") { opt.keep_going = true; continue; }
+    if (a == "--probe-ext") { opt.probe_ext = true; continue; }
     if ((a == "--base" || a == "--extern" || a == "--format") && k + 1 < argc) {
       const std::string v = argv[++k];
       if (a != "--format") frame_options = true;
