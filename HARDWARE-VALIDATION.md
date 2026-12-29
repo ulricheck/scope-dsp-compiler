@@ -422,8 +422,8 @@ or SZ conditions are added to any contract.
   after the run equals the baseline (903 values).
 - **Rows:** 51 in `integration/studio_kit/observed/t3r4-20261229-192501.tsv`; 2 judged (t3_fix, both equal), 49
   recorded. `RESULT FAIL (5)`: six CACC-only half differences in unprimed ASTAT words. Not a fault.
-- **Repeat of the draft run:** every t4_ashi, t4_shz, t4_zsum and t4_condl row the two runs share gives the same
-  words.
+- **Repeat of the draft run:** on the 38 rows the two runs share (t3_fix, t4_ashi, t4_shz, t4_zsum, t4_condl),
+  616 of 624 words are equal. The other 8 differ only in CACC (bits 24–31, unprimed ASTAT words).
   - `integration.studio.t3r4run.flags_v13`: 672 flags and 115 values equal lab::v13, no difference. All 44
     unknown sv values follow F1, including the new or_pm32 row (0x12345678 by −32 → 0).
   - The new add-form cancellations (±1.5, ±2⁻¹²⁶, ±2¹²⁶, ∓1e30) give AZ = 1, AN = 0, as F11.
