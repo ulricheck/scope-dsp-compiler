@@ -253,7 +253,7 @@
       for the text forms, and that the same word with D = 0 (a MODE1 load) is not ok.
     - Rehearsed in scratch against a TR-derived stub decoder: it passes.
   - Seeds 1, 2 and 99 (500 obj programs, 100000 text statements each) also pass.
-- **Mutation check** (scratch `/tmp/claude-1000/s/467824994861/scratchpad/v11/mut/mutate.py`, private copies):
+- **Mutation check** (scratch `<scratch>/mutate.py`, private copies):
   15 mutants.
   - 13 killed: UREG, D, I position, G, abs ireg, ireg > 7, op swap, Type 3/4 allowed, load reject, sysreg
     reject, fixup order, cond order, `--encode` names.
@@ -381,7 +381,7 @@
     - the 4 forms sources.
   - The remaining corpus sources are rejected, which is expected: no `.GLOBAL`, the `seg_ret` stub,
     or `JUMP (PC, ret_sync)` (type 6).
-- **Mutation check** (scratch: `/tmp/claude-1000/s/467824994861/scratchpad/asm-obj/mutate.py`, private
+- **Mutation check** (scratch: `<scratch>/mutate.py`, private
   build dir, each file restored in try/finally): 14 mutants of the new code. 13 compiled and all 13
   were killed: addend arithmetic, addend sign, type 2/3 swap, `sync` naming, extern order, the type 6
   check, the `sym - k` sign, the IF TRUE/Type 4 check, the undeclared check, the Type 14 range flag,
@@ -418,7 +418,7 @@
 ## v0.10 follow-up: g21k v10 tables (lab/g21k af5e9e7)
 
 - The tables are not on main yet (6ca812e). I tested against `git archive af5e9e7 research/g21k/fixtures`
-  in a scratch root (`/tmp/claude-1000/s/467824994861/scratchpad/assembler-v10/root`); no g21k files are
+  in a scratch root (`<scratch>/root`); no g21k files are
   committed here, so the tests on this branch still print SKIP for v10.
 - **Reject rule changed** (coordinator request): for an `undefined` row whose `tr_word` is `-`, an accepted
   word must equal the asm21k `word` column. Rows with a TR word keep the TR-word rule. The two affected
@@ -497,7 +497,7 @@
 - `assembler.reject`: v1-v9 tables pass, 39/39 V9 probes, 30/30 V10_REJECT probes and 14/14 V10_ACCEPT
   hand-derived TR words. `asm21k_reject_v10.tsv`: SKIP.
 - `assembler.kernels`: V10 listings plus 9 v0.10 `--encode` lines. V10 against asm21k: SKIP.
-- **Mutation check** (`/tmp/claude-1000/s/467824994861/scratchpad/assembler-v10/mutate.py`, with a private
+- **Mutation check** (`<scratch>/mutate.py`, with a private
   build dir; each file is restored in try/finally): 28 mutants of the v0.10 code, all killed by test
   failures. They cover:
   - the opcodes, CU, SHIFTOP shift, DATAEX position and check, BTST RN, Type 6 code, imm width;
@@ -520,7 +520,7 @@
 ## v0.9 follow-up: g21k v9 tables (lab/g21k f70c830)
 
 - **Base:** 4ef6fcc. The v9 tables were copied read-only into a scratch tree
-  (`/tmp/claude-1000/s/467824994861/scratchpad/assembler-v9/root`) and not into this worktree.
+  (`<scratch>/root`) and not into this worktree.
 - **Fixed:** lab-asm now rejects a unary `+` on a DM modifier or address (`R4 = DM(I5, +2)`,
   `R4 = DM(+2, I5)`) with a diagnostic, as asm21k does.
 - **Changed to match asm21k:** `IF TRUE Rn = DM(<n>, Ia)` and its store now select Type 4 premodify
@@ -603,7 +603,7 @@
 - `assembler.kernels`: the 3 V9-KERNELS.md listings assemble (13 + 19 + 26 = 58 words), with 17
   TR-derived v0.9 words pinned. The v0.9 `--encode` path has 7 lines. The V4 to V8, A8, sharc-kc and
   pcrel results are unchanged. V9 against asm21k: SKIP (`v9_words.tsv` is not on main).
-- **Mutation check** (scratch only: `/tmp/claude-1000/s/467824994861/scratchpad/assembler-v9/mutate.py`,
+- **Mutation check** (scratch only: `<scratch>/mutate.py`,
   restored in try/finally): 21 hand-written mutants of the v0.9 code in `encode.cpp` and
   `assemble.cpp`. They cover:
   - Type 3/4 field shifts, the U/D swap, G and the opcode;
