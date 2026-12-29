@@ -327,3 +327,71 @@ add_test(NAME machine.v11.v10vec.shift COMMAND machine_v11_v10vec_shift_test)
 add_test(NAME machine.v11.v10vec.cop COMMAND machine_v11_v10vec_cop_test)
 add_test(NAME machine.v11.v10vec.fields COMMAND machine_v11_v10vec_fields_test)
 add_test(NAME machine.v11.v10vec.random COMMAND machine_v11_v10vec_random_test 21065 200000)
+
+# ---- G3k: contract v0.12 (lab::v12::execute/step/run, D-039) -----------------
+# execute_v12.cpp references lab::v12::decode = lab::v11::decode (decoder lane,
+# re-exported) as an external symbol; the tests use the v11 stub decoder.
+target_sources(lab_machine PRIVATE execute_v12.cpp)
+
+foreach(t IN ITEMS lifted unknown brute)
+  add_executable(machine_v12_${t}_test tests/${t}_v12.cpp)
+  target_link_libraries(machine_v12_${t}_test PRIVATE lab_machine machine_stub_decoder_v11)
+  set_target_properties(machine_v12_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v12_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v12_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+add_test(NAME machine.v12.lifted COMMAND machine_v12_lifted_test)
+add_test(NAME machine.v12.unknown COMMAND machine_v12_unknown_test)
+add_test(NAME machine.v12.brute COMMAND machine_v12_brute_test 21065 300000)
+
+# machine.v12.v11same: seeded v0.11 equivalence (DOMAIN_V12 §5) against the
+# real lab::v11; gen10 (and through it v9..v7) objects need their stub decoders.
+add_executable(machine_v12_v11same_test tests/v11same_v12.cpp)
+target_link_libraries(machine_v12_v11same_test PRIVATE lab_machine machine_stub_decoder_v11 machine_stub_decoder_v10
+                      machine_stub_decoder_v9 machine_stub_decoder_v8 machine_stub_decoder_v7)
+set_target_properties(machine_v12_v11same_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v12_v11same_test PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v12_v11same_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME machine.v12.v11same COMMAND machine_v12_v11same_test 21065 250000)
+
+# machine.v12.v11vec.*: every existing v0.11 test source (and, chained through
+# tests/v10vec_adapter_v11.cpp, the machine.v10.* vector sources) linked against
+# tests/v11vec_adapter_v12.cpp, which defines lab::v11::execute/step/run as a
+# side-by-side run of lab::v12 and the frozen v0.11 code (execute_v11.cpp
+# compiled again as lab::v11ref, tests/v11ref_v12.cpp) with the DOMAIN_V12 §5
+# check on every call. The adapter object comes first, so the archive's
+# execute_v11.o is never pulled in.
+add_library(machine_v11ref_v12 OBJECT tests/v11ref_v12.cpp)
+target_link_libraries(machine_v11ref_v12 PUBLIC lab_contract)
+target_compile_definitions(machine_v11ref_v12 PRIVATE v11=v11ref)
+set_target_properties(machine_v11ref_v12 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v11ref_v12 PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v11ref_v12 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+
+foreach(t IN ITEMS rnd32 mode1 random v10same)
+  add_executable(machine_v12_v11vec_${t}_test tests/v11vec_adapter_v12.cpp tests/${t}_v11.cpp
+                 $<TARGET_OBJECTS:machine_v11ref_v12>)
+  target_link_libraries(machine_v12_v11vec_${t}_test PRIVATE lab_machine machine_stub_decoder_v11
+                        machine_stub_decoder_v10 machine_stub_decoder_v9 machine_stub_decoder_v8 machine_stub_decoder_v7)
+  set_target_properties(machine_v12_v11vec_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v12_v11vec_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v12_v11vec_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+add_test(NAME machine.v12.v11vec.rnd32 COMMAND machine_v12_v11vec_rnd32_test)
+add_test(NAME machine.v12.v11vec.mode1 COMMAND machine_v12_v11vec_mode1_test)
+add_test(NAME machine.v12.v11vec.random COMMAND machine_v12_v11vec_random_test 21065 200000)
+add_test(NAME machine.v12.v11vec.v10same COMMAND machine_v12_v11vec_v10same_test 21065 200000)
+
+foreach(t IN ITEMS shift cop fields random)
+  add_executable(machine_v12_v10vec_${t}_test tests/v10vec_adapter_v11.cpp tests/v11vec_adapter_v12.cpp
+                 tests/${t}_v10.cpp $<TARGET_OBJECTS:machine_v11ref_v12>)
+  target_link_libraries(machine_v12_v10vec_${t}_test PRIVATE lab_machine machine_stub_decoder_v10
+                        machine_stub_decoder_v9 machine_stub_decoder_v8 machine_stub_decoder_v7)
+  set_target_properties(machine_v12_v10vec_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v12_v10vec_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v12_v10vec_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+add_test(NAME machine.v12.v10vec.shift COMMAND machine_v12_v10vec_shift_test)
+add_test(NAME machine.v12.v10vec.cop COMMAND machine_v12_v10vec_cop_test)
+add_test(NAME machine.v12.v10vec.fields COMMAND machine_v12_v10vec_fields_test)
+add_test(NAME machine.v12.v10vec.random COMMAND machine_v12_v10vec_random_test 21065 200000)

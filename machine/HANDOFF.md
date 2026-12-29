@@ -1653,3 +1653,80 @@ Observations only, each with a minimal example in NOTES_V7.md:
 
 - integration.studio.t2b.replay_v11 passes on this merge. Next: the
   coordinator's three-way check with the default MODE1.
+
+# Machine lane handoff (contract v0.12, D-039)
+
+- Branch: lab/machine. Base commit: 33ef08a (coord/v12, D-039), fast-forwarded from 101ca4d with
+  `git merge --ff-only 33ef08a`.
+- Implements `lab::v12::execute / step / run` (include/lab/contract_v12.hpp) per DOMAIN_V12.md:
+  `Machine::unknown` with the §1 write, sticky, canonical and condition rules; the lifted cases L1-L10
+  (§2, §3) and every "not lifted" case still rejected as in v0.11. `lab::v12::decode` = `lab::v11::decode`.
+  Readings, rule citations, error order, ambiguities: machine/NOTES_V12.md.
+- Paths changed (machine/ only):
+  - new: execute_v12.cpp, NOTES_V12.md, tests/check_v12.hpp, tests/lifted_v12.cpp, tests/unknown_v12.cpp,
+    tests/brute_v12.cpp, tests/v11same_v12.cpp, tests/snap_v12.hpp, tests/v11ref_v12.cpp,
+    tests/v11vec_adapter_v12.cpp;
+  - changed: CMakeLists.txt (G3k block, appended), HANDOFF.md.
+  - execute_v2…v11.cpp and every older test are unchanged.
+- No new dependencies. tests/v11ref_v12.cpp compiles execute_v11.cpp a second time with
+  `-Dv11=v11ref` (an OBJECT library), so the v0.11 test sources can run v12 and the frozen v0.11 side by
+  side; it is test-only and never part of lab_machine.
+
+## Commands
+
+    cd /home/ecku/projects/sharc-lab-workers/machine
+    LAB_JOBS=4 bash scripts/test.sh                                   # Debug, ./build, gcc-13
+    rm -rf build-release
+    CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+    cmake --build build-release --parallel 4
+    ctest --test-dir build-release --output-on-failure --parallel 4
+    ctest --test-dir build -R 'machine\.v12\.'                        # the v0.12 lane tests only
+    ./build/machine/machine_v12_v11same_test <seed> <count>           # extra seeded runs
+    ./build/machine/machine_v12_brute_test <seed> <count>
+
+## Results (TEST, 2026-12-29, Ubuntu 24.04, GCC 13.3.0, both trees /usr/bin/g++-13)
+
+- Debug (`LAB_JOBS=4 bash scripts/test.sh`): 529/529 passed, 0 failed, no compiler warnings
+  (483 s). 20 skipped, all environment-dependent and none from machine/ (the 13 module upstream /
+  fork / sharc_dis tests and the 7 integration.studio_kit rehearsal tests). 12 new machine.v12.* tests,
+  all pass.
+- Release (clean build-release, -O3 -DNDEBUG, g++-13): 529/529 passed, 0 failed, no compiler warnings
+  (240 s); the same 20 environment skips; all 12 machine.v12.* pass.
+- Seeds and counts: machine.v12.v11same seed 21065, 250000 cases (v11-domain / lifted rows per family:
+  shift, bit, field, fix, add, mul, mf, dag, gen10, all above the coverage guard); machine.v12.brute
+  seed 21065, 300000 cases (50398 in the V10 domain, 249602 lifted); also run once with v11same
+  400000 cases, seed 21065: pass.
+- v11 vectors through v12 (adapter call counts, compared equal / lifted / rejected by both): rnd32
+  107 / 4 / 11, mode1 249 / 0 / 144, v10vec.shift 19951 / 213 / 200, v10vec.cop 3232 / 5582 / 309; the
+  random and v10same sweeps run 200000 seeded cases each (seed 21065).
+- Mutation check: 15 mutants of execute_v12.cpp (NOTES_V12.md table), each caught (5 by static_assert,
+  10 by machine.v12.lifted / unknown / brute).
+
+## Evidence
+
+- TEST: the commands above at the commit this section ships in.
+- OBS: lifted values from the T3 round 1 / round 2 tables (read as data): the shifter, bit and field rows
+  and the t3_prec, trunc and zero-sign rows are expected values in machine.v12.lifted.
+- DOC: TR pp. B-39/B-40 (FIX/TRUNC), B-65 (LSHIFT), B-70 (BCLR), B-75…B-85 (FDEP/FEXT); UM p. 4-10
+  (circular update). Flag values the contract marks unknown are not taken from the TR.
+- HYP (contract): +0 for every exact zero sum (HV-zsum); the L6 az / an values.
+
+## Uncertainty
+
+- D12-1 (NOTES_V12.md): TR p. B-40 sets AI when a non-saturating FIX result overflows; DOMAIN_V12 L4
+  fixes ai = 0 at R = ±2³¹. Implemented as the contract; recommend ai unknown until HV-fix40edge.
+- A12-4: dual ALU ops with exactly one zero part use the DOMAIN_V4 OR rule (an can be 1). The oracle may
+  read L6 literally (an = 0); a mismatch there is a contract question, not a machine bug.
+- The condition rule enumerates at most 16 assignments; it is exact, not a heuristic.
+
+## Blockers
+
+- None. Ambiguities A12-1…A12-6 are implemented conservatively (reject or unknown) and listed with minimal
+  examples in NOTES_V12.md for a coordinator ruling.
+
+## Next check
+
+- Coordinator: rulings on A12-1…A12-6 and D12-1.
+- Integration: lab::v12 vs the oracle's lab.v12ops.v1 rows (both unknown lists compared), and the T3 /
+  T3r2 replays on lab::v12 (every lifted-case row supported). The runner `UNK=` field (§4) maps 1:1 to
+  `Machine::unknown` in Status field order.
