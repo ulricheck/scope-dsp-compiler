@@ -291,7 +291,7 @@ Running a GPL program as a separate process inside tests does not by itself make
 ## 8. Reproduction (scratch, outside the repo)
 
 ```
-S=/tmp/claude-1000/s/467824994861/scratchpad/toolchain
+S=<scratch>/toolchain   # any empty scratch dir outside the repo
 git clone --depth 1 --filter=blob:none --sparse https://github.com/mamedev/mame.git $S/mame/src
 (cd $S/mame/src && git sparse-checkout set src/devices/cpu/sharc)        # d9c2ae3…
 git clone --depth 1 https://github.com/sergev/g21k.git $S/g21k/src        # 4a1ac30…
