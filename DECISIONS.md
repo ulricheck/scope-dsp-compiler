@@ -663,3 +663,27 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   paths (raw files are stored by sha256).
 - **Tests** use synthetic, lab-made inputs only (`integration.corpus.tools`); no test needs a corpus.
 - Evidence class of survey figures: OBS-local (owner's files, not reproducible from the repository).
+
+**D-042 · 2026-12-29 · Contract v0.13: T3 round 3 flag rules (MM-002 fix) and four forms (owner).**
+- Owner instruction: "go ahead with contract v0.13".
+- **Scope:** DOMAIN_V13.md, contract_v13.hpp (`contract.v13`).
+  - **Part A, flags:** MM-002 corrected (ashift sv = arithmetic overflow, not "any left shift"; or_ashift_r sv for
+    n > 0 becomes unknown, since the TR reading it followed is refuted for ashift and it was not observed). Rules
+    F3–F11 turn v0.12-unknown flags known where a round 3 row shows them; each rule lists its OBS rows and its
+    HYP extensions. Unobserved cases stay unknown (no guessing, as D-039).
+  - **Part B, forms:** PROBE-EXT P2–P5 enter the contract with the PROBE-EXT encodings (TR-derived by the
+    assembler lane, equal to asm21k on the fixtures, `integration.probeext.asm`):
+    conditional jump_pc6 with a compute and no ELSE (B1), MODIFY (Ia, Mb) (B2), conditional Type 3 load/store
+    (B3), DO UNTIL cond with the observed e−2 test timing (B4).
+  - **Not included:** P1 (ASTAT/STKY/CURLCNTR/LCNTR stores: the machine does not model those registers), I7
+    (HV-cb7), 1- and 2-instruction condition loops, delayed/call/rts variants of B1, pre-modify/Type 4 variants of B3.
+- **MM-002** is a mismatch between the card and the contract (v0.10–v0.12), found by `integration.studio.t3r3.flags`.
+  It needs no mismatch-lane run: the contract is corrected in v0.13; v0.10–v0.12 stay frozen and are marked by
+  this entry. Consumers needing ashift sv must use v0.13.
+- **Lanes:** decoder (lab::v13::decode), assembler (P2–P5 without `--probe-ext`, as v0.13 forms), machine
+  (lab::v13), oracle (lab.v13ops.v1, independent; condition-loop programs as sequences).
+- **Acceptance:**
+  - lab::v13 equals the oracle on every row; v0.12 equivalence as DOMAIN_V13 §6.
+  - decoder and assembler round-trip every v0.13 form; decode equals the asm21k fixtures for P2–P5.
+  - Replaying the round 3 table on lab::v13 gives **no** flag difference (the 3 MM-002 rows now agree), and the
+    form rows (t3_par, t3_modw, t3_cmov, t3_dot*) run on lab::v13 and reproduce the record.
