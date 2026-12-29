@@ -603,3 +603,28 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   - AI is set on overflow there, so L4 has ai/ais unknown.
   - −2³¹ is ambiguous in the TR; OBS governs its value.
   - The earlier "no manuals on this host" was wrong: they have been in `~/sharc-manuals` since the project start (manuals.sha256).
+
+**D-040 · 2026-12-29 · Studio T3 round 3: flag and form probes, via a probe-only assembler extension (owner).**
+- Owner instruction: "go ahead with T3 round 3".
+- **Extension:** include/lab/PROBE-EXT.md: lab-asm `--probe-ext` forms P1–P5.
+  - P1: ASTAT/STKY/CURLCNTR/LCNTR stores.
+  - P2: IF-jump with compute.
+  - P3: MODIFY.
+  - P4: conditional Type 3.
+  - P5: DO UNTIL cond.
+  - The contract is unchanged; the decoder keeps rejecting these forms.
+  - Encodings: DOC (assembler lane, TR) checked against OBS (g21k lane, asm21k).
+- **Items:**
+  - Every flag the card has not shown: HV-zero, HV-mfor, HV-cvtaf, HV-sub, HV-shsv, HV-shflags, and the
+    flag parts of HV-bitneg, HV-orsz, HV-fd and HV-fix40edge.
+  - The −0 product MN, HV-prec flags and HV-zsum.
+  - HV-cb7, HV-lcnt, HV-par, HV-modwrap, HV-condmove and HV-dot.
+- **Excluded:**
+  - HV-lbr: leaving a loop through a delayed jump can corrupt the loop stack the OS shares.
+  - HV-dataex/HV-shiftop: they need hand-made words.
+- **Safety:**
+  - DSP 3 only, operator sharc-lab-verification01, TRIAL-NOOP.md §5 abort criteria.
+  - DAG probes save and restore I1/M1/L1/B1.
+  - I7 is never changed: the HV-cb7 probe postmodifies I7 with M = 0.
+  - Every P5 condition loop terminates under both readings.
+  - Probe modules are reviewed independently before the kit is handed over.
