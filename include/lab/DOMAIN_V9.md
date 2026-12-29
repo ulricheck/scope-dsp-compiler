@@ -116,11 +116,11 @@ sext6(imm) for Type 4.
 
 | ID | Question | Handling |
 |---|---|---|
-| A9-1 | premodify on older silicon (UM 4-6) | HV-premod |
-| A9-2 | does a Type 4 postmodify wrap? | excluded when L ≠ 0 (HV-imm6wrap) |
+| A9-1 | premodify on older silicon (UM 4-6) | HV-premod. **OBS 2026-12-29 (T3 round 2, `integration.studio.t3r2.model`):** `DM(M1, I1)` reads I + M without wrap and leaves I1 unchanged |
+| A9-2 | does a Type 4 postmodify wrap? | excluded when L ≠ 0 (HV-imm6wrap). **OBS 2026-12-29 (T3 round 2, `integration.studio.t3r2.model`):** it wraps like a register M (+1, −1, +3 with L = 4); still excluded until an amendment |
 | A9-3 | does MODIFY wrap? | Types 7/19 excluded (HV-modwrap) |
 | A9-4 | CB7S on a postmodify through I7 | I7 postmodify excluded (HV-cb7) |
-| A9-5 | does an L write affect I or B? | HYP no (HV-lwrite) |
+| A9-5 | does an L write affect I or B? | HYP no (HV-lwrite). **OBS 2026-12-29 (T3 round 2, `integration.studio.t3r2.model`):** no |
 | A9-6 | conditional moves: whether a false COND also suppresses the I update | COND ≠ TRUE is `unsupported` in v0.9 (narrower than the proposal, which said "any COND"; recorded in D-029) |
 
 ## 6. Text and assembler
@@ -136,4 +136,5 @@ sext6(imm) for Type 4.
   observation for the g21k lane (OBS). The lab assembler must reproduce what
   asm21k does on every in-contract row.
 - Hardware checks: HV-premod, HV-imm6wrap, HV-modwrap, HV-cb7, HV-lwrite,
-  HV-circ (the UM 4-10 wrap rule at its edges).
+  HV-circ (the UM 4-10 wrap rule at its edges). **OBS 2026-12-29 (T3 round 2, `integration.studio.t3r2.model`):** HV-circ matches the
+  wrap rule at I = B + L − 1 with M = +1, I = B with M = −1, M = ±3 with L = 4, |M| = L, and L = 8.

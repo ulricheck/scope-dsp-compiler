@@ -1471,3 +1471,18 @@ Merged through `integration/g2` into main at this commit.
   unchanged at exit for every row it completes.
 - **Next:** the owner runs the kit on DSP 3 as sharc-lab-verification01; then derive the observed table and
   a round 2 observation model.
+
+## 2026-12-29 · Studio T3 round 2 results (OBS): observation model 33/33
+
+- **Run:** the owner ran sharc-lab-studio-kit-t3r2 on DSP 3 as sharc-lab-verification01.
+  - Fingerprint ff06748e…, tools at 739a2a6.
+  - preflight, t0 and cleanup passed. The DSP status afterwards is identical to the baseline.
+- **Rows:**
+  - 14 judged rows are equal to lab::v11, and 16 are recorded.
+  - 3 judged t3_dagc rows differ only in a premodify read outside the probe's marker buffer
+    (environment data): a probe design fault, documented in HARDWARE-VALIDATION.md.
+- **Evidence:** OBS, plus TEST `integration.studio.t3r2.model`. It reproduces 33/33 rows on both halves; 12
+  alternatives are ruled out.
+- **Settled:** HV-pcrel, HV-call, HV-short, HV-tie (32-bit), HV-prec (value), HV-fixtie, HV-truncneg,
+  the zero sign, HV-circ, HV-premod, HV-lwrite and HV-imm6wrap.
+- **Contract:** unchanged. The new behaviours are candidates for v0.12 (owner decision).

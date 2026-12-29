@@ -441,3 +441,8 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11prob
                    "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r2 --t3 $<TARGET_FILE:integration_v11probe> t3r2)
   set_tests_properties(integration.studio_kit.t3r2.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
+
+# T3 round 2 results (D-038, OBS): the observation model must reproduce every row and rule out each alternative.
+add_test(NAME integration.studio.t3r2.model
+         COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r2_model.py
+                 ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r2-20261229-094758.tsv)

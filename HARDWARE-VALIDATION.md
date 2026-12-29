@@ -67,7 +67,7 @@ interpreter alone.
   machine lane). The contract predicts ASTAT 7f87f from 7ffff; the literal
   reading predicts 7fa7f. Only the mul status rule and the harness model change; the kernels
   do not.
-- **HV-tie (D-021, DOC):** `F2 = F0 + F1` with 1.0 + 2⁻²⁴ should give
+- **HV-tie (D-021, DOC; OBS at 32-bit precision, T3 round 2):** `F2 = F0 + F1` with 1.0 + 2⁻²⁴ should give
   3f800000 (to even), and 1.0 + 2⁻²³ + 2⁻²⁴ should give 3f800002.
 - **HV-mfor (D-022, DOC reading):** `F1 = F0 * F4, F2 = F8 + F12, F3 = F8 - F12`
   with F8 = −1 and F12 = −2 gives sum −3 and difference +1. The contract
@@ -77,24 +77,24 @@ interpreter alone.
   never decodes the two following words. On hardware they are fetched and
   decoded but not executed (UM p. 3-18). Only the timing differs; the
   contract models no cycles.
-- **HV-pcrel (D-023, DOC by analogy + assembler OBS):** `JUMP (PC, 2)` at
+- **HV-pcrel (D-023; OBS T3 round 2: P + 2):** `JUMP (PC, 2)` at
   0x9000 should continue at 0x9002, not 0x9003. A one-instruction marker
   program distinguishes the two readings.
-- **HV-prec (D-023, DOC):** `F8 = F0 * F4, F8 = F8 + F12` should leave the sum
+- **HV-prec (D-023; OBS T3 round 2, value: the sum wins):** `F8 = F0 * F4, F8 = F8 + F12` should leave the sum
   in F8 while MN reflects the product.
   The manuals do not say whether the discarded, lower-precedence product is
   still checked and still sets flags; the contract assumes it is. Minimal
   example (oracle lane): F0 = −1, F4 = +0, F8 = F12 = 1.0. The contract
   rejects this (−0 product). If the hardware ignores discarded products,
   F8 = 2.0.
-- **HV-call (D-024, DOC):** a nondelayed `CALL` at P returns to P + 1 and a
+- **HV-call (D-024; OBS T3 round 2: P + 1 and P + 3):** a nondelayed `CALL` at P returns to P + 1 and a
   delayed one to P + 3. Marker stores at P + 1…P + 3 distinguish them.
 - **HV-par (D-024, open):** `IF EQ JUMP (PC, 2), R1 = R1 + R2;` with EQ false.
   Does the parallel compute execute? The contract excludes this form until a
   trace decides it.
 - **HV-stk (D-024, DOC):** the contract stops at 28 PC stack entries. No
   hardware check is needed unless kernels need deeper nesting.
-- **HV-short (D-025, DOC):** one- and two-instruction counter loops run the
+- **HV-short (D-025; OBS T3 round 2: n passes):** one- and two-instruction counter loops run the
   body exactly n times, for n = 1, 2 and 3 (UM Tables 3-11/3-12). Marker
   stores in the body count the passes.
 - **HV-lcnt (D-025, DOC):** CURLCNTR is decremented at e − 2, so the lab's
@@ -108,9 +108,9 @@ interpreter alone.
 - **HV-float40 (D-027, DOC + inference):** `R0 = 0x01000003; F1 = FLOAT R0;`
   then store R1 and store F1 × 1.0. Both should read 0x4B800001
   (round toward zero). Round to nearest would give 0x4B800002.
-- **HV-fixtie (D-027, DOC):** FIX of 2.5 and of 3.5 gives 2 and 4 with TRUNC = 0.
+- **HV-fixtie (D-027; OBS T3 rounds 1 and 2):** FIX of 2.5 and of 3.5 gives 2 and 4 with TRUNC = 0.
 - **HV-cvtaf (D-027, reading):** after FIX, TRUNC and FLOAT, ASTAT AF = 1.
-- **HV-truncneg (D-027, open):** TRUNC of −0.5 (0xBF000000). Is the result 0 or −1? Excluded until run.
+- **HV-truncneg (D-027; OBS T3 round 2: 0):** TRUNC of −0.5 (0xBF000000). Is the result 0 or −1? Excluded until run.
 - **HV-sub (D-027, DOC + inference):** after `R2 = R0 - R1` with R0 = 1 and R1 = 2,
   AC = 0. With R0 = 2 and R1 = 1, AC = 1. The +CI−1 form follows the same
   convention.
@@ -274,7 +274,7 @@ or SZ conditions are added to any contract.
 - **Not covered:** flags (SV, SZ, AV), HV-shsv, HV-shflags, HV-dataex and HV-shiftop. They need
   instructions outside lab-asm.
 
-## T3 round 2 kit (D-038): prepared, not run
+## T3 round 2 (D-038): run 2026-12-29, results below
 
 - **Kit:** sharc-lab-studio-kit-t3r2 (`scripts/build_studio_kit.sh --t3r2`).
   - Six probe modules and 33 rows: 17 judged against lab::v11 at MODE1 0x000014FC, and 16 recorded.
@@ -295,3 +295,47 @@ or SZ conditions are added to any contract.
   - HV-dot and HV-lbr: outside lab-asm. HV-lbr also risks a runaway loop.
   - Flags: HV-zero, HV-mfor, HV-cvtaf, HV-sub, HV-cb7, HV-shsv and HV-shflags.
   - HV-lcnt: CURLCNTR is not readable as a value in the contract.
+
+### T3 round 2 results (OBS, 2026-12-29)
+
+- **Run:**
+  - Results tarball …-20261229-094816, sha256 512665ea…, kept in sharc-lab-external/studio/results/.
+  - The SHA256SUMS fingerprint ff06748e… matches the kit. The tools match the 739a2a6 pin.
+  - preflight, t0 (7 dry links equal) and cleanup passed. The DSP status after the run is identical to
+    the baseline.
+- **Rows:** 33 in total, in `observed/t3r2-20261229-094758.tsv`.
+  - 14 judged rows are equal to lab::v11.
+  - 16 rows are recorded.
+  - 3 judged rows differ: t3_dagc wrap_down, wrap_mm3 and wrap8. This is a **probe design fault**, not a
+    contract disagreement.
+    - In these rows the premodify address B + off + M lies outside the 8-word marker buffer: B − 1, or B + 8,
+      where the probe saves the OS's I1.
+    - The word read there depends on the environment. lab::v11's image holds other data at those addresses
+      than the card, and at B + 8 the two halves differ.
+    - The postmodify, I and B outputs of these rows are equal.
+    - The value read is not the wrapped marker, which confirms that premodify does not wrap.
+    - **Lesson for later kits:** judge only outputs whose address lies inside the probe's own data.
+- **Observation model (TEST against OBS, `integration.studio.t3r2.model`):** it reproduces 33/33 rows on
+  both halves, and each of 12 alternative readings misses 1–6 rows.
+  - **HV-pcrel:** `JUMP (PC, 2)` lands on P + 2.
+  - **HV-call:** a nondelayed CALL returns to P + 1. A delayed CALL returns to P + 3, and its two delay
+    slots run once.
+  - **HV-short:** 1- and 2-instruction counter loops run their body n times, for n = 1, 2, 3.
+  - **HV-tie, at the card's 32-bit significand (RND32 = 0):** add and multiply round to nearest even
+    (1 + 2⁻³² → 1.0). The DM store truncates to 24 bits: (2⁻³² − 1) is stored as 0xBF7FFFFF, not −1.0.
+    The original 24-bit reading (RND32 = 1) is not tested, because the card runs with RND32 = 0.
+  - **HV-prec (value):** `F8 = F0 * F4, F8 = F8 + F12` writes the sum, also when the product is −0 or
+    overflows. Whether the discarded product sets flags is still open.
+  - **HV-fixtie:** FIX of 2.5, 3.5 and −2.5 gives 2, 4 and −2.
+  - **HV-truncneg:** TRUNC of −0.25, −0.5 and −0.75 gives 0. FIX of −0.75 gives −1.
+  - **Zero sign (the "still excluded" item above):** x + (−x) = +0. A zero product has the xor sign, and −0 is
+    stored as 0x80000000. The AZ/AN part is open.
+  - **HV-circ:** postmodify wraps by ±L at both edges, for M = ±1, M = ±3 with L = 4, |M| = L, and L = 8.
+  - **HV-premod:** `DM(M, I)` reads I + M without wrap and leaves I unchanged.
+  - **HV-lwrite:** writing L leaves I and B unchanged.
+  - **HV-imm6wrap:** a Type 4 `DM(I, imm)` with L ≠ 0 wraps like a register M.
+- **Contract:** unchanged. The contract excludes HV-truncneg's −1 < v < 0, Type 4 with L ≠ 0, and the −0
+  product forms (`unsupported_*`). Bringing them in is a contract amendment for the owner (v0.12, together
+  with T3-S1/B1/F1/X1).
+- **Open after round 2:** HV-par, HV-modwrap, HV-condmove, HV-dot, HV-lbr, HV-lcnt and all flag items
+  (round 3).

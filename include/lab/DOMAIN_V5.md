@@ -21,7 +21,7 @@ itself, i.e. m.pc when execute() runs. Evidence:
 - **OBS (assembler, not hardware):** asm21k/ld21k encode `(PC, lbl)` as lbl
   minus the jump's own address, in 15 of 15 probe rows (research/g21k
   REPORT.md, "Contract v0.5 research").
-- This is recorded as HARDWARE-VALIDATION HV-pcrel.
+- This is recorded as HARDWARE-VALIDATION HV-pcrel. **OBS 2026-12-29 (T3 round 2, `integration.studio.t3r2.model`):** `JUMP (PC, 2)` lands on P + 2.
 
 **Range.** If P + rel < 0 or P + rel ≥ 2²⁴, a taken jump returns
 `unsupported_state` with the Machine unchanged. Wrap-around is not stated in

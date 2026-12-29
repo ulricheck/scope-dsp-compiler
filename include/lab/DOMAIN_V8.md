@@ -123,10 +123,13 @@ Cited: TR pp. B-32, B-33, B-47 and B-48. ±0 mixtures cannot occur, because
     rounded by truncation return –1", and it is not clear whether that covers
     the TRUNC instruction (which "always truncates toward 0") or only FIX
     with TRUNC = 1. HV-truncneg. FIX of −1 < v < 0 is unaffected: round to
-    nearest gives 0 or −1 either way.
+    nearest gives 0 or −1 either way. **OBS 2026-12-29 (T3 round 2, `integration.studio.t3r2.model`):** TRUNC of −0.25, −0.5
+    and −0.75 returns 0, so the TRUNC instruction rounds toward zero here too. The exclusion
+    stays until a contract amendment.
 - **Result:**
   - FIX: r = v rounded to the nearest integer, ties to even (TRUNC = 0; TR
-    p. B-39 "rounds … to nearest (IEEE)"; UM p. 2-8). HV-fixtie.
+    p. B-39 "rounds … to nearest (IEEE)"; UM p. 2-8). HV-fixtie. **OBS 2026-12-29 (T3 round 2, `integration.studio.t3r2.model`):** 2.5 → 2, 3.5 → 4,
+    −2.5 → −2.
   - TRUNC: r = v rounded toward zero, whatever the TRUNC bit (TR p. B-39).
   - r is written as an int32 (32.0 format).
 - **Flags:** az = (r = 0), an = (r < 0), av = ac = as = ai = 0, and **af = 1**.
