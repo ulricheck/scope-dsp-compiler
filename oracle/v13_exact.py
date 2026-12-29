@@ -206,11 +206,14 @@ def written_group(op):
     return v12.written_group(op)
 
 
-def execute(ins, m):
+def execute(ins, m, rules=None):
     """One v0.13 instruction (no pc, no stacks) on an explicit state; as
     v12_exact.execute plus `modify` and dm_load_post / dm_store_post with a
     condition. -> {computed, result, status, unknown, dm_out, dag_out} or raise
-    Rejected / Ambiguous."""
+    Rejected / Ambiguous. `rules` (v14_exact): an object with shifter_execute and
+    multifunction replacing this module's (None: v0.13)."""
+    sh_ex = shifter_execute if rules is None else rules.shifter_execute
+    mf_ex = multifunction if rules is None else rules.multifunction
     op = ins["op"]
     v11.check_mode1(m["mode1"])
     rnd = v11.rnd32_of(m["mode1"])
@@ -236,7 +239,7 @@ def execute(ins, m):
         return dict(none, computed=True, result=result, status=so, unknown=uo, **kw)
 
     if fam == "shifter":
-        r = shifter_execute(ins, m, st, unk)
+        r = sh_ex(ins, m, st, unk)
         return none if r is None else done(*r)
 
     if fam in ("v3", "v8"):
@@ -264,7 +267,7 @@ def execute(ins, m):
         ov = v11._overlap(op, ins)
         xm = None if op == "addsub_f32" else reg("rx")
         ym = None if op == "addsub_f32" else reg("ry")
-        parts, so, uw, su = multifunction(op, xm, ym, reg("rxa"), reg("rya"), rnd, st, unk, ov)
+        parts, so, uw, su = mf_ex(op, xm, ym, reg("rxa"), reg("rya"), rnd, st, unk, ov)
         if ov != "none":
             parts = {k: v for k, v in parts.items() if k != "m"}
         w = v11.v5.written(op, ov, parts)
@@ -344,7 +347,7 @@ def check_cop_registers(c):
         raise Rejected("register", BAD_REGISTER)
 
 
-def branch_execute(ins, N, st, unk):
+def branch_execute(ins, N, st, unk, exe=None):
     """jump_pc6 (DOMAIN_V6 section 3 order, V7 loop rule, B1). Commits into N. -> True if
     the branch set pc / slots itself."""
     p = N["pc"]
@@ -370,7 +373,7 @@ def branch_execute(ins, N, st, unk):
     taken = cond_true(cond, st, unk)
     # 3. the compute: no ELSE -> with the branch (B1: only when taken); ELSE -> when not taken
     if c is not None and taken != els:
-        apply(N, execute(c, view(N)))
+        apply(N, (exe or execute)(c, view(N)))
     # 4. the taken branch: range
     if taken:
         target = p + s6(ins["imm"])
@@ -429,7 +432,7 @@ def do_execute(ins, N):
     stack.append(p + 1)
 
 
-def step(M):
+def step(M, exe=None):
     """One step on the program Machine M (dict). On success M is replaced in place and
     "ok" returned; on error M is unchanged and the error class returned (Ambiguous
     propagates)."""
@@ -460,11 +463,11 @@ def step(M):
         elif op in DO_OPS:
             do_execute(ins, N)
         elif op in BRANCH_OPS:
-            set_pc = branch_execute(ins, N, st, unk)
+            set_pc = branch_execute(ins, N, st, unk, exe)
         elif op in v11.OP_NAMES or op == "modify":
             if ins["cop"] != "nop" or ins["else"] or ins["delayed"] or ins["count"]:
                 raise Rejected("field", UNSUPPORTED)
-            apply(N, execute({k: ins[k] for k in INS_FIELDS[:13]}, view(N)))
+            apply(N, (exe or execute)({k: ins[k] for k in INS_FIELDS[:13]}, view(N)))
         else:
             raise ValueError(f"op {op} is not modelled in programs")
         if test is not None:
@@ -497,7 +500,7 @@ def step(M):
     return "ok"
 
 
-def run(M, stop_pc, max_steps):
+def run(M, stop_pc, max_steps, exe=None):
     """DOMAIN_V2 run(): -> (error, steps, pc). M holds the final state."""
     steps = 0
     while True:
@@ -505,7 +508,7 @@ def run(M, stop_pc, max_steps):
             return "ok", steps, M["pc"]
         if steps == max_steps:
             return "step_limit", steps, M["pc"]
-        e = step(M)
+        e = step(M, exe)
         if e != "ok":
             return e, steps, M["pc"]
         steps += 1

@@ -118,3 +118,11 @@ foreach(t IN ITEMS exact second repeat coverage equivalence studio)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v13_${t}.py)
   set_tests_properties(oracle.v13.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
 endforeach()
+
+# Contract v0.14 (D-044): G1-G3 flags (or_ashift_r / ashift_i / or_ashift_i sv as F1, the discarded overflowing
+# product of either sign) (lab.v14ops.v1, oracle/ORACLE.md "Contract v0.14").
+foreach(t IN ITEMS exact repeat coverage diff)
+  add_test(NAME oracle.v14.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v14_${t}.py)
+  set_tests_properties(oracle.v14.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
+endforeach()

@@ -1921,3 +1921,72 @@ the v0.12 L8 rule (mn mv mu mi unknown; mvs mus mis unknown unless already 1).
 - oracle.v13.equivalence: DOMAIN_V13 §6 (F2i included) on all 6497 lab.v12ops.v1 rows.
 - oracle.v13.studio: the round 3 inputs, every known flag (2000+ comparisons) and value on both halves,
   the §1 OBS cells, the form programs' outputs and the DO UNTIL pass counts.
+
+## Contract v0.14 (D-044): G1-G3 flags (`lab.v14ops.v1`)
+
+Binding semantics: include/lab/DOMAIN_V14.md as amended at df90afc (G3: mvs = 1). No file under machine/ was
+read and the lab machine was not run. Nothing from integration/ was read for v0.14 (the OBS values are the ones
+DOMAIN_V14 §1 lists).
+
+### Files
+
+| Path | Purpose |
+|---|---|
+| v14_exact.py | Primary, from the DOMAIN_V14 §1 text: G1 (or_ashift_r sv = F1 of x = R[rx], n = s32(R[ry])), G2 (ashift_i / or_ashift_i sv = F1 with n = s8(DATA)), G3 (a discarded overflowing product of either sign: mn = sign, mv = 1, mu = mi = 0, mvs = 1, mus/mis unchanged), passed as `rules` to v13_exact.execute; programs through v13_exact.step/run with this execute |
+| generate_v14.py | `python3 -I -B oracle/generate_v14.py --seed 21414 --count 512` -> lab.v14ops.v1 on stdout |
+| v14/ops.json | The committed seed-21414 count-512 output (byte-identical check in oracle.v14.repeat) |
+| tests/v14_second.py | Second method: the v0.13 second method (concrete status, brute force over unknown flags, its own program interpreter) with sv by exact arithmetic on the signed range (s32(x)·2ⁿ outside [−2³¹, 2³¹)) and G3 by explicit sign logic (mn = sign(x) XOR sign(y)), the L8 case recognised from the v0.12 second method's integer formulas |
+| tests/test_v14_{exact,repeat,coverage,diff}.py | CTest `oracle.v14.*` |
+
+v13_exact.py and tests/v13_second.py gained optional `rules` / `exe` / `core` parameters (default: v0.13);
+the v0.13 output is unchanged (hash f4d9add1…, checked by oracle.v13.repeat and oracle.v14.repeat).
+
+### Canonical output (TEST, Python 3.11 and 3.12, byte-identical)
+
+~~~bash
+python3 -I -B oracle/generate_v14.py --seed 21414 --count 512 | sha256sum
+# d15957f8719e33dfbfa9b45f599aa165b7db8f1e0d0a4ed2ea68cc0c6736c2ff  (5863 rows, 666 programs)
+~~~
+
+### Format
+
+`{"schema": "lab.v14ops.v1", "mode": "v14-ops", "rows": [...], "programs": [...]}`; rows and programs are
+exactly the lab.v13ops.v1 encodings (ORACLE.md "Contract v0.13"), so a lab.v13ops.v1 runner reads it unchanged.
+
+### Sections and seed
+
+Rows (tag): `hand` (45, asserted: every DOMAIN_V14 OBS cell for G1, G2, G3 plus the OR'ed-register and sticky
+cases); `G1:<sv1|sv0|nle0|le_m32>` (402, or_ashift_r, MODE1 0, 0x14FC and RND32 = 1); `G2:<sv1|sv0|nle0>`
+(204) and `G2:outside_v10` (120); `G3:pos`, `G3:neg` (624 each: 4 + 4 sign-pair products × 3 ops × m = a and
+m = s × 13 prior STKY/ASTAT states × MODE1 0 and 0x14FC); `nc:*` (509: ashift_r pairs, other `_i` forms,
+non-overflowing and written products, RND32 = 1, mul_f32); `v13:<tag>` (2823: all 892 rows of oracle/v13/ops.json
+whose outcome changes under v0.14, and 1931 unchanged ones: the first row of each v0.13 tag plus one in 8 chosen
+by SplitMix64(seed ^ 0x5631345300000000), drawn once per v0.13 row in file order); `draw` (count rows,
+SplitMix64(seed ^ 0x5631340000000000), round robin over or_ashift_r, ashift_i/or_ashift_i, overflowing
+multifunction products, other shifts).
+
+Programs: `v13:<tag>` (all 623 lab.v13ops.v1 programs under v0.14; none changes) and `G:*` (43: IF cond JUMP
+with an or_ashift_r or a discarded negative product as the compute, a straight line of G1-G3 instructions, a
+counter loop and a DO UNTIL body containing them).
+
+Seed 21414, count 512 (recorded here, in HANDOFF.md and in tests/common_v14.py).
+
+### Readings
+
+- R14-1 (G2 domain): v0.14 is flags only (§1 "No new op, no new encoding, no new form"), so ashift_i /
+  or_ashift_i with |n| ≥ 32 (s8(DATA) = 32…127 or −128…−32) stay outside the V10 domain (`unsupported_number`,
+  not lifted by V12/V13). §4's "n ≥ 32 … n ≤ −32" for G2 is covered by these rows (`G2:outside_v10`); for G1
+  (register count) they are ordinary rows.
+- R14-2 (G3 mus/mis "unchanged"): the output equals the input (known 0, known 1 or unknown).
+- R14-3: G3 under RND32 = 1 stays as v0.13 (L8 RND32 = 0 only).
+
+### Tests
+
+- oracle.v14.exact: format, hand rows, every row and program equals the second method, programs re-run,
+  three mutations of the second method (V10 sv, v0.13 mvs, mn from one operand) are caught.
+- oracle.v14.repeat: pinned hash and counts, committed file, python3.11 / 3.12, Python 3.10 grammar, seeds,
+  prefix, the v0.13 hash unchanged, bad arguments.
+- oracle.v14.coverage: §4 recomputed from the inputs (sv by exact arithmetic; G3 each sign pair with mvs, mus,
+  mis 0, 1 and unknown before), nc rows equal v13_exact, regression sample covers every v0.13 tag.
+- oracle.v14.diff: §5 on the v0.13 slice and all v0.13 programs: only G1-G3 flags differ, only unknown → known;
+  every changed v0.13 row (found with the second method) is in the slice.
