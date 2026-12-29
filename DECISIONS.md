@@ -735,3 +735,9 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   word cannot separate two products in one module. t4_mvneg is split into t4_mvd (discarded product) and t4_mvw
   (written product). Alphabetical run order puts t4_mvd after the modules without a multiplier op and before
   t4_mvw; its first row does not overflow. Second independent review before the kit is handed over.
+- **Second review (same day):** no blockers. Applied:
+  - the README now says t3_fix does multiply (no overflowing state) and that the small_neg row gates MVS;
+  - `big_cancel` becomes ±2¹²⁶, because ±2¹²⁷ overflowed the difference;
+  - the CB7I mask is marked DOC-3P;
+  - the README warns that T3 prints `RESULT FAIL` for CACC-only halves;
+  - the residual caveat (OS setting MVS between two readouts) is stated.

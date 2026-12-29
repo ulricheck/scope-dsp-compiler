@@ -18,8 +18,8 @@ Seven modules run one at a time, in alphabetical order (the order matters for ST
 
 Safety properties (reviewed independently before the kit is released):
 - **Before this run, reset DSP 3 (power-cycle the card).** The round 4 draft kit (run 2026-12-29 17:31, with
-  t4_cb7) set STKY.CB7S, and probably latched the circular-buffer interrupt CB7I in IRPTL. It is masked, but it
-  would fire as soon as anything unmasks it. A reset clears both, and gives t4_mvd a clear MVS.
+  t4_cb7) set STKY.CB7S, and probably latched the circular-buffer interrupt CB7I in IRPTL. It is masked (DOC-3P, the fork's static
+  analysis; not measured), but it would fire as soon as anything unmasks it. A reset clears both, and gives t4_mvd a clear MVS.
 - No module changes I7, M7, L7 or B7 (HV-cb7 is deferred again, see D-043), and none writes STKY, MODE1 or any
   other system register explicitly. Computes set ASTAT, and the float-overflow rows set sticky bits in STKY.
 - No module uses a DAG register except t4_condl (I1, M1, L1, B1).
@@ -31,14 +31,21 @@ Safety properties (reviewed independently before the kit is released):
   the sync chain, and STKY bits stay set until the DSP is reset.
 - No module contains a loop or a branch other than the exit jump.
 
+Expect the T3 step to end with `RESULT FAIL (n)`: the two halves of some ASTAT words differ only in CACC
+(bits 24–31, compare history), which the probes do not prime. The draft run had 14 of these. They are not faults;
+always run T3 to the end.
+
 Reading the records (for the analysis, not for the operator):
 - STKY bits are running totals, as in round 3 (README_T3R3), and every row is read after it has run for thousands
   of samples, so a STKY word also holds the bits that earlier samples of the same module set. A sticky bit is
   attributable only to the first row (in run order) that shows it. Run order is alphabetical by module, rows in
-  rows.tsv order. t4_mvd runs after t3_fix, t4_ashi and t4_condl, none of which has a multiplier op, and its first
-  row (small_neg) does not overflow. So if that row's `s_out` shows MVS clear (the DSP was reset since round 3 and
+  rows.tsv order. t4_mvd runs after t3_fix, t4_ashi and t4_condl; only t3_fix multiplies, and none of its rows or
+  intermediate input states overflows. t4_mvd's first row (small_neg) does not overflow either, and its s_out is the
+  gate: it shows whether MVS is still clear at that point. So if that row's `s_out` shows MVS clear (the DSP was reset since round 3 and
   its round 4 draft run), the next row's `s_out` attributes MVS to the discarded product alone. If MVS is already
-  set there, the MVS part of HV-mvneg stays open; the multiplier flags in ASTAT are recorded either way.
+  set there, the MVS part of HV-mvneg stays open; the multiplier flags in ASTAT are recorded either way. Residual
+  caveat: an MVS set by the DSP OS itself in the 0.1 s between the small_neg and neg readouts would be attributed
+  to the product; the draft run showed MVS clear after three modules of OS activity.
 - t4_zsum: the dual combines the flags of the sum and the difference (AN = AN_sum OR AN_diff, TR pp. B-98/B-99),
   so a zero difference's AN is read from `a_sub`, not from `a_dual`.
 - Mask the flags the probed unit does not write, as in round 3 (FLG0–3, BTF, CACC always; multiplier flags in the
