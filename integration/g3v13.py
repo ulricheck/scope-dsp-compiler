@@ -208,7 +208,7 @@ def cmd_ops(a):
                                                             and not int(c["status_out"], 16) >> NAMES.index(x) & 1)]
     if check_row(pr, c) is None:
         fail("negative control: an extra unknown flag was not detected")
-    lp = next(p for p in d["programs"] if p["status"] == "ok" and p["tag"].startswith("obs") and "dot" in json.dumps(p["source"]))
+    lp = next(p for p in d["programs"] if p["status"] == "ok" and p["tag"].startswith(("obs", "v13:obs")) and "dot" in json.dumps(p["source"]))
     c = json.loads(json.dumps(lp))
     c["steps"] += 1
     if run_program(pr, c) is None:
