@@ -366,7 +366,7 @@ D7, which are already G1/G2/G3 work.
 
 ## 5. Reproduction (read-only)
 ```bash
-D=/tmp/claude-1000/s/467824994861/scratchpad/runtime/driver   # any empty scratch dir outside the repo
+D=<scratch>/runtime/driver   # any empty scratch dir outside the repo
 mkdir -p "$D" && git clone https://github.com/faghy/SONIC_CORE_SCOPE_PCI_x64-Linux-driver.git "$D/repo"
 git -C "$D/repo" checkout ff06f2154de5a1fd07518792c2a24ff0b2a7b4bd
 git -C "$D/repo" rev-list -n1 v0.6.1            # 36bcc392614a180bc514b28e8a052850f49b3b11
