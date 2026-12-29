@@ -20,7 +20,12 @@ T2B=""; T3=""
 [[ ${1:-} == --t3r3 ]] && T3=t3r3
 [[ ${1:-} == --t3r4 ]] && T3=t3r4
 B=build-studio-kit
-rm -rf "$B"
+# Clean rebuild, but keep files someone else put in $B/kit (e.g. a results tarball copied back from STUDIOPC):
+# remove the build tree and only the kits and work files this script makes.
+if [[ -d "$B" ]]; then
+  find "$B" -mindepth 1 -maxdepth 1 ! -name kit -exec rm -rf {} +
+  rm -rf "$B"/kit/sharc-lab-studio-kit* "$B"/kit/work
+fi
 CC=${CC:-gcc-13} CXX=${CXX:-g++-13} cmake -S . -B "$B" -DCMAKE_BUILD_TYPE=Release -DLAB_SNDPULSAR_FORK_DIR="$LAB_SNDPULSAR_FORK_DIR" >/dev/null
 cmake --build "$B" -j "${LAB_JOBS:-4}" --target lab-asm lab_module_encode integration_v10probe integration_v11probe >/dev/null
 python3 -B -I integration/studio_kit/build_kit.py "$ROOT" "$B/assembler/lab-asm" "$B/module/lab_module_encode" \
