@@ -1909,3 +1909,76 @@ Observations only, each with a minimal example in NOTES_V7.md:
 - **Note:** the shared scratchpad holds files of other lanes. This lane's scratch files are now under
   a private machine-v13/ subfolder. One earlier run of a generic scratch script name picked up another
   lane's file; it failed at once, and no result from it was used.
+
+# Machine lane handoff (contract v0.14, D-044, with the G3 amendment)
+
+- **Branch:** lab/machine. **Base commit:** main 817d654. `git merge main` was run three times:
+  - 9d64058 (Contract v0.14);
+  - df90afc (G3 amendment: mvs = 1, DOMAIN_V14 §1 as amended);
+  - 817d654 (ruling A14-1: G2 for immediate counts −31 … 31 only; it was already implemented and tested,
+    so no code change).
+- **What this implements:** `lab::v14::execute / step / run` (include/lab/contract_v14.hpp) per DOMAIN_V14 §1:
+  - G1: or_ashift_r sv as F1 for every n;
+  - G2: ashift_i and or_ashift_i sv as F1;
+  - G3 (amended): a discarded overflowing product of either sign gives mn = the sign, mv = 1,
+    mu = mi = 0, mvs = 1, and leaves mus and mis unchanged.
+
+  Everything else, including errors and their order, is v0.13. machine/NOTES_V14.md has the readings
+  (R14-1 … R14-3).
+- **Paths changed (machine/ only):**
+  - new: execute_v14.cpp, NOTES_V14.md, tests/flags_v14.cpp, tests/refine_v14.cpp;
+  - changed: CMakeLists.txt (G3m block, appended) and HANDOFF.md.
+  - execute_v1…v13.cpp and every older test are byte-unchanged, so lab::v1…v13 are frozen.
+- **Dependencies:** none new. `lab::v14::decode` is `lab::v13::decode` (decoder lane, external symbol).
+  The tests use the TEST-ONLY v13 stub.
+
+## Commands
+
+    cd <worktree>
+    LAB_JOBS=4 bash scripts/test.sh                                   # Debug, ./build, gcc-13
+    ctest --test-dir build -R 'machine\.v14\.'                        # the v0.14 lane tests only
+    ./build/machine/machine_v14_refine_test <seed> <count>            # extra seeded refinement runs
+
+## Results (TEST, 2026-12-29, Ubuntu 24.04, GCC 13.3.0, /usr/bin/g++-13)
+
+- **Debug** (`LAB_JOBS=4 bash scripts/test.sh`): exit 0, no compiler warnings (-Werror). Full ctest: 592 tests, 0 failed, 23 skipped (558 s). The final merge of 817d654 changes only DOMAIN_V14.md.
+  - The 2 new tests, machine.v14.flags and machine.v14.refine, pass.
+  - The skips are environment-dependent and none comes from machine/ (studio_kit rehearsals, module
+    upstream/fork).
+- **Refinement sample:**
+  - machine.v14.refine, seed 21065, 300000 cases (600000 execute + step comparisons): 383747 ok rows and
+    216253 error rows. 27801 rows have a G1/G2 sv refined; 35502 have G3 flags refined. 199855 cases have
+    unknown flags and 75033 are loop states.
+  - Extra run: seed 7, 600000 cases: pass (G1/G2 54997, G3 71850).
+- **Mutation check:** three mutants of execute_v14.cpp are each caught by both v14 tests:
+  - sv forced to 1 at n = 31;
+  - G3 mn forced to 0;
+  - G3 also setting mus.
+
+## Evidence
+
+- **TEST:** the commands above at this commit.
+- **OBS (DOMAIN_V14 §1 evidence column, copied as data):** t4_shz (12 or_ashift_r rows, plus z32, z33 and
+  z256), t4_ashi (the x set for n = 1, 4, 31 and or_ashift_i n = 1), t4_mvneg / t4_mvd (four sign orders; from
+  STKY = 0, mvs = 1 and mus = mis = 0) and t4_zsum.
+- **HYP as DOMAIN_V14 marks it:** other x and n; mvs = 1 for the three sign orders that were not attributed;
+  mus and mis unchanged.
+- **Independence:** oracle/, its outputs and the observed TSVs were not read.
+
+## Uncertainty
+
+- **R14-1:** §5 lists only mn, mv, mu and mi as the G3 flags that change. §1 as amended also turns mvs
+  (unknown unless 1, now 1) and, for a negative product, mus and mis (unknown unless 1, now unchanged) from
+  unknown into known. All three still refine v0.13, and the test accepts them. Suggest updating §5's list.
+- **R14-2:** for G1 with Rn = Rx, sv is taken from Rx before the instruction.
+- No ambiguity required stopping.
+
+## Blockers
+
+- None.
+
+## Next check
+
+- Integration: run lab.v14ops.v1 against lab_decoder + lab::v14. Then replay the T3 round 4 tables
+  (draft and corrected) through lab::v14.
+- Coordinator: update DOMAIN_V14 §5 for mvs, mus and mis (R14-1).

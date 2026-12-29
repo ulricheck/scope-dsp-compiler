@@ -427,3 +427,26 @@ set_target_properties(machine_v13_v12same_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(machine_v13_v12same_test PRIVATE ${LAB_MACHINE_WARNINGS})
 target_include_directories(machine_v13_v12same_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 add_test(NAME machine.v13.v12same COMMAND machine_v13_v12same_test 21065 250000)
+
+# ---- G3m: contract v0.14 (lab::v14::execute/step/run, D-044) -----------------
+# execute_v14.cpp is execute_v13.cpp in namespace lab::v14 with the DOMAIN_V14
+# §1 flag rules G1-G3. lab::v14::decode is lab::v13::decode, so the tests use
+# the TEST-ONLY v13 stub decoder (made-up words).
+target_sources(lab_machine PRIVATE execute_v14.cpp)
+
+add_executable(machine_v14_flags_test tests/flags_v14.cpp)
+target_link_libraries(machine_v14_flags_test PRIVATE lab_machine machine_stub_decoder_v13)
+set_target_properties(machine_v14_flags_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v14_flags_test PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v14_flags_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME machine.v14.flags COMMAND machine_v14_flags_test)
+
+# machine.v14.refine: seeded DOMAIN_V14 §5 refinement of the real lab::v13
+# (the v12same generators need the gen10 objects and their stub decoders).
+add_executable(machine_v14_refine_test tests/refine_v14.cpp)
+target_link_libraries(machine_v14_refine_test PRIVATE lab_machine machine_stub_decoder_v13 machine_stub_decoder_v11
+                      machine_stub_decoder_v10 machine_stub_decoder_v9 machine_stub_decoder_v8 machine_stub_decoder_v7)
+set_target_properties(machine_v14_refine_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v14_refine_test PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v14_refine_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME machine.v14.refine COMMAND machine_v14_refine_test 21065 300000)
