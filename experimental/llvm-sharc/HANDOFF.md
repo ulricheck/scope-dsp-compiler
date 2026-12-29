@@ -96,7 +96,7 @@ Final runs [TEST, base 2a39be4 plus this commit, 2026-12-28, GCC 13, LLVM 18.1.3
   So the Release tree (`build-g4p-release`, clean, the same CC/CXX and LAB_SNDPULSAR_DIR) was
   then built and run with the script's ctest command: **451/456, the same 5 failed, 0 skipped**
   (module.emulator 6.6 s). Every upstream-loader test passed in both.
-- Logs: `/tmp/claude-1000/s/467824994861/scratchpad/g4a4/` (`test_debug.log`, `g4p.log`).
+- Logs: (kept in a scratch directory, not committed) (`test_debug.log`, `g4p.log`).
 
 ## Evidence
 
@@ -351,7 +351,7 @@ Final runs [TEST, base 289b9e3 plus this commit, 2026-12-28, GCC 13, LLVM
   `module.emulator`.
 - Time: module.emulator 45 s (Debug, in the parallel run).
 - Logs are in the scratch directory
-  `/tmp/claude-1000/s/467824994861/scratchpad/` (`test_debug.log`,
+  a scratch directory (not committed) (`test_debug.log`,
   `g3v10.log`).
 
 ## Evidence
@@ -599,7 +599,7 @@ Final runs [TEST, base b026b86 plus this commit, 2026-12-28, GCC 13, LLVM
 - Times (Debug, parallel full run): v10.golden 3.6 s, v10.emulator 3.2 s,
   llvm_sharc.golden 57 s.
 - Logs are in the scratch directory
-  `/tmp/claude-1000/s/467824994861/scratchpad/llvm-v10/`.
+  a scratch directory (not committed).
 
 ### asm21k fixture (self-generated)
 
@@ -863,7 +863,7 @@ tests passed, 0 failed out of 365**.
   effect used for linear streams is a DOMAIN_V9 statement, not a lab
   measurement.
 
-### Mutation check (scratch: `/tmp/claude-1000/s/467824994861/scratchpad/llvm-v9/mutate.py`)
+### Mutation check (scratch-only script, not committed)
 
 Each mutant edits one line of `src/`. The script rebuilds `sharc-kc` and
 `llvm_sharc_v9_test`, then runs:
@@ -1084,7 +1084,7 @@ tests passed, 0 failed out of 327**.
   range bounds) comes only from the contract domain, not from hardware
   measurements. HV-truncneg, HV-fixtie and HV-float40 remain open.
 
-### Mutation check (scratch: `/tmp/claude-1000/s/467824994861/scratchpad/llvm-v8/mut/mutate.py`)
+### Mutation check (scratch-only script, not committed)
 
 Each mutant edits one line of `src/` and rebuilds. It then runs, separately:
 - `llvm_sharc.golden 21065 512`;
@@ -1335,7 +1335,7 @@ No assembler code or other output is committed; tests never run the assembler.
   the emulator at all guard edges. A hardware falsifier is the same pow_n
   run.
 
-### Mutation check (scratch: `/tmp/claude-1000/s/467824994861/scratchpad/llvm-v7/mut/mutate.py`)
+### Mutation check (scratch-only script, not committed)
 
 Each mutant edits one line of `src/`, rebuilds, and runs `llvm_sharc.golden`
 (semantic, lane-local executor), `llvm_sharc.v7.emulator` (real decoder and
@@ -1397,11 +1397,11 @@ S mutants change only the checker; their rejection cases are in reject.
 
 At 2026-12-27 about 19:20 CET I stopped my own scratch mutation run with
 `kill -INT $(pgrep -f "python3 mutate.py")`. That pattern also matched the
-machine lane's v8 mutation run (`/tmp/claude-1000/s/467824994861/scratchpad/machine-v8/mutate.py`),
+machine lane's v8 mutation run (scratch-only script, not committed),
 which received SIGINT and stopped with KeyboardInterrupt.
 
 That script has no try/finally, so its scratch copy
-`/tmp/claude-1000/s/467824994861/scratchpad/machine-v8/src/machine/execute_v8.cpp`
+`<scratch>/machine-v8/src/machine/execute_v8.cpp`
 is left with its active mutant "xor is or" applied (line 446: `v = x | y;`).
 Its `mut.log` stops after "max is min".
 
