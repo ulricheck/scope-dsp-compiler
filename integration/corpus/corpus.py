@@ -108,7 +108,9 @@ def classify(w: int) -> str:
     if top == 0x00:
         if w == 0:
             return "T21 NOP"
-        return "T22 IDLE" if (w >> 39) & 1 and not (w >> 37) & 3 else "T23 IDLE16" if (w >> 39) & 1 else "T21 NOP (nonzero)"
+        if (w >> 39) & 1:
+            return "T22 IDLE" if not (w >> 37) & 3 else "T23 IDLE16"
+        return "unclassified top 0x00 (nonzero, not NOP)"
     return f"reserved top 0x{top:02x}"
 
 
@@ -281,7 +283,8 @@ def summary(corpus: Path, mods: list, words: list) -> None:
           "Containers: " + ", ".join(f"{k} {v}" for k, v in sorted(status.items())), "",
           f"Modules surveyed: {len(mods)}; with executable code: {len(mod_ex)}; fully inside contract v0.12: {full}",
           f"Executable words ({'+'.join(EXEC_SECTIONS)}): {tot}; decoded by lab::v12: {ok}"
-          + (f" ({100 * ok / tot:.1f} %)" if tot else ""), "",
+          + (f" ({100 * ok / tot:.1f} %)" if tot else ""),
+          f"All PM words (every section): {len(words)}; decoded by lab::v12: {sum(1 for w in words if w[6] == 'ok')}", "",
           "| type | words | v12 ok | % |", "|---|---:|---:|---:|"]
     md += [f"| {t} | {n} | {o} | {p} |" for t, n, o, p in rows]
     md += ["", "PM words per section name (all sections): " + ", ".join(f"{k} {v}" for k, v in sec.most_common())]
