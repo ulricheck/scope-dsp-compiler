@@ -1,0 +1,12 @@
+# SHARC Lab T3 probe (original): FLOAT/FIX at the 40-bit edge.
+kernel t3_fix
+code_base 0x9000
+ret_sync 0x8192
+slot 0 a  sync_in  i32 0xC100
+slot 1 b  sync_in  f32 0xC102
+slot 2 fix sync_out i32 0xC104
+slot 3 trunc sync_out i32 0xC106
+slot 4 sum sync_out f32 0xC108
+slot 5 prod sync_out f32 0xC10A
+slot 6 fixa sync_out i32 0xC10C
+slot 7 floata sync_out f32 0xC10E

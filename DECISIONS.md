@@ -701,3 +701,28 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   lab-asm and lab::v13::decode), `integration.studio.t3r3.flags_v13` (round 3 on lab::v13: 1227 flags and 200 values
   equal, no difference and no unknown flag; only t3_mffl prec_ovf's written overflowing product stays outside). The
   frozen v9–v11 asm checks route the v0.13 words (8/10/10) to lab::v13 (`--probe13`, integration/v13form.py).
+
+**D-043 · 2026-12-29 · Studio T3 round 4: the hardware checks contract v0.13 left open (owner).**
+- Owner instruction: "go ahead with T3 round 4".
+- **Items (DOMAIN_V13 §7):** HV-ashi (immediate ASHIFT/OR ASHIFT sv, F2i), HV-ashsv0 (ASHIFT/LSHIFT of 0 by n ≥ 32;
+  OR ASHIFT sv for n > 0 and n ≤ −32, F2/A13-1), HV-zsum (more exact zero sums, F11 HYP), HV-mvneg (multiplier flags of
+  a negative discarded overflowing product, F10), HV-condL (conditional Type 3 with L ≠ 0, B3), HV-cb7 (MODIFY through
+  I7 with the OS DAG7 state, B2).
+- **Kit:** integration/studio_kit/t3r4 (7 modules; t3_fix is the judged control), `scripts/build_studio_kit.sh --t3r4`,
+  README_T3R4.md, `integration.studio_kit.t3r4.rehearsal`. t4_condl uses contract v0.13 forms only (no `--probe-ext`).
+- **Excluded:** HV-lbr (loop exit by delayed jump; loop stack shared with the OS), STKY clearing for sticky attribution
+  (would write a system register), the written overflowing product as a contract case (recorded only).
+- **Safety:** DSP 3 only, operator sharc-lab-verification01, TRIAL-NOOP.md §5 abort criteria. New compared with round 3:
+  t4_cb7 changes I7 (two MODIFY by M7, no I7-indexed access until I7 is reloaded from its saved copy), justified by the
+  round 3 OBS L7 = 0, M7 = −1, B7 = 0xFFFFFFFF; t4_condl runs a circular buffer (L1 = 4) inside its private buffer with
+  clamped offset and modifier, saving and restoring I1/M1/L1/B1. Independent review before the kit is handed over.
+- **Review amendment (same day, independent review of the draft kit):**
+  - **t4_cb7 dropped; HV-cb7 deferred again.** UM p. 4-13: L = 0 does not disable circular-buffer interrupts, and
+    with B7 = 0xFFFFFFFF, M7 = −1 the CB7 condition of UM p. 4-12 holds for I7 = 0 or 1 under either compare reading.
+    The only protection would be the unmeasured DOC-3P claim IMASK = EP1I; an unmasked CB7I could vector every
+    sample. Prerequisite for any I7 modify: record IMASK and IRPTL read-only (a P1 extension, UREGs in TR Table A-9).
+  - t4_mvneg loaded no R8 (the ALU flags and F8 would depend on the previous sample): R8 is now input2. STKY is now
+    stored between the two products, so MVS is attributable if the DSP was reset since round 3.
+  - Rows added: add-form cancellations x + (−x) at ±1.5, large, tiny and 1e30 (replacing an overflowing 'big' row),
+    and OR ASHIFT of a positive x by −32 (bits lost).
+  - The kit is built from committed sources (`lab_commit` names them).

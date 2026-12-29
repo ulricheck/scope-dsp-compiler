@@ -1,0 +1,50 @@
+# SHARC Lab T3 round 4 probe rows (original). columns: module tag inputs(hex, pad order) hv
+# Only t3_fix (no probe-ext forms) is judged against lab::v11 at MODE1 0x000014FC; every other row is recorded.
+t3_fix	c_1000	000003e8,3e800000	control
+t3_fix	c_max	7fffffff,00000000	control
+t4_ashi	x0	00000000,00000000	HV-ashi
+t4_ashi	x1	00000001,00000000	HV-ashi
+t4_ashi	x3	00000003,00000000	HV-ashi
+t4_ashi	lost0	40000000,00000000	HV-ashi
+t4_ashi	lost1	c0000000,00000000	HV-ashi
+t4_ashi	n1	80000001,00000000	HV-ashi
+t4_ashi	big	12345678,000000f0	HV-ashi
+t4_ashi	m1	ffffffff,00ff0000	HV-ashi
+t4_shz	z32	00000000,00000020,00000000	HV-ashsv0
+t4_shz	z33	00000000,00000021,00000000	HV-ashsv0
+t4_shz	z256	00000000,00000100,00000000	HV-ashsv0
+t4_shz	zm32	00000000,ffffffe0,000000ff	HV-ashsv0/F2
+t4_shz	nz32	87654321,00000020,00000000	HV-ashsv0
+t4_shz	or_ov	40000000,00000001,00000000	F2
+t4_shz	or_noov	c0000000,00000001,0000000f	F2
+t4_shz	or_x0	00000000,00000004,00ff0000	F2
+t4_shz	or_n31	00000003,0000001f,00000000	F2
+t4_shz	or_m32	80000000,ffffffe0,00000000	F2/A13-1
+t4_shz	or_m40	ffffffff,ffffffd8,00000000	F2/A13-1
+t4_shz	or_m31	80000000,ffffffe1,00000000	F2
+t4_shz	or_pm32	12345678,ffffffe0,00000000	F2/A13-1 (positive x, bits lost)
+t4_zsum	p15	3fc00000,3fc00000	HV-zsum
+t4_zsum	m15	bfc00000,bfc00000	HV-zsum
+t4_zsum	pz	00000000,00000000	HV-zsum
+t4_zsum	big_cancel	7f000000,ff000000	HV-zsum (add cancels)
+t4_zsum	tiny	00800000,00800000	HV-zsum
+t4_zsum	tinyn	80800000,80800000	HV-zsum
+t4_zsum	tiny_cancel	00800000,80800000	HV-zsum (add cancels)
+t4_zsum	p15_cancel	3fc00000,bfc00000	HV-zsum (add cancels)
+t4_zsum	e30_cancel	f149f2ca,7149f2ca	HV-zsum (add cancels, negative first)
+t4_zsum	e30	7149f2ca,7149f2ca	HV-zsum
+t4_zsum	c3	40400000,3fc00000	HV-zsum (nonzero control)
+t4_mvneg	neg	7e967699,fe967699,3f800000,3f800000	HV-mvneg
+t4_mvneg	neg_swap	fe967699,7e967699,3f800000,3f800000	HV-mvneg
+t4_mvneg	pos	7e967699,7e967699,3f800000,3f800000	HV-mvneg (positive, as round 3)
+t4_mvneg	pos_negneg	fe967699,fe967699,3f800000,3f800000	HV-mvneg
+t4_mvneg	small_neg	c0000000,40400000,3f800000,3f800000	HV-mvneg (no overflow control)
+t4_condl	eq_off0	00000005,00000005,00000000,00000001	HV-condL
+t4_condl	eq_wrap	00000005,00000005,00000003,00000001	HV-condL
+t4_condl	eq_m3	00000005,00000005,00000002,00000003	HV-condL
+t4_condl	gt_wrap	00000007,00000005,00000003,00000001	HV-condL (load false, store true)
+t4_condl	lt_off3	00000003,00000005,00000003,00000002	HV-condL (both false)
+t4_condl	clamp_neg	00000005,00000005,ffffffff,ffffffff	HV-condL (clamps)
+t4_condl	clamp_min	00000005,00000005,80000000,80000000	HV-condL (clamps)
+t4_condl	clamp_big	00000005,00000005,7fffffff,7fffffff	HV-condL (clamps)
+t4_condl	clamp_m0	00000005,00000005,00000001,00000000	HV-condL (clamps)

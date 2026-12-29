@@ -1,0 +1,17 @@
+# SHARC Lab T3 round 4 probe (original): conditional Type 3 on a circular buffer.
+kernel t4_condl
+code_base 0x9000
+ret_sync 0x8192
+slot 0 a sync_in i32 0xC100
+slot 1 b sync_in i32 0xC102
+slot 2 off sync_in i32 0xC104
+slot 3 m sync_in i32 0xC106
+slot 4 w state_array i32 0xC200 20
+slot 5 r5 sync_out i32 0xC108
+slot 6 i_ld sync_out i32 0xC10A
+slot 7 i_st sync_out i32 0xC10C
+slot 8 w0 sync_out i32 0xC10E
+slot 9 w1 sync_out i32 0xC110
+slot 10 w2 sync_out i32 0xC112
+slot 11 w3 sync_out i32 0xC114
+slot 12 w4 sync_out i32 0xC116
