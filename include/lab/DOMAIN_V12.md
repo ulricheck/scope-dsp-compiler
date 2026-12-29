@@ -20,8 +20,11 @@ changes it.
 - **Writes:** when an op writes flag f, it writes either a known value (`status.f` = value,
   `unknown.f` = false) or an unknown one (`status.f` = false, `unknown.f` = true). §3 lists every
   unknown write.
-- **Sticky flags** (aus avs aos ais mos mvs mus mis): an unknown contribution leaves a sticky flag known
-  if it is already 1. Otherwise the flag becomes unknown. A known 0 contribution changes nothing.
+- **Sticky flags** (aus avs aos ais mos mvs mus mis): new = old OR contribution, evaluated on known
+  values only.
+  - A known 1 contribution makes the flag known 1, whatever its old state (ruling O12-2).
+  - A known 0 contribution changes nothing (an unknown flag stays unknown).
+  - An unknown contribution leaves a known 1 known, and otherwise makes the flag unknown.
 - **Reads, conditions:** a condition (DOMAIN_V3 "Conditions", including its `unsupported_state` checks)
   reads az, an, af and av.
   - Evaluate it for every assignment of the unknown flags among these four.
@@ -30,8 +33,14 @@ changes it.
     position of the condition in the DOMAIN_V8 §5 error order.
   - Example: after a FIX that produced +2³¹ (an unknown, af = 1 known), EQ is false and is evaluated
     normally, but LT is `unsupported_state`.
+- **Reads, carry in (ruling O12-1):** add_ci_i32 and sub_ci_i32 read ac as their carry in.
+  - If ac is unknown when such an op executes (after its condition is true), the op returns
+    `unsupported_state` and changes nothing. It sits at the same position as the condition rule.
+  - No lifted case makes ac unknown, so this arises only from an unknown set given as input.
 - **No other in-scope instruction reads a flag.** Shifter and multiplier flags are not read by any
   contract condition, so unknown sv or mn only show up in the final state.
+- **Carried flags:** an unknown flag that an op neither reads nor writes stays unknown, including through
+  a false condition and through an error (atomicity).
 - **Comparisons:** harnesses compare `status` and `unknown` both. A reference that does not model a
   flag must report it unknown, never guess it.
 - **Initial state:** `unknown` is all false. Runner inputs may set it (§4).
@@ -61,6 +70,9 @@ changes it.
   - M = −L;
   - every postmodify through I7 (HV-cb7).
 - **Order:** the lifted cases are checked where the old exclusion was; error order unchanged.
+- **Modes:** L1–L5, L9 and L10 apply under every MODE1 that passes DOMAIN_V11 §2. The conversion result
+  depends only on v, so L4/L5 hold under RND32 = 1 too; the evidence is OBS at RND32 = 0. L6–L8 are
+  limited to RND32 = 0.
 
 ## 3. Results and flags of the lifted cases
 
