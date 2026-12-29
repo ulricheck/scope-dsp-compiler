@@ -741,3 +741,18 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   - the CB7I mask is marked DOC-3P;
   - the README warns that T3 prints `RESULT FAIL` for CACC-only halves;
   - the residual caveat (OS setting MVS between two readouts) is stated.
+
+**D-044 · 2026-12-29 · Contract v0.14: flag rules from the T3 round 4 draft run (owner).**
+- Owner instruction: "yes, start v0.14 with the build-script fix". The corrected round 4 kit (t3r4, sha256
+  78f585ec…) is built and reviewed, but not run; the owner may run it later.
+- **Contract:** include/lab/DOMAIN_V14.md, include/lab/contract_v14.hpp. Flags only:
+  - G1: or_ashift_r sv as F1 for every n;
+  - G2: ashift_i and or_ashift_i sv as F1;
+  - G3: a negative discarded overflowing product gives mn = 1, mv = 1, mu = mi = 0.
+  - Evidence-only updates: F11, B3 with L ≠ 0, and F1/F3 for x = 0 with n ≥ 32.
+  Types and decode are lab::v13's; v0.14 refines v0.13 (DOMAIN_V14 §5).
+- **Lanes:** machine (lab::v14 step/run/execute) and oracle (lab.v14ops.v1), independently, as v0.13. The decoder
+  and assembler have no v0.14 work.
+- **Left open:** the written overflowing product, MVS of a discarded product, HV-cb7 and HV-lbr (DOMAIN_V14 §3, §6).
+- **Build script:** build_studio_kit.sh no longer deletes foreign files in build-studio-kit/kit; a results
+  tarball the owner copied there was lost to a rebuild on 2026-12-29 (the kept copy was intact).

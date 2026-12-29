@@ -1561,3 +1561,9 @@ Merged through `integration/g2` into main at this commit.
 - Tests: `integration.studio.t3r4.flags_v13` and `integration.studio.t3r4.condl_v13`.
 - Corrected kit: t4_cb7 dropped, and t4_mvneg split into t4_mvd and t4_mvw. Pending a second independent review.
   DSP 3 needs a reset before it runs.
+
+## 2026-12-29 · Contract v0.14 (D-044): STARTED
+
+- The round 4 corrected kit (sha256 78f585ec…) is built and reviewed, and not run. Run it at the owner's choice;
+  reset DSP 3 first.
+- v0.14: DOMAIN_V14.md, contract_v14.hpp, `contract.v14`. Machine and oracle lanes briefed; integration next.
