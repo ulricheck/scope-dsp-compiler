@@ -1510,3 +1510,25 @@ Merged through `integration/g2` into main at this commit.
     were newly supported. The 80th has a −0 operand, which is not lifted.
   - `integration.studio.t2.replay_v12`: 136/136.
 - **Open:** the unknown flags (round 3 probes), the −0 operands, and the immediate shifter forms.
+
+## 2026-12-29 · T3 round 3 kit (D-040): BUILT, awaiting the owner's DSP 3 run
+
+- **Probe-only assembler extension:** `lab-asm --probe-ext` (assembler a9b0969, 76e2212), forms P1–P5 of
+  include/lab/PROBE-EXT.md. The contract and the decoder are unchanged; the decoder rejects every probe word.
+- **Independent encodings:** asm21k fixture (g21k 8302d7c, 529 rows). `integration.probeext.asm`: 52 probe
+  sources (475 words) equal to asm21k, 2 rows where lab-asm follows the TR over an asm21k departure, 40 TR/asm21k
+  rejects also rejected, 16 valid forms outside P1–P5 rejected on purpose; no differing accepted word.
+- **Cycle model:** Types 7 and 13 (module 12df7b2, HYP-C3/C4 upper bounds; condition loops need a trip bound).
+- **Kit:** 15 modules, 89 rows, 2 judged (t3_fix controls), the rest recorded. Two independent reviews:
+  - first: unbounded loop counts from unconnected inputs (DM sweep / 2³²-pass loop), and a MODIFY through I7
+    with unknown L7/B7. Fixed by clamping every count and offset; HV-cb7 deferred to a read-only DAG7 probe.
+  - second: no memory-safety or termination fault for any 32-bit input; t3_cmov readback fixed.
+- **Gate:** G4p 557/557 Debug and Release (commit 21c9b80).
+
+## 2026-12-29 · Corpus survey tooling (D-041): MERGED
+
+- `integration/corpus/` (ingest, decode via the pinned upstream sc_decode, survey with lab::v12). Licensed
+  (seg_id) modules are deleted unread; all vendor-derived data stays in `$LAB_CORPUS` outside the repository.
+- Local run on the owner's Scope v7/SDK/5.1 installers and the bcmodular archive: figures are OBS-local and are
+  not recorded here (D-041).
+- Test: `integration.corpus.tools` (synthetic inputs only).
