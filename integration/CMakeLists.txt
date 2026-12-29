@@ -266,7 +266,8 @@ if(TARGET lab_assembler AND TARGET lab_machine AND EXISTS "${PROJECT_SOURCE_DIR}
   foreach(_c IN ITEMS asm ops kernels)
     add_test(NAME integration.v9.${_c}
              COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v9.py ${_c}
-                     --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v9probe>)
+                     --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v9probe>
+                     --probe13 $<TARGET_FILE:integration_v13probe>)
   endforeach()
 endif()
 
@@ -279,13 +280,19 @@ if(TARGET lab_assembler AND TARGET lab_machine AND EXISTS "${PROJECT_SOURCE_DIR}
   add_executable(integration_v12probe v12probe.cpp)  # D-039 (lab::v12, machine lane)
   target_link_libraries(integration_v12probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
   target_compile_options(integration_v12probe PRIVATE -Wall -Wextra -Werror)
+  if(TARGET lab_decoder)
+    add_executable(integration_v13probe v13probe.cpp)  # D-042 (lab::v13: machine, decoder, assembler lanes)
+    target_link_libraries(integration_v13probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+    target_compile_options(integration_v13probe PRIVATE -Wall -Wextra -Werror)
+  endif()
   add_executable(integration_v10probe v10probe.cpp)
   target_link_libraries(integration_v10probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
   target_compile_options(integration_v10probe PRIVATE -Wall -Wextra -Werror)
   foreach(_c IN ITEMS asm ops kernels)
     add_test(NAME integration.v10.${_c}
              COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v10.py ${_c}
-                     --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v10probe>)
+                     --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v10probe>
+                     --probe13 $<TARGET_FILE:integration_v13probe>)
   endforeach()
 endif()
 
@@ -315,7 +322,7 @@ if(TARGET lab-asm AND EXISTS "${PROJECT_SOURCE_DIR}/research/g21k/fixtures/reloc
   add_test(NAME integration.g4.reloc.synthetic
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g4_reloc.py $<TARGET_FILE:lab-asm>
                    ${PROJECT_SOURCE_DIR}/research/g21k/fixtures/reloc ${PROJECT_SOURCE_DIR}/research/g21k/fixtures reloc_g4
-                   r01_extern_data,r02_extern_jump,r05_module_shape)
+                   r01_extern_data,r02_extern_jump,r05_module_shape,x14_type9_pcrel)  # x14: v0.13 B1 (D-042)
   add_test(NAME integration.g4.reloc.kmod
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g4_reloc.py $<TARGET_FILE:lab-asm>
                    ${PROJECT_SOURCE_DIR}/experimental/llvm-sharc/expected/module ${PROJECT_SOURCE_DIR}/research/g21k/fixtures reloc_kmod
@@ -379,7 +386,8 @@ if(TARGET lab-asm AND TARGET integration_v11probe)
   foreach(_c IN ITEMS ops asm)
     add_test(NAME integration.v11.${_c}
              COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v11.py ${_c}
-                     --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v11probe>)
+                     --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v11probe>
+                     --probe13 $<TARGET_FILE:integration_v13probe>)
   endforeach()
   add_test(NAME integration.a8v11.threeway
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/a8v11_threeway.py ${PROJECT_SOURCE_DIR}
@@ -470,6 +478,21 @@ endif()
 add_test(NAME integration.studio.t3r3.model
          COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r3_model.py
                  ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r3-20261229-142157.tsv)
+
+# Contract v0.13 (D-042): lab.v13ops.v1 rows and programs through lab::v13, lab-asm against lab::v13::decode, and the
+# T3 round 3 flag probes replayed on lab::v13 (MM-002 fixed: no flag difference may remain).
+if(TARGET integration_v13probe AND TARGET lab-asm)
+  foreach(_c IN ITEMS ops asm)
+    add_test(NAME integration.v13.${_c}
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v13.py ${_c}
+                     --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v13probe>)
+  endforeach()
+  add_test(NAME integration.studio.t3r3.flags_v13
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r3_compare.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v13probe>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r3-20261229-142157.tsv --contract 13)
+  set_tests_properties(integration.v13.ops integration.v13.asm integration.studio.t3r3.flags_v13 PROPERTIES TIMEOUT 900)
+endif()
 
 # Contract v0.12 (D-039): the T3 observed tables and the T2 table replayed on lab::v12.
 if(TARGET lab-asm AND TARGET integration_v11probe AND TARGET integration_v12probe AND TARGET lab_module_encode)

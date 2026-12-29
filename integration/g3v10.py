@@ -27,6 +27,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+from v13form import v13_form  # noqa: E402
+
 SEED, COUNT = 21065, 1024
 LABELLED = re.compile(r"\(\s*PC\s*,|ret_sync|\bDO\s+[A-Za-z_]|\b(JUMP|CALL)\s+[A-Za-z_]", re.I)
 ORACLE_V10_SHA256 = {"ops": "04b9a7e3a557ff83046d901b87bb46e961bd972eb9378f473887c0d89e482c8b",
@@ -146,6 +149,8 @@ def mode1_store_word(word: str) -> bool:
 
 def cmd_asm(a) -> None:
     pr = Probe(a.probe)
+    pr13 = Probe(a.probe13) if getattr(a, "probe13", None) else None
+    n13 = 0
     rows = corpus_rows(Path(a.root))
     stats: dict = {}
     pcrel = 0
@@ -162,6 +167,9 @@ def cmd_asm(a) -> None:
             # the v0.11 decode is checked by integration.v11.asm
             if res["W"] != word.lower() or res["D"] != "unsupported":
                 errors.append(f"{src}: {text!r} v0.11 MODE1 store: asm21k={word} lab-asm={res['W']} decode={res['D']} (want unsupported)")
+            s[0] += 1
+        elif res["A"] == "ok" and v13_form(pr13, word, text, res):
+            n13 += 1  # contract v0.13 form: rejected by lab::v10::decode, decoded by lab::v13 (v13form.py)
             s[0] += 1
         elif res["A"] == "ok":
             if res["W"] != word.lower() or res["D"] != "ok" or res["F"] != "eq":
@@ -183,7 +191,7 @@ def cmd_asm(a) -> None:
     if (total < 3000 or stats.get("v10_words.tsv", [0])[0] < 40 or stats.get("asm21k_linked_v10.tsv", [0])[0] < 1000
             or stats.get("asm21k_linked_v10.tsv", [0, 0])[1] < 50 or stats.get("asm21k_linked_v9.tsv", [0])[0] < 700):
         fail(f"coverage too low: {stats}")
-    print("asm:", json.dumps(stats), f"skipped_labelled={pcrel}", json.dumps(t6), "PASS")
+    print("asm:", json.dumps(stats), f"skipped_labelled={pcrel}", f"v13_forms={n13}", json.dumps(t6), "PASS")
 
 
 # ------------------------------------------------------------------ ops
@@ -328,6 +336,7 @@ def main() -> int:
     ap.add_argument("cmd", choices=["asm", "ops", "kernels"])
     ap.add_argument("--root", required=True)
     ap.add_argument("--probe", required=True)
+    ap.add_argument("--probe13", help="integration_v13probe: v0.13 forms (D-042) must decode there")
     a = ap.parse_args()
     {"asm": cmd_asm, "ops": cmd_ops, "kernels": cmd_kernels}[a.cmd](a)
     return 0

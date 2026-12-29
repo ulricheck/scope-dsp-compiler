@@ -1,0 +1,283 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Contract v0.13 integration (D-042): lab.v13ops.v1 through lab::v13 (integration/v13probe), and lab-asm against
+lab::v13::decode.
+
+  ops   Every oracle row (pinned hash) through lab::v13::execute, as g3v12 ops: status; for computed ok rows the
+        written registers, DAG registers, DM words, final status and unknown set; otherwise the whole state unchanged.
+        Every oracle program through lab::v13::run: its PM instructions are encoded with the assembler lane's
+        encode(lab::v13::Instruction) (v13probe pmi:) and decoded by lab::v13::decode in step(); the error, step
+        count, pc and the whole final Machine (registers, X, MODE1, DAG, DM, status, unknown set, PC stack, loop
+        stack incl. term/ending, pending slots and target) must equal the oracle's state_out.
+        Negative controls (each must be detected): an extra unknown flag; a do_until program with the e-2 test moved
+        one instruction later (the oracle's pass count of a t3r3 dot program off by one); a flipped loop `ending`.
+  asm   Every asm21k corpus row (g3v10 corpus_rows) and every probe_ext fixture word through `asmdec`: rows lab-asm
+        accepts must give the asm21k word and decode under lab::v13 to an equal Instruction; rows it rejects must not
+        decode, except words that are another valid encoding (the decoder reads bits; listed and counted).
+Usage: g3v13.py {ops|asm} --root ROOT --probe V13PROBE
+"""
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from g3v10 import LABELLED, corpus_rows  # noqa: E402
+
+OPS_SHA256 = "f4d9add1486376b5e89a9499ce9547e5a767063afd5ff522964b3cc5a0c3e302"
+SEED, COUNT = 21065, 1024
+NAMES = "az av an ac as ai af mn mv mu mi aus avs aos ais mos mvs mus mis sv sz ss".split()
+CONDS = ["always", "eq", "ne", "lt", "ge", "le", "gt", "invalid"]  # "invalid": a term outside Cond (A13-5), sent as 7
+FIELDS = ("op", "cond", "rn", "rx", "ry", "ra", "rs", "rxa", "rya", "ireg", "mreg", "imm", "dag")
+
+
+def fail(msg):
+    print("FAIL", msg)
+    sys.exit(1)
+
+
+def mask(names):
+    return sum(1 << NAMES.index(n) for n in names or [])
+
+
+class Probe:
+    def __init__(self, exe):
+        self.p = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+
+    def ask(self, line):
+        self.p.stdin.write(line + "\n")
+        self.p.stdin.flush()
+        return self.p.stdout.readline().strip()
+
+    def state(self, line):
+        out = self.ask(line).split()
+        if out[:2] == ["E", "unencodable"]:
+            return None, None
+        head = dict(zip(out[0:10:2], out[1:10:2]))
+        kv = {}
+        for t in out[10:]:
+            k, v = t.split("=", 1)
+            kv[k] = v if k in ("PSV", "LSV") else int(v, 16)
+        return head, kv
+
+
+def ins_tokens(row):
+    t = [f"{k}={row[k]}" for k in FIELDS if row.get(k) is not None and not (k == "dag" and row[k] == "none")]
+    for k in ("cop", "else", "delayed", "count"):
+        if k in row:
+            v = row[k]
+            if k == "cop" and v == "nop":
+                continue
+            t.append(f"{k}={int(v) if isinstance(v, bool) else v}")
+    return t
+
+
+def row_state_tokens(row):
+    t = ["MODE1=" + row["mode1"], "st=" + row["status_in"]]
+    t += [f"{k}={v}" for k, v in row["in"].items() if k != "unknown"]
+    u = mask(row["in"].get("unknown"))
+    if u:
+        t.append("UNK=%06x" % u)
+    t += [f"{k}={v}" for k, v in (row.get("dag_in") or {}).items()]
+    t += [f"dm:{a}={v}" for a, v in (row.get("dm_in") or {}).items()]
+    for g in row.get("regions") or []:
+        t.append("region:%s:%s:%s%s" % (g["first"], g["last"], "r" if g["readable"] else "", "w" if g["writable"] else ""))
+    return t
+
+
+def check_row(pr, row):
+    st = row_state_tokens(row)
+    _, before = pr.state("exec op=nop " + " ".join(st))
+    head, after = pr.state("exec " + " ".join(ins_tokens(row) + st))
+    if head["S"] != row["status"]:
+        return f"status {head['S']} != {row['status']}"
+    want = dict(before)
+    if row["status"] == "ok" and row["computed"]:
+        for src in ("result", "dag_out"):
+            for k, v in (row.get(src) or {}).items():
+                if k != "unknown":
+                    want[k] = int(v, 16)
+        for a, v in (row.get("dm_out") or {}).items():
+            want["dm:%x" % int(a, 16)] = int(v, 16)
+        want["st"] = int(row["status_out"], 16)
+        want["UNK"] = mask((row.get("result") or {}).get("unknown"))
+    norm = lambda d: {k: v for k, v in d.items() if not ((k.startswith("X") or k == "UNK") and v == 0)}  # noqa: E731
+    want, after = norm(want), norm(after)
+    if after != want:
+        return "state differs " + str({k: (after.get(k), want.get(k)) for k in set(after) | set(want) if after.get(k) != want.get(k)})
+    return None
+
+
+def machine_tokens(s):
+    t = ["MODE1=" + s["mode1"], "st=" + s["status"], "pc=" + s["pc"], "SL=%x" % s["slots"], "TG=" + s["target"]]
+    t += [f"R{k}={v}" for k, v in enumerate(s["r"])] + [f"X{k}={v}" for k, v in enumerate(s["x"])]
+    u = mask(s.get("unknown"))
+    if u:
+        t.append("UNK=%06x" % u)
+    t += [f"{k}={v}" for k, v in s["dag"].items()]
+    t += [f"dm:{a}={v}" for a, v in s["dm"].items()]
+    for g in s["regions"]:
+        t.append("region:%s:%s:%s%s" % (g["first"], g["last"], "r" if g["readable"] else "", "w" if g["writable"] else ""))
+    if s["pc_stack"]:
+        t.append("PS=" + ",".join(s["pc_stack"]))
+    if s["loop_stack"]:
+        t.append("LS=" + ";".join(f"{l['end']}:{l['remaining']}:{CONDS.index(l['term'])}:{int(l['ending'])}" for l in s["loop_stack"]))
+    return t
+
+
+def expect_machine(s):
+    """The oracle state_out in the probe's dump form."""
+    w = {"st": int(s["status"], 16), "MODE1": int(s["mode1"], 16), "UNK": mask(s.get("unknown")),
+         "SL": s["slots"], "TG": int(s["target"], 16)}
+    for k, v in s["dag"].items():
+        w[k] = int(v, 16)
+    for k, v in enumerate(s["r"]):
+        w[f"R{k}"] = int(v, 16)
+    for k, v in enumerate(s["x"]):
+        if int(v, 16):
+            w[f"X{k}"] = int(v, 16)
+    for a, v in s["dm"].items():
+        w["dm:%x" % int(a, 16)] = int(v, 16)
+    w["PSV"] = ",".join("%x" % int(a, 16) for a in s["pc_stack"])
+    w["LSV"] = ";".join("%x:%x:%d:%d" % (int(l["end"], 16), int(l["remaining"], 16), CONDS.index(l["term"]), int(l["ending"]))
+                        for l in s["loop_stack"])
+    if not w["UNK"]:
+        del w["UNK"]
+    return w
+
+
+def pmi(ins):
+    f = [ins["op"], ins["cond"], ins["rn"], ins["rx"], ins["ry"], ins["ra"], ins["rs"], ins["rxa"], ins["rya"],
+         ins["ireg"], ins["mreg"], ins["imm"], ins["dag"], ins.get("cop", "nop"), int(bool(ins.get("else"))),
+         int(bool(ins.get("delayed"))), ins.get("count", "0")]
+    return ",".join(str(x) for x in f)
+
+
+def run_program(pr, p, override_out=None):
+    toks = machine_tokens(p["state_in"])
+    for addr, ins in p["pm"]:
+        toks.append(f"pm:{addr}={ins['word']}" if "word" in ins else f"pmi:{addr}={pmi(ins)}")
+    head, after = pr.state(f"run stop={p['stop_pc']} max={p['max_steps']} " + " ".join(toks))
+    if head is None:
+        return "unencodable"
+    if head["S"] != p["status"] or int(head["N"]) != p["steps"] or int(head["P"], 16) != int(p["pc"], 16):
+        return f"run {head['S']} N {head['N']} P {head['P']} != {p['status']} N {p['steps']} P {p['pc']}"
+    want = expect_machine(override_out or p["state_out"])
+    if after != want:
+        return "state differs " + str({k: (after.get(k), want.get(k)) for k in set(after) | set(want) if after.get(k) != want.get(k)})
+    return None
+
+
+def cmd_ops(a):
+    raw = subprocess.run([sys.executable, "-I", "-B", str(Path(a.root) / "oracle/generate_v13.py"), "--seed", str(SEED),
+                          "--count", str(COUNT)], capture_output=True, check=True).stdout
+    h = hashlib.sha256(raw).hexdigest()
+    if h != OPS_SHA256:
+        fail(f"oracle v13 ops hash {h} differs from the pin {OPS_SHA256}")
+    d = json.loads(raw)
+    pr = Probe(a.probe)
+    bad, counts = 0, {}
+    for n, row in enumerate(d["rows"]):
+        counts[row["status"]] = counts.get(row["status"], 0) + 1
+        e = check_row(pr, row)
+        if e:
+            bad += 1
+            if bad <= 15:
+                print(f"FAIL row {n} {row.get('tag')} {row['op']}: {e}\n  {json.dumps(row)[:300]}")
+    pbad, unenc, pcounts = 0, [], {}
+    for n, p in enumerate(d["programs"]):
+        pcounts[p["tag"].split(":")[0]] = pcounts.get(p["tag"].split(":")[0], 0) + 1
+        e = run_program(pr, p)
+        if e == "unencodable":
+            unenc.append(p["tag"])
+            continue
+        if e:
+            pbad += 1
+            if pbad <= 15:
+                print(f"FAIL program {n} {p['tag']}: {e}")
+    # Negative controls.
+    urow = next(r for r in d["rows"] if r["status"] == "ok" and r["computed"] and (r.get("result") or {}).get("unknown"))
+    c = json.loads(json.dumps(urow))
+    c["result"]["unknown"] = c["result"]["unknown"] + [next(x for x in NAMES if x not in c["result"]["unknown"]
+                                                            and not int(c["status_out"], 16) >> NAMES.index(x) & 1)]
+    if check_row(pr, c) is None:
+        fail("negative control: an extra unknown flag was not detected")
+    lp = next(p for p in d["programs"] if p["status"] == "ok" and p["tag"].startswith("obs") and "dot" in json.dumps(p["source"]))
+    c = json.loads(json.dumps(lp))
+    c["steps"] += 1
+    if run_program(pr, c) is None:
+        fail("negative control: a changed do_until step count was not detected")
+    lp = next((p for p in d["programs"] if any(l["term"] != "always" for l in p["state_out"]["loop_stack"])), None)
+    if lp is not None:
+        c = json.loads(json.dumps(lp["state_out"]))
+        l = next(l for l in c["loop_stack"] if l["term"] != "always")
+        l["ending"] = not l["ending"]
+        if run_program(pr, lp, override_out=c) is None:
+            fail("negative control: a flipped loop `ending` was not detected")
+    if unenc:
+        print(f"note: {len(unenc)} programs hold an instruction the encoder rejects (never reachable through step): "
+              + ", ".join(sorted(set(unenc))[:12]))
+    if bad or pbad:
+        fail(f"ops: {bad} rows and {pbad} programs differ")
+    if len(unenc) > 30:
+        fail(f"too many unencodable programs ({len(unenc)})")
+    print("ops:", len(d["rows"]), "rows", json.dumps(counts), "|", len(d["programs"]) - len(unenc), "programs run",
+          json.dumps(pcounts), f"unencodable {len(unenc)}", "PASS")
+
+
+def cmd_asm(a):
+    root = Path(a.root)
+    rows = corpus_rows(root)
+    fx = root / "research/g21k/fixtures/probe_ext_words.tsv"
+    lines = [l.split("\t") for l in fx.read_text().splitlines() if l and not l.startswith("#")]
+    hdr = lines[0]
+    probe_rows = 0
+    for f in lines[1:]:
+        r = dict(zip(hdr, f))
+        text, word = r.get("text"), r.get("word") or r.get("linked")
+        if text and word and len(word) == 12:
+            rows.append(("probe_ext_words.tsv", text, word))
+            probe_rows += 1
+    pr = Probe(a.probe)
+    stats, errors, other, skipped = {}, [], [], 0
+    for src, text, word in rows:
+        if LABELLED.search(text) or "_out0" in text:
+            skipped += 1
+            continue
+        r = pr.ask(f"asmdec {word} {text}").split()
+        res = dict(zip(r[0::2], r[1::2]))
+        s = stats.setdefault(src, [0, 0])
+        if res["A"] == "ok":
+            if res["W"] != word.lower() or res["D"] != "ok" or res["F"] != "eq":
+                errors.append(f"{src}: {text!r} asm21k={word} lab-asm={res['W']} decode={res['D']} fields={res['F']}")
+            s[0] += 1
+        else:
+            s[1] += 1
+            if res["D"] == "ok":
+                other.append(f"{src}: {text!r} ({word})")
+    if probe_rows == 0:
+        fail("no probe_ext fixture rows read")
+    if errors:
+        print("\n".join(errors[:25]))
+        fail(f"asm: {len(errors)} disagreements")
+    # Rejected texts whose asm21k word lab::v13 decodes: asm21k accepted the text outside the TR (or as a probe-only
+    # P1 / short-loop form); the word is a valid encoding of some instruction. Printed for review, bounded.
+    for o in other[:40]:
+        print("note: rejected by lab-asm, word decodes:", o)
+    print("asm:", json.dumps(stats), f"skipped_labelled={skipped}", f"rejected_but_decodable={len(other)}", "PASS")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=("ops", "asm"))
+    ap.add_argument("--root", required=True)
+    ap.add_argument("--probe", required=True)
+    a = ap.parse_args()
+    (cmd_ops if a.cmd == "ops" else cmd_asm)(a)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

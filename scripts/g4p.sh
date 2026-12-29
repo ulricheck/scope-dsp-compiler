@@ -99,7 +99,12 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           research.g21k.probeext.consistency research.g21k.probeext.fields research.g21k.probeext.findings research.g21k.probeext.fixture research.g21k.probeext.probes
           module.cycles.probeext.dot module.cycles.probeext.forms module.cycles.probeext.modify module.cycles.probeext.mutation module.cycles.probeext.reject
           integration.probeext.asm integration.studio_kit.t3r3.rehearsal
-          integration.studio.t3r3.flags integration.studio.t3r3.model)
+          integration.studio.t3r3.flags integration.studio.t3r3.model
+          contract.v13 integration.v13.ops integration.v13.asm integration.studio.t3r3.flags_v13
+          decoder.v13.valid decoder.v13.invalid decoder.v13.sweep decoder.v13.v11_equiv decoder.v13.fixtures
+          assembler.v13.encode assembler.v13.text assembler.v13.fixture assembler.v13.corpus assembler.v13.cli
+          machine.v13.flags machine.v13.forms machine.v13.until machine.v13.brute machine.v13.v12same
+          oracle.v13.exact oracle.v13.second oracle.v13.repeat oracle.v13.coverage oracle.v13.equivalence oracle.v13.studio)
 for f in experimental/llvm-sharc/expected/module/*.s; do expected+=("llvm_sharc.module.asm.$(basename "$f" .s)"); done
 for cfg in Debug Release; do
   dir=build-g4p-${cfg,,}

@@ -20,6 +20,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+from v13form import v13_form  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).parent))
 from g3v10 import LABELLED, Probe, corpus_rows  # noqa: E402
 
 OPS_SHA256 = "fa6283809712c025f9c0747f2e348c01ce50e90649cfbdf34ae625c175467b35"
@@ -119,6 +122,8 @@ def cmd_asm(a):
             # x*: texts asm21k accepts outside the TR ranges (g21k REPORT, v0.11 section); lab-asm must reject them
             rows.append(("v11_mode1_words.tsv" if not r["source"].startswith("x") else "v11_mode1_departures", text, word))
     pr = Probe(a.probe)
+    pr13 = Probe(a.probe13) if getattr(a, "probe13", None) else None
+    n13 = 0
     stats, errors, skipped = {}, [], 0
     for src, text, word in rows:
         if LABELLED.search(text) or "_out0" in text:
@@ -134,6 +139,10 @@ def cmd_asm(a):
             if res["A"] == "ok":
                 errors.append(f"{src}: {text!r} out of range but accepted by lab-asm")
             continue
+        if res["A"] == "ok" and v13_form(pr13, word, text, res):
+            n13 += 1  # contract v0.13 form: rejected by lab::v11::decode, decoded by lab::v13 (v13form.py)
+            s[0] += 1
+            continue
         if res["A"] == "ok":
             if res["W"] != word.lower() or res["D"] != "ok" or res["F"] != "eq":
                 errors.append(f"{src}: {text!r} asm21k={word} lab-asm={res['W']} decode={res['D']} fields={res['F']}")
@@ -148,7 +157,7 @@ def cmd_asm(a):
     m1 = stats.get("v11_mode1_words.tsv", [0, 0])
     if m1[0] < 4:
         fail(f"too few MODE1 store fixtures accepted: {m1}")
-    print("asm:", json.dumps(stats), f"skipped_labelled={skipped}", "PASS")
+    print("asm:", json.dumps(stats), f"skipped_labelled={skipped}", f"v13_forms={n13}", "PASS")
 
 
 def main():
@@ -156,6 +165,7 @@ def main():
     ap.add_argument("cmd", choices=("ops", "asm"))
     ap.add_argument("--root", required=True)
     ap.add_argument("--probe", required=True)
+    ap.add_argument("--probe13", help="integration_v13probe: v0.13 forms (D-042) must decode there")
     a = ap.parse_args()
     {"ops": cmd_ops, "asm": cmd_asm}[a.cmd](a)
     return 0

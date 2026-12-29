@@ -687,3 +687,17 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   - decoder and assembler round-trip every v0.13 form; decode equals the asm21k fixtures for P2–P5.
   - Replaying the round 3 table on lab::v13 gives **no** flag difference (the 3 MM-002 rows now agree), and the
     form rows (t3_par, t3_modw, t3_cmov, t3_dot*) run on lab::v13 and reproduce the record.
+- **Lane results (2026-12-29):** decoder a688b70, assembler 0332fe4, machine e844b38, oracle e098a98 (lab.v13ops.v1,
+  12336 rows and 623 programs, sha256 f4d9add1…). Rulings A13-1…A13-6 and Q13-2 are in DOMAIN_V13 ("Rulings", F2, F2i,
+  F10); the lanes' readings of B1/B3 error order agree (machine and oracle independently).
+- **Coordinator decision:** `lab-asm --probe-ext` keeps accepting DO UNTIL bodies shorter than 3 instructions (the
+  PROBE-EXT P5 form, compared with asm21k); v0.13 normal mode rejects them. Probe kits only.
+- **Independence note:** the machine lane reported running, once and by mistake, a scratch script that imported oracle
+  modules; it failed at once, no oracle source was read and no result was used. Lane scratch files now live in
+  per-lane folders.
+- **Integration (coordinator):** `integration.v13.ops` (every oracle row through lab::v13::execute; 599 programs
+  through lab::v13::run from encoder-made words, the whole final Machine compared; 24 programs hold instructions the
+  decoder can never produce and are only listed), `integration.v13.asm` (asm21k corpora and probe_ext words through
+  lab-asm and lab::v13::decode), `integration.studio.t3r3.flags_v13` (round 3 on lab::v13: 1227 flags and 200 values
+  equal, no difference and no unknown flag; only t3_mffl prec_ovf's written overflowing product stays outside). The
+  frozen v9–v11 asm checks route the v0.13 words (8/10/10) to lab::v13 (`--probe13`, integration/v13form.py).

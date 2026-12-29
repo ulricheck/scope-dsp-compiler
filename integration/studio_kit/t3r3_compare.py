@@ -23,6 +23,11 @@ import sys
 from pathlib import Path
 
 ROOT, LABASM, PROBE, OBS = sys.argv[1:5]
+# --contract 13 (D-042): replay on lab::v13 (integration/v13probe). MM-002 is fixed and BTST is lifted there, so the only
+# expected difference left is the written overflowing product of t3_mffl prec_ovf (still outside the contract).
+V13 = "--contract" in sys.argv and sys.argv[sys.argv.index("--contract") + 1] == "13"
+LAB = "lab::v13" if V13 else "lab::v12"
+NAME = "integration.studio.t3r3.flags_v13" if V13 else "integration.studio.t3r3.flags"
 # The differences the round 3 record shows (HARDWARE-VALIDATION.md, round 3). Any other difference fails.
 EXPECTED = {
     # MM-002: ASHIFT SV. TR pp. B-65..B-68 say "set if shifted left by more than 0" (lab::v12 follows it); the card
@@ -35,6 +40,8 @@ EXPECTED = {
     "t3_mffl prec_ovf: lab::v12 does not run 'F1 = F0 * F4, F2 = F8 + F12, F3 = F8 - F12;'",
 }
 LIST = "--list" in sys.argv
+if V13:
+    EXPECTED = {"t3_mffl prec_ovf: lab::v13 does not run 'F1 = F0 * F4, F2 = F8 + F12, F3 = F8 - F12;'"}
 MODULES = ("t3_shfl", "t3_btfl", "t3_fdfl", "t3_fixfl", "t3_alufl", "t3_mffl")
 LAB_BITS = ["az", "av", "an", "ac", "as", "ai", "af", "mn", "mv", "mu", "mi",
             "aus", "avs", "aos", "ais", "mos", "mvs", "mus", "mis", "sv", "sz", "ss"]   # DOMAIN_V10 §5 order
@@ -132,8 +139,8 @@ def main() -> int:
             if s[0] == "op":
                 res = v.run(s[2], regs, st, unk)
                 if res is None:
-                    tally["lab::v12 does not run the step"] += 1
-                    diffs.append(f"{m} {tag}: lab::v12 does not run {s[1]!r}")
+                    tally[f"{LAB} does not run the step"] += 1
+                    diffs.append(f"{m} {tag}: {LAB} does not run {s[1]!r}")
                     ok = False
                     break
                 regs, st, unk = res
@@ -146,12 +153,12 @@ def main() -> int:
                     if unk >> b & 1:
                         unknown[f"{f}={cv}"] += 1
                         unk_rows.append(f"{m} {tag} {abi[m][s[1]]}: {f}={cv}")
-                        tally["flag unknown in lab::v12"] += 1
+                        tally[f"flag unknown in {LAB}"] += 1
                     elif (st >> b & 1) == cv:
                         tally["flag equal"] += 1
                     else:
                         tally["flag DIFF"] += 1
-                        diffs.append(f"{m} {tag} {abi[m][s[1]]}: {f} card {cv} lab::v12 {st >> b & 1}")
+                        diffs.append(f"{m} {tag} {abi[m][s[1]]}: {f} card {cv} {LAB} {st >> b & 1}")
             elif s[0] == "reg":
                 if regs.get(f"R{s[2]}") is None or not ok:
                     continue
@@ -159,7 +166,7 @@ def main() -> int:
                     tally["value equal"] += 1
                 else:
                     tally["value DIFF"] += 1
-                    valdiff.append(f"{m} {tag} {abi[m][s[1]]}: card {card[s[1]]:08x} lab::v12 {regs['R' + str(s[2])]:08x}")
+                    valdiff.append(f"{m} {tag} {abi[m][s[1]]}: card {card[s[1]]:08x} {LAB} {regs['R' + str(s[2])]:08x}")
             elif s[0] == "stky":
                 c = card[s[1]]
                 if prev_stky is not None:
@@ -176,20 +183,20 @@ def main() -> int:
     if LIST:
         for u in unk_rows:
             print("UNKNOWN " + u)
-        print("unknown in lab::v12, card values: " + ", ".join(f"{k} x{n}" for k, n in sorted(unknown.items())))
-    print("integration.studio.t3r3.flags: " + ", ".join(f"{k} {n}" for k, n in sorted(tally.items())))
+        print(f"unknown in {LAB}, card values: " + ", ".join(f"{k} x{n}" for k, n in sorted(unknown.items())))
+    print(f"{NAME}: " + ", ".join(f"{k} {n}" for k, n in sorted(tally.items())))
     got = set(diffs) | set(valdiff)
     if got != EXPECTED or len(diffs) + len(valdiff) != len(got):
         for d in sorted(got - EXPECTED):
             print("UNEXPECTED " + d)
         for d in sorted(EXPECTED - got):
             print("MISSING " + d)
-        print("integration.studio.t3r3.flags: FAIL")
+        print(f"{NAME}: FAIL")
         return 1
     if tally["flag equal"] < 1000 or tally["value equal"] < 150:
-        print("integration.studio.t3r3.flags: FAIL (too few comparisons)")
+        print(f"{NAME}: FAIL (too few comparisons)")
         return 1
-    print("integration.studio.t3r3.flags: PASS")
+    print(f"{NAME}: PASS")
     return 0
 
 

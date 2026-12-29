@@ -1541,3 +1541,11 @@ Merged through `integration/g2` into main at this commit.
 - `integration.studio.t3r3.model`: HV-par, HV-modwrap, HV-condmove, HV-lcnt, HV-dot settled (33 rows).
 - Details: HARDWARE-VALIDATION.md, T3 round 3. Next (owner decision): contract v0.13 = MM-002 fix plus the
   observed flags and forms.
+
+## 2026-12-29 · Contract v0.13 (D-042): INTEGRATED (gate pending at commit time)
+
+- DOMAIN_V13 + contract_v13.hpp: MM-002 fixed (ashift sv = overflow), observed flag rules F1–F11 (F2i unknown), forms
+  B1 conditional jump_pc6 with compute, B2 MODIFY, B3 conditional Type 3, B4 DO UNTIL with the observed e−2 timing.
+- Lanes: decoder a688b70, assembler 0332fe4, machine e844b38, oracle e098a98. Rulings A13-1…A13-6, Q13-2.
+- Round 3 on lab::v13: no flag difference, no unknown flag (`integration.studio.t3r3.flags_v13`).
+- Open: HV-ashi, HV-ashsv0, HV-mvneg, HV-condL, HV-cb7 (DOMAIN_V13 §7); P1 stays probe-only.
