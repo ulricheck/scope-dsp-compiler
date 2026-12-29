@@ -276,6 +276,9 @@ if(TARGET lab_assembler AND TARGET lab_machine AND EXISTS "${PROJECT_SOURCE_DIR}
   add_executable(integration_v11probe v11probe.cpp)
   target_link_libraries(integration_v11probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
   target_compile_options(integration_v11probe PRIVATE -Wall -Wextra -Werror)
+  add_executable(integration_v12probe v12probe.cpp)  # D-039 (lab::v12, machine lane)
+  target_link_libraries(integration_v12probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_options(integration_v12probe PRIVATE -Wall -Wextra -Werror)
   add_executable(integration_v10probe v10probe.cpp)
   target_link_libraries(integration_v10probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
   target_compile_options(integration_v10probe PRIVATE -Wall -Wextra -Werror)
@@ -446,3 +449,16 @@ endif()
 add_test(NAME integration.studio.t3r2.model
          COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r2_model.py
                  ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r2-20261229-094758.tsv)
+
+# Contract v0.12 (D-039): the T3 observed tables and the T2 table replayed on lab::v12.
+if(TARGET lab-asm AND TARGET integration_v11probe AND TARGET integration_v12probe AND TARGET lab_module_encode)
+  add_test(NAME integration.studio.t3.replay_v12
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/replay_t3_v12.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v11probe>
+                   $<TARGET_FILE:integration_v12probe> ${CMAKE_CURRENT_BINARY_DIR}/replay_t3_v12)
+  add_test(NAME integration.studio.t2.replay_v12
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/replay_v11.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v12probe>
+                   ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t2-20261228-182048.tsv ${CMAKE_CURRENT_BINARY_DIR}/replay_t2_v12)
+  set_tests_properties(integration.studio.t3.replay_v12 integration.studio.t2.replay_v12 PROPERTIES TIMEOUT 900)
+endif()

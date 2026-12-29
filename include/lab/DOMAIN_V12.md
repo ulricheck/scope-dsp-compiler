@@ -123,10 +123,11 @@ All arithmetic on 32-bit words; x = R[rx], z = the old R[rn] for OR forms.
 
 ## 4. Text encodings
 
-- **Runner state field** `UNK` lists the unknown flags by their Status field names, comma-separated.
-  - In input, `UNK=` may be absent (all known) or `-` (none), else names such as `UNK=an,av,avs`.
-  - Output lines print `UNK=` only when the list is not empty, so v0.11 consumers keep working.
-  - Field names, in Status order: az av an ac as ai af mn mv mu mi aus avs aos ais mos mvs mus mis sv sz ss.
+- **Runner state field** `UNK=HEX6` (integration probes): the unknown set as a bitmask in the `st=` bit
+  order of DOMAIN_V10 §5 (bit 0 az … bit 21 ss).
+  - Absent means all known. Output lines print `UNK=` only when it is nonzero, so v0.11 consumers keep
+    working.
+  - Field names, in that order: az av an ac as ai af mn mv mu mi aus avs aos ais mos mvs mus mis sv sz ss.
 - **Oracle ops schema lab.v12ops.v1:** lab.v11ops.v1 plus an `unknown` list (names) in `in` and in
   `result`. Error rows as before.
   - **Coverage:**
