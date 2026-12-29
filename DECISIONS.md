@@ -572,3 +572,30 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   - HV-tie at RND32 = 1: that would need MODE1 to be changed inside a module.
   - These need round 3 (a probe-only assembler extension).
 - **Operator and target:** sharc-lab-verification01, DSP 3 only, abort criteria as in TRIAL-NOOP.md §5.
+
+**D-039 · 2026-12-29 · Contract v0.12: the T3-observed values, with unknown flags (owner).**
+- Owner instruction: "go ahead with contract v0.12".
+- **Scope:** DOMAIN_V12.md and contract_v12.hpp.
+  - Lifted domains L1–L10, each limited to what T3 rounds 1/2 observed:
+    - register-count shifts, bit ops and field ops for every Ry (T3-S1/B1/F1);
+    - FIX/TRUNC to ±2³¹ (0xFFFFFFFF / 0x80000000, T3-X1);
+    - TRUNC of −1 < v < 0 (0);
+    - exact zero sums (+0), −0 products and discarded overflowing products, under RND32 = 0;
+    - Type 3 with M = L;
+    - Type 4 circular postmodify.
+  - **No new forms or encodings.** Decoder, assembler, llvm and module lanes are unaffected.
+- **Unknown flags (new state `Machine::unknown`):** flags the card did not show (sv on the lifted shifter
+  cases, av/an/avs at +2³¹, mn of −0, the multiplier flags of a discarded product) are unknown, never
+  guessed.
+  - A condition whose outcome depends on an unknown flag is `unsupported_state`. This generalises the
+    v0.3/v0.8 `unsupported_state` condition rules.
+  - Chosen over leaving these forms excluded: the values are OBS, and soundness is kept.
+- **Not lifted:** immediate shifter forms, btst outside V10, |FIX| > 2³¹, −0 operands, RND32 = 1 variants,
+  M = −L, I7 postmodify.
+- **Lanes:** machine (lab::v12) and oracle (lab.v12ops.v1, independent).
+- **Acceptance:**
+  - lab::v12 equals the oracle on every row.
+  - v0.11 equivalence holds (DOMAIN_V12 §5).
+  - Replaying both T3 observed tables on lab::v12 reproduces every row it supports, and every
+    lifted-case row is supported.
+- **Uncertainty:** the FIX overflow value is not yet checked against the TR (no manuals on this host).
