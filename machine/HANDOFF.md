@@ -1674,7 +1674,7 @@ Observations only, each with a minimal example in NOTES_V7.md:
 
 ## Commands
 
-    cd /home/ecku/projects/sharc-lab-workers/machine
+    cd <worktree>
     LAB_JOBS=4 bash scripts/test.sh                                   # Debug, ./build, gcc-13
     rm -rf build-release
     CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
@@ -1755,3 +1755,18 @@ Observations only, each with a minimal example in NOTES_V7.md:
 - Results (TEST, 2026-12-29, g++-13): Debug `LAB_JOBS=4 bash scripts/test.sh` 529/529 passed, 0 failed
   (482 s); clean Release build-release 529/529 passed, 0 failed (240 s); 20 environment skips in each
   (module upstream/fork, studio_kit rehearsals), no compiler warnings; all 12 machine.v12.* pass.
+
+## v0.12 fix: `_i` bit ops wrongly lifted (integration.v12.ops, 13 of 6497 rows)
+
+- Bug: bclr_i / bset_i / btgl_i with p = s8(DATA8) < 0 returned ok; §2 keeps the V10 domain for every
+  `_i` form. Fixed in execute_v12.cpp `shifter()`. Minimal example: `bset_i rn=2 rx=0 imm=fff`,
+  MODE1 = 0, R0 = 0x12345678 → unsupported_number.
+- Tests: machine.v12.lifted (bclr_i / bset_i / btgl_i / btst_i, p = −1 and −128 rejected; 0, 31, 32, 127
+  accepted); machine.v12.v11same draws the `_i` bit ops and fails on any `_i` result that differs from
+  v0.11 where v0.11 rejects. Mutant M16 (revert the fix) is caught by lifted and v11same. Why it was
+  missed: NOTES_V12.md "Bug found by integration.v12.ops".
+- Publication cleanup: the `cd` path in the v0.12 commands is now `cd <worktree>`; no other `/home/` or
+  `~/` path in machine/ besides the documented `~/sharc-manuals` location.
+- Results (TEST, 2026-12-29, g++-13): Debug `LAB_JOBS=4 bash scripts/test.sh` 529/529 passed, 0 failed;
+  clean Release build-release 529/529 passed, 0 failed; 20 environment skips each, no compiler warnings;
+  all 12 machine.v12.* pass.

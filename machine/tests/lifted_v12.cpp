@@ -138,6 +138,24 @@ void l2() {
         ++failures;
       }
     }
+  // Not lifted: the *_i bit ops keep 0 <= p <= 127 (DATA8 = s8; integration.v12.ops finding).
+  for (const Op op : {Op::bclr_i, Op::bset_i, Op::btgl_i, Op::btst_i})
+    for (const std::uint32_t imm : {0xfffu, 0xf80u, 0x000u, 0x01fu, 0x020u, 0x07fu}) {
+      Machine m = machine();
+      m.r[1] = 0x12345678u;
+      Instruction i; i.op = op; i.rn = op == Op::btst_i ? 0u : 3u; i.rx = 1; i.imm = imm;
+      const bool neg = imm >= 0x80u;
+      const Error e = EXEC(m, i);
+      MT12_ERR(e, neg ? Error::unsupported_number : Error::ok);
+      if (e == Error::ok) {
+        const unsigned p = imm & 0x7fu;
+        MT12_CHECK(none(m.unknown) && m.status.sv == (p > 31u));
+        if (op != Op::btst_i) {
+          const std::uint32_t b = p <= 31u ? 1u << p : 0u;
+          MT12_CHECK(m.r[3] == (op == Op::bclr_i ? 0x12345678u & ~b : op == Op::bset_i ? 0x12345678u | b : 0x12345678u ^ b));
+        }
+      }
+    }
   // Not lifted: btst_r outside 0..127, and the *_i forms keep their V10 domain.
   {
     Machine m = machine();

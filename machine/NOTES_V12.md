@@ -182,3 +182,20 @@ Where a point was open I implemented the conservative reading (reject or unknown
 | M13 L7 mn known 0 | lifted |
 | M14 L5 TRUNC of −1 < v < 0 still rejected | static_assert |
 | M15 L4 avs left unchanged | lifted, unknown |
+| M16 the `*_i` bit ops (bclr_i, bset_i, btgl_i) lifted for p < 0 (the integration.v12.ops finding) | lifted, v11same (after the fix below) |
+
+### Bug found by integration.v12.ops (fixed)
+
+`shifter()` rejected an out-of-V10 bit position only for btst; bclr_i / bset_i / btgl_i with
+DATA8 = 0xff (p = −1) or 0x80 (p = −128) returned ok, but §2 does not lift the `_i` forms. Fixed: the
+bit-op case now rejects `!v10` for btst and for every `_i` form, as the shift and field cases do.
+Example: `bset_i rn=2 rx=0 imm=fff`, R0 = 0x12345678 → `unsupported_number` (v0.11, oracle, and now v0.12).
+Why the tests missed it:
+- machine.v12.lifted checked the `_i` shift and field forms, but not the `_i` bit ops;
+- machine.v12.v11same and the v11vec / v10vec adapters accept any v12 result where v0.11 returns
+  unsupported_*, because §5 allows lifted cases there, so a wrong lift was counted as "lifted";
+- the v11same F_BIT family drew only `_r` ops.
+Added: `_i` bit-op vectors in machine.v12.lifted (p = −1, −128 rejected; p = 0, 31, 32, 127 accepted,
+with values and sv); the F_BIT family now also draws bclr_i / bset_i / btgl_i; and v11same now fails if
+an `_i` shifter form gets a different result in v12 than in v0.11 where v0.11 rejects it (no `_i` form
+is lifted).
