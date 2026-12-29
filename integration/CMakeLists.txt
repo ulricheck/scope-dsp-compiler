@@ -462,3 +462,11 @@ if(TARGET lab-asm AND TARGET integration_v11probe AND TARGET integration_v12prob
                    ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t2-20261228-182048.tsv ${CMAKE_CURRENT_BINARY_DIR}/replay_t2_v12)
   set_tests_properties(integration.studio.t3.replay_v12 integration.studio.t2.replay_v12 PROPERTIES TIMEOUT 900)
 endif()
+
+# Contract v0.12 (D-039): every lab.v12ops.v1 oracle row through lab::v12 (integration/v12probe).
+if(TARGET integration_v12probe AND TARGET integration_v11probe)
+  add_test(NAME integration.v12.ops
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v12.py ops --root ${PROJECT_SOURCE_DIR}
+                   --probe $<TARGET_FILE:integration_v12probe> --probe11 $<TARGET_FILE:integration_v11probe>)
+  set_tests_properties(integration.v12.ops PROPERTIES TIMEOUT 900)
+endif()
