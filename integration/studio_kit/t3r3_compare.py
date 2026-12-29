@@ -159,7 +159,7 @@ def main() -> int:
                     tally["value equal"] += 1
                 else:
                     tally["value DIFF"] += 1
-                    valdiff.append(f"{m} {tag} {abi[m][s[1]]}: card {card[s[1]]:08x} lab::v12 {regs[f"R{s[2]}"]:08x}")
+                    valdiff.append(f"{m} {tag} {abi[m][s[1]]}: card {card[s[1]]:08x} lab::v12 {regs['R' + str(s[2])]:08x}")
             elif s[0] == "stky":
                 c = card[s[1]]
                 if prev_stky is not None:
