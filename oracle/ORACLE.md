@@ -1795,7 +1795,7 @@ probe sources integration/studio_kit/t3r3/*.s and t3r3_model.py (for the probe b
 
 ~~~bash
 python3 -I -B oracle/generate_v13.py --seed 21065 --count 1024 | sha256sum
-# d8acb37067b0e496c891d2598a973c61738be8feea93be23c974b354907f40b2  (12198 rows, 623 programs)
+# f4d9add1486376b5e89a9499ce9547e5a767063afd5ff522964b3cc5a0c3e302  (12336 rows, 623 programs)
 ~~~
 
 ### Format
@@ -1823,7 +1823,7 @@ python3 -I -B oracle/generate_v13.py --seed 21065 --count 1024 | sha256sum
 Rows (tag): `hand` (61, asserted, including the I after MODIFY / postmodify and one row per A13-1, A13-2, A13-6); F rules `F<k>:<side>`; not
 changed `nc:*`; `B2:<case>`; `B3:<cond>:<true|false|unknown|unsupported>[:<DAG case>]`; `obs:t3r3` (the
 round 3 flag probes as chained rows); `v12:<tag>` (every lab.v12ops.v1 row of oracle/v12/ops.json under
-v0.13, except the 18 rows on the open point Q13-2); `draw` (count rows, SplitMix64 of
+v0.13, all 6497); `draw` (count rows, SplitMix64 of
 seed ^ 0x5631330000000000, round robin over shift, bit, field, fix, mul0, prec, modify, cmove).
 
 - F1 ashift_r: 11 words × 22 counts (n = 1…256, 2³¹ − 1, 0, −1…−2³¹) under MODE1 0 and 0x14FC:
@@ -1838,7 +1838,9 @@ seed ^ 0x5631330000000000, round robin over shift, bit, field, fix, mul0, prec, 
 - F8: FIX/TRUNC of 2³¹ − ½, ±2³¹, −(2³¹ − ½) and neighbours, with avs/ais 0, 1 and unknown, under three
   MODE1 values; the side (`F8:pos`/`neg`/`inside`) is taken from the result word. BY forms: `F8`.
 - F9: −0 products (mul_f32, multifunction written and discarded), `F9:rnd32_1` still rejected.
-- F10: positive and negative discarded overflowing products with MUL STKY 0, 1, unknown; `F10:rnd32_1`.
+- F10: positive and negative discarded overflowing products with MUL STKY 0, 1, unknown; `F10:neg:q13_2`
+  (ruling Q13-2: negative product with mus/mis known 0 or mixed; the v0.12 L8 rule, a known 0 becomes
+  unknown); `F10:rnd32_1`.
 - F11: 5 + (−5), −5 + 5, the dual-form zero difference (OBS) and other zero sums (HYP).
 - nc: the other `_i` forms (lshift_i, or_lshift_i, rot_i keep V10), rot, FIX above 2³¹, −0 operands, RND32 = 1 L6-L8,
   the overflowing product written, M = −L, I7 postmodify.
@@ -1882,9 +1884,10 @@ A13-1 or_ashift_r sv unknown for n ≤ −32 (was Q13-1); A13-2 F2i (ashift_i / 
 n > 0; was Q13-5); A13-3 e < P + 3 incl. e ≤ P bad_sequence at the V7 e ≤ P position (was Q13-3, Q13-4);
 A13-4 the test after MODE1, canonical, pc bound and fetch, before the instruction's checks (as R13-4);
 A13-5 ignored input loop fields, invalid term unsupported_state at the test, no test with a slot pending;
-A13-6 unused modify / do_until fields.
+A13-6 unused modify / do_until fields. Q13-2 (c830698): a negative discarded overflowing product keeps
+the v0.12 L8 rule (mn mv mu mi unknown; mvs mus mis unknown unless already 1).
 
-### Readings (implemented; see HANDOFF.md for the open question Q13-2)
+### Readings (implemented; no open question after ruling Q13-2)
 
 - R13-1 (B3): bad_register (rn > 15, ireg > 7, mreg > 7) before the condition; the condition before every
   DAG check, I7 included, so a false condition with I7 is ok and does nothing ("a false condition never
@@ -1915,6 +1918,6 @@ A13-6 unused modify / do_until fields.
   (ast feature_version), seeds, prefix, the v0.12 hash unchanged, bad arguments.
 - oracle.v13.coverage: each F side recomputed from the inputs, the A13 ruling programs, MM-002 and or_ashift changes against
   v12_exact, F8/F10 values, the not-changed list against v12_exact, B2/B3/B1/B4 items, error classes.
-- oracle.v13.equivalence: DOMAIN_V13 §6 (F2i included) on the 6479 comparable lab.v12ops.v1 rows.
+- oracle.v13.equivalence: DOMAIN_V13 §6 (F2i included) on all 6497 lab.v12ops.v1 rows.
 - oracle.v13.studio: the round 3 inputs, every known flag (2000+ comparisons) and value on both halves,
   the §1 OBS cells, the form programs' outputs and the DO UNTIL pass counts.

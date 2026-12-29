@@ -11,8 +11,8 @@ import unittest
 from common_v13 import ORACLE, ROWS_FILE, gen_v13, run_script
 from test_v12_repeat import SHA as V12_SHA
 
-SHA = "d8acb37067b0e496c891d2598a973c61738be8feea93be23c974b354907f40b2"
-ROWS, PROGRAMS = 12198, 623
+SHA = "f4d9add1486376b5e89a9499ce9547e5a767063afd5ff522964b3cc5a0c3e302"
+ROWS, PROGRAMS = 12336, 623
 FILES = ("v13_exact.py", "generate_v13.py", "tests/v13_second.py", "tests/common_v13.py",
          "tests/test_v13_exact.py", "tests/test_v13_second.py", "tests/test_v13_repeat.py",
          "tests/test_v13_coverage.py", "tests/test_v13_equivalence.py", "tests/test_v13_studio.py")

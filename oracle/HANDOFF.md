@@ -1647,8 +1647,8 @@ and unk:sticky_known1 rows.
 
 # Oracle handoff (contract v0.13: lab.v13ops.v1)
 
-- Base commit: 75ae906 (main merged into lab/oracle twice: 5627bc4 DOMAIN_V13 / contract_v13.hpp / D-042,
-  then 75ae906 rulings A13-1…A13-6 and F2i), on top of the v0.12 oracle 4ce0098.
+- Base commit: c830698 (main merged into lab/oracle: 5627bc4 DOMAIN_V13 / contract_v13.hpp / D-042,
+  75ae906 rulings A13-1…A13-6 and F2i, c830698 ruling Q13-2), on top of the v0.12 oracle 4ce0098.
 - Paths changed: oracle/ only. New: v13_exact.py, generate_v13.py, v13/ops.json, tests/v13_second.py,
   tests/common_v13.py, tests/test_v13_{exact,second,repeat,coverage,equivalence,studio}.py. Modified:
   CMakeLists.txt (CTest oracle.v13.*), ORACLE.md (section "Contract v0.13"), HANDOFF.md.
@@ -1671,11 +1671,11 @@ ctest --test-dir build -R '^oracle\.v13\.' --output-on-failure
 
 2026-12-29, Ubuntu 24.04, GCC 13, Python 3.11.15 (CMake) and 3.12.3.
 
-- lab.v13ops.v1: oracle/v13/ops.json, 12198 rows and 623 programs,
-  sha256 d8acb37067b0e496c891d2598a973c61738be8feea93be23c974b354907f40b2, byte-identical under 3.11 and 3.12.
-- Rows: hand 61; F1 484, F2 484, F2i 72, F3 968, F4 480, F5 160, F6 300, F7 60, F8 276, F9 93, F10 312, F11 14;
-  nc (not changed) 301; B2 148; B3 232; obs:t3r3 250; v12 slice 6479 (of 6497; 18 on the open point
-  Q13-2); draw 1024.
+- lab.v13ops.v1: oracle/v13/ops.json, 12336 rows and 623 programs,
+  sha256 f4d9add1486376b5e89a9499ce9547e5a767063afd5ff522964b3cc5a0c3e302, byte-identical under 3.11 and 3.12.
+- Rows: hand 61; F1 484, F2 484, F2i 72, F3 968, F4 480, F5 160, F6 300, F7 60, F8 276, F9 93, F10 432 (F10:neg:q13_2 80), F11 14;
+  nc (not changed) 301; B2 148; B3 232; obs:t3r3 250; v12 slice 6497 (all, the 18 former Q13-2 rows
+  included); draw 1024.
 - Programs: B4 427 (flag at e − 4 … e in 3/4/5-instruction bodies 270, other conditions 108, nesting 9,
   unknown/known at the test 5, errors and limits 35), B1 136, obs:t3r3 26, ruling pins 34 (A13-3 9,
   A13-4 6, A13-5 10, A13-6 9).
@@ -1684,7 +1684,7 @@ ctest --test-dir build -R '^oracle\.v13\.' --output-on-failure
   : 100% tests passed, 0 failed out of 566 (oracle.v13.* included; skips are the hardware/rehearsal tests).
 - Second method: agrees with the primary on every row and every program; two mutations (v0.12 ashift sv;
   the DO UNTIL test after e − 2) are detected.
-- Equivalence (§6) holds on all 6479 comparable v0.12 rows; the only differences are the listed F flags
+- Equivalence (§6) holds on all 6497 v0.12 rows; the only differences are the listed F flags
   (MM-002 in both directions, or_ashift_r and F2i sv known → unknown, unknown → known for F3/F4/F6/F8-F10), and the
   only v0.12 rejection v0.13 lifts on those rows is btst_r (F5).
 
@@ -1708,13 +1708,12 @@ ctest --test-dir build -R '^oracle\.v13\.' --output-on-failure
   bad_sequence before the loop-stack, PC-stack and nesting checks; `A13-3:*`); A13-4 (`A13-4:*`, as my
   R13-4 order); A13-5 (`A13-5:*`); A13-6 (`A13-6:*`, hand rows: modify ignores rn…imm, cond/dag unsupported).
 
-## Question for the coordinator (open; not emitted; minimal example)
+## Ruling Q13-2 applied (c830698)
 
-- **Q13-2 (F10, negative discarded overflowing product, mus/mis):** "mus, mis: unchanged (HYP: mu = mi = 0
-  contribute 0)" — for a negative product mu/mi stay unknown, so does "unchanged" mean "not changed by
-  the op" or "v0.12 rule unchanged (unknown unless 1)"? Example: F0 = 0xFF000000 (−2¹²⁷), F4 = 2.0,
-  F8 = F12 = 1.0, STKY mus = mis = 0 known, `F8 = F0 * F4, F8 = F8 + F12`: mus after = 0 or unknown?
-  (Equal when the flag is already 1 or unknown; only the known-0 case is skipped: 18 v0.12 rows.)
+A negative discarded overflowing product keeps the v0.12 L8 rule: mn, mv, mu, mi unknown; mvs, mus, mis
+unknown unless already 1 (a known 0 becomes unknown). Emitted: the 18 v0.12 rows held back before, and
+`F10:neg:q13_2` (80 rows: mus/mis known 0, mvs known 0, mixed known/unknown, all other stickies 1), next
+to `F10:neg` (known 1, unknown). No open question remains.
 
 ## Readings (implemented; ORACLE.md "Contract v0.13", R13-1…R13-8)
 
@@ -1737,7 +1736,7 @@ None.
 
 ## Next check
 
-Coordinator: rule on Q13-2, then run lab.v13ops.v1 against lab::v13 (machine lane) on rows and
+Coordinator: run lab.v13ops.v1 against lab::v13 (machine lane) on rows and
 programs, comparing `unknown` as well as values, in particular the F2/F6 unknown rows, the F10 sticky
 cases, B3 false-with-failing-DAG rows and the B4 `partial` / `unknown_at_test` programs (state of the
 failing step) and the A13-* ruling programs.

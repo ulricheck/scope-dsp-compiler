@@ -53,7 +53,7 @@ class CoverageV13(unittest.TestCase):
                 "F3": {"F3:pos", "F3:nle0", "F3:pos:big", "F3:nle0:big"}, "F4": {"F4:in", "F4:out"},
                 "F5": {"F5:inside", "F5:lifted"}, "F6": {"F6:len_ge1", "F6:len0_le32", "F6:len0_gt32"},
                 "F7": {"F7:inside", "F7:unknown"}, "F8": {"F8:pos", "F8:neg", "F8:inside", "F8"},
-                "F9": {"F9:lifted", "F9:inside", "F9:rnd32_1"}, "F10": {"F10:pos", "F10:neg", "F10:rnd32_1"},
+                "F9": {"F9:lifted", "F9:inside", "F9:rnd32_1"}, "F10": {"F10:pos", "F10:neg", "F10:neg:q13_2", "F10:rnd32_1"},
                 "F11": {"F11:obs", "F11:hyp"}}
         for k, tags in want.items():
             self.assertEqual(self.tags(k + ":") | ({k} & set(self.by)), tags, k)
@@ -130,8 +130,15 @@ class CoverageV13(unittest.TestCase):
             self.assertEqual(u & {"mn", "mv", "mu", "mi"}, set(), r)
             for f in ("mus", "mis"):
                 self.assertEqual(f in u, f in r["in"]["unknown"], r)
-        for r in self.by["F10:neg"]:
-            self.assertEqual(set(r["result"]["unknown"]) >= {"mn", "mv", "mu", "mi"}, True, r)
+        for r in self.by["F10:neg"] + self.by["F10:neg:q13_2"]:      # ruling Q13-2: v0.12 L8 unchanged
+            u, st_in = set(r["result"]["unknown"]), int(r["status_in"], 16)
+            self.assertTrue(u >= {"mn", "mv", "mu", "mi"}, r)
+            for f in ("mvs", "mus", "mis"):
+                one = bool(st_in & v13.B[f]) and f not in r["in"]["unknown"]
+                self.assertEqual(f in u, not one, (f, r))
+                self.assertEqual(bool(int(r["status_out"], 16) & v13.B[f]), one, (f, r))
+        self.assertTrue(any(not int(r["status_in"], 16) & v13.B["mus"] and "mus" not in r["in"]["unknown"]
+                            for r in self.by["F10:neg:q13_2"]))
         for r in self.by["F10:rnd32_1"] + self.by["F9:rnd32_1"]:
             if r["status"] == "ok":                   # not an L7 / L8 case under RND32 = 1 (x flushed)
                 self.assertNotIn("mn", r["result"]["unknown"])

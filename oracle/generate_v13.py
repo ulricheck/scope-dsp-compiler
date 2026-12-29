@@ -356,8 +356,13 @@ def cov_prec():
                                   (B["mis"], B["mus"]), (ALL & ~(v13.ALU_ASTAT | v13.MUL_ASTAT), 0)):
                         rows.append(mf_row(op, xm, ym, ONE, ONE5, mode1, f"F10:{side or 'pos'}", st=st, unk=u, rn=rn))
                 for xm, ym in negs:
-                    for st, u in ((known1, 0), (B["mus"], B["mis"]), (0, known1), (known1 | B["mvs"], 0)):
-                        rows.append(mf_row(op, xm, ym, ONE, ONE5, mode1, f"F10:{side or 'neg'}", st=st, unk=u, rn=rn))
+                    # ruling Q13-2: mus, mis known 0, known 1, unknown, mixed (the v0.12 L8 rule)
+                    for st, u, q in ((known1, 0, ""), (B["mus"], B["mis"], ""), (0, known1, ""),
+                                     (known1 | B["mvs"], 0, ""), (0, 0, ":q13_2"), (B["mvs"], 0, ":q13_2"),
+                                     (B["mus"], 0, ":q13_2"), (0, B["mus"], ":q13_2"),
+                                     (ALL & ~(v13.ALU_ASTAT | v13.MUL_ASTAT | known1), 0, ":q13_2")):
+                        tag = f"F10:{side}" if side else f"F10:neg{q}"
+                        rows.append(mf_row(op, xm, ym, ONE, ONE5, mode1, tag, st=st, unk=u, rn=rn))
             rows.append(mf_row(op, BIG, BIG, ONE, ONE5, mode1, "nc:overflow_written"))
     return rows
 
@@ -1082,10 +1087,6 @@ def draw_row(rng, kind):
         def big():
             return ((rng.below(2) << 31) | (rng.between(190, 254) << 23) | rng.below(1 << 23), rng.below(256))
         xm, ym = big(), big()
-        if (xm[0] ^ ym[0]) & SIGN:
-            for f in ("mus", "mis"):                     # Q13-2: a negative product needs mus, mis not known 0
-                if not (st | u) & B[f]:
-                    st |= B[f]
         xa, ya = g12.draw_f40_near(rng, rng.between(1, 1000)), g12.draw_f40_near(rng, -rng.between(1, 1000))
         rn = (9, 9, 10, 1)[rng.below(4)] if op == "mf_mul_addsub" else (9, 9, 1)[rng.below(3)]
         return mf_row(op, xm, ym, xa, ya, mode1, "draw", st=st, unk=u, cond=cond, rn=rn)

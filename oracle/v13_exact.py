@@ -39,7 +39,7 @@ s6, s24, s32 = v6.s6, v6.s24, v10.s32
 
 class Ambiguous(v12.Ambiguous):
     """DOMAIN_V13 does not settle the outcome (oracle/HANDOFF.md, "Contract v0.13",
-    question Q13-2). Never emitted as a row."""
+    questions; none open after ruling Q13-2). Never emitted as a row."""
 
 
 # ---------------------------------------------------------------- Part A: shifter (F1-F7)
@@ -166,11 +166,7 @@ def multifunction(op, xm, ym, xa, ya, rnd, st, unk, overlap):
     if not neg:
         # F10, positive product: mn = 0, mv = 1, mu = mi = 0; mvs unknown unless 1; mus, mis unchanged
         return parts, v3.upd(so, MUL_ASTAT, B["mv"]), 0, B["mvs"]
-    for f in ("mus", "mis"):
-        if not (st | unk) & B[f]:
-            raise Ambiguous("Q13-2: mus/mis after a negative discarded overflowing product, flag known 0 "
-                            "('unchanged' vs the v0.12 'unknown unless 1')")
-    return parts, so, uw, su                               # negative: v0.12 (unknown)
+    return parts, so, uw, su                               # negative: v0.12 L8 unchanged (ruling Q13-2)
 
 
 # ---------------------------------------------------------------- Part B: modify (B2), conditional moves (B3)

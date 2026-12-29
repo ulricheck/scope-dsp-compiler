@@ -100,7 +100,7 @@ class EquivalenceV13(unittest.TestCase):
         self.assertGreater(n, 5000)
         for k, v in changed.items():
             self.assertGreater(v, 0, k)
-        self.assertLess(skipped, 100)
+        self.assertEqual(skipped, 0)                    # no open point after ruling Q13-2
         self.skipped = skipped
 
     def test_mm002_both_ways(self):
