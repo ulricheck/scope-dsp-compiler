@@ -267,7 +267,8 @@ or SZ conditions are added to any contract.
     - FIX(−(2³¹ − ½)) = FIX(−2³¹) = 0x80000000.
     - The two tie controls confirm ties-to-even (HV-fixtie).
     - The returned overflow value is not in the contract notes (DOMAIN_V8 cites TR p. B-40 for AV only).
-      Check it against the TR when the manuals are available.
+      **Checked 2026-12-29 (D-039):** TR p. B-39 says that without saturation an overflowing
+      result returns all 1s, which agrees for +2³¹. TR p. B-40 also sets AI, which is still open.
   - **HV-float40:** consistent with the model. FLOAT is exact in 40 bits and the DM store truncates.
 - **Contract:** unchanged. These behaviours stay excluded (`unsupported_number`) until a contract
   amendment brings them in.

@@ -24,17 +24,21 @@
 | G5 hardware validation | **in progress**, owner-run on DSP 3 of the Pulsar II (D-032, D-033, D-036): T0 dry link, T1 no-op load/unload, T2 17 kernels (integer exact; float mismatches → finding R1, RND32 = 0), T2b MODE1 read-back 0x000014FC + 136/136 fresh rows, T3 round 1 shifter/FIX edge values (47/47 modelled) | HARDWARE-VALIDATION.md; open HV items below |
 | Publication | **prepared** (D-035, D-037): GPL-2.0-or-later (reference-models GPL-3.0-or-later), audit clean, fresh clone 514 tests with external checkouts skipped | owner creates the repository and instructs the push |
 
-## Next milestones (recommended order, 2026-12-28)
+## Next milestones (recommended order, 2026-12-29)
 
 1. **T3 round 2 (D-038): done 2026-12-29.** Model 33/33; 12 alternatives ruled out (HARDWARE-VALIDATION.md).
 2. **Flag and form probes (T3 round 3).** HV-zero, HV-mfor, HV-cvtaf, HV-sub, HV-cb7, HV-par, HV-modwrap,
    HV-condmove, HV-dot, HV-shsv, HV-shflags and the flag parts of HV-bitneg, HV-orsz and
    HV-fix40edge. They need the SV/SZ/AV conditions or ASTAT stores in lab-asm as a probe-only
    extension (assembler lane). HV-dataex and HV-shiftop need hand-made words.
-3. **Contract v0.12 (owner decision).** Bring the T3-observed behaviours (T3-S1, T3-B1, T3-F1, T3-X1, and from round 2
-   TRUNC of −1 < v < 0, Type 4 wrap with L ≠ 0, the −0 product forms) into the
-   contract, so that the lab predicts them instead of returning `unsupported_number`. First check the FIX
-   overflow value (0xFFFFFFFF) against the TR.
+3. **Contract v0.12 (D-039): done 2026-12-29.**
+   - It brings the T3-observed values into the contract (L1–L10); flags the card did not show are
+     *unknown*.
+   - The FIX overflow value agrees with TR p. B-39.
+   - lab::v12 equals the oracle on all lab.v12ops.v1 rows and reproduces 79/80 T3 rows; the 80th has a
+     −0 operand, which is not lifted.
+   - **Next:** round 3 flag probes would turn unknown flags into known ones. Kit expectations can move to
+     lab::v12.
 4. **First audio-path use (not authorised).** Until now every module writes only to the trace node. The next
    real milestone is a lab module (gain or mixer) wired into audio on the card, heard and measured. It needs
    an abort and restore plan for the audio path and an owner decision.

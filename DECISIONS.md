@@ -598,4 +598,8 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   - v0.11 equivalence holds (DOMAIN_V12 §5).
   - Replaying both T3 observed tables on lab::v12 reproduces every row it supports, and every
     lifted-case row is supported.
-- **Uncertainty:** the FIX overflow value is not yet checked against the TR (no manuals on this host).
+- **TR check (resolved the same day, ruling D12-1):**
+  - TR pp. B-39/B-40 (`~/sharc-manuals`, TR rev 2.0) agree with 0xFFFFFFFF for +2³¹.
+  - AI is set on overflow there, so L4 has ai/ais unknown.
+  - −2³¹ is ambiguous in the TR; OBS governs its value.
+  - The earlier "no manuals on this host" was wrong: they have been in `~/sharc-manuals` since the project start (manuals.sha256).
