@@ -21,7 +21,8 @@ All flags below are written as **known** values (DOMAIN_V12 §1), unless marked 
 | ID | Ops | v0.12 | v0.13 | Evidence |
 |---|---|---|---|---|
 | F1 | ashift_r | sv = (n > 0) for −31 ≤ n ≤ 31 (V10, HYP from TR pp. B-65/B-67); unknown for \|n\| ≥ 32 | **sv = 1 iff n > 0 and the shift overflows**: ashift(x, n) shifted right arithmetically by n ≠ x for n ≤ 31; for n ≥ 32, iff x ≠ 0. sv = 0 for n ≤ 0. Every n. | **MM-002**, OBS 15 rows: 0x80000001·1, 0x12345678·4, 3·31, 0x40000000·1 → 1; 0·1, 0·4, 0xC0000000·1 → 0; n = 32, 33, 256 with x = 0x12345678 → 1; n = −1, −31, −32, −40 → 0. HYP: other x with n ≥ 32, and x = 0 with n ≥ 32 (→ 0). |
-| F2 | or_ashift_r | sv as ashift (V10) | **sv unknown for n > 0** (not observed; the V10 rule was the TR reading that MM-002 refutes for ashift). sv = 0 for n ≤ 0 (V10). | — |
+| F2 | or_ashift_r | sv as ashift (V10) | **sv unknown for n > 0** (not observed; the V10 rule was the TR reading that MM-002 refutes for ashift). sv = 0 for −31 ≤ n ≤ 0 (V10); **unknown for n ≤ −32**, as v0.12 (ruling A13-1). | — |
+| F2i | ashift_i, or_ashift_i | sv = (n > 0) (V10) | **sv unknown for n > 0** (ruling A13-2: the V10 basis is refuted by MM-002; the immediate form was not observed). sv = 0 for n ≤ 0 (V10). | — |
 | F3 | lshift_r, or_lshift_r | sv = (n > 0) in V10; unknown for \|n\| ≥ 32 | **sv = (n > 0) for every n** | OBS: n = 1, 4, 31, 32, 33, 256 (x ≠ 0), and 0·1, 0·4 → 1; n ≤ −1 → 0. HYP: x = 0 with n ≥ 32. |
 | F4 | bclr_r, bset_r, btgl_r | sv = 1 for 32 ≤ p ≤ 127; unknown for p < 0 or p > 127 | **sv = (p < 0 or p > 31)** for every p | OBS: p = 32, 127, 128, 256, −1, −32 → 1; p = 0, 31 → 0. |
 | F5 | btst_r | 0 ≤ p ≤ 127 (V10 §3); outside `unsupported_number` | **every p = s32(y).** p < 0 or p > 127: no register written, sz = 1, sv = 1, ss = 0. 0 ≤ p ≤ 127: V10 (sz = 1 iff p > 31 or x[p] = 0, sv = (p > 31)). | OBS: p = 128, 256, −1, −32, each with x = 0 or 0xFFFFFFFF; V10 rows p = 0, 31, 32, 127 equal. |
@@ -34,7 +35,7 @@ All flags below are written as **known** values (DOMAIN_V12 §1), unless marked 
 
 - **ss** stays 0 for every shifter op (V10); OBS in every recorded shifter row.
 - **Mode:** F1–F7 under every MODE1 that passes DOMAIN_V11 §2; F8 as L4; F9–F11 as L6–L8 (RND32 = 0 only).
-- **Not changed:** every `_i` shifter form, `or_fdep_se_r`, `or_ashift_r` for n > 0 (unknown), FIX/TRUNC above
+- **Not changed:** every `_i` shifter form except F2i, `or_fdep_se_r`, `or_ashift_r` for n > 0 (unknown), FIX/TRUNC above
   2³¹, −0 operands, RND32 = 1 variants of L6–L8, non-discarded overflowing products (one
   row, mv = 1; not lifted), M = −L, I7 postmodify.
 
@@ -107,6 +108,21 @@ unless stated.
 - **Branches** inside an active loop stay `unsupported_state` (V7).
 - A loop that never ends runs until `step_limit` (run()).
 
+### Rulings (2026-12-29, machine lane questions; NOTES_V13 in machine/)
+
+- **A13-1, A13-2:** see F2 and F2i.
+- **A13-3:** do_until with e < P + 3, including e ≤ P, is `bad_sequence`, checked at the position of the DOMAIN_V7
+  e ≤ P check (before the loop-stack and PC-stack limits). e ≥ 2²⁴ stays as V7.
+- **A13-4:** the e − 2 termination test comes after the machine-level checks of step() (MODE1, canonical form, pc
+  bound, fetch, decode) and before the e − 2 instruction's own checks. Example: az unknown at the test and an
+  instruction at e − 2 that would be `bad_register` → `unsupported_state`.
+- **A13-5:** input Machines: `ending` on a counter loop and `remaining` on a condition loop are ignored; a term
+  outside the seven Cond values is `unsupported_state` at the test; the test is not made while a delay slot is
+  pending (as the V7 loop end).
+- **A13-6:** unused fields: modify ignores rx, ry, rn, ra, rs, rxa, rya and imm (O9-1 precedent); cond ≠ always,
+  cop, else_compute, delayed, count or dag on modify is `unsupported`. do_until is as do_lce: rx ≠ 0 is
+  `unsupported`, the other register fields are ignored.
+
 ## 3. Machine state (contract_v13.hpp)
 
 - `Loop` gains `term` (Cond; always = counter loop, as every v0.12 loop) and `ending` (bool).
@@ -138,7 +154,7 @@ unless stated.
 ## 6. Equivalence with v0.12
 
 For every Machine and every instruction that v0.12 executes without `unsupported_number` / `unsupported_state`,
-v0.13 agrees on error, registers, memory and status, **except** the flags changed in §1 (F1, F2, F3 for
+v0.13 agrees on error, registers, memory and status, **except** the flags changed in §1 (F1, F2, F2i, F3 for
 |n| ≥ 32, F4, F6, F8–F10), where v0.13 writes the listed value instead of v0.12's unknown or (F1, F2) v0.12's
 known value. The F1/F2 change for |n| ≤ 31 is the MM-002 correction.
 
@@ -146,6 +162,7 @@ known value. The F1/F2 change for |n| ≤ 31 is the MM-002 correction.
 
 | ID | Check |
 |---|---|
+| HV-ashi | ASHIFT / OR ASHIFT by an immediate count: sv (F2i) |
 | HV-ashsv0 | ASHIFT 0 by n ≥ 32, LSHIFT 0 by n ≥ 32, OR ASHIFT sv (F1–F3 HYP cases, F2) |
 | HV-mvneg | negative discarded overflowing product: mn; MVS attributable (cleared STKY) |
 | HV-condL | P4 with L ≠ 0 |
