@@ -94,7 +94,7 @@ dm_store_post 25, do_until 35. **No TR-versus-fixture disagreement for any v0.13
   Type 7 with G = 1, a condition, a compute or a blank bit; Type 3 premodify / G = 1 / compute / non-R UREG with
   a condition; Type 4 with a condition; Type 13 with every other TERM or a blank bit; the asm21k neighbour words.
 - 8 bad_word.
-- Composer (scratch only, not committed): `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v13/gen_cases_v13.py`.
+- The TSV composer was scratch-only and is not committed.
 
 ## Uncertainty
 

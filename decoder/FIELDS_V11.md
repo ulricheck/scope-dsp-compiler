@@ -22,8 +22,7 @@ words.
 the `assembler/` and `oracle/` sources. The asm21k fixtures for
 `DM(0xC106)=MODE1;` and `DM(0xC106,I7)=MODE1;` were not available to me; the
 coordinator compares them at integration. Every word below is composed from the
-TR figures with a scratch-only Python composer
-(`/tmp/claude-1000/s/467824994861/scratchpad/decoder-v11/gen_cases_v11.py`),
+TR figures with a scratch-only Python composer (not committed),
 which shares no code with `src/decode_v11.cpp`.
 
 **Sources:** TR Rev 2.0, sha256 `2395faeb…4c69`. Page A-n is PDF page n+20.
