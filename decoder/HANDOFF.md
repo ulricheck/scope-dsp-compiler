@@ -1088,3 +1088,89 @@ None. No root change needed.
   - `DM(0xC106)=MODE1;` → `117b0000c106` (`mode1_store_abs imm=0x0000c106`);
   - `DM(0xC106,I7)=MODE1;` → `af7b0000c106` (`mode1_store ireg=7 imm=0x0000c106`).
 - If asm21k emits D = 0 for either, stop: the polarity reading of Table A-5 would be wrong for Types 14/15 and the v0.2-v0.10 R/DAG decoders too.
+
+---
+
+# Decoder lane handoff (G3k, contract v0.13, D-042)
+
+- **Base commit:** `lab/decoder` was at `a4f0e78`. `git merge main` fast-forwarded it to main `5627bc4` (contract v0.13). No merge commit, no conflict.
+- Only `decoder/` changed. The v0.1-v0.11 decoders, TSVs and tests are unchanged.
+- **Sources:** TR page renders A-42 (Type 7) and A-60 (Type 13), checked at 110 dpi; TR A-43, A-61, Table A-5 (A-20 G, A-22 TERM), Table A-2 (A-13/A-14); UM Table 3-4 (pp. 3-13..3-15). Types 3 (A-34) and 9 (A-50) as already checked for v0.9 / v0.6. Page numbers only; no manual text in the repo.
+- **Independence:** I did not read `assembler/` or its tests. The acceptance corpus is the g21k lane's asm21k fixtures `research/g21k/fixtures/probe_ext_*.tsv`, read only by the test (`decoder.v13.fixtures`), never by the decoder.
+
+## Bit layout used (FIELDS_V13.md)
+
+- **B1, Type 9:** 47-40 `00001001`, B 39 = 0, A 38 = 0, COND 37-33 ∈ {0, 1, 2, 16, 17, 18}, RELADDR 32-27 → imm (raw), J 26 = 0, E 25 = 0, CI 24 = 0, 23 = 0, COMPUTE 22-0 ≠ 0 and in scope. The decoder substitutes COND = TRUE, asks `lab::v11::decode` for `jump_pc6` with a cop, and restores the condition, so every other rule is v0.11's.
+- **B2, Type 7 (A-42):** 47-45 `000`, 44-40 `00100`, 39 empty = 0, G 38 = 0 (DAG1, Table A-5), COND 37-33 = 31, I 32-30 → ireg, M 29-27 → mreg, 26-23 empty = 0, COMPUTE 22-0 = 0.
+- **B3, Type 3:** COND ∈ six, then v0.11 under COND = TRUE must give `dm_load_post` / `dm_store_post` (U = 1, G = 0, R0-R15, COMPUTE = 0).
+- **B4, Type 13 (A-60):** 47-45 `000`, 44-40 `01110`, 39-38 empty = 0, TERM 37-33 ∈ six, 32-24 empty = 0, RELADDR 23-0 → imm (raw). TERM codes are the COND codes (Table A-2 is one table for IF and DO UNTIL; UM Table 3-4: LCE 15, FOREVER 31).
+- Hand examples (all equal to the asm21k words): `MODIFY (I3, M5);` → `043ee8000000`; `IF EQ JUMP (PC, 5), R1 = R2 + R3;` → `090028001123`; `IF GT R15 = DM(I7, M7);` → `5fe407800000`; `IF LE DM(I1, M2) = R5;` → `528482800000`; `DO (PC, 8) UNTIL NE;` → `0e2000000008`.
+
+## TR versus fixtures
+
+- **No disagreement on any v0.13 field.** All 529 `probe_ext_fields.tsv` rows decode as the g21k field columns predict under the TR reading above.
+- **The two departures** (`x_p1_dec_2g`: asm21k `117e7fffffff`, TR `117e80000000`; `x_p1_dec_4g`: asm21k `a17c7fffffff`, TR `a17cffffffff`): the TR wins for the text. Both are P1 stores (STKY / ASTAT), probe-only in v0.13 (DOMAIN_V13 §4), so the decoder returns `unsupported` for the asm21k word **and** the TR word. The test requires exactly these two departures and pins both words of each.
+- **TR-excluded texts that asm21k assembles** (`ACCEPTED-TR-EXCLUDES`, e.g. `x_p2_rel32` → `090100001123`, `x_p5_pc_big` → `0e0000800000`): the decoder judges bits only. Each such word is a well-formed word for a different instruction (RELADDR reduced modulo 2^6 or 2^24) and decodes as that. This is not a TR-versus-fixture disagreement about encodings.
+
+## Paths changed
+
+- `decoder/src/decode_v13.cpp`: `lab::v13::decode`. `lab::v11::decode` runs first; any result other than `unsupported` is returned converted (op indices 1:1, Cond/Error/Dag the same types). Rejected words are re-examined for B1 (top byte 0x09), B2 (0x04), B3 (47-45 `010`) and B4 (0x0e).
+- `decoder/cases_v13.tsv`: 4731 new rows (835 ok, 3888 unsupported, 8 bad_word), in the cases_v11.tsv layout. cases_v11.tsv is used as the regression table rather than copied.
+- `decoder/FIELDS_V13.md`: citations, field rules, hand examples, fixture treatment, row inventory.
+- `decoder/tests/decoder_v13_test.cpp`: `decoder.v13.valid`, `.invalid`, `.sweep`, `.v11_equiv`, `.fixtures`.
+- `decoder/CMakeLists.txt`: the source, the test executable and 5 CTest entries.
+
+No new dependencies. Scratch only, not committed: the TSV composer `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v13/gen_cases_v13.py` and the mutation script `/tmp/claude-1000/s/467824994861/scratchpad/decoder-v13/mutants_v13.py`.
+
+## Test oracle (independent of decode_v13.cpp)
+
+- B2, B4 and B3: the test reads a candidate off its own field positions and re-encodes it with its own encoder; the word is a v0.13 form iff the two are equal.
+- B1: the test re-encodes the control bits itself and takes the cop from `lab::v11::decode` of the **ELSE form** of the same word (E = 1, same condition). That is a different v0.11 path from the one the decoder uses (TRUE substitution). The compute sweep below shows the two sets are identical.
+- Every other word: `lab::v11::decode`, lifted.
+- The fixtures mode does not use this oracle for its expectations: it derives them from the g21k columns (and for a P2 cop, from the Type 2 reading of the same COMPUTE field).
+
+## Commands and results (GCC 13.3, 2026-12-29)
+
+    LAB_JOBS=4 bash scripts/test.sh     # Debug: 565/565 passed (22 skipped, as on main: module.*, studio_kit rehearsals, research.g21k.probeext.fixture)
+    rm -rf build-release && CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release \
+      && cmake --build build-release --parallel 4 && ctest --test-dir build-release --output-on-failure --parallel 4   # Release (-O3 -DNDEBUG, g++-13): 565/565 passed, the same 22 skipped
+    python3 <scratch>/mutants_v13.py <worktree> <fresh build dir>
+
+- **decoder.v13.valid:** 5318 checks, 0 failures. Every cases_v13.tsv ok row against the decoder, the oracle and the v0.11 rule; v0.13 rows re-encode (B2-B4) or match the A-50 bits (B1). Gates: ≥ 60 B1 rows per condition (582, 48 distinct cops), ≥ 8 B3 rows per condition and direction, every R0-R15 both directions, every I and M, all 64 (Ia, Mb), do_until RELADDR 0, 1, 2, 0x7fffff, 0x800000, 0xffffff, 0x123456 under each condition. All 1824 cases_v11.tsv ok rows decode as written.
+- **decoder.v13.invalid:** 270,258 checks, 0 failures. The 3896 cases_v13 error rows and 3428 cases_v11 error rows (32 of the latter are v0.13 forms now, conditional Type 3 / Type 9 and Types 7 / 13, and are expected as the oracle says); bits 48-63 on every ok word; 224,598 explicit neighbours:
+  - every in-scope compute field from cases_v11.tsv (≥ 40) × all 32 COND codes × 4 RELADDR: delayed B1, call_pc6 and call_pc6 (DB) with cond + cop, rts and rts (DB) with cond + cop, other conditions, A = 1, CI = 1, bit 23;
+  - Type 7 G = 1 × every COND, every non-TRUE COND, each compute, blank 39 and every blank 26-23 value, for every I × M;
+  - Type 3 premodify with each condition, G = 1 with each condition, Type 4 with each condition, every I × M × D × R;
+  - Type 13 every TERM outside the six, every blank bit 39-38 and 32-24, × 7 RELADDR.
+- **decoder.v13.sweep:** 38,495,055 checks, 0 failures:
+  - single-bit flips of every ok row, against the oracle;
+  - Type 7, every bits 39-23 × 4 compute fields, explicit expectation: exactly 64 accepted;
+  - Type 13, every bits 39-24 × 7 RELADDR: exactly 42; every 24-bit RELADDR under GT;
+  - Type 3, every bits 44-23 × 2 compute fields: exactly 12,288 v0.13 forms (6 conds × 8 I × 8 M × 2 D × 16 R);
+  - Type 9, every bits 39-23 × 7 compute fields: exactly 1536 (4 in-scope fields × 6 conds × 64 RELADDR);
+  - every compute field (2^23) under `IF GT JUMP (PC, 0x2a)`: accepted exactly when v0.11 accepts it under TRUE, 1,313,536 each, fields identical;
+  - 3,000,000 random words, seed 0x13013, biased to the four heads: 450,405 v0.13 forms.
+- **decoder.v13.v11_equiv:** 71,118,847 checks, 0 failures. Outside the v0.13 forms v13 equals the lifted v11 exactly, errors included; inside them v11 returns `unsupported`. Inputs: both TSVs; every 47-24 (2^24) × 4 low fields (67,105,222 as v11, 13,625 v0.13-only); 4,000,000 random words, seed 0x110013, half with a condition in the six.
+- **decoder.v13.fixtures:** 4037 checks, 0 failures. 529 probe_ext_fields rows: v0.13 forms accepted are modify 64, jump_pc6 57, dm_load_post 25, dm_store_post 25, do_until 35; all neighbours (IF EQ MODIFY, MODIFY (I12, M9), compute + MODIFY, delayed/LA/ELSE/SV/NOT SZ/AC jumps, UNTIL LCE / FOREVER / SV / NOT AC, PM and premodify moves) as expected; the 2 departures as above. Plus 1183 words of probe_ext_words / linked / departures (both columns) against the oracle and the v0.11 rule.
+- **Mutation check:** 29 of 30 behavioural mutants killed (none by a build failure): conditions TRUE / LCE accepted, EQ↔NE and LE↔LT swapped; B1 J or B checks dropped together with the downstream op/delayed check, condition not restored, path rejected; B3 premodify accepted, condition not restored, path rejected; Type 4 with a condition accepted (killed by `sweep`); Type 7 G / COND / compute / blank 39 / blank 26-23 dropped, I and M swapped, M at 28-26, wrong op, path rejected; Type 13 blanks dropped or narrowed, RELADDR as 23 bits, path rejected; `from_v11` dropping mreg or count; TRUE substitution at the wrong bits. The survivor is equivalent: dropping the E = 0 check in B1 (E = 1 words with a condition and an in-scope cop are v0.11 ELSE forms and never reach the path; with an out-of-scope cop the TRUE substitution rejects them too). Dropping the J or B check alone is also equivalent (the v0.11 result is then delayed or call_pc6 and is rejected), so those were run only together with the downstream check.
+
+## Evidence
+
+- **DOC:** TR A-42/A-43 (Type 7), A-60/A-61 (Type 13), A-50 (Type 9), A-34 (Type 3), Table A-5 (A-20 G, A-22 TERM), Table A-2 (A-13/A-14); UM Table 3-4.
+- **OBS:** the asm21k fixture words (g21k lane), which agree with every DOC field above.
+- **TEST:** the commands above.
+- **Lab policy (HYP):** empty cells must be 0 (D-004) in Types 7 and 13; I7 accepted by the decoder (the machine rejects it, DOMAIN_V13 B2).
+
+## Uncertainty
+
+- G polarity in Type 7 is DOC (Table A-5) and OBS (`MODIFY (I12, M9)` → G = 1); no doubt left.
+- The two departures are P1 words, so they do not touch any v0.13 decoder path. If P1 ever enters the contract, the decimal-address departure matters for the assembler lane, not the decoder (the decoder reads bits).
+
+## Blockers
+
+None. No root change needed. No ambiguous ISA semantics.
+
+## Next check
+
+- Machine lane: `lab::v13::decode` of the fixture words gives `do_until` with RELADDR 0, 1 or 2 for some texts (`DO self UNTIL NE` → RELADDR 0); the e ≥ P + 3 rule (`bad_sequence`) is the machine's.
+- Coordinator: integration can now decode the T3 round 3 probe modules (P2-P5) with `lab::v13::decode`; P1 words stay `unsupported`.

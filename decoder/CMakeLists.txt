@@ -121,3 +121,16 @@ add_test(NAME decoder.v11.valid COMMAND decoder_v11_test valid "${LAB_DECODER_CA
 add_test(NAME decoder.v11.invalid COMMAND decoder_v11_test invalid "${LAB_DECODER_CASES_V11}")
 add_test(NAME decoder.v11.sweep COMMAND decoder_v11_test sweep "${LAB_DECODER_CASES_V11}")
 add_test(NAME decoder.v11.v10_equiv COMMAND decoder_v11_test v10_equiv "${LAB_DECODER_CASES_V11}")
+
+# G3k: contract v0.13 decoder (lab::v13::decode, D-042). cases_v13.tsv holds the new rows;
+# cases_v11.tsv is the regression table; the asm21k probe_ext fixtures are the acceptance corpus.
+target_sources(lab_decoder PRIVATE src/decode_v13.cpp)
+add_executable(decoder_v13_test tests/decoder_v13_test.cpp)
+target_link_libraries(decoder_v13_test PRIVATE lab_decoder)
+target_compile_options(decoder_v13_test PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+set(LAB_DECODER_CASES_V13 "${CMAKE_CURRENT_SOURCE_DIR}/cases_v13.tsv")
+set(LAB_DECODER_PROBE_EXT "${PROJECT_SOURCE_DIR}/research/g21k/fixtures")
+foreach(mode valid invalid sweep v11_equiv fixtures)
+  add_test(NAME decoder.v13.${mode}
+           COMMAND decoder_v13_test ${mode} "${LAB_DECODER_CASES_V13}" "${LAB_DECODER_CASES_V11}" "${LAB_DECODER_PROBE_EXT}")
+endforeach()
