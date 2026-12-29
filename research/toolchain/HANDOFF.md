@@ -14,7 +14,7 @@
 
   Result: 13 data rows, 13 columns each, UTF-8 (ASCII subset), LF.
 - Manual hashes: `sha256sum ~/sharc-manuals/*` matches `manuals.sha256`.
-- Scratch clones (untrusted, outside the repo, not committed) are under `/tmp/claude-1000/s/467824994861/scratchpad/toolchain/`. Pinned commits are listed in REPORT.md section 8.
+- Scratch clones (untrusted, outside the repo, not committed) are under a scratch directory outside the repo. Pinned commits are listed in REPORT.md section 8.
 - MAME disassembler harness: scratch only, see REPORT.md section 3.1. Build command:
 
   ```
