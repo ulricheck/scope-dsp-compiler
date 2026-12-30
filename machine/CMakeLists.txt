@@ -472,3 +472,53 @@ set_target_properties(machine_v15_extend_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(machine_v15_extend_test PRIVATE ${LAB_MACHINE_WARNINGS})
 target_include_directories(machine_v15_extend_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 add_test(NAME machine.v15.extend COMMAND machine_v15_extend_test 21065 300000)
+
+# ---- G3o: contract v0.16 (lab::v16::execute/step/run, D-051) -----------------
+# execute_v16.cpp is execute_v15.cpp in namespace lab::v16 (v0.16 types) with
+# DOMAIN_V16 S1 (SSFR ties to even, region c), C1 (IF SZ / NOT SZ) and F1 (sz
+# known only after BTST). step() decodes through the DECODE SWITCH in
+# execute_v16.cpp: 1 (current) = lab::v16::decode (decoder lane; integration
+# links lab_decoder); 0 = lab::v13::decode mapped to the v0.16 types. The tests
+# link the TEST-ONLY v16 stub (tests/stub_decoder_v16.cpp) and v13 stub, so
+# they build and pass in both switch positions.
+target_sources(lab_machine PRIVATE execute_v16.cpp)
+
+add_library(machine_stub_decoder_v16 STATIC tests/stub_decoder_v16.cpp)
+target_link_libraries(machine_stub_decoder_v16 PUBLIC lab_contract machine_stub_decoder_v13)
+set_target_properties(machine_stub_decoder_v16 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder_v16 PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_stub_decoder_v16 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+
+foreach(t IN ITEMS ssfr sz)
+  add_executable(machine_v16_${t}_test tests/${t}_v16.cpp)
+  target_link_libraries(machine_v16_${t}_test PRIVATE lab_machine machine_stub_decoder_v16 machine_stub_decoder_v13)
+  set_target_properties(machine_v16_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v16_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v16_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+add_test(NAME machine.v16.ssfr COMMAND machine_v16_ssfr_test 21065 1000000)
+add_test(NAME machine.v16.sz COMMAND machine_v16_sz_test 21065)
+
+# machine.v16.refine: seeded v16-vs-v15 refinement (the v15.extend generators
+# need the gen10 objects and their stub decoders).
+add_executable(machine_v16_refine_test tests/refine_v16.cpp)
+target_link_libraries(machine_v16_refine_test PRIVATE lab_machine machine_stub_decoder_v16 machine_stub_decoder_v13
+                      machine_stub_decoder_v11 machine_stub_decoder_v10 machine_stub_decoder_v9
+                      machine_stub_decoder_v8 machine_stub_decoder_v7)
+set_target_properties(machine_v16_refine_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v16_refine_test PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v16_refine_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME machine.v16.refine COMMAND machine_v16_refine_test 21065 300000)
+
+# machine.v16.switched: execute_v16.cpp compiled into the test with the DECODE
+# SWITCH at 1 (step() calls lab::v16::decode = the TEST-ONLY v16 stub here), so
+# the sz-reading step()/run() paths are tested before the decoder lane merges.
+# Standalone: it does not link lab_machine.
+add_executable(machine_v16_switched_test tests/switched_v16.cpp execute_v16.cpp)
+target_link_libraries(machine_v16_switched_test PRIVATE lab_contract machine_stub_decoder_v16 machine_stub_decoder_v13)
+target_compile_definitions(machine_v16_switched_test PRIVATE LAB_MACHINE_V16_DECODE=1)
+target_compile_features(machine_v16_switched_test PRIVATE cxx_std_20)
+set_target_properties(machine_v16_switched_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v16_switched_test PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v16_switched_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME machine.v16.switched COMMAND machine_v16_switched_test 21065 20000)
