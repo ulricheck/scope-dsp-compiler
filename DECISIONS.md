@@ -778,8 +778,16 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   p. A-26. Stores only; no probe writes a system register. Assembler lane implements, g21k lane checks the words
   against asm21k (OBS), as for D-040.
 - **Modules** (alphabetical run order): t3_fix (control); t5_irq (MODE1, IMASK, IRPTL, IMASKP, STKY at the
-  post-reset baseline); t5_mvw (the t4_mvw form and rows, first module with an overflowing product; its first row
+  post-reset baseline); t5_mvw (the t4_mvw form with t4_mvd's five sign orders, first module with an overflowing product; its first row
   does not overflow and gates MVS; IRPTL before and after the product); t5_mvx (single-function `F9 = F0 * F4`,
   recorded only); t5_post (the t5_irq readout after the overflows: does FLTOI, IRPTL bit 25, TR Table E-5 p. E-15,
   latch while masked?).
 - **Not in this round:** HV-cb7 itself (any I7 change), HV-lbr.
+- **Encodings (same day):** assembler 0b2ed4d (DOC, from the TR) and g21k b2f0227 (OBS, asm21k) were made
+  independently; lab-asm `--probe-ext` equals asm21k on all 87 P1 rows of the g21k fixture, and on the 11 valid
+  neighbour rows; it rejects the 13 others (loads, PM, MODE2/USTAT, x_irq negatives).
+- **Independent review of the draft kit (same day):** no blockers. Every word decodes to stores from registers,
+  Type 15 on I7 without update, the two computes and the exit jump; the MVS gate holds through intermediate input
+  states. Applied: the README now says to reset DSP 3 after the run unconditionally (MVS is set by design, and
+  masked interrupts latch, UM p. 3-46), corrects two page citations, and says IRPTL/IMASKP halves may differ;
+  the released kit is built at the commit that holds its sources.

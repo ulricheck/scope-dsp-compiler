@@ -15,7 +15,7 @@ Five modules run one at a time, in alphabetical order (the order matters for STK
 |---|---|
 | t3_fix | control module (round 2, contract forms only): its rows are judged against lab::v11 |
 | t5_irq | MODE1, IMASK, IRPTL, IMASKP and STKY at the baseline (before any round 5 overflow) |
-| t5_mvw | STKY and IRPTL around a written overflowing product, `F9 = F0 * F4, F10 = F8 + F12` (t4_mvw's form and rows) |
+| t5_mvw | STKY and IRPTL around a written overflowing product, `F9 = F0 * F4, F10 = F8 + F12` (t4_mvw's form; t4_mvd's five sign orders, pos first) |
 | t5_mvx | ASTAT and STKY after a written overflowing product, single-function `F9 = F0 * F4` (recorded only) |
 | t5_post | the t5_irq readout again, after the overflows |
 
@@ -25,19 +25,22 @@ Safety properties (reviewed independently before the kit is released):
   (TR Table E-1, pp. E-3/E-4), and gives t5_mvw a clear MVS.
 - **Read-only:** IMASK, IRPTL, IMASKP, MODE1, ASTAT and STKY are only ever stored *from*, to the module's own
   output words (P1 has no load form). No module writes a system register, changes I7, M7, L7 or B7, or uses any other DAG
-  register. Writing IRPTL could place the processor in an illegal state (UM p. 3-44); nothing here does.
+  register. Writing the reset bit of IRPTL places the processor in an illegal state (UM p. 3-44); nothing here
+  writes IRPTL.
 - Rows deliberately raise float overflow (t5_mvw, t5_mvx), as in rounds 1–4. The overflow interrupts are expected
-  to be masked; t5_irq and t5_post now record whether they are. A latched but masked interrupt stays pending until
-  something unmasks it or the DSP is reset (UM p. 3-45), so **reset DSP 3 again after the run** if t5_post shows
-  FLTOI (IRPTL bit 25) set.
+  to be masked; t5_irq and t5_post now record whether they are. Masked interrupts are still latched and are
+  processed once unmasked (UM p. 3-46), and the arithmetic interrupts follow the STKY flags, which stay set until
+  cleared (UM p. 3-45). So **reset DSP 3 again after the run**, whatever the records show.
 - No module contains a loop or a branch other than the exit jump.
 
 Expect the T3 step to end with `RESULT FAIL (n)`: the two halves of some ASTAT words differ only in CACC
-(bits 24–31, compare history), which the probes do not prime. They are not faults; always run T3 to the end.
+(bits 24–31, compare history), which the probes do not prime, and the IRPTL and IMASKP words (t5_irq, t5_post,
+t5_mvw `i_in`/`i_out`) may differ between the two halves because they show the OS's own interrupt activity. They
+are not faults; always run T3 to the end.
 
 Reading the records (for the analysis, not for the operator):
 - IMASK and IRPTL bits: TR Table E-5, pp. E-14/E-15 (CB7I bit 21, FIXI 24, FLTOI 25, FLTUI 26, FLTII 27); a set
-  IMASK bit means unmasked (UM p. 3-45). MODE1 bit 12 is IRPTEN, bit 11 NESTM.
+  IMASK bit means unmasked (UM p. 3-46). MODE1 bit 12 is IRPTEN, bit 11 NESTM.
 - The registers are read inside the sync chain, so IRPTL and IMASKP also show the OS's own interrupt activity
   (the interrupt that runs the chain, nesting). Treat them as data from the OS, not as properties of a module.
 - STKY bits are running totals, and every row is read at steady state after thousands of samples, so a STKY word
