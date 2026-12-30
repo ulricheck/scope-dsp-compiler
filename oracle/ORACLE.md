@@ -1990,3 +1990,95 @@ Seed 21414, count 512 (recorded here, in HANDOFF.md and in tests/common_v14.py).
   mis 0, 1 and unknown before), nc rows equal v13_exact, regression sample covers every v0.13 tag.
 - oracle.v14.diff: §5 on the v0.13 slice and all v0.13 programs: only G1-G3 flags differ, only unknown → known;
   every changed v0.13 row (found with the second method) is in the slice.
+
+## Contract v0.15 (D-046): H1, the written overflowing product (`lab.v15ops.v1`)
+
+Binding semantics: include/lab/DOMAIN_V15.md (main 71e82bc, with the rulings R15-1…R15-4). No file under machine/ was read and the lab machine
+was not run. Nothing from integration/ was read for v0.15 (the OBS values are the ones DOMAIN_V15 §1 lists).
+
+### Files
+
+| Path | Purpose |
+|---|---|
+| v15_exact.py | Primary, from the DOMAIN_V15 §1 text: H1 for mul_f32 (a `float_fn` rule) and for mf_mul_* with the product written (overlap "none"), RND32 = 0, the product rejected only by L8 rule 4 (v12 `overflow`): R[rn] = sign \| 0x7F800000, X = 0; mn = sign, mv = 1, mu = mi = 0, mvs = 1, mos/mus/mis unchanged. The multifunction runs the v0.14 G3 path for the ALU part and the (identical) flags and adds the written ±Inf; everything else is v14_exact |
+| generate_v15.py | `python3 -I -B oracle/generate_v15.py --seed 21515 --count 512` -> lab.v15ops.v1 on stdout |
+| v15/ops.json | The committed seed-21515 count-512 output (byte-identical check in oracle.v15.repeat) |
+| tests/v15_second.py | Second method: the v0.14 second method with H1 recognised on its `unsupported_number`: integer decoding of the multiplier operands and the v0.12 integer rounding formula for rule 4, the ALU part from decoded operands (exact zero sum, else v11 add/sub), the Inf word and the flags by explicit sign logic |
+| tests/test_v15_{exact,repeat,coverage,diff}.py | CTest `oracle.v15.*` |
+
+v13_exact.execute gained an optional `rules.float_fn` (default: this module's FLOAT_FN); the v0.13 and v0.14
+outputs are unchanged (hashes f4d9add1… and d15957f8…, checked by oracle.v13.repeat, oracle.v14.repeat and
+oracle.v15.repeat).
+
+### Canonical output (TEST, Python 3.11 and 3.12, byte-identical)
+
+~~~bash
+python3 -I -B oracle/generate_v15.py --seed 21515 --count 512 | sha256sum
+# bd649063e61ac80e528da03e1aa7d474cb52cf4d47023926e1b24f27ef035d98  (4012 rows, 768 programs)
+~~~
+
+### Format
+
+`{"schema": "lab.v15ops.v1", "mode": "v15-ops", "rows": [...], "programs": [...]}`; rows and programs are
+exactly the lab.v14ops.v1 (= lab.v13ops.v1) encodings, so a lab.v14ops.v1 runner reads it unchanged.
+
+### Sections and seed
+
+Rows (tag): `hand` (27, asserted: the DOMAIN_V15 OBS cells t4_mvw / t5_mvw (mf_mul_add, four sign orders) and
+t5_mvx (mul_f32), HYP neighbours for mf_mul_sub / mf_mul_addsub, sticky and ALU-flag cases, exact boundary
+values, unchanged cases); `H1:pos` (791), `H1:neg` (789): 4 ops × 12 overflowing sign-pair products × 16 prior
+STKY/ASTAT states (mvs, mus, mis, mos each 0, 1, unknown) × MODE1 0 and 0x14FC, plus other written destinations
+(an operand register of the multiplier or of the ALU part) and true conditions; `bound:finite` (78),
+`bound:overflow` (78), `bound:tie` (16): the rule-4 boundary, significand pairs one 32-bit ulp apart around
+(2³² − ½)·2⁹⁶ (Ea + Eb = 127, 16 significands: 9 fixed, 7 from SplitMix64(seed ^ 0x5631354200000000)), each
+sign pair, the exact powers of two (2¹²⁷ × (2 − 2⁻³¹), 2⁶⁴ × 2⁶⁴, …) and the exact tie 599479·2¹² × 14329·2¹⁸
+(rounds to even, 2¹²⁸, overflows); `C:float_read` (42, unsupported_number), `C:int_read` (14), `C:store` (4,
+the ±Inf word in DM); `nc:*` (404: discarded products (G3), the boundary with the product discarded, RND32 = 1,
+the ALU part outside the domain, non-overflowing products, other mul_f32 operands, false conditions);
+`v14:<tag>` (1257: all 45 rows of oracle/v14/ops.json whose outcome changes under v0.15, and 1212 unchanged
+ones: the first row of each v0.14 tag plus one in 8 chosen by SplitMix64(seed ^ 0x5631355300000000), drawn once
+per v0.14 row in file order); `draw` (count rows, SplitMix64(seed ^ 0x5631350000000000), round robin over
+overflowing mul_f32, overflowing mf_mul_* written or discarded, near-boundary products, and the v0.14 draw
+kinds).
+
+Programs: `v14:<tag>` (all 666 lab.v14ops.v1 programs under v0.15; none changes) and `H:*` (102: `H:r15_1`
+(45: JUMP (PC, d) with an H1 compute (mul_f32, mf_mul_add, mf_mul_addsub), always / true / false, targets −1,
+−32, 2²⁴ and 2²⁴ + 29 out of range and one in range: R15-1); IF cond JUMP
+with mul_f32, a written and a discarded mf_mul_add as the compute; a straight line mul_f32 → DM store of −Inf →
+integer read → written mf_mul_add (+Inf) → DM store → float read of −Inf (unsupported_number), under three prior
+states; RND32 = 1; a counter loop and a DO UNTIL body writing and storing ±Inf).
+
+Seed 21515, count 512 (recorded here, in HANDOFF.md and in tests/common_v15.py).
+
+### Readings and rulings
+
+The oracle follows the coordinator rulings of DOMAIN_V15 §1 (2026-12-30); the first version of this oracle
+already read the text the same way except that it had no R15-1 rows.
+- R15-1 (error order): the compute of a Type 9 word is applied to a copy before the target check
+  (v13_exact.branch_execute, DOMAIN_V6 §3 / V8 §5), so an H1 compute with an out-of-range target gives
+  `unsupported_state` and the Machine unchanged (programs `H:r15_1`, checked against v14_exact, which gives
+  `unsupported_number`). Single-instruction rows have no check after the product.
+- R15-2 (ALU part outside the domain): stays `unsupported_number` (rows `nc:alu_outside`: an Inf or −0
+  operand, an overflowing or tiny sum).
+- R15-3 (destination = an ALU input rxa / rya, not the ALU destination): written (H1); reads before writes
+  (V5), so the ALU part sees the old value (rows `H1:*` with rn = 8, 12; also rn = 0, 4).
+- R15-4 (HYP items binding): x = 0, mvs = 1 for every sign order and op, the round-to-nearest-even boundary
+  (rows `bound:*`, the tie rounds to 2¹²⁸).
+- O15-1 (the H1 case): exactly the products v12's rule 4 rejects with both operands nonzero N0₄₀ values; an
+  operand outside N0₄₀ (including ±Inf and −0) or a tiny product is not H1 and is unchanged.
+
+### Tests
+
+- oracle.v15.exact: format, hand rows, every row and program equals the second method, programs re-run, six
+  mutations of the second method (H1 off, X = 0xFF, mvs left alone, mn from one operand, mos set, af of
+  mul_f32 toggled) are caught.
+- oracle.v15.repeat: pinned hash and counts, committed file, python3.10 / 3.11 / 3.12 when installed, Python
+  3.10 grammar, seeds, prefix, the v0.14 hash and committed oracle/v14/ops.json unchanged, bad arguments.
+- oracle.v15.coverage: §4 recomputed from the inputs (H1 table per op, sign pair and prior mvs/mus/mis/mos 0, 1,
+  unknown; the ALU part equal to v14_exact with the product discarded; the boundary by exact Fraction arithmetic
+  with an own RN₃₂, straddling pairs, the tie, the largest finite F40 reached; discarded still G3; RND32 = 1
+  rejected; consumers in rows and programs), nc and C rows equal v14_exact, the regression sample covers every
+  v0.14 tag.
+- oracle.v15.diff: §5 against the committed oracle/v14/ops.json: rows and programs differ only where v0.14
+  returns `unsupported_number` on an H1 instruction; every changed v0.14 row (found with the second method) is
+  H1 and in the slice.
