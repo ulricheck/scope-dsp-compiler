@@ -1630,3 +1630,5 @@ Merged through `integration/g2` into main at this commit.
   plus card test), and the 12-sync-output-per-DSP model, which the catalogue contradicts (73 modules have more than 12; to investigate).
 - **Studio PC (Debian 13, LLVM 18.1.8, after 7c394c9):** `bash scripts/test.sh` 634/634 passed; the 25 skipped tests need the fork
   directory, asm21k fixtures or kit tools (OBS, owner run). D-048 sync outputs: module 87df506 merged (see DECISIONS D-048).
+- **D-048 compiler (llvm 25a77ce) merged:** IR-SUBSET-V12: loads through chosen slot pointers, constant stores, mul by constant (NAF
+  shift/add). Kernels chooser, step_seq, mul_const on lab::v10, bit-exact with the IR interpreter.

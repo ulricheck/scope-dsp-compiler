@@ -850,3 +850,8 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   word. Capacity 12 shared outputs per DSP 0-4 (all modules together), 236 on DSP 5; the fork refuses a 13th. The catalogue `sync` flag is
   the audio-rate pad type, so there is no conflict. `link_image --shared-outputs` (default `all`, unchanged images) models it. Open:
   integration callers (`v11run.py`, `mock_pulsard.py`, `g4_exec.py`) still pass the default; the card test plan in SYNC-SLOTS.md is not run.
+- **Compiler (llvm 25a77ce):** IR-SUBSET-V12, no new contract form (v0.8 forms, v0.9 DAG moves, v0.10 `LSHIFT Rx BY n`). Loads through
+  a select/phi tree of up to 8 slot pointers (all candidates loaded, then a value select); constant stores (i32, in-domain f32); i32
+  `mul` by a constant as a NAF Horner chain, at most 32 words, exact mod 2^32 (linear-map argument, 3.15M digit strings and 226 constants
+  tested). Kernels chooser 51, step_seq 75, mul_const 54 syncCycles. Existing expected/ unchanged. Q11-1 extends to expected/module_v12/.
+- **Integration callers keep `--shared-outputs all`:** the kits read every output from the PC, which is the driver's shared case.
