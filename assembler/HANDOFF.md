@@ -2,11 +2,58 @@
 
 - **Branch:** lab/assembler
 - **Worktree:** <projects>/sharc-lab-workers/assembler
-- **Base commit:** 7b5583a (main, D-045, PROBE-EXT P1 extended; fast-forwarded from 4062c90) for the D-045
+- **Base commit:** 4c7f2f2 (main, D-051, contract v0.16; `git merge --ff-only main` from 0b2ed4d) for the D-051
+  section; 7b5583a (main, D-045, PROBE-EXT P1 extended; fast-forwarded from 4062c90) for the D-045
   section; 5627bc4 (main, contract v0.13, D-042; `git merge main` fast-forwarded from 76e2212) for the
   v0.13 section; a954055 (coord/t3r3, fast-forwarded for the probe-ext follow-up); the probe-ext
   section was on 27281e1 (main + PROBE-EXT.md, D-040), fast-forwarded from eabc907;
   the v0.11 section below was on 8801cce, earlier sections on 5d5b489
+
+## D-051 (contract v0.16): conditions SZ and NOT SZ
+
+- **What changed:** with `--contract 16` (`Options::contract = 16`), lab-asm accepts `IF SZ` / `IF NOT SZ`
+  (COND 8 / 24, UM Table 3-4 pp. 3-13/3-14, DOC) in every position where it accepts IF EQ..GT: Type 2 compute
+  (ALU / shifter / ...), Type 6 immediate shift, Type 8 JUMP/CALL absolute and (PC, n) (with (DB)), Type 9
+  (PC, n) with ELSE, Type 9 jump_pc6 + compute (B1), Type 11 RTS (with (DB) / ELSE), Type 3 dm_load_post /
+  dm_store_post (B3). DO UNTIL SZ / NOT SZ stays refused (DOMAIN_V16 s.2, new diagnostic at 16 only). No other
+  condition added (SV, TF, AC, ... unchanged).
+- **How v16 is selected (decision, please confirm):** no contract-level option existed in lab-asm. Added
+  `--contract 13|14|15|16` (the integration scripts already use `--contract 13|14|15` for g3v13.py, so the
+  spelling matches). Default 15; 13/14/15 are identical (lab::v14/v15 reuse the v13 Instruction). Without 16
+  every SZ statement is refused with the unchanged v0.10 diagnostic, so no caller output changes: the
+  integration CMake targets, check.py, probe_ext.py, v11/v13 tests and the sharc-kc `.s` sources call lab-asm
+  without the option (`assembler.v16.normal`: every repository source byte-identical across default and
+  --contract 13..16). `--contract 16 --encode` accepts cond names `sz` / `not_sz` (option before `--encode`).
+  sharc-kc (experimental/llvm-sharc) emits no SZ conditions today; when it does, its lab-asm calls need
+  `--contract 16`.
+- **Implementation:** parse with the stand-in EQ (same acceptance and diagnostics as IF EQ), then `finish()`
+  sets COND 37-33 = 8 / 24 and cross-checks against the new `encode(const lab::v16::Instruction&)` (eq word
+  with COND swapped after checking the eq/ne words differ only in COND 37-33; do_until + sz is bad_cond;
+  always..gt identical to encode(v13)). New `Item::ins16` (lab::v16 view; for SZ items the only view, older
+  views op 255/255/127/63), `cond_name(lab::v16::Cond)`, `cond_from_name_v16`, `assemble_statement(...,
+  contract)`. Encoding derived from the existing encoder tables and the manual only; research/g21k and
+  decoder sources were not used for the encoding.
+- **Word table:** `assembler/V16_SZ_WORDS.tsv` (26 accepted rows, 2 negative: `DO end1 UNTIL SZ;`, `IF SV R5 =
+  PASS R6;`). Each word is rebuilt from the TR type layouts in tests/v16.cpp. One TR example word (TR p. A-39
+  `IF NOT SZ R3=FEXT R1 BY 8:4;` -> 023008100831) matches (DOC).
+- **Paths changed** (assembler/ only): `include/lab_assembler/{assemble,encode}.hpp`,
+  `src/{assemble,encode,main}.cpp`, new `tests/v16.cpp`, `tests/v16.py`, `V16_SZ_WORDS.tsv`, `CMakeLists.txt`,
+  `ENCODING.md` (section "Contract v0.16"), `README.md`, this file.
+- **Tests:** `assembler.v16.words` (234 checks: table = TR fields = lab-asm = encode(ins16), negatives, names),
+  `assembler.v16.roundtrip` (120818 checks: every row vs its IF EQ..GT twins at 15 and 16, words equal except
+  COND, ins16 = twin's ins13 with cond swapped; seeded 40000 encode(v16) vs encode(v13), seed 1616),
+  `assembler.v16.refuse` (316 checks: default/13/14/15/--probe-ext refuse every row with the old diagnostic;
+  DO UNTIL SZ/NOT SZ at 16; other conditions unchanged; forms refusing IF EQ refuse IF SZ; bad contract
+  values), `assembler.v16.decode` (81 checks, built with the decoder lane's lab::v13::decode: EQ twins decode
+  to ins13, SZ words do not decode in v0.13), `assembler.v16.cli` (4 output formats, refusals, --encode,
+  usage), `assembler.v16.normal` (every repository source, 3 option sets x 4 contract values).
+- **Build/test:** `LAB_JOBS=24 bash scripts/test.sh` (GCC 13, Debug): 100% passed, 679/679 (0 failed; 28 skipped as on main: module fork/upstream checkouts, studio_kit rehearsals, research.g21k.probeext{,irq}.fixture). The six assembler.v16.* tests pass, assembler.v16.decode ran (not skipped).
+- **Evidence:** DOC (UM Table 3-4 codes, TR type layouts, one TR example). Not OBS: no asm21k or hardware check
+  by this lane.
+- **Uncertainty:** none on COND (the field and codes are unambiguous). The default level 15 is a choice; if
+  the coordinator wants 16 as default later, it is one line (and the SZ refusal tests move).
+- **Next check:** g21k lane: compare the V16_SZ_WORDS.tsv rows with asm21k (DOMAIN_V16 s.2 requires at least
+  one form per condition field). The decoder lane's lab::v16::decode should then accept these words.
 
 ## D-045 (T3 round 5): PROBE-EXT P1 stores of IRPTL, IMASK, IMASKP
 

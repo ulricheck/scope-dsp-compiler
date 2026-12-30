@@ -11,9 +11,13 @@ Owned by lab/assembler. See DECISIONS.md D-028 and roles/assembler.md.
     accepts them in every output format. `encode(const lab::v13::Instruction&)` adds the contract v0.13
     forms (D-042, DOMAIN_V13 s.2): `modify`, `do_until`, `jump_pc6` IF c with a cop and no ELSE, and the
     conditional `dm_load_post` / `dm_store_post`.
+    `encode(const lab::v16::Instruction&)` adds the contract v0.16 conditions `sz` / `not_sz` (COND 8 / 24,
+    D-051) wherever eq..gt are accepted, except `do_until`.
   - `assemble(text)` runs the text assembler: labels, PC-relative fixups, a relocation list and a
     listing.
-- `lab-asm` CLI: `lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going] [--probe-ext] [--format listing|words|tsv|relocs] FILE|-`.
+- `lab-asm` CLI: `lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going] [--probe-ext] [--contract 13|14|15|16] [--format listing|words|tsv|relocs] FILE|-`.
+  `--contract 16` (D-051) accepts `IF SZ` / `IF NOT SZ` (not DO UNTIL SZ); the default (15) refuses them as before
+  (ENCODING.md "Contract v0.16").
   PROBE-EXT P2-P5 are contract v0.13 forms and need no option (ENCODING.md "Contract v0.13").
   `--probe-ext` adds only the probe-only forms: P1 (stores of ASTAT, STKY, CURLCNTR, LCNTR, and since D-045
   of IRPTL, IMASK, IMASKP; loads and writes of those stay rejected) and DO UNTIL
