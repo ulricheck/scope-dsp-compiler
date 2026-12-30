@@ -303,6 +303,7 @@ struct MInst {
   bool else_compute = false;
   int ireg = -1, mreg = -1;    // contract v0.9 moves: DAG1 I and M index
   char dag = 0;                // dag_*: register class 'I', 'M', 'L' or 'B'
+  bool int_copy = false;       // copy of an i32/i1 value: Rn = PASS Rx (v0.8) instead of Fn = PASS Fx (IR-SUBSET-V11.md §1)
 };
 
 struct MachineFunction {

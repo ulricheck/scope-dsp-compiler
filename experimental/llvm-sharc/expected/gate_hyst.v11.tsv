@@ -1,0 +1,20 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	mreg	dag	source
+009000	dm_load	always	0	0	0	7	0000c100	0	0	0	0	0	nop	0	00000000	0	none	R0 = DM(0xC100, I7);
+009001	dm_load_abs	always	1	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	0	none	R1 = DM(0xC300);
+009002	load_imm	always	2	0	0	0	00000001	0	0	0	0	0	nop	0	00000000	0	none	R2 = 0x00000001;
+009003	comp_i32	always	0	0	1	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	COMP(R0, R1);
+009004	jump_pc	ge	0	0	0	0	0000000c	0	0	0	0	0	nop	0	00000000	0	none	IF GE JUMP (PC, gate_hyst_b2);
+009005	dm_load_abs	always	1	0	0	0	0000c200	0	0	0	0	0	nop	0	00000000	0	none	R1 = DM(0xC200);
+009006	load_imm	always	2	0	0	0	00000001	0	0	0	0	0	nop	0	00000000	0	none	R2 = 0x00000001;
+009007	load_imm	always	3	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	R3 = 0x00000000;
+009008	load_imm	always	4	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	R4 = 0x00000000;
+009009	comp_i32	always	0	1	3	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	COMP(R1, R3);
+00900a	pass_i32	ne	4	2	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	IF NE R4 = PASS R2;
+00900b	dm_load_abs	always	1	0	0	0	0000c301	0	0	0	0	0	nop	0	00000000	0	none	R1 = DM(0xC301);
+00900c	load_imm	always	3	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	R3 = 0x00000000;
+00900d	comp_i32	always	0	0	1	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	COMP(R0, R1);
+00900e	pass_i32	ge	3	2	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	IF GE R3 = PASS R2;
+00900f	and_i32	always	2	3	4	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	R2 = R3 AND R4;
+009010	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	0	none	JUMP ret_sync (DB);
+009011	dm_store_abs	always	2	0	0	0	0000c200	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC200) = R2;
+009012	dm_store	always	2	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC104, I7) = R2;

@@ -486,6 +486,7 @@ struct Lowering {
   // Values lowered to another value's vreg (no own register): never tied.
   static bool alias_like(const llvm::Instruction* z) {
     if (llvm::isa<llvm::TruncInst>(z)) return true;
+    if (zext_of_i1(z)) return true;  // IR-SUBSET-V11.md §1: the 0/1 register itself
     if (llvm::isa<llvm::BinaryOperator>(z) && (z->getOpcode() == llvm::Instruction::Shl || z->getOpcode() == llvm::Instruction::LShr ||
                                                z->getOpcode() == llvm::Instruction::AShr)) {
       auto c = cval(z->getOperand(1));
@@ -805,6 +806,183 @@ struct Lowering {
     vreg_of[I] = m.d;
   }
 
+  // ---- IR-SUBSET-V11.md: compares as values, unsigned compares
+  static constexpr std::uint32_t kBias = 0x80000000u;
+  // zext i1 -> i32 of an i1 value (not of a trunc, which is a v0.10 field).
+  static bool zext_of_i1(const llvm::Instruction* z) {
+    auto* e = llvm::dyn_cast<llvm::ZExtInst>(z);
+    return e && e->getSrcTy()->isIntegerTy(1) && !llvm::isa<llvm::TruncInst>(e->getOperand(0));
+  }
+  static bool is_unsigned_icmp(const llvm::Value* v) {
+    auto* c = llvm::dyn_cast<llvm::ICmpInst>(v);
+    return c && c->isUnsigned();
+  }
+  // select i1 c, X, false = c AND X; select i1 c, true, X = c OR X (0/1 registers).
+  static int logic_select(const llvm::SelectInst* S) {
+    if (!S->getType()->isIntegerTy(1)) return 0;
+    auto* t = llvm::dyn_cast<llvm::ConstantInt>(S->getTrueValue());
+    auto* f = llvm::dyn_cast<llvm::ConstantInt>(S->getFalseValue());
+    if (f && f->isZero() && !t) return 1;
+    if (t && t->isOne() && !f) return 2;
+    return 0;
+  }
+  // A compare needs a 0/1 register unless every user only reads its flags
+  // (a select or branch it steers; COMP is then emitted at each reader).
+  static bool needs_value(const llvm::Instruction* c) {
+    for (const llvm::User* u : c->users()) {
+      if (auto* S = llvm::dyn_cast<llvm::SelectInst>(u);
+          S && S->getCondition() == c && S->getTrueValue() != c && S->getFalseValue() != c && !logic_select(S))
+        continue;
+      if (llvm::isa<llvm::BranchInst>(u)) continue;
+      return true;
+    }
+    return false;
+  }
+  // The flag setter of a condition: COMP of the operands (biased for an
+  // unsigned icmp), or PASS of a 0/1 register (AZ = (v = 0), condition NE).
+  struct Flag { MOp op = MOp::icomp; int a = -1, b = -1; Cond c = Cond::ne; std::string comment; };
+  std::map<const llvm::Instruction*, std::pair<int, int>> ubias;  // unsigned icmp -> biased operands
+  std::map<const llvm::Value*, int> bias_memo;                    // per block: v xor 0x80000000
+  std::set<const llvm::Instruction*> bias_fold;                   // add x, k folded into its compare's bias
+  static Cond flag_cond(const llvm::Value* v) {
+    auto* F = llvm::dyn_cast<llvm::CmpInst>(v);
+    if (!F) return Cond::ne;
+    using P = llvm::CmpInst::Predicate;
+    switch (F->getPredicate()) {
+      case P::ICMP_ULT: return Cond::lt;
+      case P::ICMP_ULE: return Cond::le;
+      case P::ICMP_UGT: return Cond::gt;
+      case P::ICMP_UGE: return Cond::ge;
+      default: return cond_of(F->getPredicate());
+    }
+  }
+  // Operands are materialised now (constants load before the setter).
+  Flag flag_prep(const llvm::Value* v, const std::string& what) {
+    Flag f;
+    f.c = flag_cond(v);
+    if (auto* F = llvm::dyn_cast<llvm::CmpInst>(v)) {
+      const bool icmp = llvm::isa<llvm::ICmpInst>(F);
+      f.op = icmp ? MOp::icomp : MOp::fcomp;
+      if (is_unsigned_icmp(F)) {
+        const auto& ab = ubias.at(F);
+        f.a = ab.first;
+        f.b = ab.second;
+      } else {
+        f.a = operand(F->getOperand(0));
+        f.b = operand(F->getOperand(1));
+      }
+      f.comment = what + (icmp ? "icmp " : "fcmp ") + std::string(llvm::CmpInst::getPredicateName(F->getPredicate()).str()) +
+                  (is_unsigned_icmp(F) ? " (biased operands: signed COMP)" : "");
+      return f;
+    }
+    f.op = MOp::ipass;
+    f.a = operand(v);
+    f.comment = what + "i1 value: PASS sets AZ = (v = 0), condition NE";
+    return f;
+  }
+  void flag_emit(const Flag& f) {
+    MInst m;
+    m.op = f.op;
+    m.a = f.a;
+    if (f.op == MOp::ipass) m.d = f.a;  // rewrites the same value; only the flags matter
+    else m.b = f.b;
+    m.comment = f.comment;
+    code.push_back(m);
+  }
+  // v xor 0x80000000: the order-preserving map of unsigned onto signed
+  // words (IR-SUBSET-V11.md §2). Constants fold; add x, k folds to
+  // x + (k xor 0x80000000), since xor 0x80000000 = + 2^31 mod 2^32.
+  int bias_operand(const llvm::Value* v) {
+    if (auto* c = llvm::dyn_cast<llvm::ConstantInt>(v)) {
+      const std::uint32_t kc = static_cast<std::uint32_t>(c->getZExtValue());
+      return imm_vreg(kc ^ kBias, "constant " + std::to_string(static_cast<std::int32_t>(kc)) + " xor 0x80000000");
+    }
+    if (auto it = bias_memo.find(v); it != bias_memo.end()) return it->second;
+    int d = fresh();
+    if (auto* a = llvm::dyn_cast<llvm::Instruction>(v); a && bias_fold.count(a)) {
+      const bool c0 = llvm::isa<llvm::ConstantInt>(a->getOperand(0));
+      const std::uint32_t kc = static_cast<std::uint32_t>(llvm::cast<llvm::ConstantInt>(a->getOperand(c0 ? 0 : 1))->getZExtValue());
+      const int kv = imm_vreg(kc ^ kBias, "constant " + std::to_string(static_cast<std::int32_t>(kc)) + " xor 0x80000000");
+      code.push_back(op3(MOp::iadd, d, operand(a->getOperand(c0 ? 1 : 0)), kv,
+                         "unsigned compare: (x + " + std::to_string(static_cast<std::int32_t>(kc)) + ") xor 0x80000000, wraps"));
+    } else {
+      const int b = imm_vreg(kBias, "constant 0x80000000 (sign bias)");
+      code.push_back(op3(MOp::ixor, d, operand(v), b, "unsigned compare: x xor 0x80000000"));
+    }
+    bias_memo[v] = d;
+    return d;
+  }
+  // The 0/1 (one = 1) register of a compare: Rt = 0; COMP; IF cond Rt = PASS Rone.
+  int materialise(const llvm::Instruction* c) {
+    const int one = imm_vreg(1u, "constant 1");
+    const Flag f = flag_prep(c, "value of ");
+    MInst z;
+    z.op = MOp::load_imm;
+    z.d = fresh();
+    z.imm = 0;
+    z.comment = "i1 value: 0 unless the condition holds";
+    code.push_back(z);
+    flag_emit(f);
+    MInst m;
+    m.op = MOp::ipass;
+    m.a = one;
+    m.cond = f.c;
+    m.d = fresh();
+    m.tie_src = z.d;
+    m.tied_to_a = true;
+    m.comment = "i1 value: 1 if the condition holds";
+    code.push_back(m);
+    return m.d;
+  }
+  // Lowers the IR-SUBSET-V11.md forms; false for any other instruction.
+  bool lower_v11(const llvm::Instruction* I) {
+    const unsigned opc = I->getOpcode();
+    if (opc == llvm::Instruction::ICmp || opc == llvm::Instruction::FCmp) {
+      if (is_unsigned_icmp(I)) ubias[I] = {bias_operand(I->getOperand(0)), bias_operand(I->getOperand(1))};
+      if (needs_value(I)) vreg_of[I] = materialise(I);
+      return true;
+    }
+    if ((opc == llvm::Instruction::ZExt || opc == llvm::Instruction::SExt) && I->getOperand(0)->getType()->isIntegerTy(1)) {
+      const int v = operand(I->getOperand(0));
+      if (opc == llvm::Instruction::ZExt) {
+        vreg_of[I] = v;  // the 0/1 register
+        alias.insert(I);
+      } else {
+        const int d = fresh();
+        code.push_back(op3(MOp::isub, d, zero(), v, "sext of i1: 0 - v"));
+        vreg_of[I] = d;
+      }
+      return true;
+    }
+    if (I->getType()->isIntegerTy(1) && (opc == llvm::Instruction::And || opc == llvm::Instruction::Or || opc == llvm::Instruction::Xor)) {
+      const MOp op = opc == llvm::Instruction::And ? MOp::iand : opc == llvm::Instruction::Or ? MOp::ior : MOp::ixor;
+      const int d = fresh();
+      code.push_back(op3(op, d, operand(I->getOperand(0)), operand(I->getOperand(1)), "i1 logic on 0/1 registers"));
+      vreg_of[I] = d;
+      return true;
+    }
+    if (auto* S = llvm::dyn_cast<llvm::SelectInst>(I); S && logic_select(S)) {
+      const bool a = logic_select(S) == 1;
+      const int d = fresh();
+      code.push_back(op3(a ? MOp::iand : MOp::ior, d, operand(S->getCondition()), operand(a ? S->getTrueValue() : S->getFalseValue()),
+                         a ? "select i1 c, x, false = c AND x" : "select i1 c, true, x = c OR x"));
+      vreg_of[I] = d;
+      return true;
+    }
+    if (auto* f = intrinsic_fn(I); f && (f->getIntrinsicID() == llvm::Intrinsic::umin || f->getIntrinsicID() == llvm::Intrinsic::umax)) {
+      auto* C = llvm::cast<llvm::CallInst>(I);
+      const bool mn = f->getIntrinsicID() == llvm::Intrinsic::umin;
+      const int x = bias_operand(C->getArgOperand(0)), y = bias_operand(C->getArgOperand(1));
+      const int m = fresh(), r = fresh();
+      code.push_back(op3(mn ? MOp::imin : MOp::imax, m, x, y, std::string(mn ? "llvm.umin" : "llvm.umax") + ": signed " +
+                                                                   (mn ? "MIN" : "MAX") + " of the biased operands"));
+      code.push_back(op3(MOp::ixor, r, m, imm_vreg(kBias, "constant 0x80000000 (sign bias)"), "unbias: xor 0x80000000"));
+      vreg_of[I] = r;
+      return true;
+    }
+    return false;
+  }
+
   // ---- contract v0.9 (IR-SUBSET-V9.md): DAG1 setup and memory operations
   static MInst dag_inst(const DagOp& d) {
     MInst m;
@@ -898,6 +1076,7 @@ struct Lowering {
       lower_v10(I);
       return;
     }
+    if (lower_v11(I)) return;  // IR-SUBSET-V11.md
     if (I->getType()->isIntegerTy(64) || (I->getOpcode() == llvm::Instruction::Trunc)) {
       lower_i64(I);
       return;
@@ -971,8 +1150,6 @@ struct Lowering {
       case llvm::Instruction::SIToFP:
         emit_v8(I);
         break;
-      case llvm::Instruction::ICmp:
-        break;  // emitted together with its select or branch (COMP(Rx, Ry))
       case llvm::Instruction::Add: {
         MInst m;
         m.op = MOp::iadd;
@@ -1016,17 +1193,17 @@ struct Lowering {
         vreg_of[I] = m.d;
         break;
       }
-      case llvm::Instruction::FCmp:
-        break;  // emitted together with its select
       case llvm::Instruction::Select: {
         auto* S = llvm::cast<llvm::SelectInst>(I);
-        auto* F = llvm::cast<llvm::CmpInst>(S->getCondition());
-        const bool icmp = llvm::isa<llvm::ICmpInst>(F);
-        const bool is_int = S->getType()->isIntegerTy(32);
-        Cond c = cond_of(F->getPredicate());
+        // The condition is a compare (COMP directly before the conditional
+        // PASS) or, IR-SUBSET-V11.md §1, any i1 value (PASS Rv, IF NE).
+        auto* F = llvm::dyn_cast<llvm::CmpInst>(S->getCondition());
+        const bool icmp = F && llvm::isa<llvm::ICmpInst>(F);
+        const bool is_int = S->getType()->isIntegerTy(32) || S->getType()->isIntegerTy(1);
+        Cond c = flag_cond(S->getCondition());
         const llvm::Value* tv = S->getTrueValue();
         const llvm::Value* fv = S->getFalseValue();
-        if (icmp && is_int) {
+        if (icmp && is_int && !is_unsigned_icmp(F)) {
           // select (icmp slt/sle/sgt/sge a, b), a|b, b|a = MIN/MAX(a, b) exactly.
           const llvm::Value* x = F->getOperand(0);
           const llvm::Value* y = F->getOperand(1);
@@ -1051,8 +1228,7 @@ struct Lowering {
           std::swap(tv, fv);
           c = negate(c);
         }
-        int ca = operand(F->getOperand(0));
-        int cb = operand(F->getOperand(1));
+        const Flag fl = flag_prep(S->getCondition(), "");
         MInst body;
         int t = -1;
         if (fold) body = simple_v8(fold);
@@ -1070,12 +1246,7 @@ struct Lowering {
           code.push_back(cp);
           base = cp.d;
         }
-        MInst cmp;
-        cmp.op = icmp ? MOp::icomp : MOp::fcomp;
-        cmp.a = ca;
-        cmp.b = cb;
-        cmp.comment = (icmp ? "icmp " : "fcmp ") + std::string(llvm::CmpInst::getPredicateName(F->getPredicate()).str());
-        code.push_back(cmp);
+        flag_emit(fl);
         MInst m;
         if (fold) {
           m = body;
@@ -1160,6 +1331,7 @@ struct Lowering {
         cp.op = MOp::copy;
         cp.a = operand(p->getIncomingValueForBlock(from));
         cp.d = phi_vreg(p);
+        cp.int_copy = !p->getType()->isFloatTy();  // i32/i1 phi (IR-SUBSET-V11.md §1)
         std::string pn;
         llvm::raw_string_ostream os(pn);
         p->printAsOperand(os, false);
@@ -1256,13 +1428,24 @@ struct Lowering {
           }
         }
       }
+      bias_memo.clear();
+      for (auto& I : *bb) {  // IR-SUBSET-V11.md §2: add x, k used only by an unsigned compare
+        if (!is_unsigned_icmp(&I) || cf.absorbed(&I)) continue;
+        for (const llvm::Value* o : {I.getOperand(0), I.getOperand(1)}) {
+          auto* a = llvm::dyn_cast<llvm::BinaryOperator>(o);
+          if (a && a->getOpcode() == llvm::Instruction::Add && a->getParent() == bb && a->hasOneUse() && !cf.absorbed(a) &&
+              !deferred.count(a) && llvm::isa<llvm::ConstantInt>(a->getOperand(0)) != llvm::isa<llvm::ConstantInt>(a->getOperand(1)))
+            bias_fold.insert(a);
+        }
+      }
       sh_neg.clear();
       sh_mod.clear();
       sh_negmod.clear();
       sh_checked.clear();
       plan_shifter(bb);  // contract v0.10 (IR-SUBSET-V10.md)
       for (auto& I : *bb) {
-        if (llvm::isa<llvm::PHINode>(&I) || I.isTerminator() || cf.absorbed(&I) || deferred.count(&I) || sh_skip.count(&I))
+        if (llvm::isa<llvm::PHINode>(&I) || I.isTerminator() || cf.absorbed(&I) || deferred.count(&I) || sh_skip.count(&I) ||
+            bias_fold.count(&I))
           continue;
         lower_inst(&I);
       }
@@ -1340,16 +1523,11 @@ struct Lowering {
         lower_guard(git->second, git->second.in == next);
         continue;
       }
-      auto* F = llvm::cast<llvm::CmpInst>(br->getCondition());
-      const bool icmp = llvm::isa<llvm::ICmpInst>(F);
-      const Cond c = cond_of(F->getPredicate());
-      MInst cmp;
-      cmp.op = icmp ? MOp::icomp : MOp::fcomp;  // icmp: COMP(Rx, Ry), contract v0.8
-      cmp.a = operand(F->getOperand(0));
-      cmp.b = operand(F->getOperand(1));
-      cmp.comment = std::string(icmp ? "branch on icmp " : "branch on fcmp ") +
-                    llvm::CmpInst::getPredicateName(F->getPredicate()).str();
-      code.push_back(cmp);
+      // icmp: COMP(Rx, Ry), contract v0.8; any other i1 value: PASS Rv, IF NE
+      // (IR-SUBSET-V11.md §1). The setter directly precedes the jump.
+      const Flag fl = flag_prep(br->getCondition(), "branch on ");
+      const Cond c = fl.c;
+      flag_emit(fl);
       const llvm::BasicBlock* t = br->getSuccessor(0);
       const llvm::BasicBlock* f = br->getSuccessor(1);
       if (t == next) {
@@ -1858,7 +2036,7 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
         MInst m = map_regs(m0, a.color);
         if (m.op == MOp::copy) {
           if (m.d == m.a) continue;  // coalesced
-          m.op = MOp::fpass;
+          m.op = m.int_copy ? MOp::ipass : MOp::fpass;
           m.comment = "copy: " + m.comment;
         }
         clob |= written_regs(m);

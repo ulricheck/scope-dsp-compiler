@@ -1,3 +1,136 @@
+# A8 LLVM lane: D-047, IR-SUBSET-V11 (compares as values, nsw/nuw, unsigned compares)
+
+- **Branch:** lab/llvm. **Base commit:** f347007 (main, D-047 scope). The final commit is in
+  the coordinator report.
+- **Written paths:** only `experimental/llvm-sharc/`:
+  - `IR-SUBSET-V11.md` (new): rules, hard limits, input domains, proof kernels, rejections;
+  - `src/subset.cpp` (checker), `src/interp.cpp` (umin/umax, nsw/nuw poison),
+    `src/codegen.cpp`, `src/sharc_kc.hpp` (lowering, `int_copy` for i32/i1 phi copies);
+  - `kernels/{gate_hyst,gate_hyst_f,gate_edge,clock_div}.{c,ll}`, `abi/<same>.abi` (new);
+  - `expected/<k>.s`, `expected/<k>.v11.tsv`, `expected/module_v11/<k>.s`,
+    `expected/asm21k_words_v11.tsv` (new);
+  - `tests/v11.cpp`, `tests/v11_inputs.hpp`, `tests/host_kernels11.cpp` (new),
+    `tests/module.cpp` (the four kernels added);
+  - `negative/cases.tsv` and nine new `negative/v11_*.{ll,abi}`; seven former negative cases
+    moved to `accepted/` (nsw, sub_nsw, icmp_two_uses, icmp_ult, icmp_ult_br, umin, int_phi);
+  - `tools/check_asm.py` (`--v11`), `tools/check_module.py` (module_v11 dir),
+    `tools/asm21k_words.sh` (V11 table), `tools/build_kernels.sh` (also `accepted/*.c`),
+    `CMakeLists.txt`.
+- **Toolchain:** unchanged (LLVM/Clang 18.1.3, GCC 13, CMake, Python 3). No new dependency.
+- **Contract:** no new form; everything is v0.8 (COMP, PASS, AND, OR, XOR, MIN, MAX, add, sub,
+  immediate load, conditional compute/jump). No STOP was needed.
+
+## Summary per need
+
+- **Need 1, compare as value.** icmp (all ten predicates, i32) and in-domain fcmp may have any
+  number of uses in any block. A compare used only as select/branch condition is not
+  materialised: its COMP is re-emitted directly before every reader (old outputs unchanged).
+  Otherwise it becomes a 0/1 register (`Rv = 0; COMP; IF cond Rv = PASS Rone`). zext i1 = the
+  register; sext i1 = `0 - v`; i1 and/or/xor = AND/OR/XOR; Clang's `select c, x, false` /
+  `select c, true, x` = AND/OR; other i1 selects are integer selects. A non-compare i1
+  condition is `PASS Rv` + `IF NE`. i32 and i1 phis accepted, copies are `PASS` (pass_i32).
+  Setter rule kept: every conditional directly follows its COMP/PASS (checked on every listing
+  by `llvm_sharc.v11.emulator`), except across the exit `JUMP (DB)` (already accepted in
+  iclamp).
+- **Need 2, unsigned.** ult/ule/ugt/uge = signed COMP of operands xor 0x80000000 (constants
+  folded; one shared bias constant; per-block memo). A single-use `add x, k` feeding an unsigned
+  compare in the same block folds into the bias as `x + (k xor B)`: `x > 0 && x <= 8` is
+  `R2 = R0 + 0x7FFFFFFF; COMP(R2, 0x80000008)`. umin/umax = bias, MIN/MAX, unbias (XOR).
+  nsw/nuw on i32 add/sub accepted (code wraps; interpreter marks overflow as poison / out of
+  domain). Exactness: the proof in IR-SUBSET-V11.md §2, plus the exhaustive 2^32 check of both
+  identities (`llvm_sharc.v11.bias`), plus every pair of 18 edge words through all 10 icmp
+  predicates, umin/umax/smin/smax, unsigned selects/branches and the folded range check, on
+  the interpreter, the lane-local executor and the real lab::v10 machine.
+
+## Kernels
+
+| kernel | instr (body) | regs | steps on lab::v10 | `--module` syncCycles (flow_model) |
+|---|---|---|---|---|
+| gate_hyst | 19 (18) | 5 | 8..19 | 20 |
+| gate_hyst_f | 23 (22) | 5 | 13..23 | 25 |
+| gate_edge | 32 (31) | 8 | 27..32 | 33 |
+| clock_div | 77 (76) | 10 | 57..76 | 79 |
+
+`--module`: gate_hyst pads 3 / outputs 1 / private 1; gate_hyst_f 3/2/1; gate_edge 4/5/1;
+clock_div 4/4/3. Module texts are in `expected/module_v11/`, **not** `expected/module/` (see
+Blockers/questions).
+
+Input domain: gate_hyst, gate_edge, clock_div none (every word at every input, param and state
+is in domain; the tests require all vectors accepted). gate_hyst_f: in/on/off in N0; NaN, ±Inf,
+−0 and subnormals give interpreter out-of-domain and machine `unsupported_number` exactly when
+read (tested at every float input); an unread one (off when in ≥ on) is exact.
+
+## Tests (new)
+
+- `llvm_sharc.v11.asm.<k>` (4): expected .s and .v11.tsv, `--listing7` refused.
+- `llvm_sharc.v11.golden` (seed 21065, 512 vectors): IR interpreter == native C (GCC 13) ==
+  lane-local executor (4 option variants × I7 0/1), states carried over 16 (clock_div 24)
+  samples; edge and random 32-bit words at every i32 input; hand-written IR cases (icmp_all,
+  minmax, ucmp_const, logic, nsw, fcmp_val) on all 324 edge pairs + 128 random; the seven
+  `accepted/` cases; floats outside N0 agree with the executor; six nsw/nuw poison vectors are
+  out of domain.
+- `llvm_sharc.v11.bias`: exhaustive over 2^32 words (~18 s Debug).
+- `llvm_sharc.v11.emulator`: asm21k words (`expected/asm21k_words_v11.tsv`, route-2 build) ==
+  lab-asm words; lab::v10::decode == listing field by field; lab::v10::run with junk registers
+  and flags (AZ/AN preset) bit-exact vs interpreter and native, steps == executor, stacks empty,
+  unnamed registers / DAG / PM unchanged, no DM change outside outputs and state; setter
+  adjacency rule; IR cases and accepted cases via lab-asm; floats outside N0 →
+  unsupported_number.
+- `llvm_sharc.module.emulator` and `llvm_sharc.module.asm.<k>` now include the four kernels.
+- `llvm_sharc.reject`: 71 cases, all ok.
+
+## Commands and results
+
+- `LAB_JOBS=24 bash scripts/test.sh` (GCC 13, Debug): **630/630 passed** (108 s).
+- Clang 18 Release build of the tree + `ctest -R llvm_sharc`: **86/86 passed**, no warning in
+  this folder. Note: the Clang build of `machine/execute_v1{1..4}.cpp` fails with
+  `-Werror,-Wunused-const-variable` (`mask40`), not in this lane; I built with
+  `-DCMAKE_CXX_FLAGS=-Wno-error=unused-const-variable` to get the lab_machine library.
+- `bash tools/asm21k_words.sh <route-2 g21k build-m32> <scratch dir>`: `same:` for
+  asm21k_words.tsv, _v8, _v9, _v10; _v11 new (152 rows) and copied to expected/.
+- Older outputs: every `expected/*.s`, `*.tsv` and `expected/module/*.s` unchanged (git diff
+  shows no change under expected/ except new files).
+- syncCycles: `sharc-kc kernels/<k>.ll --abi abi/<k>.abi --module` → `lab-asm --format obj` →
+  `python3 module/cycles/flow_model.py`.
+
+## Evidence
+
+- OBS-sim: bit-exact runs on lab::v10 (real decoder/machine) and agreement with native C and the
+  IR interpreter, seeded (21065).
+- Exhaustive (proof by enumeration) for the two sign-bias identities; analytic proof in
+  IR-SUBSET-V11.md §2.
+- OBS-tool: asm21k (route-2 build) words == lab-asm words for the four kernels.
+- No hardware claim.
+
+## Uncertainty
+
+- gate_hyst reloads the constant 1 in the second block (one redundant immediate; correct, not
+  optimal). Constants are not shared across blocks.
+- A steering-only compare re-emits COMP at every reader; its operands stay live across blocks,
+  which costs registers (no spilling; >16 still refused).
+- The setter rule is checked structurally on every generated listing; the delay-slot exception
+  (`JUMP ret_sync (DB)` between COMP and reader) is the existing iclamp pattern.
+
+## Blockers / questions
+
+- **Q11-1 (coordinator).** `expected/module/` is read by module/tests/test_kmod.py
+  (modules.tsv), research/g21k (fixtures/reloc) and integration.g4.reloc.kmod. Adding the four
+  kernels there broke five tests in other lanes (`source missing from modules.tsv`, `status
+  sources != fixtures/reloc/*.s`, `asm21k=None`). I kept them in `expected/module_v11/`. To
+  promote them, the module lane adds rows to `module/kernels/modules.tsv` and the g21k lane
+  regenerates fixtures/reloc; then the files move to `expected/module/`. Minimal example: copy
+  `expected/module_v11/gate_hyst.s` to `expected/module/` and run `ctest -R module.kmod.build`.
+- `tools/build_kernels.sh` (unchanged loop apart from `accepted/*.c`) rewrites the ModuleID
+  line of five older kernels (iclamp, phase64, q31_pan, quant, rect_limit were generated from
+  inside kernels/); I reverted those header-only diffs.
+
+## Next check
+
+- After Q11-1: move module_v11 texts, run `integration.g4.reloc.kmod` and `module.kmod.build`.
+- asm21k on the symbolic `--module` text of the V11 kernels (g21k lane).
+
+---
+
 # A8 LLVM lane: G4-A4 param routing in `sharc-kc --module` (delayv)
 
 - **Branch:** lab/llvm. **Base commit:** 2a39be4 (main: MODULE-PACKAGING.md §9, amendment G4-A4),

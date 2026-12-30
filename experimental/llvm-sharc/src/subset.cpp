@@ -55,20 +55,44 @@ static std::string text_of(const llvm::Value* v) {
 static const char* kSsfrBuiltin = "__sharc_mul_ssfr";
 
 // Contract v0.8: an icmp that COMP(Rx, Ry) expresses (IR-SUBSET-V8.md §1):
-// i32 operands and a signed or equality predicate. COMP sets AZ = (x = y) and
-// AN = (sx < sy) with AV = 0, so EQ/NE/LT/LE/GT/GE read it inside the D-020
-// condition domain.
+// i32 operands. COMP sets AZ = (x = y) and AN = (sx < sy) with AV = 0, so
+// EQ/NE/LT/LE/GT/GE read it inside the D-020 condition domain. A signed or
+// equality predicate compares the operands directly; an unsigned predicate
+// (IR-SUBSET-V11.md §2) compares them after x xor 0x80000000, which maps the
+// unsigned order onto the signed order.
 static bool icmp_comp_ok(const llvm::ICmpInst* c, std::string& why) {
   if (!c->getOperand(0)->getType()->isIntegerTy(32)) { why = "only i32 compares are supported"; return false; }
-  switch (c->getPredicate()) {
-    case llvm::CmpInst::ICMP_EQ: case llvm::CmpInst::ICMP_NE: case llvm::CmpInst::ICMP_SLT:
-    case llvm::CmpInst::ICMP_SLE: case llvm::CmpInst::ICMP_SGT: case llvm::CmpInst::ICMP_SGE:
-      return true;
-    default:
-      why = "unsigned predicate " + llvm::CmpInst::getPredicateName(c->getPredicate()).str() +
-            ": COMP(Rx, Ry) compares signed values and contract v0.8 has no carry condition";
+  return true;
+}
+
+// IR-SUBSET-V11.md §1: an i1 value (a compare, an i1 and/or/xor, an i1
+// select or phi) may steer a select or a branch, be an arm of an i1 select or
+// an incoming value of an i1 phi, be an operand of i1 and/or/xor, or become an
+// i32 by zext (0/1) or sext (0/-1). `bad` names the first other user.
+static bool i1_users_ok(const llvm::Instruction& I, std::string& bad) {
+  for (const llvm::User* u : I.users()) {
+    auto* ui = llvm::dyn_cast<llvm::Instruction>(u);
+    bool ok = false;
+    if (auto* s = llvm::dyn_cast_or_null<llvm::SelectInst>(ui)) {
+      ok = s->getCondition() == &I || s->getType()->isIntegerTy(1);
+    } else if (ui && (llvm::isa<llvm::BranchInst>(ui) || llvm::isa<llvm::PHINode>(ui))) {
+      ok = true;
+    } else if (ui && (llvm::isa<llvm::ZExtInst>(ui) || llvm::isa<llvm::SExtInst>(ui))) {
+      ok = ui->getType()->isIntegerTy(32);
+    } else if (ui && (ui->getOpcode() == llvm::Instruction::And || ui->getOpcode() == llvm::Instruction::Or ||
+                      ui->getOpcode() == llvm::Instruction::Xor)) {
+      ok = ui->getType()->isIntegerTy(1);
+    }
+    if (!ok) {
+      bad = text_of(u);
       return false;
+    }
   }
+  return true;
+}
+static std::string i1_use_msg(const std::string& bad) {
+  return ": the i1 value is used by `" + bad + "`; an i1 value may only steer a select or a branch, be an i1 select "
+         "arm or phi input, an operand of i1 and/or/xor, or become an i32 by zext/sext (IR-SUBSET-V11.md §1)";
 }
 
 // Signed value range of an i32 value, for the exactness proof of sitofp
@@ -1081,8 +1105,9 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
         if (auto gw = guard_why.find(br); gw != guard_why.end()) {
           auto* ic = llvm::cast<llvm::ICmpInst>(br->getCondition());
           std::string cwhy;
-          if (ic->getParent() == &bb && ic->hasOneUse() && icmp_comp_ok(ic, cwhy)) {
-            // Contract v0.8: COMP(Rx, Ry); IF cond JUMP (IR-SUBSET-V8.md §1).
+          if (icmp_comp_ok(ic, cwhy)) {
+            // Contract v0.8: COMP(Rx, Ry); IF cond JUMP (IR-SUBSET-V8.md §1), for
+            // a compare with any uses in any dominating block (IR-SUBSET-V11.md §1).
             if (br->getSuccessor(0) == br->getSuccessor(1)) { fail(fname + ": " + it + ": both successors are equal"); continue; }
             uses_cfg = true;
             continue;
@@ -1092,12 +1117,8 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
                (cwhy.empty() ? "" : "; not a COMP(Rx, Ry) compare either: " + cwhy + " (IR-SUBSET-V8.md §1)"));
           continue;
         }
-        auto* fc = llvm::dyn_cast<llvm::FCmpInst>(br->getCondition());
-        if (!fc || fc->getParent() != &bb || !fc->hasOneUse()) {
-          fail(fname + ": " + it + ": a conditional branch needs an fcmp in the same block used only by the branch "
-               "(IR-SUBSET-V7.md §1)");
-          continue;
-        }
+        // An fcmp (IR-SUBSET-V7.md §1) or any other i1 value (IR-SUBSET-V11.md §1);
+        // the condition itself is checked as an instruction.
         if (br->getSuccessor(0) == br->getSuccessor(1)) { fail(fname + ": " + it + ": both successors are equal"); continue; }
         uses_cfg = true;
         continue;
@@ -1105,9 +1126,16 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
       switch (I.getOpcode()) {
         case llvm::Instruction::PHI: {
           auto& P = llvm::cast<llvm::PHINode>(I);
-          if (!P.getType()->isFloatTy()) {
-            fail(fname + ": " + it + ": only float phi nodes are supported (an integer value would need a register "
-                 "copy, which contract v0.7 lacks; counted-loop induction variables are lowered to LCNTR, IR-SUBSET-V7.md §1)");
+          // float (IR-SUBSET-V7.md §1); i32 and i1 with the v0.8 integer copy
+          // `Rn = PASS Rx` (IR-SUBSET-V11.md §1). Counted-loop induction
+          // variables are lowered to LCNTR and never reach this point.
+          if (!P.getType()->isFloatTy() && !P.getType()->isIntegerTy(32) && !P.getType()->isIntegerTy(1)) {
+            fail(fname + ": " + it + ": only float, i32 and i1 phi nodes are supported (IR-SUBSET-V7.md §1, "
+                 "IR-SUBSET-V11.md §1)");
+            break;
+          }
+          if (std::string bad; P.getType()->isIntegerTy(1) && !i1_users_ok(P, bad)) {
+            fail(fname + ": " + it + i1_use_msg(bad));
             break;
           }
           for (unsigned i = 0; i < P.getNumIncomingValues(); ++i) check_operand(I, P.getIncomingValue(i));
@@ -1177,10 +1205,12 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
                                           : ": only i32 add is supported (i64 add: IR-SUBSET-V8.md §2)"));
             break;
           }
+          // IR-SUBSET-V11.md §2: nsw/nuw on i32 only add poison cases, which the
+          // interpreter marks out of domain; the emitted add/sub wraps.
           auto* ob = llvm::cast<llvm::OverflowingBinaryOperator>(&I);
-          if (ob->hasNoSignedWrap() || ob->hasNoUnsignedWrap()) {
-            fail(fname + ": " + it + ": nsw/nuw flags are not supported (SHARC add wraps with ALUSAT=0; write unsigned C "
-                 "arithmetic, IR-SUBSET.md §4)");
+          if ((ob->hasNoSignedWrap() || ob->hasNoUnsignedWrap()) && I.getType()->isIntegerTy(64)) {
+            fail(fname + ": " + it + ": nsw/nuw flags on an i64 add/sub are not supported (the carry chain wraps; "
+                 "IR-SUBSET-V8.md §2, IR-SUBSET-V11.md §2)");
             break;
           }
           check_operand(I, I.getOperand(0));
@@ -1192,8 +1222,13 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
         case llvm::Instruction::Xor:
           // Contract v0.8 logic ops; i64 operates on the two 32-bit halves
           // (IR-SUBSET-V8.md §2). `or disjoint` is checked by the interpreter.
-          if (!I.getType()->isIntegerTy(32) && !I.getType()->isIntegerTy(64)) {
-            fail(fname + ": " + it + ": only i32 and i64 logic ops are supported (IR-SUBSET-V8.md §2)");
+          if (!I.getType()->isIntegerTy(32) && !I.getType()->isIntegerTy(64) && !I.getType()->isIntegerTy(1)) {
+            fail(fname + ": " + it + ": only i32 and i64 logic ops are supported (IR-SUBSET-V8.md §2), and i1 logic "
+                 "(IR-SUBSET-V11.md §1)");
+            break;
+          }
+          if (std::string bad; I.getType()->isIntegerTy(1) && !i1_users_ok(I, bad)) {
+            fail(fname + ": " + it + i1_use_msg(bad));
             break;
           }
           check_operand(I, I.getOperand(0));
@@ -1251,6 +1286,12 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
             }
             check_operand(I, I.getOperand(0));
             cf.absorbed_list.push_back(&I);
+            break;
+          }
+          if (I.getOpcode() != llvm::Instruction::Trunc && I.getType()->isIntegerTy(32) && fw == 1 &&
+              !llvm::isa<llvm::TruncInst>(I.getOperand(0))) {
+            // IR-SUBSET-V11.md §1: an i1 value as 0/1 (zext) or 0/-1 (sext).
+            check_operand(I, I.getOperand(0));
             break;
           }
           if (I.getOpcode() != llvm::Instruction::Trunc && I.getType()->isIntegerTy(32) && fw >= 1 && fw < 32) {
@@ -1346,7 +1387,9 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
             }
             // Contract v0.8 intrinsics (IR-SUBSET-V8.md §1).
             const bool f = id == llvm::Intrinsic::fabs || id == llvm::Intrinsic::minnum || id == llvm::Intrinsic::maxnum;
-            const bool i = id == llvm::Intrinsic::smin || id == llvm::Intrinsic::smax || id == llvm::Intrinsic::abs;
+            // umin/umax: IR-SUBSET-V11.md §2 (sign bias, MIN/MAX, unbias).
+            const bool i = id == llvm::Intrinsic::smin || id == llvm::Intrinsic::smax || id == llvm::Intrinsic::abs ||
+                           id == llvm::Intrinsic::umin || id == llvm::Intrinsic::umax;
             if ((f && C.getType()->isFloatTy()) || (i && C.getType()->isIntegerTy(32))) {
               if (f && !fmf_ok(I)) break;
               const unsigned n = id == llvm::Intrinsic::fabs || id == llvm::Intrinsic::abs ? 1u : 2u;
@@ -1408,19 +1451,18 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
           }
           check_operand(I, F.getOperand(0));
           check_operand(I, F.getOperand(1));
-          // §6: exactly one use, a select (COMP immediately before the
-          // conditional move) or this block's conditional branch (§7).
-          const bool sel = F.hasOneUse() && llvm::isa<llvm::SelectInst>(*F.user_begin()) &&
-                           llvm::cast<llvm::SelectInst>(*F.user_begin())->getCondition() == &F;
+          // A single use as this block's branch condition is lowered with the
+          // branch (IR-SUBSET-V7.md §1). Otherwise the compare is a value with
+          // any uses (IR-SUBSET-V11.md §1): COMP is emitted directly before each
+          // conditional reader, and a 0/1 register is made for value uses.
           const bool brc = F.hasOneUse() && llvm::isa<llvm::BranchInst>(*F.user_begin()) &&
                            llvm::cast<llvm::BranchInst>(*F.user_begin())->getParent() == &bb;
-          if (!sel && !brc) {
-            fail(fname + ": " + it + ": a compare must have exactly one use, as the condition of a select (IR-SUBSET.md §6) "
-                 "or of its block's branch (IR-SUBSET-V7.md §1)");
+          if (brc) { cf.absorbed_list.push_back(&I); break; }
+          if (std::string bad; !i1_users_ok(F, bad)) {
+            fail(fname + ": " + it + i1_use_msg(bad));
             break;
           }
-          if (sel) uses_s2 = true;
-          if (brc) cf.absorbed_list.push_back(&I);
+          uses_s2 = true;
           break;
         }
         case llvm::Instruction::Select: {
@@ -1431,36 +1473,38 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
                  "an affine array element (IR-SUBSET-V9.md §2)");
             break;
           }
-          if (!S.getType()->isFloatTy() && !S.getType()->isIntegerTy(32)) {
-            fail(fname + ": " + it + ": only float and i32 selects are supported (§6, IR-SUBSET-V8.md §1)");
+          if (!S.getType()->isFloatTy() && !S.getType()->isIntegerTy(32) && !S.getType()->isIntegerTy(1)) {
+            fail(fname + ": " + it + ": only float and i32 selects are supported (§6, IR-SUBSET-V8.md §1), and i1 "
+                 "selects (IR-SUBSET-V11.md §1)");
             break;
           }
           if (!fmf_ok(I)) break;
-          if (!llvm::isa<llvm::FCmpInst>(S.getCondition()) && !llvm::isa<llvm::ICmpInst>(S.getCondition())) {
-            fail(fname + ": " + it + ": select condition must be an fcmp or an i32 icmp (§6, IR-SUBSET-V8.md §1)");
+          // The condition may be any i1 value (IR-SUBSET-V11.md §1); it is
+          // checked as an instruction (or is a constant).
+          if (std::string bad; S.getType()->isIntegerTy(1) && !i1_users_ok(S, bad)) {
+            fail(fname + ": " + it + i1_use_msg(bad));
             break;
           }
+          check_operand(I, S.getCondition());
           check_operand(I, S.getTrueValue());
           check_operand(I, S.getFalseValue());
           uses_s2 = true;
           break;
         }
         case llvm::Instruction::ICmp: {
-          // Contract v0.8: COMP(Rx, Ry) for a select condition. A branch
-          // condition is checked with its branch (guard or COMP).
+          // Contract v0.8: COMP(Rx, Ry). A single use as this block's branch
+          // condition is checked with its branch (guard or COMP). Otherwise the
+          // compare is a value with any uses (IR-SUBSET-V11.md §1).
           auto& C = llvm::cast<llvm::ICmpInst>(I);
           const bool brc = C.hasOneUse() && llvm::isa<llvm::BranchInst>(*C.user_begin()) &&
                            llvm::cast<llvm::BranchInst>(*C.user_begin())->getParent() == &bb;
           if (brc) break;
-          const bool sel = C.hasOneUse() && llvm::isa<llvm::SelectInst>(*C.user_begin()) &&
-                           llvm::cast<llvm::SelectInst>(*C.user_begin())->getCondition() == &C;
           std::string why;
-          if (!sel) {
-            fail(fname + ": " + it + ": an integer compare must have exactly one use, as the condition of a select or of "
-                 "its block's branch (IR-SUBSET-V8.md §1)");
+          if (!icmp_comp_ok(&C, why)) { fail(fname + ": " + it + ": " + why + " (IR-SUBSET-V8.md §1)"); break; }
+          if (std::string bad; !i1_users_ok(C, bad)) {
+            fail(fname + ": " + it + i1_use_msg(bad));
             break;
           }
-          if (!icmp_comp_ok(&C, why)) { fail(fname + ": " + it + ": " + why + " (IR-SUBSET-V8.md §1)"); break; }
           check_operand(I, C.getOperand(0));
           check_operand(I, C.getOperand(1));
           break;

@@ -5,7 +5,8 @@
 //
 // For every committed kernel (abi/*.abi, plus the --abs-branches variant
 // clip_knee_abs):
-//   - the --module text equals expected/module/<k>.s;
+//   - the --module text equals expected/module/<k>.s (IR-SUBSET-V11.md
+//     kernels: expected/module_v11/<k>.s);
 //   - lab-asm does not take symbolic DM operands yet, so the symbols are
 //     replaced textually by concrete addresses (two placements: input<i> at
 //     chosen sync-slot pairs, _out<j> at chosen pairs, _priv at a chosen base,
@@ -49,6 +50,7 @@
 #include "lab_assembler/assemble.hpp"
 #include "sharc_kc.hpp"
 #include "v10_inputs.hpp"
+#include "v11_inputs.hpp"
 #include "v8_inputs.hpp"
 #include "v9_inputs.hpp"
 
@@ -71,6 +73,9 @@ bool native_v9(const sharc::Abi&, const std::string&, std::vector<std::uint32_t>
 namespace hostk10 {
 bool native_v10(const std::string&, std::vector<std::uint32_t>&);
 }  // namespace hostk10
+namespace hostk11 {
+bool native_v11(const std::string&, std::vector<std::uint32_t>&);
+}  // namespace hostk11
 
 namespace {
 namespace v10 = lab::v10;
@@ -95,9 +100,10 @@ const Kernel kKernels[] = {
     {"iclamp", "iclamp", false}, {"phase64", "phase64", false}, {"rect_limit", "rect_limit", false},
     {"quant", "quant", false}, {"fir8", "fir8", false}, {"comb", "comb", false}, {"blockgain", "blockgain", false},
     {"xorshift", "xorshift", false}, {"bitcrush", "bitcrush", false}, {"field12", "field12", false},
-    {"flagrot", "flagrot", false}, {"delayv", "delayv", false}};
+    {"flagrot", "flagrot", false}, {"delayv", "delayv", false}, {"gate_hyst", "gate_hyst", false},
+    {"gate_hyst_f", "gate_hyst_f", false}, {"gate_edge", "gate_edge", false}, {"clock_div", "clock_div", false}};
 
-enum class Family { v2, v7, v8, v9, v10 };
+enum class Family { v2, v7, v8, v9, v10, v11 };
 Family family(const std::string& k) {
   static const std::set<std::string> v2 = {"gain_f32", "attenuverter", "mixer2", "muladd",
                                            "onepole", "phase_acc", "phase_u32", "gain_q31"};
@@ -105,12 +111,13 @@ Family family(const std::string& k) {
   if (v8in::is_v8_kernel(k)) return Family::v8;
   if (k == "fir8" || k == "comb" || k == "blockgain" || k == "delayv") return Family::v9;
   if (k == "xorshift" || k == "bitcrush" || k == "field12" || k == "flagrot") return Family::v10;
+  if (k == "gate_hyst" || k == "gate_hyst_f" || k == "gate_edge" || k == "clock_div") return Family::v11;
   return Family::v7;
 }
 
 // ---- inputs: the generators of the per-contract tests (v0.2-v0.7: as
 // tests/emulator7.cpp; v0.8: v8_inputs.hpp; v0.9: v9_inputs.hpp; v0.10:
-// v10_inputs.hpp). fresh = false keeps state, arrays and circular buffers.
+// v10_inputs.hpp; IR-SUBSET-V11.md: v11_inputs.hpp). fresh = false keeps state, arrays and circular buffers.
 std::uint32_t gen_v7(const std::string& k, const sharc::Slot& s, Rng& r, unsigned v) {
   if (k == "pow_n" && s.name == "n") {
     static const std::uint32_t edge[] = {0u, 1u, 2u, 65535u, 65536u, 0xffffffffu, 0x80000000u, 0x7fffffffu, 0xffff0001u,
@@ -141,6 +148,7 @@ void gen(const std::string& k, const sharc::Abi& abi, Words& w, Rng& r, unsigned
     case Family::v8: v8in::gen(k, w, r, v, fresh); return;
     case Family::v9: v9in::gen(k, abi, w, r, v, fresh); return;
     case Family::v10: v10in::gen(k, abi, w, r, v, fresh); return;
+    case Family::v11: v11in::gen(k, abi, w, r, v, fresh); return;
   }
 }
 
@@ -178,6 +186,9 @@ bool native(const std::string& k, const sharc::Abi& abi, Words& w) {
       return true;
     case Family::v10:
       if (!hostk10::native_v10(k, w)) fail("no native kernel " + k);
+      return true;
+    case Family::v11:
+      if (!hostk11::native_v11(k, w)) fail("no native kernel " + k);
       return true;
   }
   return false;
@@ -566,8 +577,11 @@ void check_kernel(const Kernel& kn, std::uint64_t seed, unsigned nvec) {
   std::string why;
   auto mtext = sharc::emit_module_asm(*ck, *mk, why);
   if (!mtext) { fail(k + ": --module refused: " + why); return; }
-  if (!sharc::read_text_file(dir + "/expected/module/" + k + ".s", text) || text != *mtext)
-    fail(k + ": expected/module/" + k + ".s is missing or stale");
+  // IR-SUBSET-V11.md kernels: expected/module_v11/ (expected/module/ is the
+  // module and g21k lanes' kernel list; adding there needs their fixtures).
+  const std::string mdir = family(k) == Family::v11 ? "/expected/module_v11/" : "/expected/module/";
+  if (!sharc::read_text_file(dir + mdir + k + ".s", text) || text != *mtext)
+    fail(k + ": " + mdir.substr(1) + k + ".s is missing or stale");
   const std::string abs_text = sharc::emit_asm(*ck, *mk);
   const sharc::ModuleLayout lay = sharc::module_layout(abi);
   // G4-A4 scratch words: after the section 2 layout, one per routed param, in .abi order.

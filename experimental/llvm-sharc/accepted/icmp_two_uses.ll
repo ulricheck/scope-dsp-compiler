@@ -1,3 +1,4 @@
+; ACCEPTED since IR-SUBSET-V11.md (moved from negative/; the NEGATIVE note below is the old reason). Run by llvm_sharc.v11.golden/emulator.
 ; NEGATIVE (v0.8, hand-written): an integer compare with two select users
 target triple = "x86_64-unknown-linux-gnu"
 

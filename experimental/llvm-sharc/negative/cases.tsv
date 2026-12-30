@@ -4,10 +4,9 @@ fdiv	opcode 'fdiv' is outside the supported IR subset
 loop	the trip count %5 is only known to lie in [1, 2147483647]; DOMAIN_V7 needs 1..65535
 double	opcode 'fpext' is outside the supported IR subset
 global	global variables are not supported
-nsw	nsw/nuw flags are not supported
 volatile	volatile/atomic loads are not supported
 array	opcode 'getelementptr' is outside the supported IR subset
-oge	a compare must have exactly one use, as the condition of a select
+oge	the i1 value is used by `%8 = uitofp i1 %7 to float`; an i1 value may only steer a select or a branch
 two_functions	more than one function definition
 pressure	register pressure exceeds max_regs=16
 loop_big	constant trip count 70000 is outside 1..65535
@@ -20,23 +19,17 @@ loop_deep	nesting depth 7 exceeds the six loop stack levels
 loop_two	the exit test must be `icmp eq (add iv, 1), N`
 recursion	recursive call
 helper_int	internal call arguments are passed in F registers
-int_phi	only float phi nodes are supported
 switch	terminator 'switch' is not supported
 sitofp_wide	is not provably within [-2^24, 2^24]
 uitofp	opcode 'uitofp' is outside the supported IR subset
 fptoui	opcode 'fptoui' is outside the supported IR subset
 fptosi_i64	only fptosi float to i32
-icmp_ult	unsigned predicate ult: COMP(Rx, Ry) compares signed values
-icmp_ult_br	not a COMP(Rx, Ry) compare either: unsigned predicate ult
 icmp_i64	only i32 compares are supported
-icmp_two_uses	an integer compare must have exactly one use
 i64_mul	opcode 'mul' is outside the supported IR subset
 shl_31	shifts are supported only as i64 shl/lshr by exactly 32
 sext	opcode 'sext' is outside the supported IR subset
 select_i64	only float and i32 selects are supported
-umin	intrinsic @llvm.umin.i32 is not supported
 copysign	intrinsic @llvm.copysign.f32 is not supported
-sub_nsw	nsw/nuw flags are not supported
 fneg_nsz	fast-math flags { nsz } are not supported
 builtin_sig	@__sharc_fix_q31 must be declared i32(float)
 v9_nonaffine	multiplies two induction-variable terms (not affine)
@@ -68,3 +61,12 @@ v10_ashr_i64	shifts are supported only as i64 shl/lshr by exactly 32
 v10_shift_const	constant expression should have been folded
 v10_ctlz	intrinsic @llvm.ctlz.i32 is not supported
 v10_fsh_const	constant expression should have been folded
+v11_nsw_i64	nsw/nuw flags on an i64 add/sub are not supported
+v11_phi_i64	only float, i32 and i1 phi nodes are supported
+v11_umin_i64	intrinsic @llvm.umin.i64 is not supported
+v11_icmp_i1	`%e = icmp ult i1 %c, %d`: only i32 compares are supported
+v11_i1_store	the i1 value is used by `store i1 %c, ptr %po, align 1`; an i1 value may only steer a select or a branch
+v11_zext_i1_i64	only zext i32 to i64 is supported
+v11_i1_add	`%s = add i1 %c, %d`: only i32 add is supported
+v11_umin_i16	intrinsic @llvm.umin.i16 is not supported
+v11_fcmp_uno	predicate tests NaN-ness/constant; NaN is outside the domain

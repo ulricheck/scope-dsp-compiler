@@ -1,3 +1,4 @@
+; ACCEPTED since IR-SUBSET-V11.md (moved from negative/; the NEGATIVE note below is the old reason). Run by llvm_sharc.v11.golden/emulator.
 ; NEGATIVE (v0.4, hand-written): an integer value merged at a join (phi i32).
 ; Phi copies are float PASS operations; contract v0.7 has no integer register
 ; copy, so only float phis are supported.
