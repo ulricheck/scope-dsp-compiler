@@ -202,8 +202,43 @@ Input domain:
 | v11_fcmp_uno | an unordered fcmp as a value (NaN is outside the domain) |
 | oge (changed text) | an fcmp used by `uitofp` (§1) |
 | icmp_i64 (unchanged) | an i64 compare |
+| v11_selptr_load | a load through a `select` of two slot pointers (§7) |
 
-## 7. Out of scope
+## 7. Known Clang patterns
+
+**Choosing between two inputs.** `*out = c ? *a : *b`, and also an `if`/`else`
+whose branches each load a different input, does not reach sharc-kc as two
+loads. At `-O1` Clang 18 merges them into one load through a pointer chosen by
+`c`: InstCombine sinks the two loads into one load of a `phi` of pointers, and
+SimplifyCFG turns that `phi` into a `select` (checked with clang 18.1.3 and the
+`tools/build_kernels.sh` flags):
+
+```
+%p = select i1 %c, ptr %a, ptr %b
+%v = load float, ptr %p, align 4
+```
+
+sharc-kc rejects it (exit 2; negative case `v11_selptr_load`):
+
+```
+error: @t: `%p = select i1 %c, ptr %a, ptr %b`: a select of pointers is a conditional address (a conditional store or load): an IF condition on a Type 3/4 move is outside contract v0.9 (DOMAIN_V9 A9-6), and an address must be an affine array element (IR-SUBSET-V9.md §2)
+error: @t: `%v = load float, ptr %p, align 4`: load address must be a kernel argument (slot) itself; pointer arithmetic, GEPs and other pointers are outside the slot model (MEMORY-MODEL.md §3)
+```
+
+Workaround: load both inputs into locals first, then choose the value:
+
+```c
+float x = *a, y = *b;
+*out = c ? x : y;   /* two loads and a float select: accepted */
+```
+
+`-mllvm -simplifycfg-sink-common=false` does **not** help here: with clang
+18.1.3 at `-O1` it still gives the same `select` of pointers, for both the `?:`
+and the `if`/`else` form, because InstCombine, not SimplifyCFG sinking, merges
+the loads. Proper support (two loads plus a value `select` when every
+candidate pointer is a slot argument) is planned, not done.
+
+## 8. Out of scope
 
 - Spilling: more than 16 live registers is still rejected (`pressure`).
 - i64 compares, i64 `umin`/`umax`/`smin`/`smax`, nsw/nuw on i64.

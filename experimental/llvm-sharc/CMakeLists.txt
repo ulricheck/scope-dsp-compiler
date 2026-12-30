@@ -77,6 +77,16 @@ foreach(k IN LISTS LS_KERNELS_V11)
   add_test(NAME llvm_sharc.v11.asm.${k}
     COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_asm.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k} --v11)
 endforeach()
+# Golden comparisons ignore only the LLVM version token of the sharc-kc header
+# line (a newer 18.1.x point release must pass; any other change must fail).
+add_test(NAME llvm_sharc.golden.version_neutral
+  COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_version_neutral.py $<TARGET_FILE:sharc-kc> ${LS_DIR})
+add_test(NAME llvm_sharc.golden.version_neutral.negative
+  COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_version_neutral.py $<TARGET_FILE:sharc-kc> ${LS_DIR} --negative)
+add_executable(llvm_sharc_version_neutral_test tests/version_neutral.cpp)
+target_link_libraries(llvm_sharc_version_neutral_test PRIVATE llvm_sharc_core)
+target_compile_options(llvm_sharc_version_neutral_test PRIVATE ${LLVM_SHARC_WARNINGS})
+add_test(NAME llvm_sharc.golden.version_neutral.cxx COMMAND llvm_sharc_version_neutral_test ${LS_DIR})
 # Rejections: every negative case must fail with exit 2 and its diagnostic.
 add_test(NAME llvm_sharc.reject
   COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_reject.py $<TARGET_FILE:sharc-kc> ${LS_DIR})

@@ -70,3 +70,4 @@ v11_zext_i1_i64	only zext i32 to i64 is supported
 v11_i1_add	`%s = add i1 %c, %d`: only i32 add is supported
 v11_umin_i16	intrinsic @llvm.umin.i16 is not supported
 v11_fcmp_uno	predicate tests NaN-ness/constant; NaN is outside the domain
+v11_selptr_load	a select of pointers is a conditional address (a conditional store or load)

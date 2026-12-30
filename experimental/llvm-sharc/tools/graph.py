@@ -11,11 +11,19 @@ with sharc-kc. With --check it asserts the findings:
   * att_mix_const: the constant level is folded into an immediate;
   * fb_comb: the one-sample feedback delay survives (impulse response
     1, g, g^2, ... with y[0] = x[0]).
+The assembly comparison ignores only the LLVM version token of the header
+(check_asm.version_neutral).
 Usage: graph.py [--check] [--update] <sharc-kc> <llvm-sharc dir> <llvm-link> <opt> <work dir>"""
+import importlib.util
 import os
 import re
 import subprocess
 import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("check_asm", os.path.join(HERE, "check_asm.py"))
+check_asm = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(check_asm)
 
 PASSES = "internalize,cgscc(inline),function(sroa,instcombine,early-cse,dce),globaldce"
 GRAPHS = {
@@ -65,7 +73,7 @@ def main():
         if update:
             open(exp, "w").write(asm)
         elif check:
-            expect(os.path.exists(exp) and open(exp).read() == asm, f"{g}: assembly equals expected/graph_{g}.s")
+            expect(os.path.exists(exp) and check_asm.golden_equal(open(exp).read(), asm), f"{g}: assembly equals expected/graph_{g}.s")
     if not check:
         return 0
     sep = {k: stats(kc, os.path.join(root, "kernels", k + ".ll"), os.path.join(root, "abi", k + ".abi"))

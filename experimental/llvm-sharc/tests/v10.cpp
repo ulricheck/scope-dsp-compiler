@@ -730,7 +730,7 @@ int emulator(std::uint64_t seed, unsigned nvec) {
     const auto& rows = fixture[k];
     std::string src;
     if (!sharc::read_text_file(dir + "/expected/" + k + ".s", src)) { fail(k + ": no expected .s"); continue; }
-    if (src != sharc::emit_asm(*c.ck, mk)) {
+    if (!sharc::golden_text_equal(src, sharc::emit_asm(*c.ck, mk))) {
       fail(k + ": expected/" + k + ".s is stale");
       if (const char* d = std::getenv("LS_V10_DUMP")) std::ofstream(std::string(d) + "/" + k + ".s") << sharc::emit_asm(*c.ck, mk);
     }

@@ -580,7 +580,7 @@ void check_kernel(const Kernel& kn, std::uint64_t seed, unsigned nvec) {
   // IR-SUBSET-V11.md kernels: expected/module_v11/ (expected/module/ is the
   // module and g21k lanes' kernel list; adding there needs their fixtures).
   const std::string mdir = family(k) == Family::v11 ? "/expected/module_v11/" : "/expected/module/";
-  if (!sharc::read_text_file(dir + mdir + k + ".s", text) || text != *mtext)
+  if (!sharc::read_text_file(dir + mdir + k + ".s", text) || !sharc::golden_text_equal(text, *mtext))
     fail(k + ": " + mdir.substr(1) + k + ".s is missing or stale");
   const std::string abs_text = sharc::emit_asm(*ck, *mk);
   const sharc::ModuleLayout lay = sharc::module_layout(abi);
