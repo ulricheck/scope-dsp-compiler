@@ -57,14 +57,18 @@ DOMAIN_V2 steps 1–2 (M, T, F) are unchanged. Exclusion (a) (x = y = −2³¹) 
 
 ## 3. The sz flag: only BTST is observed
 
-- **btst_r, btst_i** (0 ≤ p ≤ 127): sz = 1 iff p > 31 or x[p] = 0; sv = (p > 31); ss = 0. This is DOMAIN_V10 §4,
+- **btst_r, btst_i** (0 ≤ p ≤ 127; btst_r outside that range: below): sz = 1 iff p > 31 or x[p] = 0; sv = (p > 31); ss = 0. This is DOMAIN_V10 §4,
   now **OBS**: 151 of 151 outputs (17 rows × 9 forms, counts 0…127) on the card.
 - **Every other op that writes sz** (all other shifter ops of DOMAIN_V10 §1, and any later op whose rule writes
   sz): sz becomes **unknown** (`status.sz` = false, `unknown.sz` = true). Their DOMAIN_V10 readings were
   never observable and stay HYP. Making them unknown keeps every SZ condition on observed flags.
 - **sv and ss:** unchanged from v0.15 (no condition reads them).
-- **btst with p < 0** stays outside the domain (DOMAIN_V10). The card gave sv = sz = 1, ss = 0 for p = −1 and
-  −128 (HV-bitneg, OBS, recorded only).
+- **btst_r with p = s32(y) outside 0…127** (DOMAIN_V13 F5, unchanged): no register written, sz = 1, sv = 1,
+  ss = 0, and **sz is known**. OBS: round 3 (p = 128, 256, −1, −32) and round 6 (p = −1, −128: SV = SZ = 1, SS = 0).
+  btst_i keeps the DOMAIN_V10 domain 0 ≤ p ≤ 127 (no negative immediate count was observed).
+- **Rulings (2026-12-30, oracle lane):** R16-1 is the btst_r rule above (Q16-1; an earlier draft of this file said
+  p < 0 stays outside, which contradicted F5). R16-3: a taken nondelayed `IF NOT SZ CALL` at 0xFFFFFF behaves
+  as the same CALL with any other true condition (R15-5 waiver, then the return-address check): SZ adds no rule.
 - **Everything else is unchanged:** ops that do not write sz leave status.sz and unknown.sz as they are.
 
 ## 4. Types
