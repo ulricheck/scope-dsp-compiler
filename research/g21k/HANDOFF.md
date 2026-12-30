@@ -441,3 +441,43 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 - **Blockers:** none; no disagreement between asm21k and the TR reading.
 - **Next check:** the coordinator diffs lab-asm `--probe-ext` words for these forms against `probe_ext_irq_fields.tsv` (column `linked` for the `_out0` rows) and checks that lab-asm rejects the loads and the `x_irq_*` texts.
 - **`CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 100% passed, 0 failed out of 606**; the only new skip is `research.g21k.probeextirq.fixture` (77, `LAB_G21K_BUILD` unset).
+
+## D-051 IF SZ / IF NOT SZ (contract v0.16, coordinator): OBS/TEST, 2026-12-30
+
+- **Base.** `git merge --ff-only main` fast-forwarded lab/g21k from `b2f0227` to main `4c7f2f2` (D-051).
+- **Inputs:** AGENTS.md, `include/lab/DOMAIN_V16.md` s.2, this file; the `text` column only of the assembler lane's
+  `<projects>/sharc-lab-workers/assembler/assembler/V16_SZ_WORDS.tsv` (read only, assembler worktree `0ffca4c`). Its
+  `word` column was read only after `fixtures/v16_sz_words.tsv` had been produced, for the comparison.
+- **g21k:** as D-045 (route-2 build `<projects>/sharc-lab-external/g21k/runall/build-m32`, image
+  `sharc-lab-g21k-multilib:1`, `--rm --network none`, no pull). Nothing written into `sharc-lab-external/`.
+- **Paths changed** (all under `research/g21k/`):
+  - new: `build/gen_v16sz.py`, `fixtures/v16sz/*.s` (40 one-line probes), `build/assemble_v16sz.sh`,
+    `build/v16sz_tsv.py`, `build/v16sz_compare.py`, `tests/check_v16sz.py`;
+  - output: **`fixtures/v16_sz_words.tsv`** (columns `id kind text asm_text status warnings message word reloc cond`;
+    `kind` pos 26 / neg 2 = the assembler table's ids and texts, nbr 12 = this lane's controls);
+  - edited: `CMakeLists.txt` (`research.g21k.v16sz.{probes,fixture,fields,compare}`), `build/run_all.sh`, BUILD.md,
+    REPORT.md ("IF SZ / IF NOT SZ"), TEST-RESULTS.md (R22), this file.
+- **Commands:**
+  - `research/g21k/build/assemble_v16sz.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>` twice: "same";
+  - coordinator rerun of the comparison: `python3 -B -I research/g21k/build/v16sz_compare.py
+    research/g21k/fixtures/v16_sz_words.tsv <projects>/sharc-lab-workers/assembler/assembler/V16_SZ_WORDS.tsv`
+    (exit 0 iff all pos rows equal), or `LAB_V16SZ_TABLE=<that file> python3 -B -I research/g21k/tests/check_v16sz.py . compare`.
+    After the assembler branch is merged, CTest `research.g21k.v16sz.compare` reads `assembler/V16_SZ_WORDS.tsv` itself;
+  - hand mutations: one lab-asm word changed → `compare` fails naming the row; one control word changed → `fields` fails;
+  - `CC=gcc-13 CXX=g++-13 LAB_JOBS=24 bash scripts/test.sh`: **100% passed, 0 failed out of 677**; new skips
+    `research.g21k.v16sz.fixture` (77, `LAB_G21K_BUILD` unset) and `research.g21k.v16sz.compare` (77, table not on main);
+    both pass when given the toolchain / the table.
+- **Results:**
+  - **26/26 pos rows equal lab-asm's words, 0 different.** COND bits 37:33 are 0x08 (SZ) and 0x18 (NOT SZ) on every row.
+  - **Adaptations: none.** asm21k accepted all 40 texts verbatim, 0 warnings.
+  - **Negatives (data; v0.16 still refuses both):** `DO end1 UNTIL SZ;` accepted → `0e1000000000` (Type 13, TERM 0x08;
+    `end1` undeclared, made an implicit extern with R_PCRLONG, the known g21k behaviour). `IF SV R5 = PASS R6;` accepted →
+    `010e00021560` (COND 0x07).
+  - Controls: 12/12 IF EQ / NE / NOT SV twins differ from their SZ twin in bits 37:33 only (EQ 00, NE 10, NOT SV 17).
+- **Evidence:** OBS/TEST of asm21k (words, relocation); DOC: COND codes (UM Table 3-4, TR Table A-2) and the 37:33 field
+  position. No execution is evidenced (when sz is set is DOMAIN_V16 s.2's concern, not this lane's).
+- **Uncertainty:** only route 2 was run. The comparison is against the assembler worktree's file at `0ffca4c`; a later
+  edit of that table needs a rerun.
+- **Blockers:** none.
+- **Next check:** the coordinator reruns `v16sz_compare.py` after merging lab/assembler; `research.g21k.v16sz.compare`
+  then runs in every gate.
