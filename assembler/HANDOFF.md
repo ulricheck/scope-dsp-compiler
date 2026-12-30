@@ -9,6 +9,16 @@
   section was on 27281e1 (main + PROBE-EXT.md, D-040), fast-forwarded from eabc907;
   the v0.11 section below was on 8801cce, earlier sections on 5d5b489
 
+## D-051 follow-up: Release build fix (lab-asm --encode)
+
+- **Base:** main cc88109 (fast-forwarded). GCC 13 at -O2 reported `-Werror=maybe-uninitialized` on the
+  `std::optional` cond in `encode_mode` after `reset()` (false positive). `src/main.cpp` now keeps a plain
+  `lab::v16::Cond` plus a `cond_ok` flag; behaviour unchanged (sz / not_sz still need `--contract 16`).
+- **Checks:** Release build (gcc-13, `-DCMAKE_BUILD_TYPE=Release`, 24 jobs) of every target: 0 warnings, 0 errors;
+  `ctest -R assembler` there 31/31. `LAB_JOBS=24 bash scripts/test.sh` (Debug): 702/702 passed, 29 skipped
+  (fork/upstream checkouts, studio-kit rehearsals and t3r6.guards, the g21k probe-ext and v16sz fixtures,
+  module.encoder.sharc_dis); none of them is an assembler test.
+
 ## D-051 (contract v0.16): conditions SZ and NOT SZ
 
 - **What changed:** with `--contract 16` (`Options::contract = 16`), lab-asm accepts `IF SZ` / `IF NOT SZ`
