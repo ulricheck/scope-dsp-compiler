@@ -468,6 +468,12 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11prob
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
                    "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r4 --t3 $<TARGET_FILE:integration_v11probe> t3r4)
   set_tests_properties(integration.studio_kit.t3r4.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # T3 kit round 5 (D-045): interrupt registers read-only (P1 extended), MVS of a written product.
+  add_test(NAME integration.studio_kit.t3r5.rehearsal
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                   "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r5 --t3 $<TARGET_FILE:integration_v11probe> t3r5)
+  set_tests_properties(integration.studio_kit.t3r5.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
 
 # T3 round 2 results (D-038, OBS): the observation model must reproduce every row and rule out each alternative.

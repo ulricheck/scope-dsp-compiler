@@ -1,0 +1,16 @@
+# SHARC Lab T3 round 5 probe rows (original). columns: module tag inputs(hex, pad order) hv
+# Only t3_fix (no probe-ext forms) is judged against lab::v11 at MODE1 0x000014FC; every other row is recorded.
+t3_fix	c_1000	000003e8,3e800000	control
+t3_fix	c_max	7fffffff,00000000	control
+t5_irq	base	00000001	HV-irq (baseline after reset)
+t5_irq	base2	00000002	HV-irq (repeat)
+t5_mvw	small_neg	c0000000,40400000,3f800000,3f800000	HV-mvw-s (no overflow, gates MVS)
+t5_mvw	pos	7e967699,7e967699,3f800000,3f800000	HV-mvw-s (first overflow: written product)
+t5_mvw	neg	7e967699,fe967699,3f800000,3f800000	HV-mvw-s
+t5_mvw	neg_swap	fe967699,7e967699,3f800000,3f800000	HV-mvw-s
+t5_mvw	pos_negneg	fe967699,fe967699,3f800000,3f800000	HV-mvw-s
+t5_mvx	small_neg	c0000000,40400000	HV-mvw-s (single-function, no overflow)
+t5_mvx	pos	7e967699,7e967699	HV-mvw-s (single-function)
+t5_mvx	neg	7e967699,fe967699	HV-mvw-s (single-function)
+t5_post	post	00000003	HV-irq (after the overflows)
+t5_post	post2	00000004	HV-irq (repeat)

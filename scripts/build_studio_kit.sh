@@ -2,6 +2,7 @@
 # Build the studio kit (D-032: T0/T1/T2 on DSP 3) into build-studio-kit/ and rehearse it offline.
 # Needs the read-only clone of the owner's snd-pulsar fork for the pin and the T0 rehearsal:
 #   LAB_SNDPULSAR_FORK_DIR=<clone>  (default: ../sharc-lab-external/studio/fork-739a2a6, the kit pin)
+# With --t3r5 it builds the T3 round 5 kit (D-045): build-studio-kit/kit/sharc-lab-studio-kit-t3r5.tar.gz.
 # With --t3r4 it builds the T3 round 4 kit (D-043): build-studio-kit/kit/sharc-lab-studio-kit-t3r4.tar.gz.
 # With --t3r3 it builds the T3 round 3 kit (D-040): build-studio-kit/kit/sharc-lab-studio-kit-t3r3.tar.gz.
 # With --t3r2 it builds the T3 round 2 kit (D-038): build-studio-kit/kit/sharc-lab-studio-kit-t3r2.tar.gz.
@@ -19,6 +20,7 @@ T2B=""; T3=""
 [[ ${1:-} == --t3r2 ]] && T3=t3r2
 [[ ${1:-} == --t3r3 ]] && T3=t3r3
 [[ ${1:-} == --t3r4 ]] && T3=t3r4
+[[ ${1:-} == --t3r5 ]] && T3=t3r5
 B=build-studio-kit
 # Clean rebuild, but keep files someone else put in $B/kit (e.g. a results tarball copied back from STUDIOPC):
 # remove the build tree and only the kits and work files this script makes.
