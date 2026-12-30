@@ -43,7 +43,7 @@ DOMAIN_V2 steps 1–2 (M, T, F) are unchanged. Exclusion (a) (x = y = −2³¹) 
 
 - **Codes (DOC):** COND 8 = SZ (true iff sz = 1) and COND 24 = NOT SZ (true iff sz = 0). Sources: UM Table 3-4,
   pp. 3-13…3-15 ("8 SZ shifter zero SZ = 1", "24 NOT SZ not shifter zero SZ = 0"), and TR Table A-2,
-  p. A-13 (the same order).
+  pp. A-13/A-14 (the same order; NOT SZ is on the continuation page).
 - **Type:** `lab::v16::Cond` adds `sz` and `not_sz`; every other condition is as v0.15.
 - **Where they are allowed:** in every condition field where v0.15 accepts eq…gt. That covers the conditional
   compute, the jumps, calls and returns, jump_pc6 with a compute (B1), and dm_load_post/dm_store_post (B3).
