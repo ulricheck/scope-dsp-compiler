@@ -77,8 +77,8 @@ def run_samples(n):
                 return dm
             raise RuntimeError("module stopped: %s" % head)
         w = {int(k[3:], 16): v for k, v in kv.items() if k.startswith("dm:")}
+        n["mem"].update({a: v for a, v in w.items() if dm.get(a) != v})  # only words the module changed
         dm.update(w)
-        n["mem"].update(w)
     return dm
 
 
