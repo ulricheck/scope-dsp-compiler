@@ -51,6 +51,7 @@ LAB_JOBS=4 ./build.sh "$SRC" /path/out/build-m32 m32       # route 2 (also: lega
 ./assemble_v11.sh /path/out/build-m32 /path/out/out-v11 # contract v0.11 MODE1 stores, fixtures/v11/*.s (TEST-RESULTS R19)
 ./assemble_probe_ext.sh /path/out/build-m32 /path/out/out-probe-ext # D-040 probe-ext P1-P5, fixtures/probe_ext/*.s from gen_probe_ext.py (TEST-RESULTS R20)
 ./assemble_probe_ext_irq.sh /path/out/build-m32 /path/out/out-probe-ext-irq # D-045 P1 IMASK/IRPTL/IMASKP stores, fixtures/probe_ext_irq/*.s from gen_probe_ext_irq.py (TEST-RESULTS R21)
+./assemble_v16sz.sh /path/out/build-m32 /path/out/out-v16sz # D-051 IF SZ / IF NOT SZ, fixtures/v16sz/*.s from gen_v16sz.py (TEST-RESULTS R22)
 ```
 
 - The images need the network once, when they are built: `docker build -f Dockerfile.{multilib,i386,gcc}`. After that every step runs with `--network none`.

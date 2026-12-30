@@ -651,6 +651,24 @@ TEST: two fresh runs, all 8 tables byte-identical.
 `fixture` exits 77 without `LAB_G21K_BUILD`. `consistency` adds the three-way check; `fields` re-derives each P1
 word from the TR bit layout independently of `tr_check.py`.
 
+### R22. D-051 IF SZ / IF NOT SZ through route 2 (main `4c7f2f2`, 2026-12-30)
+
+**Repro:** `research/g21k/build/assemble_v16sz.sh <route-2 build> <fresh out dir>` (also in `run_all.sh`):
+`gen_v16sz.py --check`, `reloc_table.sh … fixtures/v16sz` (no link), `v16sz_tsv.py`, then a byte comparison with
+`fixtures/v16_sz_words.tsv`. Comparison with lab-asm: `python3 -B -I research/g21k/build/v16sz_compare.py
+research/g21k/fixtures/v16_sz_words.tsv <assembler>/assembler/V16_SZ_WORDS.tsv`.
+
+TEST: two fresh runs, byte-identical.
+
+- 40 one-line probes (26 pos and 2 neg texts of the assembler lane's table, 12 IF EQ/NE/NOT SV controls): 40/40
+  assembled, 0 warnings, 0 adaptations. One relocation: `DO end1 UNTIL SZ;` R_PCRLONG `end1` (implicit extern).
+- COND bits 37:33: SZ 0x08 and NOT SZ 0x18 on every pos row; each control differs from its SZ twin in bits 37:33 only.
+- Against lab-asm `V16_SZ_WORDS.tsv` (assembler worktree `0ffca4c`): **26/26 pos rows equal, 0 different.**
+- Negatives: asm21k accepts both (`DO end1 UNTIL SZ;` `0e1000000000`, `IF SV R5 = PASS R6;` `010e00021560`).
+
+**Offline CTests** (`tests/check_v16sz.py`): `research.g21k.v16sz.{probes,fixture,fields,compare}`; `fixture` exits 77
+without `LAB_G21K_BUILD`, `compare` exits 77 unless `$LAB_V16SZ_TABLE` or `assembler/V16_SZ_WORDS.tsv` exists.
+
 ## Uncertainties
 
 - U1. TR figures were read from pdftotext layout, not rendered pages. Field positions agree with g21k and with the earlier rendered-page derivations (GAIN.md), but Type 6 DATAEX (bits 30:27) and Type 19 I (34:32) were inferred from text column alignment. Their agreement with g21k is TEST; their TR reading is HYP.

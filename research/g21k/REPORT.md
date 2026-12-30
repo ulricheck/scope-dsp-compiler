@@ -793,6 +793,26 @@ offsets/symbols)). **All 87 equal the lane's TR encoder and an independent bit a
   postmodify spelling, `IMASKX`).
 - Not shown: what a store of these registers reads at run time (latch timing, IMASKP nesting); that is hardware.
 
+## IF SZ / IF NOT SZ (D-051, DOMAIN_V16 s.2): asm21k OBS words (OBS/TEST/DOC, 2026-12-30)
+
+Sources: 40 original one-line probes `fixtures/v16sz/*.s` written by `build/gen_v16sz.py`. The 28 table texts are the
+`text` column of the assembler lane's `assembler/V16_SZ_WORDS.tsv` (its `word` column was read only after this
+table was produced); 12 controls are IF EQ / IF NE / IF NOT SV twins. Repro `build/assemble_v16sz.sh` (route 2,
+no link); table `fixtures/v16_sz_words.tsv`.
+
+- **No dialect adaptation:** asm21k accepted every text verbatim (`asm_text` = `text`). g21k knows SZ as COND 0x08
+  and NOT SZ as 0x18 (`binutils/include/opcodes.h` `COND_NOT_SZ 0x18L`, `asm/token_init.c` `SZ`), matching UM
+  Table 3-4 / TR Table A-2 (DOC).
+- **26/26 pos words equal lab-asm's** (Types 2 ALU and shifter, 6, 8 absolute and PC-relative JUMP/CALL with and
+  without (DB), 11 RTS incl. (DB) and ELSE, 9 with compute and ELSE, 3 conditional DM load/store).
+  E.g. `IF SZ R5 = PASS R6;` `011000021560`, `IF NOT SZ R5 = PASS R6;` `013000021560`,
+  `IF NOT SZ CALL (PC, 3), ELSE R1 = R2 - R3;` `09b01a002123`.
+- **Negatives (data; contract v0.16 refuses both):** asm21k accepts `DO end1 UNTIL SZ;` as Type 13 with TERM 0x08
+  (`0e1000000000`, `end1` an undeclared name made an implicit extern, R_PCRLONG) and `IF SV R5 = PASS R6;` with
+  COND 0x07 (`010e00021560`).
+- Controls: each IF EQ/NE/NOT SV word differs from its SZ twin in bits 37:33 only (EQ 0x00, NE 0x10, NOT SV 0x17).
+- Not shown: when sz is set or cleared at run time (DOMAIN_V16 s.2: known only after BTST); that is hardware.
+
 ## Remaining uncertainty
 
 - Everything rests on A-1 and A-4 (ISA-COMPATIBILITY, last section).

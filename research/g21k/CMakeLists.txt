@@ -69,3 +69,12 @@ foreach(_c IN ITEMS probes fixture consistency fields findings)
                    ${PROJECT_SOURCE_DIR} ${_c})
   set_tests_properties(research.g21k.probeextirq.${_c} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
+# D-051 SZ / NOT SZ (include/lab/DOMAIN_V16.md s.2): asm21k OBS words (fixtures/v16_sz_words.tsv over
+# fixtures/v16sz/*.s). `fixture` reruns g21k only with LAB_G21K_BUILD set and skips (77) otherwise;
+# `compare` diffs against the lab-asm table ($LAB_V16SZ_TABLE or assembler/V16_SZ_WORDS.tsv), 77 if absent.
+foreach(_c IN ITEMS probes fixture fields compare)
+  add_test(NAME research.g21k.v16sz.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_v16sz.py
+                   ${PROJECT_SOURCE_DIR} ${_c})
+  set_tests_properties(research.g21k.v16sz.${_c} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()

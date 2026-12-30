@@ -49,4 +49,5 @@ rm -rf "$O/out-kmod"; "$HERE/assemble_kmod.sh" "$O/build-m32" "$O/out-kmod" || {
 rm -rf "$O/out-v11"; "$HERE/assemble_v11.sh" "$O/build-m32" "$O/out-v11" || { echo "DIFFERS: contract v0.11 MODE1-store tables (assemble_v11.sh)"; rc=1; }
 rm -rf "$O/out-probe-ext"; "$HERE/assemble_probe_ext.sh" "$O/build-m32" "$O/out-probe-ext" || { echo "DIFFERS: D-040 probe-ext tables (assemble_probe_ext.sh)"; rc=1; }
 rm -rf "$O/out-probe-ext-irq"; "$HERE/assemble_probe_ext_irq.sh" "$O/build-m32" "$O/out-probe-ext-irq" || { echo "DIFFERS: D-045 probe-ext IRQ tables (assemble_probe_ext_irq.sh)"; rc=1; }
+rm -rf "$O/out-v16sz"; "$HERE/assemble_v16sz.sh" "$O/build-m32" "$O/out-v16sz" || { echo "DIFFERS: D-051 SZ / NOT SZ table (assemble_v16sz.sh)"; rc=1; }
 exit $rc

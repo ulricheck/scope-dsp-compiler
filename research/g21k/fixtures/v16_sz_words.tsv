@@ -1,0 +1,41 @@
+id	kind	text	asm_text	status	warnings	message	word	reloc	cond
+t2_alu_sz	pos	IF SZ R5 = PASS R6;	IF SZ R5 = PASS R6;	ok	0	-	011000021560	-	08
+t2_alu_nsz	pos	IF NOT SZ R5 = PASS R6;	IF NOT SZ R5 = PASS R6;	ok	0	-	013000021560	-	18
+t2_sh_sz	pos	IF SZ R5 = LSHIFT R6 BY R7;	IF SZ R5 = LSHIFT R6 BY R7;	ok	0	-	011000200567	-	08
+t2_sh_nsz	pos	IF NOT SZ R5 = LSHIFT R6 BY R7;	IF NOT SZ R5 = LSHIFT R6 BY R7;	ok	0	-	013000200567	-	18
+t6_sz	pos	IF SZ R5 = LSHIFT R6 BY 3;	IF SZ R5 = LSHIFT R6 BY 3;	ok	0	-	021000000356	-	08
+t6_nsz	pos	IF NOT SZ R3 = FEXT R1 BY 8:4;	IF NOT SZ R3 = FEXT R1 BY 8:4;	ok	0	-	023008100831	-	18
+t8_jump_sz	pos	IF SZ JUMP 0x9010;	IF SZ JUMP 0x9010;	ok	0	-	061000009010	-	08
+t8_jump_nsz	pos	IF NOT SZ JUMP 0x9010;	IF NOT SZ JUMP 0x9010;	ok	0	-	063000009010	-	18
+t8_call_sz	pos	IF SZ CALL 0x9100 (DB);	IF SZ CALL 0x9100 (DB);	ok	0	-	069004009100	-	08
+t8_call_nsz	pos	IF NOT SZ CALL 0x9100;	IF NOT SZ CALL 0x9100;	ok	0	-	06b000009100	-	18
+t8pc_jump_sz	pos	IF SZ JUMP (PC, 4);	IF SZ JUMP (PC, 4);	ok	0	-	071000000004	-	08
+t8pc_jump_nsz	pos	IF NOT SZ JUMP (PC, 4);	IF NOT SZ JUMP (PC, 4);	ok	0	-	073000000004	-	18
+t8pc_call_sz	pos	IF SZ CALL (PC, 0x10);	IF SZ CALL (PC, 0x10);	ok	0	-	079000000010	-	08
+t8pc_call_nsz	pos	IF NOT SZ CALL (PC, 0x10) (DB);	IF NOT SZ CALL (PC, 0x10) (DB);	ok	0	-	07b004000010	-	18
+t11_rts_sz	pos	IF SZ RTS;	IF SZ RTS;	ok	0	-	0a1000000000	-	08
+t11_rts_nsz	pos	IF NOT SZ RTS (DB);	IF NOT SZ RTS (DB);	ok	0	-	0a3004000000	-	18
+t11_else_sz	pos	IF SZ RTS, ELSE R0 = LSHIFT R1 BY R15;	IF SZ RTS, ELSE R0 = LSHIFT R1 BY R15;	ok	0	-	0a100220001f	-	08
+t11_else_nsz	pos	IF NOT SZ RTS, ELSE R5 = PASS R6;	IF NOT SZ RTS, ELSE R5 = PASS R6;	ok	0	-	0a3002021560	-	18
+t9_b1_sz	pos	IF SZ JUMP (PC, 5), R1 = R2 + R3;	IF SZ JUMP (PC, 5), R1 = R2 + R3;	ok	0	-	091028001123	-	08
+t9_b1_nsz	pos	IF NOT SZ JUMP (PC, -3), R5 = LSHIFT R6 BY R7;	IF NOT SZ JUMP (PC, -3), R5 = LSHIFT R6 BY R7;	ok	0	-	0931e8200567	-	18
+t9_else_sz	pos	IF SZ JUMP (PC, 4), ELSE R12 = BSET R13 BY R14;	IF SZ JUMP (PC, 4), ELSE R12 = BSET R13 BY R14;	ok	0	-	0910222c0cde	-	08
+t9_else_nsz	pos	IF NOT SZ CALL (PC, 3), ELSE R1 = R2 - R3;	IF NOT SZ CALL (PC, 3), ELSE R1 = R2 - R3;	ok	0	-	09b01a002123	-	18
+t3_load_sz	pos	IF SZ R1 = DM(I1, M2);	IF SZ R1 = DM(I1, M2);	ok	0	-	529000800000	-	08
+t3_load_nsz	pos	IF NOT SZ R1 = DM(I1, M2);	IF NOT SZ R1 = DM(I1, M2);	ok	0	-	52b000800000	-	18
+t3_store_sz	pos	IF SZ DM(I1, M2) = R3;	IF SZ DM(I1, M2) = R3;	ok	0	-	529081800000	-	08
+t3_store_nsz	pos	IF NOT SZ DM(I7, M0) = R15;	IF NOT SZ DM(I7, M0) = R15;	ok	0	-	5e3087800000	-	18
+neg_do_until_sz	neg	DO end1 UNTIL SZ;	DO end1 UNTIL SZ;	ok	0	-	0e1000000000	R_PCRLONG end1	08
+neg_sv	neg	IF SV R5 = PASS R6;	IF SV R5 = PASS R6;	ok	0	-	010e00021560	-	07
+nbr_t2_alu_eq	nbr	IF EQ R5 = PASS R6;	IF EQ R5 = PASS R6;	ok	0	-	010000021560	-	00
+nbr_t2_alu_ne	nbr	IF NE R5 = PASS R6;	IF NE R5 = PASS R6;	ok	0	-	012000021560	-	10
+nbr_t6_eq	nbr	IF EQ R5 = LSHIFT R6 BY 3;	IF EQ R5 = LSHIFT R6 BY 3;	ok	0	-	020000000356	-	00
+nbr_t8_jump_eq	nbr	IF EQ JUMP 0x9010;	IF EQ JUMP 0x9010;	ok	0	-	060000009010	-	00
+nbr_t8_jump_ne	nbr	IF NE JUMP 0x9010;	IF NE JUMP 0x9010;	ok	0	-	062000009010	-	10
+nbr_t8pc_call_ne	nbr	IF NE CALL (PC, 0x10) (DB);	IF NE CALL (PC, 0x10) (DB);	ok	0	-	07a004000010	-	10
+nbr_t11_rts_eq	nbr	IF EQ RTS;	IF EQ RTS;	ok	0	-	0a0000000000	-	00
+nbr_t11_else_ne	nbr	IF NE RTS, ELSE R5 = PASS R6;	IF NE RTS, ELSE R5 = PASS R6;	ok	0	-	0a2002021560	-	10
+nbr_t9_b1_ne	nbr	IF NE JUMP (PC, -3), R5 = LSHIFT R6 BY R7;	IF NE JUMP (PC, -3), R5 = LSHIFT R6 BY R7;	ok	0	-	0921e8200567	-	10
+nbr_t3_load_eq	nbr	IF EQ R1 = DM(I1, M2);	IF EQ R1 = DM(I1, M2);	ok	0	-	528000800000	-	00
+nbr_t3_store_ne	nbr	IF NE DM(I7, M0) = R15;	IF NE DM(I7, M0) = R15;	ok	0	-	5e2087800000	-	10
+nbr_sv_not	nbr	IF NOT SV R5 = PASS R6;	IF NOT SV R5 = PASS R6;	ok	0	-	012e00021560	-	17
