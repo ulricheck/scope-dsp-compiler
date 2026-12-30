@@ -1628,3 +1628,5 @@ Merged through `integration/g2` into main at this commit.
   divider and a quantizer compiling and matching on lab::v10. Open from their feedback: SSFR MU region (card measurement), the pointer-select
   load (planned in sharc-kc; IR-SUBSET-V11 §7), constant stores, mul by constant as shift-add, the syncCycles length floor (writer option
   plus card test), and the 12-sync-output-per-DSP model, which the catalogue contradicts (73 modules have more than 12; to investigate).
+- **Studio PC (Debian 13, LLVM 18.1.8, after 7c394c9):** `bash scripts/test.sh` 634/634 passed; the 25 skipped tests need the fork
+  directory, asm21k fixtures or kit tools (OBS, owner run). D-048 sync outputs: module 87df506 merged (see DECISIONS D-048).
