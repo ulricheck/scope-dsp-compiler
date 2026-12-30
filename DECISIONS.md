@@ -836,3 +836,12 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   accept every 32-bit word at every input; gate_hyst_f needs finite normal or +0 floats. Gate 630/630.
 - **Noted for the machine lane:** `machine/execute_v1{1..4}.cpp` (`mask40`) fail under Clang 18 with
   `-Werror,-Wunused-const-variable` (GCC 13, the gate compiler, is clean).
+
+**D-048 · 2026-12-30 · sharc-kc IR-SUBSET-V12 and the sync-output capacity check.**
+- Owner instruction: "yes, start the compiler work and the sync-output check".
+- llvm lane (IR-SUBSET-V12): (1) loads through a select/phi of slot-argument pointers, lowered as loads of every
+  candidate and a select of the values (stores through a chosen pointer stay rejected); (2) constant stores;
+  (3) i32 mul by a constant as a shift/add sequence, exact mod 2^32, with no integer-multiply contract form (stop
+  if no exact shift form exists in the contract). Existing expected/ outputs must not change.
+- module lane: resolve the conflict between the loader model (12 sync outputs per DSP 0-4) and the catalogue
+  (73 of 1098 modules have more than 12 sync-flagged outputs, OBS-cat aggregate), in module/SYNC-SLOTS.md.
