@@ -1858,7 +1858,8 @@ before (becomes 1), nc:alu_outside, and the H:line programs (DM words 0xFF800000
 
 # Oracle handoff (contract v0.16: lab.v16ops.v1)
 
-- Base commit: 4c7f2f2 (main fast-forwarded into lab/oracle: D-051, DOMAIN_V16 / contract_v16.hpp).
+- Base commit: f0ed7ce (main, includes 9d7852d: D-051 DOMAIN_V16 / contract_v16.hpp with the rulings R16-1 / R16-3; the first v0.16
+  commit was rebased onto it, it was never pushed).
 - Paths changed: oracle/ only. New: v16_exact.py, v16_encode.py, generate_v16.py, v16/ops.json, tests/v16_second.py,
   tests/common_v16.py, tests/test_v16_{exact,repeat,coverage,diff,words}.py. Modified: v13_exact.py (optional
   `rules.int_fn` in execute, optional `hooks` in step / run), tests/v13_second.py (optional `hooks` in step2 /
@@ -1881,24 +1882,26 @@ ctest --test-dir build -R '^oracle\.v16\.' --output-on-failure
 
 ## Results (TEST)
 
-- lab.v16ops.v1: oracle/v16/ops.json, 3226 rows, 1646 programs and 95 words, seed 21616, count 512,
-  sha256 9cf6c248d40edb7bcd23527b15317f6de3ef6244e19cd0e2fd3a9022e36bcff6 (byte-identical under 3.11 and 3.12).
-- Rows: hand 40; S 257 (in 36, a 1, b even 50 / odd 50, c T=0 38 / T=−1 42, b∩c 4 + 4, rn = operand, square,
-  RND32, conditions); Z 414 (24 forms × IF SZ / IF NOT SZ × 8 sz states, order 30); F 650 (30 shifter ops × 4 sz
-  states, BTST counts 0…127 × r / i × bit set / clear = 512, zero results 18); v15 slice 1353 (399 changed: all
-  sz known → unknown after a non-BTST shifter op; 2 Q16-1 rows left out); draw 512.
-- Programs: v15 803 (333 change, only the final sz); Z 843 (count 256: every count 0…127 for btst_r and btst_i;
+- lab.v16ops.v1: oracle/v16/ops.json, 3265 rows, 1774 programs and 95 words, seed 21616, count 512,
+  sha256 9269029f3e0c5ee92c1b0fce69dd1da03687153d3abf88bcf2bc0f88b43ad37d (byte-identical under 3.11 and 3.12).
+- Rows: hand 42; S 257 (in 36, a 1, b even 50 / odd 50, c T=0 38 / T=−1 42, b∩c 4 + 4, rn = operand, square,
+  RND32, conditions); Z 414 (24 forms × IF SZ / IF NOT SZ × 8 sz states, order 30); F 685 (30 shifter ops × 4 sz
+  states, BTST counts 0…127 × r / i × bit set / clear = 512, zero results 18, R16-1 btst_r p = −1, −128, 128, 256,
+  0x80000000: 35); v15 slice 1355 (399 changed: all sz known → unknown after a non-BTST shifter op; the 2 btst_r
+  p = 128 rows restored, unchanged); draw 512.
+- Programs: v15 803 (333 change, only the final sz); Z 971 (f5 128: btst_r p = −1 / 128 × 23 readers and −128 / 256 / 0x80000000 × 6 readers, × IF SZ / IF NOT SZ;
+  count 256: every count 0…127 for btst_r and btst_i;
   cross 414: 23 readers × 2 conditions × sz 0 / 1; unknown 92; cond_shift 40; keep 12; do_until 2; do_body 1;
   r15_5 18; slot 2; loop 2; stack 4).
 - Words: 95 (80 ok, 15 unsupported).
 - Both derivations agree on every row and program; the diff set against oracle/v15/ops.json is exactly S1 / F1.
 - CTest: oracle.v16.exact (9 cases), .repeat (7), .coverage (5), .diff (3), .words (5); all pass. Full suite
-  `LAB_JOBS=24 bash scripts/test.sh` (main 4c7f2f2 + this lane, GCC 13 /usr/bin/g++-13): 100% passed, 0 failed of
-  678 (the 28 skips are the hardware / upstream / rehearsal tests); oracle.v13.* / v14.* / v15.* still pass.
+  `LAB_JOBS=24 bash scripts/test.sh` (main f0ed7ce + this lane, GCC 13 /usr/bin/g++-13): 100% passed, 0 failed of
+  692 (the 29 skips are the hardware / upstream / rehearsal tests); oracle.v13.* / v14.* / v15.* still pass.
 
 ## Integration entry (coordinator: integration/g3v13.py)
 
-Add to OPS: `"16": ("generate_v16.py", 21616, 512, "9cf6c248d40edb7bcd23527b15317f6de3ef6244e19cd0e2fd3a9022e36bcff6")`
+Add to OPS: `"16": ("generate_v16.py", 21616, 512, "9269029f3e0c5ee92c1b0fce69dd1da03687153d3abf88bcf2bc0f88b43ad37d")`
 and "16" to the `--contract` choices, with a v16probe against lab::v16. Needed in the probe / runner: the Cond names
 `sz` and `not_sz` (after `gt`; CONDS in g3v13.py sends "invalid" as 7 today, so the index map must change, e.g. sz =
 7, not_sz = 8, invalid = 9), and programs whose words use jump, jump_pc, call, call_pc, rts, call_pc6 (and
@@ -1921,15 +1924,11 @@ lane's asm21k words for IF SZ / IF NOT SZ this is the three-way cross-check DOMA
 
 ## Questions
 
-- **Q16-1 (rows held back, no outcome invented):** btst_r with p = s32(y) outside 0…127. DOMAIN_V13 F5 made every
-  p in-domain (no register written, sz = sv = 1, ss = 0; OBS for p = 128, 256, −1, −32). DOMAIN_V16 §3 states the
-  known-sz rule "btst_r, btst_i (0 ≤ p ≤ 127)" and "btst with p < 0 stays outside the domain (DOMAIN_V10)", and makes
-  sz unknown after "every other op that writes sz". Minimal example: `BTST R0 BY R1` with R0 = 0, R1 = 0xFFFFFFFF
-  (p = −1), status 0: v0.15 gives ok, sz = sv = 1; v0.16 could be (a) unchanged F5 (sz known 1), (b) sz unknown, or
-  (c) unsupported_number. Same question for p = 128. The oracle emits no such row (2 v0.15 rows dropped from the
-  slice). For btst_i, s8(DATA) < 0 is outside the domain since v0.10 and stays so.
-- Not a question, a reading to confirm (R16-3): `IF NOT SZ CALL addr` at pc 0xFFFFFF, sz = 0 (taken, nondelayed): the
-  R15-5 bound is waived, then the return address 2²⁴ is out of range → unsupported_state, 0 steps.
+- None open. Q16-1 was ruled (R16-1, DOMAIN_V16 §3 at main 9d7852d): btst_r with p outside 0…127 keeps F5 (no
+  register written, sz = 1 known, sv = 1, ss = 0); btst_i keeps 0…127. Implemented: the Ambiguous / Open guards are
+  gone, the 2 v0.15 rows (`v14:v13:F5:lifted`, `v14:v13:v12:L2:notlifted`, p = 128) are back in the slice unchanged,
+  and rows `F:btst_f5` (35) and programs `Z:f5` (128) cover p = −1, −128, 128, 256, 0x80000000, plain and followed by
+  an SZ reader. R16-3 (IF NOT SZ CALL at 0xFFFFFF) confirmed as read; no change.
 
 ## Uncertainty
 
@@ -1944,4 +1943,4 @@ None.
 ## Next check
 
 Coordinator: add the OPS entry above, run integration.v16.ops against lab::v16 (rows, programs, and a words check),
-and rule on Q16-1.
+(Q16-1 is ruled: R16-1).

@@ -14,13 +14,12 @@ The v0.15 model (oracle/v15_exact.py) with:
   unsupported_state. The DO UNTIL termination never accepts them
   (`do_until` with cond sz / not_sz is unsupported, v13_exact.do_execute).
 - F1 (section 3): sz is known only after btst_r / btst_i (0 <= p <= 127, the
-  DOMAIN_V10 rule); every other shifter op (the only ops that write sz)
+  DOMAIN_V10 rule; btst_r outside: F5, R16-1); every other shifter op (the only ops that write sz)
   leaves sz unknown.
 
-Question Q16-1 (oracle/HANDOFF.md): btst_r with p = s32(y) outside 0..127 is
-in the domain since v0.13 (F5: sz = sv = 1), but DOMAIN_V16 section 3 states
-the known-sz rule for 0 <= p <= 127 only and says "btst with p < 0 stays outside
-the domain". Such inputs raise Ambiguous and are never emitted.
+Ruling R16-1 (DOMAIN_V16 section 3, main 9d7852d, answering Q16-1): btst_r
+with p = s32(y) outside 0..127 keeps DOMAIN_V13 F5 unchanged (no register
+written, sz = 1 known, sv = 1, ss = 0); btst_i keeps 0 <= p <= 127.
 
 Exact integers only. Nothing under machine/, decoder/, assembler/ or
 research/g21k was read. Readings: oracle/ORACLE.md, "Contract v0.16".
@@ -51,7 +50,7 @@ s6, s24 = v13.s6, v13.s24
 
 
 class Ambiguous(v15.Ambiguous):
-    """DOMAIN_V16 does not settle the outcome (Q16-1). Never emitted."""
+    """DOMAIN_V16 does not settle the outcome (none open after R16-1). Never emitted."""
 
 
 # ---------------------------------------------------------------- S1: mul_ssfr
@@ -111,8 +110,6 @@ def shifter_execute(ins, m, st, unk):
     r = v14.shifter_execute(ins, m, st, unk)
     if r is None:
         return None
-    if op == "btst_r" and not 0 <= btst_position(ins, m) <= 127:
-        raise Ambiguous("Q16-1: btst_r with p outside 0..127")
     if op in BTST:
         return r
     res, so, uw, su = r

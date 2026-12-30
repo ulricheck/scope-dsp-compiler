@@ -133,6 +133,7 @@ class CoverageV16(unittest.TestCase):
     def test_sz_after_shifter_rows(self):
         ops = collections.defaultdict(set)
         counts = collections.defaultdict(set)
+        f5 = set()
         for r in self.rows:
             if r["op"] not in v16.v10.OP_NAMES or r["status"] != "ok" or not r["computed"]:
                 continue
@@ -144,12 +145,18 @@ class CoverageV16(unittest.TestCase):
                 self.assertEqual(fo["sz"], "U", r)
                 continue
             p = s32(m["r"][ins["ry"]]) if r["op"] == "btst_r" else (ins["imm"] & 0xFF)
-            self.assertTrue(0 <= p <= 127, r)
+            if not 0 <= p <= 127:                          # R16-1: btst_r keeps F5, sz known
+                self.assertEqual(r["op"], "btst_r", r)
+                self.assertEqual(fo, {"sv": 1, "sz": 1, "ss": 0}, r)
+                self.assertEqual(r["result"], {"unknown": r["result"]["unknown"]}, r)
+                f5.add(p)
+                continue
             x = m["r"][ins["rx"]]
             bit = p < 32 and (x >> p) & 1
             self.assertEqual(fo, {"sv": int(p > 31), "sz": int(not bit), "ss": 0}, r)
             counts[r["op"]].add((p, bool(bit)))
         self.assertEqual(len(ops), 30)
+        self.assertTrue({-1, -128, 128, 256, -(1 << 31)} <= f5, f5)
         for op, s in ops.items():
             self.assertEqual(s, {0, 1, "U"}, op)
         for op in ("btst_r", "btst_i"):
@@ -212,10 +219,22 @@ class CoverageV16(unittest.TestCase):
             elif t == "Z:do_until":
                 self.assertEqual((p["status"], p["steps"], p["pc"]), ("unsupported", 1, f"{g16.P0 + 1:06x}"), t)
                 n["do"] += 1
+            elif t == "Z:f5":
+                # R16-1: after btst_r with p outside 0..127, sz = sv = 1 known: the program runs exactly as with p = 32
+                si = json.loads(json.dumps(p["state_in"]))
+                si["r"][1] = "00000020"
+                M = g13.dec_state(si, g13.dec_pm(p["pm"]))
+                e, steps, pc = v16.run(M, int(p["stop_pc"], 16), p["max_steps"])
+                so = g13.enc_state(M)
+                so["r"][1] = p["state_in"]["r"][1]
+                self.assertEqual((p["status"], p["steps"], p["pc"], p["state_out"]), (e, steps, f"{pc:06x}", so), t)
+                self.assertNotEqual(p["status"], "unsupported_state", t)
+                n["f5"] += 1
             elif t == "Z:r15_5":
                 n[p["status"]] += 1
         self.assertEqual(n["unknown"], 2 * 2 * len(g16.READERS))
         self.assertEqual(n["do"], 2)
+        self.assertGreater(n["f5"], 100)
         self.assertGreaterEqual(n["bad_address"], 10)
 
 

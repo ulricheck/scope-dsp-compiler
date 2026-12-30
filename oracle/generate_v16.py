@@ -139,6 +139,8 @@ HAND = [
     (sh("btst_r", M32, 127, unk=["sz", "sv"]), ok({}, SV | SZ), "F1: BTST p = 127 makes sz known"),
     (mk("btst_i", {0: 0x80000000}, rx=0, imm=31, unk=["sz"]), ok({}, 0), "F1: BTST BY 31 (imm) bit set: sz = 0"),
     (mk("btst_i", {0: 0}, rx=0, imm=100), ok({}, SV | SZ), "F1: BTST BY 100 (imm): sz = 1, sv = 1"),
+    (sh("btst_r", M32, M32, unk=["sz"]), ok({}, SV | SZ), "R16-1: BTST p = -1 (F5): sz = 1 known, sv = 1 (OBS r6)"),
+    (sh("btst_r", 0, 128), ok({}, SV | SZ), "R16-1: BTST p = 128 (F5): sz = 1 known, sv = 1 (OBS r3)"),
     (sh("lshift_r", 0, 1, st=SZ), ok({3: (0, 0)}, SV, ["sz"]), "F1: LSHIFT 0 by 1 = 0: sz unknown (was HYP 1)"),
     (sh("lshift_r", 1, 1), ok({3: (2, 0)}, SV, ["sz"]), "F1: LSHIFT 1 by 1: sz unknown, sv = 1 (F3)"),
     (mk("lshift_i", {0: 5}, rn=3, rx=0, imm=2, st=SZ), ok({3: (20, 0)}, SV, ["sz"]), "F1: LSHIFT BY 2 (imm): sz unknown"),
@@ -291,6 +293,9 @@ def cov_z():
 
 # ------------------------------------------------------------------ F: sz after each shifter op
 
+F5_COUNTS = (-1, -128, 128, 256, -(1 << 31))     # R16-1 (p = 0x80000000 as s32: -2^31)
+
+
 def cov_f():
     rows = []
     x_words = (0x12345678, 0, 0x80000000, M32)
@@ -313,6 +318,12 @@ def cov_f():
         for x in ((1 << p) if p < 32 else M32, (M32 ^ (1 << p)) if p < 32 else 0):
             rows.append(sh("btst_r", x, p, unk=["sz"], tag="F:btst_count"))
             rows.append(mk("btst_i", {0: x}, rx=0, imm=p, st=SZ, tag="F:btst_count"))
+    # R16-1: btst_r with p outside 0..127 keeps F5 (no register written, sz = 1 known, sv = 1, ss = 0)
+    for p in F5_COUNTS:
+        for j, (st, u) in enumerate(((0, 0), (SZ, 0), (0, SZ | SV), (SV | SS, SZ))):
+            rows.append(sh("btst_r", x_words[j], p & M32, st=st, unk=u, tag="F:btst_f5"))
+        for cond, st in (("sz", SZ), ("not_sz", 0), ("eq", AZ)):
+            rows.append(sh("btst_r", 0xFFFFFFFF, p & M32, st=st, cond=cond, tag="F:btst_f5"))
     # results 0 and nonzero (the v0.15 sz value differs, v0.16 unknown either way)
     for op, x, y in (("lshift_r", 0, 3), ("lshift_r", 1, (-1) & M32), ("ashift_r", 1, (-1) & M32), ("rot_r", 0, 5),
                      ("bclr_r", 1, 0), ("bset_r", 0, 0), ("btgl_r", 1, 0), ("fext_r", 0xF, g13.spec(4, 4)),
@@ -333,7 +344,7 @@ def outcome(row):
 
 
 def v15_rows(seed):
-    """Rows of oracle/v15/ops.json under v0.16 (Q16-1 rows skipped): every changed row; unchanged rows: the first of
+    """Rows of oracle/v15/ops.json under v0.16 (none is ambiguous after R16-1): every changed row; unchanged rows: the first of
     each v0.15 tag plus one in SAMPLE_ONE_IN drawn with SplitMix64(seed ^ SAMPLE_XOR), in file order."""
     data = json.loads(V15_FILE.read_text(encoding="utf-8"))
     rng = SplitMix64(seed ^ SAMPLE_XOR)
@@ -472,6 +483,12 @@ def z_programs(seed):
             for cond in SZC:
                 for bit in ((0, 1) if p < 32 else (0,)):
                     out.append(z_prog("Z:cross", kind, p, x_for(rng, p, bit), name, cond, unknown=SV | SS))
+    # R16-1: btst_r with p outside 0..127 (F5, sz = 1 known) followed by an SZ reader
+    for p in F5_COUNTS:
+        names = READER_NAMES if p in (-1, 128) else ("compute", "jump", "call", "rts", "dm_load", "jump_pc6_cop")
+        for name in names:
+            for cond in SZC:
+                out.append(z_prog("Z:f5", "btst_r", p & M32, rng.below(TWO32), name, cond, unknown=SZ))
     # sz unknown: another shifter op between (written or not by a condition), or unknown at entry
     for name in READER_NAMES:
         for cond in SZC:

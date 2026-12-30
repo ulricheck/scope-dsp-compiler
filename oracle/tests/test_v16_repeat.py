@@ -14,8 +14,8 @@ from test_v13_repeat import SHA as V13_SHA
 from test_v14_repeat import SHA as V14_SHA
 from test_v15_repeat import SHA as V15_SHA
 
-SHA = "9cf6c248d40edb7bcd23527b15317f6de3ef6244e19cd0e2fd3a9022e36bcff6"
-ROWS, PROGRAMS, WORDS = 3226, 1646, 95
+SHA = "9269029f3e0c5ee92c1b0fce69dd1da03687153d3abf88bcf2bc0f88b43ad37d"
+ROWS, PROGRAMS, WORDS = 3265, 1774, 95
 FILES = ("v16_exact.py", "v16_encode.py", "generate_v16.py", "tests/v16_second.py", "tests/common_v16.py",
          "tests/test_v16_exact.py", "tests/test_v16_repeat.py", "tests/test_v16_coverage.py", "tests/test_v16_diff.py",
          "tests/test_v16_words.py", "v13_exact.py", "tests/v13_second.py")

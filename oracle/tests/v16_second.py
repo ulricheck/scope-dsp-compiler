@@ -9,7 +9,8 @@ interpreter in tests/v13_second.py) with a v0.16 core:
   registers, the _i immediate rules, multifunction register banks, the register fields of the compute), then the
   condition on the concrete sz bit, then the v0.15 core on the unconditional op. An unknown sz is handled by the
   brute force (both values give different outcomes: unsupported_state);
-- sz after a shifter op other than BTST: "U" (written unknown). BTST with p outside 0..127 (Q16-1): Open.
+- sz after a shifter op other than BTST: "U" (written unknown); BTST keeps the v0.13 bit-by-bit flags for every p
+  (R16-1: btst_r outside 0..127 is F5, sz = sv = 1 known).
 Programs: branch words for jump / jump_pc / call / call_pc / rts / jump_pc6 / call_pc6 with every condition, an
 explicit PC stack and the DOMAIN_V4-V7 / B1 rules, and R15-5 with "known taken" for every branch op.
 """
@@ -85,8 +86,6 @@ def core16(ins, m):
         fl = dict(s12.flags_of(m["status"]), mn=int(r < 0), mv=0, mu=0, mi=0)
         return ("ok", True, {ins["rn"]: (r & M32, 0)}, fl, {}, {})
     if out[0] == "ok" and out[1] and op in SHIFTERS:
-        if op == "btst_r" and not 0 <= s12.s32(m["r"][ins["ry"]]) <= 127:
-            raise s12.Open("Q16-1")
         if not op.startswith("btst"):
             out = out[:3] + (dict(out[3], sz="U"),) + out[4:]
     return out

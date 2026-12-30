@@ -5,8 +5,8 @@ On every row of the v0.15 slice (paired with oracle/v15/ops.json) and on every v
   with the round-half-even value, or (F1) a computed shifter op other than BTST whose v0.15 sz was known and whose
   v0.16 sz is unknown, everything else identical;
 - a program keeps its status, step count and pc; its final state differs at most in sz (known -> unknown);
-- completeness: every v0.15 row whose v0.16 outcome (second method) differs is in the slice; every v0.15 row the
-  slice leaves out as Q16-1 is a btst_r with p outside 0..127 that is computed.
+- completeness: every v0.15 row whose v0.16 outcome (second method) differs is in the slice;
+- R16-1: the v0.15 btst_r rows with p outside 0..127 are in the slice with their v0.15 outcome (F5).
 """
 import json
 import unittest
@@ -85,23 +85,22 @@ class DiffV16(unittest.TestCase):
     def test_complete(self):
         """Every v0.15 row whose v0.16 outcome (second method) differs is in the slice."""
         have = {key(r) for r in self.slice}
-        n = q = 0
+        n = 0
         for a in self.v15rows:
             ins, m = g12.machine(a)
-            try:
-                out = as_row(sec.run(ins, m, m["unknown"]))
-            except sec.s12.Open:
-                q += 1
-                self.assertEqual(a["op"], "btst_r", a)
-                self.assertNotIn(key(a), have, a)
-                p = sec.s12.s32(m["r"][ins["ry"]])
-                self.assertFalse(0 <= p <= 127, a)
-                continue
+            out = as_row(sec.run(ins, m, m["unknown"]))
             if out != outcome(a):
                 n += 1
                 self.assertIn(key(a), have, a)
         self.assertGreater(n, 100)
-        self.assertEqual(q, 2)
+
+    def test_r16_1_rows_restored(self):
+        """R16-1: the btst_r rows with p outside 0..127 are in the slice, unchanged from v0.15 (F5, sz known)."""
+        f5 = [(a, b) for a, b in self.pairs if a["op"] == "btst_r"
+              and not 0 <= sec.s12.s32(int(a["in"]["R" + str(a["ry"])], 16)) <= 127]
+        self.assertGreaterEqual(len(f5), 2)
+        for a, b in f5:
+            self.assertEqual(outcome(a), outcome(b), a)
 
 
 if __name__ == "__main__":
