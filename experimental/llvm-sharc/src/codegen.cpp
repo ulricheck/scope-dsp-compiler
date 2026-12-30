@@ -253,11 +253,26 @@ struct Lowering {
   const Slot& slot(const llvm::Value* p) { return k.abi.slots.at(llvm::cast<llvm::Argument>(p)->getArgNo()); }
 
   bool last_use_is(const llvm::Value* v, const llvm::Instruction* at) {
+    auto later = [&](const llvm::Instruction* ui) {
+      return ui != at && (ui->getParent() != at->getParent() || llvm_pos.at(ui) >= llvm_pos.at(at));
+    };
     for (auto* u : v->users()) {
       auto* ui = llvm::cast<llvm::Instruction>(u);
       if (ui == at) continue;
-      if (ui->getParent() != at->getParent()) return false;  // used in another block
-      if (llvm_pos.at(ui) >= llvm_pos.at(at)) return false;
+      if (later(ui)) return false;  // used in another block or later
+      // A signed or equality icmp, or an fcmp, is emitted again as COMP of its
+      // operands at every select or branch it steers (flag_prep), so v is also
+      // read there (IR-SUBSET-V13.md §6: a value that such a COMP reads after
+      // `at` must not be overwritten by a tied result at `at`). An unsigned
+      // icmp reads its biased operands instead (computed at the icmp).
+      auto* F = llvm::dyn_cast<llvm::CmpInst>(ui);
+      if (!F || is_unsigned_icmp(F)) continue;
+      for (auto* w : F->users()) {
+        auto* wi = llvm::cast<llvm::Instruction>(w);
+        auto* S = llvm::dyn_cast<llvm::SelectInst>(wi);
+        const bool steers = (S && S->getCondition() == F) || llvm::isa<llvm::BranchInst>(wi);
+        if (steers && later(wi)) return false;
+      }
     }
     return true;
   }
@@ -1842,6 +1857,13 @@ struct Alloc {
   std::map<std::size_t, std::uint16_t> clobber;  // call index -> clobbered registers
   std::vector<int> color;
   std::string err;
+  // On failure (IR-SUBSET-V13.md §3): the node that found no register, the
+  // instruction of its first occupancy, and the coloured nodes that block it
+  // (their register is one it may take); spill candidates of the caller.
+  int fail_node = -1;
+  std::size_t fail_at = 0;
+  std::vector<int> fail_cands;
+  std::map<int, std::vector<bool>> occ;
 
   std::vector<std::vector<int>> defs, uses;
   std::vector<std::vector<bool>> live_in, live_out;
@@ -1987,7 +2009,7 @@ struct Alloc {
     }
     // Occupancy per node.
     const std::size_t n = code.size();
-    std::map<int, std::vector<bool>> occ;
+    occ.clear();
     std::map<int, std::size_t> first;
     for (std::size_t i = 0; i < n; ++i) {
       // A call's result is written by the callee after the arguments were
@@ -2026,11 +2048,19 @@ struct Alloc {
     for (int t = 0; t < 16; ++t) pref.push_back(from_top ? 15 - t : t);
     std::stable_sort(pref.begin(), pref.end(), [&](int x, int y) { return demand[x / 4] < demand[y / 4]; });
     std::map<int, int> ncolor;
-    auto clash = [&](int x, int y) {
-      const auto& ox = occ[x];
-      const auto& oy = occ[y];
+    // Occupancy as bit words (the same relation, faster for long spill-rewritten code).
+    std::map<int, std::vector<std::uint64_t>> occw;
+    for (auto& [r, o] : occ) {
+      auto& w = occw[r];
+      w.assign((n + 63) / 64, 0);
       for (std::size_t i = 0; i < n; ++i)
-        if (ox[i] && oy[i]) return true;
+        if (o[i]) w[i / 64] |= std::uint64_t{1} << (i % 64);
+    }
+    auto clash = [&](int x, int y) {
+      const auto& ox = occw[x];
+      const auto& oy = occw[y];
+      for (std::size_t i = 0; i < ox.size(); ++i)
+        if (ox[i] & oy[i]) return true;
       return false;
     };
     for (int r : nodes)
@@ -2042,11 +2072,19 @@ struct Alloc {
       std::uint16_t taken = 0;
       for (auto& [o, c] : ncolor)
         if (o != r && clash(o, r)) taken |= static_cast<std::uint16_t>(1u << c);
+      auto blockers = [&](std::uint16_t want) {
+        fail_node = r;
+        fail_at = first[r];
+        fail_cands.clear();
+        for (auto& [o, c] : ncolor)
+          if (o != r && (want >> c & 1u) && clash(o, r)) fail_cands.push_back(o);
+      };
       if (pre >= 0) {
         if (!(allowed >> pre & 1u) || (taken >> pre & 1u)) {
           err = "register allocation: fixed register R" + std::to_string(pre) +
                 " (call argument or result) is not available at machine instruction " + std::to_string(first[r]) +
                 "; spilling is not implemented in this prototype (IR-SUBSET-V7.md §4)";
+          blockers(static_cast<std::uint16_t>(1u << pre));
           return false;
         }
         continue;
@@ -2057,6 +2095,7 @@ struct Alloc {
       if (got < 0) {
         err = "register pressure exceeds max_regs=" + std::to_string(limit) + " at machine instruction " +
               std::to_string(first[r]) + "; spilling is not implemented in this prototype (IR-SUBSET.md §7)";
+        blockers(allowed);
         return false;
       }
       ncolor[r] = got;
@@ -2069,6 +2108,264 @@ struct Alloc {
     return true;
   }
 };
+
+// ------------------------------------------------------ spilling
+// IR-SUBSET-V13.md §3. Iterated spill-everywhere: when the colouring fails,
+// one node (a coalesced set of vregs) that blocks the failing node is spilled
+// to one word of the .abi spill area (or, if every definition is the same
+// immediate, rematerialised), the code is rewritten and allocation starts
+// again. Kernels whose values fit the register file never reach this code.
+
+// A flag reader: a conditional instruction, or an add/sub with carry (CI).
+// It must directly follow its flag setter (IR-SUBSET-V11.md §1), so no spill
+// code may be placed between them.
+static bool flag_reader(const MInst& m) {
+  if (is_pseudo(m.op) || m.op == MOp::do_loop) return false;
+  if (m.op == MOp::iadd_ci || m.op == MOp::isub_ci) return true;
+  return m.cond != Cond::always;
+}
+
+// Flag groups: a setter and the readers that directly follow it, or a single
+// instruction. Spill code goes before or after a whole group.
+static std::vector<std::pair<std::size_t, std::size_t>> flag_groups(const std::vector<MInst>& code) {
+  std::vector<std::pair<std::size_t, std::size_t>> g;
+  for (std::size_t i = 0; i < code.size();) {
+    std::size_t j = i;
+    if (!is_pseudo(code[i].op))
+      while (j + 1 < code.size() && flag_reader(code[j + 1])) ++j;
+    g.push_back({i, j});
+    i = j + 1;
+  }
+  return g;
+}
+
+static void use_fields(MInst& m, const std::function<void(int&)>& f) {
+  for (int* x : {&m.a, &m.b, &m.a2, &m.b2, &m.tie_src})
+    if (*x >= 0) f(*x);
+  for (int& x : m.uses) f(x);
+}
+static void def_fields(MInst& m, const std::function<void(int&)>& f) {
+  for (int* x : {&m.d, &m.d2, &m.d3})
+    if (*x >= 0) f(*x);
+  for (int& x : m.defs) f(x);
+}
+// `Rv = PASS Rv` that only sets flags (a branch on an i1 value): no new value.
+static bool self_pass(const MInst& m) { return m.op == MOp::ipass && m.d >= 0 && m.d == m.a && m.cond == Cond::always; }
+static bool has_branch(const MInst& m) {
+  return is_branch(m.op) || m.op == MOp::do_loop || m.op == MOp::exit;
+}
+
+struct SpillNode {
+  std::set<int> members;
+  bool remat = false;     // every definition is `Rk = imm` with the same imm
+  std::uint32_t imm = 0;
+};
+
+// Can node S be spilled? Fills remat/imm. A definition whose value is live
+// after its group needs a store after the group; that is impossible when the
+// group ends in a branch (the store would be skipped on the taken path).
+static bool spillable(const std::vector<MInst>& code, const std::vector<std::pair<std::size_t, std::size_t>>& groups,
+                      const std::vector<std::vector<bool>>& live_out, SpillNode& S) {
+  auto in = [&](int v) { return S.members.count(v) > 0; };
+  bool any_def = false, all_imm = true, have_imm = false, blocked = false;
+  // A value that a pseudo op other than a copy defines or reads (a helper's
+  // parameters at its entry) stays in its register.
+  for (const MInst& c : code) {
+    if (!is_pseudo(c.op) || c.op == MOp::copy) continue;
+    MInst m = c;
+    bool hit = false;
+    use_fields(m, [&](int& x) { hit = hit || in(x); });
+    def_fields(m, [&](int& x) { hit = hit || in(x); });
+    if (hit) return false;
+  }
+  for (auto [g0, g1] : groups) {
+    bool defines = false, branch = false;
+    for (std::size_t i = g0; i <= g1; ++i) {
+      MInst m = code[i];
+      bool d_here = false;
+      def_fields(m, [&](int& x) { if (in(x)) d_here = true; });
+      if (has_branch(m)) branch = true;
+      if (!d_here || self_pass(m)) continue;
+      defines = any_def = true;
+      if (m.op != MOp::load_imm || m.cond != Cond::always || g0 != g1) all_imm = false;
+      else if (!have_imm) { S.imm = m.imm; have_imm = true; }
+      else if (S.imm != m.imm) all_imm = false;
+    }
+    if (!defines || !branch) continue;
+    for (int v : S.members)
+      if (live_out[g1][static_cast<std::size_t>(v)]) blocked = true;
+  }
+  S.remat = any_def && all_imm && have_imm;
+  return any_def && (S.remat || !blocked);
+}
+
+struct SpillCount { unsigned stores = 0, loads = 0, remats = 0; };
+
+// Rewrites `code` so that node S lives in spill word `word` at DM `addr`
+// (or is rematerialised). New temporaries are added to `temps`.
+static SpillCount spill_rewrite(std::vector<MInst>& code, int& next_vreg, const SpillNode& S, std::uint32_t addr, int word,
+                                const std::vector<std::vector<bool>>& live_out, std::set<int>& temps) {
+  auto in = [&](int v) { return S.members.count(v) > 0; };
+  const auto groups = flag_groups(code);
+  std::vector<MInst> out;
+  SpillCount n;
+  const std::string where = S.remat ? "" : " (spill word " + std::to_string(word) + ")";
+  auto reload = [&](int t) {
+    MInst m;
+    if (S.remat) {
+      m.op = MOp::load_imm;
+      m.imm = S.imm;
+      m.spill = 3;
+      m.comment = "rematerialised constant";
+      ++n.remats;
+    } else {
+      m.op = MOp::load_abs;
+      m.imm = addr;
+      m.spill = 2;
+      m.spill_word = word;
+      m.comment = "spill reload" + where;
+      ++n.loads;
+    }
+    m.d = t;
+    out.push_back(m);
+  };
+  auto store = [&](int t) {
+    MInst m;
+    m.op = MOp::store_abs;
+    m.a = t;
+    m.imm = addr;
+    m.spill = 1;
+    m.spill_word = word;
+    m.comment = "spill store" + where;
+    ++n.stores;
+    out.push_back(m);
+  };
+  auto fresh = [&]() {
+    const int t = next_vreg++;
+    temps.insert(t);
+    return t;
+  };
+  // A run: consecutive groups that all reference the node share one
+  // temporary, which is reloaded at most once before the run and stored at
+  // most once after it (only if the run defines the value and it is live
+  // afterwards). A run ends before a label or other pseudo op, a group without
+  // a reference, and after a group with a branch (a pending store is placed
+  // before such a group, so every path sees the stored word).
+  int t = -1;
+  bool pending = false;
+  std::size_t last = 0;
+  auto live_after = [&](std::size_t i) {
+    for (int v : S.members)
+      if (live_out[i][static_cast<std::size_t>(v)]) return true;
+    return false;
+  };
+  auto flush = [&]() {
+    if (t >= 0 && pending && !S.remat && live_after(last)) store(t);
+    t = -1;
+    pending = false;
+  };
+  for (auto [g0, g1] : groups) {
+    const MInst& c = code[g0];
+    if (c.op == MOp::copy) {  // phi, argument and result copies (pseudo, own group)
+      flush();
+      const bool d = in(c.d), a = in(c.a);
+      if (d && a) continue;  // both in the node: one word, nothing to move
+      if (d) {  // a copy definition is never an immediate, so the node is not rematerialised
+        if (!live_after(g0)) continue;  // a dead copy (an unused phi): nothing to keep
+        MInst m;
+        m.op = MOp::store_abs;
+        m.a = c.a;
+        m.imm = addr;
+        m.spill = 1;
+        m.spill_word = word;
+        m.comment = "spill store" + where + ": " + c.comment;
+        ++n.stores;
+        out.push_back(m);
+        continue;
+      }
+      if (a) {
+        MInst m;
+        if (S.remat) {
+          m.op = MOp::load_imm;
+          m.imm = S.imm;
+          m.spill = 3;
+          m.comment = "rematerialised constant: " + c.comment;
+          ++n.remats;
+        } else {
+          m.op = MOp::load_abs;
+          m.imm = addr;
+          m.spill = 2;
+          m.spill_word = word;
+          m.comment = "spill reload" + where + ": " + c.comment;
+          ++n.loads;
+        }
+        m.d = c.d;
+        out.push_back(m);
+        continue;
+      }
+      out.push_back(c);
+      continue;
+    }
+    bool touches = false, branch = false;
+    for (std::size_t i = g0; i <= g1; ++i) {
+      MInst m = code[i];
+      use_fields(m, [&](int& x) { if (in(x)) touches = true; });
+      def_fields(m, [&](int& x) { if (in(x)) touches = true; });
+      if (has_branch(m)) branch = true;
+    }
+    if (!touches || is_pseudo(c.op)) {
+      flush();
+      for (std::size_t i = g0; i <= g1; ++i) out.push_back(code[i]);
+      continue;
+    }
+    // Rematerialised node: its immediate definitions disappear.
+    if (S.remat && g0 == g1 && c.op == MOp::load_imm && in(c.d)) {
+      flush();
+      continue;
+    }
+    if (branch && t >= 0 && pending && !S.remat) {  // the word is current before the branch
+      store(t);
+      pending = false;
+    }
+    const bool fresh_run = t < 0;
+    if (fresh_run) t = fresh();
+    bool defined = !fresh_run, need_reload = false;
+    std::vector<MInst> body;
+    for (std::size_t i = g0; i <= g1; ++i) {
+      MInst m = code[i];
+      const bool sp = self_pass(m);
+      use_fields(m, [&](int& x) {
+        if (!in(x)) return;
+        if (!defined) need_reload = true;
+        x = t;
+      });
+      def_fields(m, [&](int& x) {
+        if (!in(x)) return;
+        x = t;
+        if (!sp) { defined = true; pending = true; }
+      });
+      body.push_back(m);
+    }
+    if (need_reload) reload(t);
+    out.insert(out.end(), body.begin(), body.end());
+    last = g1;
+    if (branch) flush();
+  }
+  flush();
+  code = std::move(out);
+  return n;
+}
+
+static std::vector<unsigned> loop_depth(const std::vector<MInst>& code) {
+  std::vector<unsigned> d(code.size(), 0);
+  unsigned cur = 0;
+  for (std::size_t i = 0; i < code.size(); ++i) {
+    d[i] = cur;
+    if (code[i].op == MOp::do_loop) ++cur;
+    if (code[i].op == MOp::loop_end && cur > 0) --cur;
+  }
+  return d;
+}
 
 struct FuncResult {
   std::vector<MInst> code;  // physical registers, copies resolved
@@ -2127,6 +2424,94 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
     for (std::size_t f = 0; f < nf; ++f) res[f].entry_label = lw[f]->block_label.at(k.funcs[f].layout[0]);
     unsigned pairs = 0;
     bool ok = true;
+    // IR-SUBSET-V13.md §3: spill words of this attempt (kernel and helpers
+    // share the spill area; every spilled node has its own word).
+    unsigned spill_words = 0, spill_rounds = 0;
+    auto spill_one = [&](Lowering& L, Alloc& a, std::set<int>& temps) -> bool {
+      const std::string pressure = "register pressure exceeds max_regs=" + std::to_string(k.abi.max_regs) +
+                                   " at machine instruction " + std::to_string(a.fail_at);
+      if (++spill_rounds > 20000) {
+        last_err = pressure + "; the spill rewriting did not converge (IR-SUBSET-V13.md §3)";
+        return false;
+      }
+      std::vector<int> cands = a.fail_cands;
+      cands.push_back(a.fail_node);
+      const auto groups = flag_groups(L.code);
+      const auto depth = loop_depth(L.code);
+      double best = -1.0;
+      int best_root = -1;
+      std::size_t best_first = 0;
+      SpillNode best_node;
+      for (int root : cands) {
+        if (root < 0 || !a.occ.count(root)) continue;
+        SpillNode S;
+        for (int v = 0; v < a.nv; ++v)
+          if (a.find(v) == root) S.members.insert(v);
+        bool usable = !S.members.empty();
+        for (int v : S.members)
+          if (a.precolor.count(v) || temps.count(v)) usable = false;
+        if (!usable || !spillable(L.code, groups, a.live_out, S)) continue;
+        // Cost: references weighted by 10^loop depth (definitions of a
+        // rematerialised node vanish); benefit: occupied instructions.
+        double w = 0.0;
+        for (std::size_t i = 0; i < L.code.size(); ++i) {
+          bool hit = false;
+          for (int v : a.uses[i]) hit = hit || S.members.count(v);
+          if (!S.remat)
+            for (int v : a.defs[i]) hit = hit || S.members.count(v);
+          if (hit) {
+            double p = 1.0;
+            for (unsigned d = 0; d < std::min(depth[i], 4u); ++d) p *= 10.0;
+            w += p;
+          }
+        }
+        const auto& o = a.occ.at(root);
+        std::size_t len = 0, first = o.size();
+        for (std::size_t i = 0; i < o.size(); ++i)
+          if (o[i]) { ++len; first = std::min(first, i); }
+        double score = static_cast<double>(len) / std::max(w, 0.5);
+        if (S.remat) score *= 2.0;
+        if (score > best || (score == best && (first < best_first || (first == best_first && root < best_root)))) {
+          best = score;
+          best_root = root;
+          best_first = first;
+          best_node = S;
+        }
+      }
+      if (best_root < 0) {
+        last_err = pressure + " even with spilling: every value that blocks it is a spill temporary, a call operand or "
+                   "result, a helper parameter, or a value defined right before a branch (IR-SUBSET-V13.md §3)";
+        return false;
+      }
+      int word = -1;
+      std::uint32_t addr = 0;
+      if (!best_node.remat) {
+        if (!k.abi.spill_len) {
+          last_err = pressure + ": the values do not fit the register file, and the .abi declares no spill area "
+                     "(add `spill <addr> <N>`, IR-SUBSET-V13.md §2)";
+          return false;
+        }
+        word = static_cast<int>(spill_words++);
+        addr = k.abi.spill_addr + static_cast<std::uint32_t>(word);
+      }
+      SpillCount c = spill_rewrite(L.code, L.next_vreg, best_node, addr, word, a.live_out, temps);
+      if (!best_node.remat && c.loads == 0 && c.stores > 0) {
+        // The node is never read (its only uses were copies inside the node,
+        // e.g. an unused phi): the stores are dead, the word is not needed.
+        std::erase_if(L.code, [&](const MInst& m) { return m.spill == 1 && m.spill_word == word; });
+        c.stores = 0;
+      }
+      if (!best_node.remat && c.stores == 0 && c.loads == 0) --spill_words;  // nothing moved: the word is free again
+      else if (!best_node.remat && (c.stores == 0 || c.loads == 0)) {
+        last_err = "internal: spill word " + std::to_string(word) + " is only " + (c.stores ? "stored" : "loaded");
+        return false;
+      }
+      for (const MInst& m : L.code) {
+        if (m.op == MOp::fentry) L.params = m.defs;
+        if (m.op == MOp::rts && !m.uses.empty()) L.ret_vreg = m.uses[0];
+      }
+      return true;
+    };
     for (int fi : order) {
       const std::size_t f = static_cast<std::size_t>(fi);
       Lowering& L = *lw[f];
@@ -2136,24 +2521,34 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
         p.run();
         pairs += p.pairs;
       }
-      Alloc a(L.code, L.next_vreg, k.abi.max_regs, fi != 0);
-      a.cls = cls;
       std::uint16_t clob = 0;
-      for (std::size_t i = 0; i < L.code.size(); ++i) {
-        MInst& m = L.code[i];
-        if (m.op != MOp::call) continue;
-        const FuncResult& cr = res[static_cast<std::size_t>(m.callee)];
-        for (std::size_t u = 0; u < m.uses.size(); ++u) a.precolor[m.uses[u]] = cr.param_color.at(u);
-        a.precolor[m.defs.at(0)] = cr.ret_color;
-        a.clobber[i] = cr.clobber;
-        clob |= cr.clobber;
-        m.label = cr.entry_label;
-      }
-      if (!a.run()) {
+      std::unique_ptr<Alloc> ap;
+      std::set<int> temps;  // spill temporaries (never spilled again)
+      for (;;) {
+        cls.resize(static_cast<std::size_t>(L.next_vreg), kAll);
+        ap = std::make_unique<Alloc>(L.code, L.next_vreg, k.abi.max_regs, fi != 0);
+        Alloc& a = *ap;
+        a.cls = cls;
+        clob = 0;
+        for (std::size_t i = 0; i < L.code.size(); ++i) {
+          MInst& m = L.code[i];
+          if (m.op != MOp::call) continue;
+          const FuncResult& cr = res[static_cast<std::size_t>(m.callee)];
+          for (std::size_t u = 0; u < m.uses.size(); ++u) a.precolor[m.uses[u]] = cr.param_color.at(u);
+          a.precolor[m.defs.at(0)] = cr.ret_color;
+          a.clobber[i] = cr.clobber;
+          clob |= cr.clobber;
+          m.label = cr.entry_label;
+        }
+        if (a.run()) break;
         last_err = a.err;
-        ok = false;
-        break;
+        // Without multifunction pairs first (the retry below); then spill
+        // (IR-SUBSET-V13.md §3). A kernel that fits never gets here.
+        if (pair && pairs > 0) { ok = false; break; }
+        if (!spill_one(L, a, temps)) { ok = false; break; }
       }
+      if (!ok) break;
+      Alloc& a = *ap;
       FuncResult& r = res[f];
       for (int p : L.params) r.param_color.push_back(a.color.at(static_cast<std::size_t>(p)));
       if (L.ret_vreg >= 0) r.ret_color = a.color.at(static_cast<std::size_t>(L.ret_vreg));
@@ -2173,6 +2568,11 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
     if (!ok) {
       if (pair && pairs > 0) continue;  // retry without multifunction pairs
       diags.push_back({"error: " + last_err});
+      return std::nullopt;
+    }
+    if (spill_words > k.abi.spill_len) {
+      diags.push_back({"error: the kernel needs " + std::to_string(spill_words) + " spill words, but the .abi spill area has " +
+                       std::to_string(k.abi.spill_len) + " (spill <addr> <N>, IR-SUBSET-V13.md §2)"});
       return std::nullopt;
     }
 
@@ -2341,7 +2741,11 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
     // ---- statistics
     for (const MInst& m : code) {
       if (m.op == MOp::nop) ++mk.nops;
+      if (m.spill == 1) ++mk.spills;
+      if (m.spill == 2) ++mk.reloads;
+      if (m.spill == 3) ++mk.remats;
     }
+    mk.spill_words = spill_words;
     mk.body_len = mk.size - 1 - mk.nops;
     unsigned high = 0;
     std::function<void(const MInst&)> regs = [&](const MInst& m) {
@@ -2529,6 +2933,12 @@ static const char* type_of(const MInst& m, bool pcrel, const ModCtx* mc = nullpt
   }
 }
 
+// IR-SUBSET-V13.md §3: the spill code counts (only for a kernel that spills).
+static void spill_note(std::ostringstream& o, const MachineKernel& mk) {
+  o << " * Spill code (IR-SUBSET-V13.md section 3): " << mk.spills << " spill stores, " << mk.reloads << " reloads (Type 14), "
+    << mk.remats << " rematerialised constants (Type 17).\n";
+}
+
 // Header lines shared by the absolute and the --module emission.
 // extra: instructions added by G4-A4 param routing (--module only; 0 otherwise).
 static void header_trailer(std::ostringstream& o, const CheckedKernel& k, const MachineKernel& mk, unsigned extra = 0) {
@@ -2614,6 +3024,12 @@ std::string emit_asm(const CheckedKernel& k, const MachineKernel& mk) {
     else
       o << (pair ? " (+I7, double-buffered pair)" : " (single word)") << "\n";
   }
+  if (mk.spills || mk.reloads || mk.remats) {
+    o << " * Spill area (experimental/llvm-sharc/IR-SUBSET-V13.md section 2): DM " << hexaddr(k.abi.spill_addr) << ".."
+      << hexaddr(k.abi.spill_addr + k.abi.spill_len - 1) << " (" << k.abi.spill_len << " words), " << mk.spill_words
+      << " used.\n";
+    spill_note(o, mk);
+  }
   header_trailer(o, k, mk);
   o << ".SEGMENT /PM seg_sync;\n.EXTERN ret_sync;\n.GLOBAL " << name << "_sync;\n" << name << "_sync:\n";
   emit_body(o, mk, nullptr);
@@ -2646,10 +3062,18 @@ ModuleLayout module_layout(const Abi& abi) {
         break;
     }
   }
+  l.spill_off = l.priv_size;
   return l;
 }
 
 std::optional<ModuleOperand> module_operand(const Abi& abi, const ModuleLayout& lay, std::uint32_t a) {
+  if (abi.spill_len && a >= abi.spill_addr && std::uint64_t{a} < std::uint64_t{abi.spill_addr} + abi.spill_len) {
+    ModuleOperand o;  // IR-SUBSET-V13.md §4: a spill word is a private word after the layout and the scratch words
+    o.kind = SlotKind::state;
+    o.spill = true;
+    o.text = priv_text(std::int64_t{lay.spill_off} + (a - abi.spill_addr));
+    return o;
+  }
   for (const Slot& s : abi.slots) {
     ModuleOperand o;
     o.kind = s.kind;
@@ -2699,6 +3123,10 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
       return std::nullopt;
     }
     const bool sync = m.op == MOp::load_sync || m.op == MOp::store_sync;
+    if (op->spill && m.op != MOp::load_abs && m.op != MOp::store_abs) {
+      why = "`" + text + "`: a spill word is accessed by a form other than Type 14 (IR-SUBSET-V13.md §4)";
+      return std::nullopt;
+    }
     if (sync != (op->pair && op->kind != SlotKind::param)) {
       why = "`" + text + "`: unexpected access to slot '" + abi.slots[op->arg].name + "' (" + kind_name(op->kind) + ")";
       return std::nullopt;
@@ -2726,6 +3154,7 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
   std::map<unsigned, std::uint32_t> scratch_of;
   for (const Slot& s : abi.slots)
     if (routed_args.count(s.arg)) scratch_of[s.arg] = mc.lay.priv_size + static_cast<std::uint32_t>(scratch_of.size());
+  mc.lay.spill_off = mc.lay.priv_size + static_cast<std::uint32_t>(scratch_of.size());  // IR-SUBSET-V13.md §4
   if (!mc.routes.empty()) {
     // Straight-line code only: the routing adds two words per site, which moves
     // branch targets, loop ends and the short (Type 9, +-32) branch range.
@@ -2828,13 +3257,18 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
   }
   // private words: the whole private region, the scratch words included (G4-A4 coordinator note).
   o << " * Module: pads " << lay.pads.size() << ", outputs " << lay.outs.size() << ", private words "
-    << lay.priv_size + scratch_of.size() << "\n";
+    << lay.priv_size + scratch_of.size() + mk.spill_words << "\n";
   if (!scratch_of.empty()) {
     o << " * Scratch words (G4-A4, MODULE-PACKAGING.md section 9: _priv + off right after the slot layout, .abi order),\n"
       << " * one per param that is loaded into a DAG register (Rk = DM(input<i>, I7); DM(_priv + off) = Rk;\n"
       << " * <dag> = DM(_priv + off); with Rk a dead data register):\n";
     for (auto& [arg, off] : scratch_of) o << " *   scratch " << abi.slots[arg].name << " " << off << "\n";
   }
+  if (mk.spill_words)
+    o << " * Spill words (IR-SUBSET-V13.md section 4: _priv + off after the slot layout and the scratch words,\n"
+      << " * Type 14 only, each written before it is read in every sample; not state):\n"
+      << " *   spill " << lay.spill_off << " " << mk.spill_words << "\n";
+  if (mk.spills || mk.reloads || mk.remats) spill_note(o, mk);
   header_trailer(o, k, mk, 2u * static_cast<unsigned>(mc.routes.size()));
   o << ".SEGMENT /PM seg_sync;\n.EXTERN ret_sync";
   for (std::size_t i = 0; i < lay.pads.size(); ++i)

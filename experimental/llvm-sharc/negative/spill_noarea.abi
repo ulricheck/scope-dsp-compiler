@@ -1,0 +1,21 @@
+# sharc-kc kernel ABI manifest v1
+kernel pressure
+# IR-SUBSET-V13.md: the values do not fit and no spill area is declared
+slot 0 a0 sync_in f32 0xc100
+slot 1 a1 sync_in f32 0xc102
+slot 2 a2 sync_in f32 0xc104
+slot 3 a3 sync_in f32 0xc106
+slot 4 a4 sync_in f32 0xc108
+slot 5 a5 sync_in f32 0xc10a
+slot 6 a6 sync_in f32 0xc10c
+slot 7 a7 sync_in f32 0xc10e
+slot 8 a8 sync_in f32 0xc110
+slot 9 a9 sync_in f32 0xc112
+slot 10 a10 sync_in f32 0xc114
+slot 11 a11 sync_in f32 0xc116
+slot 12 a12 sync_in f32 0xc118
+slot 13 a13 sync_in f32 0xc11a
+slot 14 a14 sync_in f32 0xc11c
+slot 15 a15 sync_in f32 0xc11e
+slot 16 a16 sync_in f32 0xc120
+slot 17 out sync_out f32 0xc122

@@ -11,6 +11,7 @@ GOOD = "kernel gain_f32\nslot 0 in sync_in f32 0xC100\nslot 1 gain sync_in f32 0
 HERE = os.path.dirname(os.path.abspath(__file__))
 DELAYV = open(os.path.join(HERE, "..", "abi", "delayv.abi")).read()
 FIR8 = open(os.path.join(HERE, "..", "abi", "fir8.abi")).read()
+BIQUAD = open(os.path.join(HERE, "..", "abi", "biquad.abi")).read()
 CASES = [
     # (name, manifest text, kernel, expected exit, expected text)
     ("good", GOOD, "gain_f32", 0, ""),
@@ -42,6 +43,19 @@ CASES = [
     ("v9_array_kind", FIR8.replace("snap state_array", "snap param_array"), "fir8", 2, "(read-only)"),
     ("v9_circ_kind", DELAYV.replace("buf  circ     f32 0xC240 16 0xC210", "buf  state_array f32 0xC240 16"), "delayv", 2,
      "circular buffer"),
+    # IR-SUBSET-V13.md §2: the spill area
+    ("v13_spill_good", BIQUAD + "max_regs 6\nspill 0xC3C0 16\n", "biquad", 0, ""),
+    ("v13_spill_unused", BIQUAD + "spill 0xC3C0 16\n", "biquad", 0, ""),
+    ("v13_maxregs_noarea", BIQUAD + "max_regs 6\n", "biquad", 2, "the .abi declares no spill area"),
+    ("v13_spill_small", BIQUAD + "max_regs 6\nspill 0xC3C0 1\n", "biquad", 2, "needs 2 spill words, but the .abi spill area has 1"),
+    ("v13_spill_len0", BIQUAD + "spill 0xC3C0 0\n", "biquad", 1, "the spill area must be 1..256 words"),
+    ("v13_spill_len257", BIQUAD + "spill 0xC400 257\n", "biquad", 1, "the spill area must be 1..256 words"),
+    ("v13_spill_overlap", BIQUAD + "spill 0xC1F0 17\n", "biquad", 1, "the spill area overlaps a slot word"),
+    ("v13_spill_overlap_sync", BIQUAD + "spill 0xC105 4\n", "biquad", 1, "the spill area overlaps a slot word"),
+    ("v13_spill_shortword", BIQUAD + "spill 0xFFFC 8\n", "biquad", 1, "short-word space"),
+    ("v13_spill_wrap", BIQUAD + "spill 0xFFFFFFF0 32\n", "biquad", 1, "spill"),
+    ("v13_spill_twice", BIQUAD + "spill 0xC3C0 4\nspill 0xC3D0 4\n", "biquad", 1, "duplicate spill line"),
+    ("v13_spill_fields", BIQUAD + "spill 0xC3C0\n", "biquad", 1, "expected: spill <DM address> <N>"),
 ]
 
 

@@ -1,0 +1,44 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V13.md: register spilling).
+kernel shift16
+code_base 0x9000
+ret_sync 0x8192
+slot 0 clk sync_in i32 0xC100
+slot 1 data sync_in i32 0xC102
+slot 2 rst sync_in i32 0xC104
+slot 3 prev state i32 0xC200
+slot 4 s0 state i32 0xC201
+slot 5 s1 state i32 0xC202
+slot 6 s2 state i32 0xC203
+slot 7 s3 state i32 0xC204
+slot 8 s4 state i32 0xC205
+slot 9 s5 state i32 0xC206
+slot 10 s6 state i32 0xC207
+slot 11 s7 state i32 0xC208
+slot 12 s8 state i32 0xC209
+slot 13 s9 state i32 0xC20A
+slot 14 s10 state i32 0xC20B
+slot 15 s11 state i32 0xC20C
+slot 16 s12 state i32 0xC20D
+slot 17 s13 state i32 0xC20E
+slot 18 s14 state i32 0xC20F
+slot 19 s15 state i32 0xC210
+slot 20 o0 sync_out i32 0xC110
+slot 21 o1 sync_out i32 0xC112
+slot 22 o2 sync_out i32 0xC114
+slot 23 o3 sync_out i32 0xC116
+slot 24 o4 sync_out i32 0xC118
+slot 25 o5 sync_out i32 0xC11A
+slot 26 o6 sync_out i32 0xC11C
+slot 27 o7 sync_out i32 0xC11E
+slot 28 o8 sync_out i32 0xC120
+slot 29 o9 sync_out i32 0xC122
+slot 30 o10 sync_out i32 0xC124
+slot 31 o11 sync_out i32 0xC126
+slot 32 o12 sync_out i32 0xC128
+slot 33 o13 sync_out i32 0xC12A
+slot 34 o14 sync_out i32 0xC12C
+slot 35 o15 sync_out i32 0xC12E
+slot 36 sum sync_out i32 0xC130
+slot 37 parity sync_out i32 0xC132
+slot 38 bits sync_out i32 0xC134
+spill 0xC380 32

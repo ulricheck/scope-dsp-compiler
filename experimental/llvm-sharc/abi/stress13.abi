@@ -1,0 +1,34 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V13.md: register spilling).
+kernel stress13
+code_base 0x9000
+ret_sync 0x8192
+slot 0 f0 sync_in f32 0xC100
+slot 1 f1 sync_in f32 0xC102
+slot 2 f2 sync_in f32 0xC104
+slot 3 f3 sync_in f32 0xC106
+slot 4 f4 sync_in f32 0xC108
+slot 5 f5 sync_in f32 0xC10A
+slot 6 f6 sync_in f32 0xC10C
+slot 7 f7 sync_in f32 0xC10E
+slot 8 i0 sync_in i32 0xC110
+slot 9 i1 sync_in i32 0xC112
+slot 10 i2 sync_in i32 0xC114
+slot 11 i3 sync_in i32 0xC116
+slot 12 i4 sync_in i32 0xC118
+slot 13 i5 sync_in i32 0xC11A
+slot 14 g0 sync_in f32 0xC11C
+slot 15 g1 sync_in f32 0xC11E
+slot 16 j0 sync_in i32 0xC120
+slot 17 j1 sync_in i32 0xC122
+slot 18 sel sync_in i32 0xC124
+slot 19 acc state f32 0xC200
+slot 20 hash state i32 0xC201
+slot 21 o0 sync_out f32 0xC140
+slot 22 o1 sync_out f32 0xC142
+slot 23 o2 sync_out f32 0xC144
+slot 24 o3 sync_out f32 0xC146
+slot 25 p0 sync_out i32 0xC148
+slot 26 p1 sync_out i32 0xC14A
+slot 27 p2 sync_out i32 0xC14C
+slot 28 p3 sync_out i32 0xC14E
+spill 0xC380 32

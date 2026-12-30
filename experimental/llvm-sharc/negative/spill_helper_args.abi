@@ -1,0 +1,9 @@
+# sharc-kc kernel ABI manifest v1
+# IR-SUBSET-V13.md: a helper's three parameters and its product cannot leave R0-R2
+kernel t
+max_regs 3
+spill 0xC380 8
+slot 0 a sync_in f32 0xC100
+slot 1 b sync_in f32 0xC102
+slot 2 c sync_in f32 0xC104
+slot 3 o0 sync_out f32 0xC108

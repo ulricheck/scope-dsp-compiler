@@ -49,6 +49,11 @@ struct Abi {
   std::uint32_t ret_sync = 0x8192;   // PM address of the OS ret_sync label (synthetic)
   unsigned max_regs = 16;            // R0..R(max_regs-1) usable
   std::vector<Slot> slots;           // indexed by argument number
+  // IR-SUBSET-V13.md §2: the spill area, spill_len private DM words at
+  // spill_addr.. (directive `spill <addr> <N>`, 1 <= N <= kMaxSpill). Used only
+  // when the register allocator spills; no slot word may lie in it.
+  std::uint32_t spill_addr = 0;
+  std::uint32_t spill_len = 0;
   // Flat word layout of the host-side slot vector used by the interpreter,
   // the executors and the tests: slots in argument order; a scalar or sync
   // slot is one word, an array N words, a circular buffer L words followed by
@@ -60,6 +65,8 @@ struct Abi {
 // Parses the line-based manifest (MEMORY-MODEL.md §4). Returns false and sets
 // `err` on any malformed line, duplicate/missing argument or overlapping words.
 bool parse_abi(const std::string& text, Abi& out, std::string& err);
+// Largest spill area (IR-SUBSET-V13.md §2).
+constexpr std::uint32_t kMaxSpill = 256;
 const char* kind_name(SlotKind k);
 const char* scalar_name(Scalar s);
 
@@ -309,6 +316,11 @@ struct MInst {
   int ireg = -1, mreg = -1;    // contract v0.9 moves: DAG1 I and M index
   char dag = 0;                // dag_*: register class 'I', 'M', 'L' or 'B'
   bool int_copy = false;       // copy of an i32/i1 value: Rn = PASS Rx (v0.8) instead of Fn = PASS Fx (IR-SUBSET-V11.md §1)
+  // IR-SUBSET-V13.md §3: spill code. 1 = spill store DM(spill word) = Rn, 2 =
+  // reload Rn = DM(spill word) (both Type 14), 3 = rematerialised immediate
+  // (Type 17); spill_word = the word's index in the spill area (1, 2).
+  int spill = 0;
+  int spill_word = -1;
 };
 
 struct MachineFunction {
@@ -321,6 +333,10 @@ struct MachineKernel {
   std::vector<std::string> labels;           // label id -> name
   std::vector<MachineFunction> funcs;        // [0] = kernel
   unsigned regs_used = 0;
+  // IR-SUBSET-V13.md §3-§4: spill code in the final code (0 when the kernel
+  // fits the register file) and the spill words used (spill area indices
+  // 0..spill_words-1).
+  unsigned spills = 0, reloads = 0, remats = 0, spill_words = 0;
   unsigned body_len = 0;    // instructions excluding jump/nops
   unsigned nops = 0;
   unsigned size = 0;        // real instructions (PM words)
@@ -334,8 +350,9 @@ struct CompileOptions {
   bool short_branches = true; // Type 9/11 branch with compute (contract v0.6)
 };
 
-// Lowers, allocates registers (no spills: reject if > max_regs), lays out
-// blocks, loops and calls, and fills the two delay slots of the exit jump.
+// Lowers, allocates registers (spilling to the .abi spill area only when the
+// values do not fit max_regs, IR-SUBSET-V13.md), lays out blocks, loops and
+// calls, and fills the two delay slots of the exit jump.
 std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnostic>& diags,
                                      const CompileOptions& opt = {});
 
@@ -354,12 +371,16 @@ struct ModuleLayout {
   std::vector<std::int64_t> priv_off;  // argument -> offset in _priv (-1: not private)
   std::uint32_t priv_size = 0;         // words
   std::vector<int> pad_of, out_of;     // argument -> pad / output index (-1: none)
+  // IR-SUBSET-V13.md §4: spill word w is _priv + spill_off + w, after the §2
+  // layout and the G4-A4 scratch words (module_layout: spill_off = priv_size;
+  // emit_module_asm adds the scratch words).
+  std::uint32_t spill_off = 0;
 };
 ModuleLayout module_layout(const Abi& abi);
 // The symbolic DM operand of an absolute slot address (`input3`, `_out0`,
 // `_priv`, `_priv + 5`); nullopt if the address is in no slot. `pair` is true
 // for a sync pad or output (the operand is accessed with I7).
-struct ModuleOperand { std::string text; SlotKind kind{}; unsigned arg = 0; bool pair = false; };
+struct ModuleOperand { std::string text; SlotKind kind{}; unsigned arg = 0; bool pair = false; bool spill = false; };
 std::optional<ModuleOperand> module_operand(const Abi& abi, const ModuleLayout& lay, std::uint32_t addr);
 // The --module text, or nullopt with `why` when an instruction cannot take a
 // relocatable operand under MODULE-PACKAGING.md §2 (sharc-kc exit status 4).
