@@ -1,0 +1,14 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V14.md: bit-reversed 16-step pattern, BTST in a DO loop).
+kernel bitrev
+code_base 0x9000
+ret_sync 0x8192
+slot 0  clk     sync_in  i32 0xC100
+slot 1  rst     sync_in  i32 0xC102
+slot 2  pattern param    i32 0xC300
+slot 3  accent  param    i32 0xC301
+slot 4  prev    state    i32 0xC200
+slot 5  step    state    i32 0xC201
+slot 6  gate    sync_out i32 0xC104
+slot 7  cv      sync_out f32 0xC106
+slot 8  pos     sync_out i32 0xC108
+slot 9  weight  sync_out i32 0xC10A

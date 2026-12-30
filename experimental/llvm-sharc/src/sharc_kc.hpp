@@ -272,7 +272,12 @@ enum class MOp {
   sh_fext,        // Rd = FEXT Ra BY <bit6>:<len6>
   sh_fext_se,     // Rd = FEXT Ra BY <bit6>:<len6> (SE)
   sh_fdep,        // Rd = FDEP Ra BY <bit6>:<len6>
-  sh_or_fdep      // Rd = Rd OR FDEP Ra BY <bit6>:<len6>
+  sh_or_fdep,     // Rd = Rd OR FDEP Ra BY <bit6>:<len6>
+  // IR-SUBSET-V14.md (contract v0.16): BTST Ra BY Rb|<data8>, no register
+  // written (d = -1); sets SZ = 1 iff bit p of Ra is 0 (p > 31 or, register
+  // form, p < 0: SZ = 1), read by the IF SZ / IF NOT SZ instruction that
+  // directly follows it (DOMAIN_V16 §2-§3).
+  sh_btst
 };
 // True for the contract v0.8 compute ops above.
 bool is_v8_op(MOp op);
@@ -294,7 +299,9 @@ std::optional<std::uint32_t> v10_field(MOp op, std::uint32_t x, unsigned bit6, u
 // from it with LSHIFT by immediate counts and add/sub.
 std::vector<std::pair<int, int>> mul_naf(std::uint32_t C);
 
-enum class Cond { eq, ne, lt, ge, le, gt, always };
+// sz / not_sz: contract v0.16 COND 8 / 24 (DOMAIN_V16 §2), emitted only with
+// CompileOptions::contract >= 16, and only right after a BTST (IR-SUBSET-V14.md).
+enum class Cond { eq, ne, lt, ge, le, gt, always, sz, not_sz };
 const char* cond_name(Cond c);
 Cond negate(Cond c);
 
@@ -348,7 +355,19 @@ struct CompileOptions {
   bool pcrel = true;          // internal jumps/calls as (PC, label); false = absolute Type 8 (v0.4)
   bool multifunction = true;  // pair independent multiply/add (contract v0.4)
   bool short_branches = true; // Type 9/11 branch with compute (contract v0.6)
+  // IR-SUBSET-V14.md: 16 lowers single-bit tests to BTST + IF SZ / IF NOT SZ
+  // (contract v0.16, sharc-kc --contract 16). 15 (the default) emits no SZ
+  // condition, byte-identical to the earlier subsets.
+  unsigned contract = 15;
 };
+
+// IR-SUBSET-V14.md §3: the SZ rule on scheduled code. Every IF SZ / IF NOT SZ
+// instruction (or folded compute) must be preceded by a BTST with only SZ
+// readers or the exit JUMP (DB) between them, and no label, loop end or other
+// instruction; no DO loop may terminate on SZ. Returns the first violation.
+std::optional<std::string> sz_rule_violation(const std::vector<MInst>& code);
+// True if the code has an SZ condition (needs contract v0.16 / lab-asm --contract 16).
+bool uses_v16(const MachineKernel& mk);
 
 // Lowers, allocates registers (spilling to the .abi spill area only when the
 // values do not fit max_regs, IR-SUBSET-V13.md), lays out blocks, loops and

@@ -29,6 +29,8 @@ const char* cond_name(Cond c) {
     case Cond::le: return "LE";
     case Cond::gt: return "GT";
     case Cond::always: return "TRUE";
+    case Cond::sz: return "SZ";          // contract v0.16 COND 8 (DOMAIN_V16 §2)
+    case Cond::not_sz: return "NOT SZ";  // COND 24
   }
   return "?";
 }
@@ -44,6 +46,8 @@ Cond negate(Cond c) {
     case Cond::le: return Cond::gt;
     case Cond::gt: return Cond::le;
     case Cond::always: return Cond::always;
+    case Cond::sz: return Cond::not_sz;  // exact: SZ is a known bit after BTST
+    case Cond::not_sz: return Cond::sz;
   }
   return Cond::always;
 }
@@ -90,7 +94,7 @@ bool is_v10_op(MOp op) {
   switch (op) {
     case MOp::sh_lshift: case MOp::sh_ashift: case MOp::sh_rot: case MOp::sh_or_lshift: case MOp::sh_or_ashift:
     case MOp::sh_bset: case MOp::sh_bclr: case MOp::sh_btgl: case MOp::sh_fext: case MOp::sh_fext_se: case MOp::sh_fdep:
-    case MOp::sh_or_fdep:
+    case MOp::sh_or_fdep: case MOp::sh_btst:
       return true;
     default:
       return false;
@@ -114,6 +118,7 @@ static bool is_pseudo(MOp op) {
 static bool is_branch(MOp op) {
   return op == MOp::jump || op == MOp::call || op == MOp::rts || op == MOp::jump_db;
 }
+static bool reads_sz(const MInst& m);  // IR-SUBSET-V14.md §3 (below)
 // Compute ops that may be the COMPUTE field of Type 9/11 (DOMAIN_V6 §2): the
 // unconditional Type 2 forms.
 static bool foldable(const MInst& m) {
@@ -258,6 +263,12 @@ struct Lowering {
     };
     for (auto* u : v->users()) {
       auto* ui = llvm::cast<llvm::Instruction>(u);
+      // IR-SUBSET-V14.md §2: an and / shl / lshr absorbed into a BTST is not
+      // emitted; its operands are read where its bit tests are (below).
+      if (bt_skip.count(ui)) {
+        if (!last_use_is(ui, at)) return false;
+        continue;
+      }
       if (ui == at) continue;
       if (later(ui)) return false;  // used in another block or later
       // A signed or equality icmp, or an fcmp, is emitted again as COMP of its
@@ -577,7 +588,7 @@ struct Lowering {
   void plan_shifter(const llvm::BasicBlock* bb) {
     for (auto& Iref : *bb) {
       const llvm::Instruction* I = &Iref;
-      if (cf.absorbed(I) || deferred.count(I) || !is_i32(I) || cf.mem.count(I)) continue;
+      if (cf.absorbed(I) || deferred.count(I) || !is_i32(I) || cf.mem.count(I) || bt_skip.count(I)) continue;
       const unsigned opc = I->getOpcode();
       std::optional<ShPlan> P;
       const llvm::Value* A = I->getNumOperands() > 0 ? I->getOperand(0) : nullptr;
@@ -859,6 +870,103 @@ struct Lowering {
     if (t && t->isOne() && !f) return 2;
     return 0;
   }
+  // ---- IR-SUBSET-V14.md (contract v0.16): single-bit tests as BTST + IF SZ / IF NOT SZ.
+  bool btst = false;  // CompileOptions::contract >= 16
+  struct BitTest {
+    const llvm::Value* x = nullptr;  // the tested word
+    int bit = -1;                    // a constant position 0..31, or
+    const llvm::Value* n = nullptr;  // the position as a value (BTST Rx BY Rn)
+    bool ne = false;                 // icmp ne (true iff the bit is 1): NOT SZ; eq: SZ
+  };
+  std::map<const llvm::Instruction*, BitTest> bt_of;  // the bit-test icmps
+  std::set<const llvm::Instruction*> bt_skip;        // and / shl 1 / lshr read only by them: not emitted
+  static const llvm::BinaryOperator* bin(const llvm::Value* v, unsigned opc) {
+    auto* b = llvm::dyn_cast<llvm::BinaryOperator>(v);
+    return b && b->getOpcode() == opc && b->getType()->isIntegerTy(32) ? b : nullptr;
+  }
+  // icmp eq|ne (and X, M), 0 with M = 1 << p (a constant, p 0..31) or M =
+  // shl 1, n; or icmp eq|ne (and (lshr X, n), 1), 0 (n a constant 0..31 or a
+  // value). With a value n the IR is poison unless 0 <= n <= 31, and there
+  // BTST Rx BY Rn tests exactly bit n (DOMAIN_V16 §3); outside, BTST is
+  // still defined (sz = 1, R16-1), which refines the poison.
+  static std::optional<BitTest> match_bit_test(const llvm::Instruction* I) {
+    auto* F = llvm::dyn_cast<llvm::ICmpInst>(I);
+    if (!F || !F->isEquality() || !F->getOperand(0)->getType()->isIntegerTy(32)) return std::nullopt;
+    auto* z = llvm::dyn_cast<llvm::ConstantInt>(F->getOperand(1));
+    const llvm::BinaryOperator* A = bin(F->getOperand(0), llvm::Instruction::And);
+    if (!z || !z->isZero() || !A) return std::nullopt;
+    BitTest t;
+    t.ne = F->getPredicate() == llvm::CmpInst::ICMP_NE;
+    for (unsigned side = 0; side < 2; ++side) {
+      const llvm::Value* m = A->getOperand(side);
+      const llvm::Value* x = A->getOperand(1 - side);
+      if (llvm::isa<llvm::ConstantInt>(x)) continue;
+      if (auto c = cval(m)) {
+        const std::uint32_t K = static_cast<std::uint32_t>(*c);
+        if (const auto* L = bin(x, llvm::Instruction::LShr); K == 1u && L && !llvm::isa<llvm::ConstantInt>(L->getOperand(0))) {
+          auto cn = cval(L->getOperand(1));
+          if (!cn || *cn <= 31) {
+            t.x = L->getOperand(0);
+            if (cn) t.bit = static_cast<int>(*cn);
+            else t.n = L->getOperand(1);
+            return t;
+          }
+        }
+        if (log2_exact(K) >= 0) {
+          t.x = x;
+          t.bit = log2_exact(K);
+          return t;
+        }
+        continue;
+      }
+      if (const auto* S = bin(m, llvm::Instruction::Shl)) {
+        auto one = cval(S->getOperand(0));
+        if (!one || *one != 1u) continue;
+        auto cn = cval(S->getOperand(1));
+        if (cn && *cn > 31) continue;
+        t.x = x;
+        if (cn) t.bit = static_cast<int>(*cn);
+        else t.n = S->getOperand(1);
+        return t;
+      }
+    }
+    return std::nullopt;
+  }
+  // The bit tests of the function and the instructions only they read.
+  void plan_bit_tests() {
+    if (!btst) return;
+    // A branch on a bit test that the checker took as a range guard (the
+    // interval [0, 0] of the and) is lowered as BTST + one conditional jump
+    // instead (IR-SUBSET-V14.md §2): the same branch, fewer instructions.
+    auto guard_cond = [&](const llvm::Instruction* I) {
+      if (!I->hasOneUse()) return false;
+      auto* br = llvm::dyn_cast<llvm::BranchInst>(*I->user_begin());
+      return br && cf.guards.count(br) && br->getCondition() == I;
+    };
+    for (auto& bb : *cf.fn)
+      for (auto& I : bb)
+        if (!cf.absorbed(&I) || guard_cond(&I))
+          if (auto t = match_bit_test(&I)) bt_of[&I] = *t;
+    auto only_skipped_or_tests = [&](const llvm::Instruction* v) {
+      if (v->use_empty()) return false;
+      for (const llvm::User* u : v->users()) {
+        auto* ui = llvm::dyn_cast<llvm::Instruction>(u);
+        if (!ui || !(bt_of.count(ui) || bt_skip.count(ui))) return false;
+      }
+      return true;
+    };
+    for (auto& [cmp, t] : bt_of) {
+      auto* A = llvm::cast<llvm::Instruction>(cmp->getOperand(0));
+      if (!only_skipped_or_tests(A)) continue;
+      bt_skip.insert(A);
+      for (const llvm::Value* o : {A->getOperand(0), A->getOperand(1)}) {  // shl 1, n or lshr X, n
+        auto* S = llvm::dyn_cast<llvm::Instruction>(o);
+        if (S && o != t.x && (bin(S, llvm::Instruction::Shl) || bin(S, llvm::Instruction::LShr)) && !cf.absorbed(S) &&
+            !cf.mem.count(S) && only_skipped_or_tests(S))
+          bt_skip.insert(S);
+      }
+    }
+  }
   // A compare needs a 0/1 register unless every user only reads its flags
   // (a select or branch it steers; COMP is then emitted at each reader).
   static bool needs_value(const llvm::Instruction* c) {
@@ -873,13 +981,14 @@ struct Lowering {
   }
   // The flag setter of a condition: COMP of the operands (biased for an
   // unsigned icmp), or PASS of a 0/1 register (AZ = (v = 0), condition NE).
-  struct Flag { MOp op = MOp::icomp; int a = -1, b = -1; Cond c = Cond::ne; std::string comment; };
+  struct Flag { MOp op = MOp::icomp; int a = -1, b = -1; std::uint32_t imm = 0; Cond c = Cond::ne; std::string comment; };
   std::map<const llvm::Instruction*, std::pair<int, int>> ubias;  // unsigned icmp -> biased operands
   std::map<const llvm::Value*, int> bias_memo;                    // per block: v xor 0x80000000
   std::set<const llvm::Instruction*> bias_fold;                   // add x, k folded into its compare's bias
-  static Cond flag_cond(const llvm::Value* v) {
+  Cond flag_cond(const llvm::Value* v) const {
     auto* F = llvm::dyn_cast<llvm::CmpInst>(v);
     if (!F) return Cond::ne;
+    if (auto bt = bt_of.find(F); bt != bt_of.end()) return bt->second.ne ? Cond::not_sz : Cond::sz;  // IR-SUBSET-V14.md
     using P = llvm::CmpInst::Predicate;
     switch (F->getPredicate()) {
       case P::ICMP_ULT: return Cond::lt;
@@ -893,6 +1002,17 @@ struct Lowering {
   Flag flag_prep(const llvm::Value* v, const std::string& what) {
     Flag f;
     f.c = flag_cond(v);
+    if (auto bt = bt_of.find(llvm::dyn_cast<llvm::Instruction>(v)); bt != bt_of.end()) {
+      // IR-SUBSET-V14.md §2: BTST Rx BY p|Rn; SZ = 1 iff the bit is 0.
+      const BitTest& t = bt->second;
+      f.op = MOp::sh_btst;
+      f.a = operand(t.x);
+      if (t.n) f.b = operand(t.n);
+      else f.imm = v10_data8(t.bit);
+      f.comment = what + "bit test: x AND " + (t.n ? std::string("(1 << n)") : "(1 << " + std::to_string(t.bit) + ")") +
+                  (t.ne ? " != 0 (BTST, NOT SZ)" : " == 0 (BTST, SZ)");
+      return f;
+    }
     if (auto* F = llvm::dyn_cast<llvm::CmpInst>(v)) {
       const bool icmp = llvm::isa<llvm::ICmpInst>(F);
       f.op = icmp ? MOp::icomp : MOp::fcomp;
@@ -919,6 +1039,7 @@ struct Lowering {
     m.a = f.a;
     if (f.op == MOp::ipass) m.d = f.a;  // rewrites the same value; only the flags matter
     else m.b = f.b;
+    m.imm = f.imm;  // BTST by an immediate (Type 6 data8); 0 otherwise
     m.comment = f.comment;
     code.push_back(m);
   }
@@ -1529,6 +1650,7 @@ struct Lowering {
       block_label[cf.layout[bi]] = labels.add(helper && bi == 0 ? prefix : prefix + "_b" + std::to_string(bi));
     for (std::size_t li = 0; li < cf.loops.size(); ++li)
       loop_label[static_cast<int>(li)] = labels.add(prefix + "_e" + std::to_string(li));
+    plan_bit_tests();  // IR-SUBSET-V14.md (contract v0.16 only)
     if (helper) {
       MInst l;
       l.op = MOp::label;
@@ -1585,7 +1707,7 @@ struct Lowering {
       plan_shifter(bb);  // contract v0.10 (IR-SUBSET-V10.md)
       for (auto& I : *bb) {
         if (llvm::isa<llvm::PHINode>(&I) || I.isTerminator() || cf.absorbed(&I) || deferred.count(&I) || sh_skip.count(&I) ||
-            bias_fold.count(&I))
+            bias_fold.count(&I) || bt_skip.count(&I))
           continue;
         lower_inst(&I);
       }
@@ -1659,7 +1781,7 @@ struct Lowering {
       phi_copies(bb, br->getSuccessor(0));
       phi_copies(bb, br->getSuccessor(1));
       auto git = cf.guards.find(br);
-      if (git != cf.guards.end()) {
+      if (git != cf.guards.end() && !bt_of.count(llvm::dyn_cast<llvm::Instruction>(br->getCondition()))) {
         lower_guard(git->second, git->second.in == next);
         continue;
       }
@@ -2417,6 +2539,7 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
       const std::string prefix =
           f == 0 ? k.abi.kernel : k.abi.kernel + "_" + k.funcs[f].fn->getName().str();
       lw.push_back(std::make_unique<Lowering>(k, k.funcs[f], diags, labels, prefix));
+      lw.back()->btst = opt.contract >= 16;
       lw.back()->lower();
     }
     if (!diags.empty()) return std::nullopt;
@@ -2768,6 +2891,20 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
     }
     for (std::size_t f = 0; f < mk.funcs.size(); ++f)
       mk.funcs[f].end = f + 1 < mk.funcs.size() ? mk.funcs[f + 1].first : static_cast<unsigned>(code.size());
+    // IR-SUBSET-V14.md §3: SZ is read only right after its BTST, and only
+    // when contract v0.16 was asked for. A violation is a compiler bug.
+    {
+      bool sz = false;
+      for (const MInst& m : code) sz = sz || reads_sz(m) || m.op == MOp::sh_btst;
+      if (sz && opt.contract < 16) {
+        diags.push_back({"error: internal: a BTST or SZ condition without --contract 16 (IR-SUBSET-V14.md §3)"});
+        return std::nullopt;
+      }
+      if (auto v = sz_rule_violation(code)) {
+        diags.push_back({"error: internal: the SZ rule is broken: " + *v + " (IR-SUBSET-V14.md §3)"});
+        return std::nullopt;
+      }
+    }
     mk.code = std::move(code);
     return mk;
   }
@@ -2828,12 +2965,14 @@ static std::string compute_text(const MInst& m) {
       case MOp::sh_bclr: name = "BCLR"; break;
       case MOp::sh_btgl: name = "BTGL"; break;
       case MOp::sh_fext: case MOp::sh_fext_se: name = "FEXT"; break;
+      case MOp::sh_btst: name = "BTST"; break;
       default: name = "FDEP"; break;
     }
     std::string by;
     if (m.b >= 0) by = R(m.b);
     else if (is_v10_field(m.op)) by = std::to_string(m.imm & 0x3fu) + ":" + std::to_string(m.imm >> 6 & 0x3fu);
     else by = std::to_string(static_cast<std::int32_t>(static_cast<std::int8_t>(m.imm & 0xffu)));
+    if (m.op == MOp::sh_btst) return std::string("BTST ") + R(m.a) + " BY " + by;  // no destination (TR B-73)
     return R(m.d) + " = " + (is_v10_or(m.op) ? R(m.d) + " OR " : std::string()) + name + " " + R(m.a) + " BY " + by +
            (m.op == MOp::sh_fext_se ? " (SE)" : "");
   }
@@ -2945,7 +3084,12 @@ static void header_trailer(std::ostringstream& o, const CheckedKernel& k, const 
   if (k.uses_dag)
     o << " * DAG1 (contract v0.9, experimental/llvm-sharc/IR-SUBSET-V9.md): I0-I6 and M0-M7 allocated, I7 is\n"
       << " * never postmodified; every B, L, I and M is set explicitly; circular L restored to 0 at exit.\n";
-  if (uses_v10(mk))
+  if (uses_v16(mk))
+    o << " * Shifter (contract v0.10, experimental/llvm-sharc/IR-SUBSET-V10.md): register shift counts are\n"
+      << " * checked to 0..31 on the machine (unsupported_number otherwise). Bit tests (contract v0.16,\n"
+      << " * experimental/llvm-sharc/IR-SUBSET-V14.md): each IF SZ / IF NOT SZ directly follows its BTST,\n"
+      << " * no other SZ writer between them, no SV reader; assemble with lab-asm --contract 16.\n";
+  else if (uses_v10(mk))
     o << " * Shifter (contract v0.10, experimental/llvm-sharc/IR-SUBSET-V10.md): no SV/SZ reader; register\n"
       << " * shift counts are checked to 0..31 on the machine (unsupported_number otherwise).\n";
   o << " * Instructions: " << mk.size + extra << " (body " << mk.body_len + extra << ", jump 1, nop " << mk.nops
@@ -3342,6 +3486,8 @@ static const char* cond7(Cond c) {
     case Cond::le: return "le";
     case Cond::gt: return "gt";
     case Cond::always: return "always";
+    case Cond::sz: return "sz";          // lab::v16::Cond (contract_v16.hpp)
+    case Cond::not_sz: return "not_sz";
   }
   return "?";
 }
@@ -3373,7 +3519,7 @@ static std::string compute7(const MInst& m, LogicalInst7& l) {
                    m.op == MOp::fix || m.op == MOp::trunc || m.op == MOp::ffloat;
   if (m.op == MOp::icomp) { l.rx = u(m.a); l.ry = u(m.b); return "comp_i32"; }
   if (is_v10_op(m.op)) {  // contract v0.10 (lab::v10::Op names, contract_v10.hpp field usage)
-    l.rn = u(m.d);
+    l.rn = m.op == MOp::sh_btst ? 0u : u(m.d);  // btst: rn = 0
     l.rx = u(m.a);
     const bool reg = m.b >= 0;
     if (reg) l.ry = u(m.b);
@@ -3391,6 +3537,7 @@ static std::string compute7(const MInst& m, LogicalInst7& l) {
       case MOp::sh_fext: n = "fext"; break;
       case MOp::sh_fext_se: n = "fext_se"; break;
       case MOp::sh_fdep: n = "fdep"; break;
+      case MOp::sh_btst: n = "btst"; break;
       default: n = "or_fdep"; break;
     }
     return n + (reg ? "_r" : "_i");
@@ -3438,6 +3585,55 @@ bool uses_v10(const MachineKernel& mk) {
       if (is_v10_op(c.op)) return true;
   }
   return false;
+}
+
+static bool sz_cond(Cond c) { return c == Cond::sz || c == Cond::not_sz; }
+static bool reads_sz(const MInst& m) {
+  if (sz_cond(m.cond)) return true;
+  for (const MInst& c : m.cop)
+    if (sz_cond(c.cond)) return true;
+  return false;
+}
+// Every shifter op writes SZ (DOMAIN_V10 §4); on contract v0.16 only BTST
+// leaves it known (DOMAIN_V16 §3, rule F1).
+static bool writes_sz(const MInst& m) {
+  if (is_v10_op(m.op)) return true;
+  for (const MInst& c : m.cop)
+    if (is_v10_op(c.op)) return true;
+  return false;
+}
+
+bool uses_v16(const MachineKernel& mk) {
+  for (const MInst& m : mk.code)
+    if (reads_sz(m)) return true;
+  return false;
+}
+
+std::optional<std::string> sz_rule_violation(const std::vector<MInst>& code) {
+  for (std::size_t i = 0; i < code.size(); ++i) {
+    const MInst& m = code[i];
+    if (m.op == MOp::do_loop && m.cond != Cond::always)
+      return std::string("a DO loop terminates on a condition (") + cond_name(m.cond) +
+             "): sharc-kc emits only DO UNTIL LCE, and the DO UNTIL termination never takes SZ (DOMAIN_V16 §2)";
+    if (!reads_sz(m)) continue;
+    if (writes_sz(m) || m.op == MOp::do_loop || is_pseudo(m.op))
+      return "instruction " + std::to_string(i) + " reads SZ and is a shifter op, a DO or a pseudo op";
+    bool found = false;
+    for (std::size_t j = i; j-- > 0;) {
+      const MInst& p = code[j];
+      if (p.op == MOp::jump_db) continue;  // the exit JUMP (DB): its delay slots follow it, no flag written
+      if (is_pseudo(p.op))
+        return "instruction " + std::to_string(i) + " reads SZ after a label, loop end or entry: SZ is not known on every path";
+      if (p.op == MOp::sh_btst && p.cond == Cond::always && p.cop.empty() && p.d < 0) { found = true; break; }
+      if (writes_sz(p))
+        return "instruction " + std::to_string(i) + " reads SZ, but the shifter op at " + std::to_string(j) +
+               " writes SZ after the BTST (DOMAIN_V16 §3: sz is unknown after it)";
+      if (reads_sz(p) && !is_branch(p.op) && p.op != MOp::do_loop) continue;  // another reader of the same BTST
+      return "instruction " + std::to_string(i) + " reads SZ, but instruction " + std::to_string(j) + " before it is not its BTST";
+    }
+    if (!found) return "instruction " + std::to_string(i) + " reads SZ with no BTST before it";
+  }
+  return std::nullopt;
 }
 
 bool uses_v8(const MachineKernel& mk) {

@@ -1,0 +1,17 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V14.md: bit-flag gate, BTST + IF SZ / IF NOT SZ).
+kernel bitgate
+code_base 0x9000
+ret_sync 0x8192
+slot 0  in0     sync_in  f32 0xC100
+slot 1  in1     sync_in  f32 0xC102
+slot 2  in2     sync_in  f32 0xC104
+slot 3  in3     sync_in  f32 0xC106
+slot 4  flags   sync_in  i32 0xC108
+slot 5  invert  param    i32 0xC300
+slot 6  out0    sync_out f32 0xC10A
+slot 7  out1    sync_out f32 0xC10C
+slot 8  out2    sync_out f32 0xC10E
+slot 9  out3    sync_out f32 0xC110
+slot 10 hold    state    i32 0xC200
+slot 11 lamp    sync_out i32 0xC112
+slot 12 on      sync_out i32 0xC114

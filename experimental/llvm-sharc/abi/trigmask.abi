@@ -1,0 +1,14 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V14.md: trigger/mode bitmask selector, BTST by a register).
+kernel trigmask
+code_base 0x9000
+ret_sync 0x8192
+slot 0  trig    sync_in  i32 0xC100
+slot 1  mask    param    i32 0xC300
+slot 2  mode    param    i32 0xC301
+slot 3  chan    sync_in  i32 0xC102
+slot 4  prev    state    i32 0xC200
+slot 5  out     sync_out i32 0xC104
+slot 6  cv      sync_out f32 0xC106
+slot 7  hit     sync_out i32 0xC108
+slot 8  armed   sync_out i32 0xC10A
+slot 9  count   state    i32 0xC201

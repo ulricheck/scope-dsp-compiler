@@ -16,7 +16,11 @@
 //   v0.9 DAG1:     DOMAIN_V9 §2-§3 (B write sets I, premodify ignores L,
 //                  postmodify linear for L = 0, UM 4-10 wrap, no I7 update)
 //   v0.10 shifter: DOMAIN_V10 §3-§4 (operand domains; ALU flags untouched;
-//                  SV/SZ are not modelled: sharc-kc never reads them)
+//                  SV is not modelled: sharc-kc never reads it)
+//   v0.16 BTST:    DOMAIN_V16 §2-§3 (IR-SUBSET-V14.md): sz = 1 iff p > 31,
+//                  p < 0 (register form) or x[p] = 0; IF SZ / IF NOT SZ. sz
+//                  is unknown at entry and after every other shifter op
+//                  (rule F1); reading an unknown sz leaves the domain.
 #include <bit>
 #include <functional>
 #include <map>
@@ -98,6 +102,7 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
   std::uint32_t r[16] = {};
   bool valid[16] = {};
   bool AZ = false, AN = false, AF = false, AV = false, AC = false;
+  int SZ = -1;  // contract v0.16 sz: -1 unknown (entry, after a shifter op other than BTST), else 0 / 1
   auto rd = [&](int x) -> std::uint32_t {
     if (x < 0 || x > 15 || !valid[x]) { bad("read of undefined register"); return 0; }
     return r[x];
@@ -108,6 +113,10 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
     // UM Table 3-4 footnotes; the lab domain excludes AZ and AN together and a
     // fixed-point overflow before LT/GE/LE/GT (DOMAIN_V3, D-020).
     if (c == Cond::always) return true;
+    if (c == Cond::sz || c == Cond::not_sz) {
+      if (SZ < 0) { bad("SZ condition while sz is unknown (DOMAIN_V16 §3)"); return false; }
+      return (SZ == 1) == (c == Cond::sz);
+    }
     if (c == Cond::eq) return AZ;
     if (c == Cond::ne) return !AZ;
     if (AZ && AN) { bad("condition with AZ and AN set"); return false; }
@@ -284,6 +293,22 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
           // Contract v0.10 shifter: no ALU flag changes (DOMAIN_V10 §4).
           if (m.cond != Cond::always) { bad("conditional shifter op (not emitted)"); break; }
           const std::uint32_t x = rd(m.a);
+          if (m.op == MOp::sh_btst) {
+            // DOMAIN_V16 §3: no register written; register form total (R16-1),
+            // immediate form 0 <= p <= 127 with DATAEX = sext(DATA[7]).
+            std::int64_t p;
+            if (m.b >= 0) {
+              p = static_cast<std::int32_t>(rd(m.b));
+            } else {
+              const std::int32_t n = static_cast<std::int8_t>(m.imm & 0xffu);
+              if (m.imm >= 4096u || (m.imm >> 8) != (n < 0 ? 0xfu : 0u)) { bad("BTST immediate field"); break; }
+              if (n < 0) { bad("BTST BY a negative immediate (outside DOMAIN_V16 §3)"); break; }
+              p = n;
+            }
+            SZ = (p < 0 || p > 31) ? 1 : ((x >> p) & 1u) ? 0 : 1;
+            break;
+          }
+          SZ = -1;  // DOMAIN_V16 §3 F1: every other shifter op leaves sz unknown
           std::uint32_t z = 0;
           if (is_v10_or(m.op)) {
             if (m.d != m.tie_src) { bad("tied register mismatch"); break; }
