@@ -1611,3 +1611,10 @@ Merged through `integration/g2` into main at this commit.
   Gate runs use LAB_JOBS=24 (the host is shared; never all cores). First run at 32d02ec: 619/619 in both, 282 s
   wall time (the LAB_JOBS=4 serial gate took about 20–25 min). Failure in either configuration fails the gate
   (checked for an explicit exit and a set -e failure).
+
+## 2026-12-30 · D-047 started: sharc-kc IR-SUBSET-V11 (llvm lane)
+- Lane brief: compares as values, nsw/nuw add/sub, unsigned compares and umin/umax; proof kernels gate_hyst and
+  clock_div (original). Spilling deferred.
+- **Pad count (VCV-on-SCOPE question), OBS-cat (private catalogue, aggregate only):** the largest catalogued
+  module has 384 inputs, at most 128 of them sync; 60 of 1098 modules have ≥ 45 inputs. Neither the module writer
+  nor sharc-kc sets a pad limit. Not yet checked: a lab module with that many pads (packaging test, then a kit row).
