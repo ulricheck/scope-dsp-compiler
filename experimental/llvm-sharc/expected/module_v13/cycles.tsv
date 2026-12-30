@@ -1,0 +1,5 @@
+kernel	instructions	regs	spills	reloads	remats	spill_words	sync_cycles
+shift16	260	16	11	32	0	10	262
+arp8	325	16	16	30	0	9	326
+chord4	209	16	12	21	16	8	210
+stress13	147	16	8	17	11	6	392

@@ -78,6 +78,14 @@ bool parse_abi(const std::string& text, Abi& out, std::string& err) {
       std::uint32_t v;
       if (f.size() != 2 || !parse_u32(f[1], v) || v < 1 || v > 16) return bad("max_regs must be 1..16");
       abi.max_regs = v;
+    } else if (f[0] == "spill") {
+      // spill <addr> <N> (IR-SUBSET-V13.md §2)
+      std::uint32_t a, n;
+      if (f.size() != 3 || !parse_u32(f[1], a) || !parse_u32(f[2], n)) return bad("expected: spill <DM address> <N>");
+      if (abi.spill_len) return bad("duplicate spill line");
+      if (n < 1 || n > kMaxSpill) return bad("the spill area must be 1.." + std::to_string(kMaxSpill) + " words");
+      abi.spill_addr = a;
+      abi.spill_len = n;
     } else if (f[0] == "slot") {
       // slot <arg> <name> <kind> <type> <addr>
       // slot <arg> <name> param_array|state_array <type> <addr> <N>        (contract v0.9)
@@ -156,6 +164,16 @@ bool parse_abi(const std::string& text, Abi& out, std::string& err) {
         }
     }
     ranges.insert(ranges.end(), mine.begin(), mine.end());
+  }
+  if (abi.spill_len) {
+    const std::uint64_t lo = abi.spill_addr, hi = lo + abi.spill_len;
+    if (hi - 1 > 0xffffffffull) { err = "abi: the spill area exceeds the 32-bit DM space"; return false; }
+    if (lo < 0x20000ull && hi > 0x10000ull) {
+      err = "abi: the spill area intersects the short-word space 0x10000-0x1FFFF (IR-SUBSET-V13.md §2)";
+      return false;
+    }
+    for (auto& r : ranges)
+      if (lo < r.second && r.first < hi) { err = "abi: the spill area overlaps a slot word"; return false; }
   }
   out = abi;
   return true;

@@ -84,3 +84,6 @@ v12_store_negzero	the float constant 0x80000000 (NaN, an infinity, -0 or a subno
 v12_store_inf	the float constant 0x7F800000 (NaN, an infinity, -0 or a subnormal) is outside the numeric domain N0
 v12_mul_var	mul of two non-constant i32 values: no contract has an integer multiply
 v12_mul_i16	`%m = mul i16 %t, 3`: opcode 'mul' is outside the supported IR subset
+spill_noarea	the .abi declares no spill area
+spill_small	the kernel needs 4 spill words, but the .abi spill area has 2
+spill_helper_args	even with spilling: every value that blocks it is a spill temporary, a call operand or result, a helper parameter

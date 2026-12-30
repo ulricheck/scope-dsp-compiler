@@ -1,3 +1,174 @@
+# A8 LLVM lane: D-050, IR-SUBSET-V13 (register spilling)
+
+- **Branch:** lab/llvm. **Base commit:** 4ca7d80 (main, fast-forwarded from 25a77ce). The
+  final commit is in the coordinator report.
+- **Written paths:** only `experimental/llvm-sharc/`:
+  - `IR-SUBSET-V13.md` (new): the ABI field, the allocator, the exactness argument, module
+    packaging, the kernels, the rejections and the tests;
+  - `src/codegen.cpp`:
+    - the spill block (`flag_groups`, `spillable`, `spill_rewrite`, `loop_depth`) and the
+      iterated allocation loop in `compile()`;
+    - `Alloc` reports the failing node and its blockers. Its clash test uses occupancy
+      bit-words, with the same results;
+    - the spill header and note in `emit_asm` and `emit_module_asm`, and `module_operand` and
+      `module_layout` for the spill words;
+    - the `last_use_is` fix (V13 §6);
+  - `src/sharc_kc.hpp`: `Abi::spill_addr`/`spill_len`, `MInst::spill`/`spill_word`,
+    `MachineKernel` counters, `ModuleLayout::spill_off`;
+  - `src/abi.cpp`: the `spill <addr> <N>` line. `src/main.cpp`: `--stats` fields;
+  - `kernels/{shift16,arp8,chord4,stress13}.{c,ll}`, `abi/<same>.abi` (new);
+  - `expected/<k>.s`, `expected/<k>.v13.tsv`, `expected/module_v13/<k>.s`,
+    `expected/module_v13/cycles.tsv`, `expected/asm21k_words_v13.tsv` (new);
+  - `tests/v13.cpp`, `tests/v13_inputs.hpp`, `tests/host_kernels13.cpp` (new);
+  - `negative/cases.tsv` and `negative/spill_{noarea,small,helper_args}.{ll,abi}` (new);
+  - `tools/check_asm.py` (`--v13`), `tools/check_module.py` (module_v13 dir, spill words),
+    `tools/check_abi.py` (12 spill cases), `tools/asm21k_words.sh` (V13 table),
+    `tools/check_nospill.py` and `tools/check_cycles13.py` (new);
+  - `CMakeLists.txt`.
+- **Toolchain:** unchanged (LLVM/Clang 18.1.3, GCC 13, CMake, Python 3). No new dependency.
+- **Contract:** no new form. Spill stores and reloads are the Type 14 absolute moves
+  (`DM(a) = Rn`, `Rn = DM(a)`). Rematerialised constants are the Type 17 immediate.
+  Nothing about the ISA was ambiguous, so there was no STOP.
+
+## Design summary
+
+- **ABI.** The `.abi` line `spill <addr> <N>` (N 1..256) declares a spill area. It must not
+  overlap a slot word, must not touch 0x10000-0x1FFFF, and must not wrap. At most one line.
+  - Absolute mode: spill word w = DM `addr + w`.
+  - Module mode: spill word w = `_priv + (slot layout + scratch words) + w`, with the header
+    line ` *   spill <off> <n>`, counted in `private words`.
+  - The words are not state: each is written before it is read in every sample.
+- **When.** Only when colouring fails after the existing no-pairing retry. Kernels that fit are
+  byte-identical: `llvm_sharc.v13.nospill` covers 37 kernels and variants (.s, listing,
+  --module), and no earlier expected file changed.
+- **Allocator.** Iterated spill-everywhere:
+  - The candidates are the failing node and the nodes that block it. Excluded are precoloured
+    call operands and results, spill temporaries, a helper's parameters, and values defined
+    in a flag group that ends in a branch and live after it.
+  - Remat if every def is the same unconditional immediate.
+  - Score = occupied instructions / Σ 10^min(loop depth, 4) over references (×2 for remat).
+    Ties go to the earlier first occupancy, then the lower root. Deterministic.
+  - Rewrite by runs of flag groups. Spill code goes only between groups, so the setter/reader
+    rule holds. One reload before a run and one store after it (only if live after), and the
+    pending store before a branch group. Phi copies become stores or reloads. Dead stores of
+    a never-read node are dropped.
+  - Repeat until colouring succeeds. One word per spilled node, across kernel and helpers.
+  - Exactness argument: IR-SUBSET-V13.md §3.
+- **Cost.**
+  - `--stats` ends with `spills S reloads R remats M spill_words W`.
+  - The asm and module headers carry a spill note.
+  - syncCycles counts each spill instruction (1 cycle, no DAG stall), checked by
+    `llvm_sharc.v13.cycles` against `module/cycles/flow_model.py`.
+- **Lowering fix (V13 §6).** `select` dropped its false-value copy when the false value was
+  also an operand of a compare whose COMP is re-emitted at a later select or branch. arp8 hit
+  this: the executor differed from the interpreter. Fixed in `last_use_is`. No earlier output
+  changed.
+
+## Kernels
+
+| kernel | instructions | regs | spills | reloads | remats | spill words | steps on lab::v10 | syncCycles |
+|---|---|---|---|---|---|---|---|---|
+| shift16 (16-stage i32 shift register, one pass) | 260 | 16 | 11 | 32 | 0 | 10 | 253..260 | 262 |
+| arp8 (arpeggiator: clock/gate edges, 8-note table in state, up/down/up-down, octave range) | 325 | 16 | 16 | 30 | 0 | 9 | 206..325 | 326 |
+| chord4 (4 chords × 4 voices, step state, 12 outputs) | 209 | 16 | 12 | 21 | 16 | 8 | 201..209 | 210 |
+| stress13 (8 f32 + 6 i32 across a 6-pass loop and a branch) | 147 | 16 | 8 | 17 | 11 | 6 | 387..389 | 392 |
+
+`--module` private words (layout + spill): shift16 17 + 10, arp8 14 + 9, chord4 2 + 8,
+stress13 2 + 6. The module images take the same steps as the absolute image.
+
+## Tests (new, all `llvm_sharc.v13.*`)
+
+- `asm.<k>` (4) and `module.asm.<k>` (4): goldens plus the spill rules (Type 14 inside the
+  area, Type 17 remat, the header note, the module placement and Type 14 only).
+- `nospill`: 37 kernels and variants report zero spill code and give byte-identical output
+  with a spill area added.
+- `cycles`: `--stats` and the flow-model syncCycles == `expected/module_v13/cycles.tsv`.
+- `golden` (seed 21065, 512 vectors × 24 samples, states carried):
+  - interpreter == native C (GCC 13) == lane-local executor, for 4 options × I7 = 0/1;
+  - four IR cases at max_regs 4..6: values across helper calls, an i64 carry with i1 values, a
+    register-count DO loop, a six-phi diamond;
+  - both diagnostics.
+- `squeeze` (48 vectors): 36 earlier kernels × max_regs 12/8/6/5/4/3, with 216 variants.
+  - 207 compile, and 54 of them spill. All agree with the interpreter and keep
+    regs ≤ max_regs.
+  - The other 9 are refused with the documented "even with spilling" diagnostic: 8 at
+    max_regs 3, and phase64 at 4.
+- `random.{21065..21068}`: the allocator property test, 4 × 40 seeded high-pressure IR
+  programs (straight code, diamonds with f32/i32/i1 phis, counted loops with carried values,
+  selects) at max_regs 16/8/5.
+  - All 160 compile and all spill: 4382 spill stores, 8255 reloads in total.
+  - 3840 vectors × 4 samples agree.
+  - `llvm_sharc_v13_test dump <seed> <i>` prints one program.
+- `emulator` (256 vectors × 24 samples):
+  - asm21k words == lab-asm words, and decode == listing on the real `lab::v10`;
+  - `lab::v10::run` with junk registers, flags and spill words is bit-exact against the
+    interpreter and native C, with the same steps as the executor and no stray DM change;
+  - the setter rule holds on the decoded listing;
+  - the IR cases, 40 squeeze variants and 40 random programs also run there.
+- `module` (128 vectors × 24 samples): the module texts, the spill header and words, two
+  substituted placements on lab::v10 (3 images), the same steps, steps ≤ syncCycles.
+- `abi`: 12 new `v13_*` cases. `reject`: 3 new cases (`spill_noarea`, `spill_small`,
+  `spill_helper_args`).
+
+## Commands and results
+
+- Build: `cmake --build build --parallel 24` (GCC 13). Checks:
+  - `ctest --test-dir build -R llvm_sharc --parallel 24`: 116/116 passed;
+  - `LAB_JOBS=24 bash scripts/test.sh`: 100% of 668 tests passed, 0 failed (26 skipped: existing module.* upstream/fork and integration.studio_kit rehearsal tests whose optional inputs are absent offline; none is llvm_sharc).
+- `tools/build_kernels.sh` regenerates the four new `.ll` unchanged. It also rewrites the
+  ModuleID/source_filename lines of five old `.ll` files (iclamp, phase64, q31_pan, quant,
+  rect_limit: `'quant.c'` → `'kernels/quant.c'`). That is a header-only, pre-existing
+  difference, so I reverted it and left those files untouched.
+- The asm21k fixture comes from
+  `tools/asm21k_words.sh <route-2 build> <fresh dir outside the checkout>`. The other six
+  tables came out "same".
+
+## Evidence (SPEC.md)
+
+- **OBS-sim:** the lab::v10 runs (emulator, module), the lane-local executor runs (golden,
+  squeeze, random).
+- **OBS-tool:** asm21k route-2 words.
+- **Analytic:** the §3 exactness argument and the flow-model cycle bound.
+- Nothing has run on hardware.
+
+## Uncertainty
+
+- Spill code quality: spill-everywhere with one word per node, no splitting and no word
+  sharing. It is correct but not minimal. For example, arp8 needs 9 words where a smarter
+  allocator might need fewer.
+- Pressure that rule 1 excludes is still refused. In practice only max_regs ≤ 4 hits this.
+
+## Blockers / requests for the coordinator
+
+- **Module writer:** `module/writer/write_kernel_module.py` `parse_abi` rejects the new
+  `.abi` line. Minimal failing example:
+
+  ```
+  lab-asm --format obj experimental/llvm-sharc/expected/module_v13/arp8.s > arp8.obj.json
+  python3 module/writer/write_kernel_module.py arp8.obj.json experimental/llvm-sharc/abi/arp8.abi arp8.kmod
+  -> write_kernel_module: arp8.abi:32: unrecognised line 'spill 0xC380 32'
+  ```
+
+  Suggested fix: accept `spill <addr> <N>` (two integer fields) and ignore it, as
+  `code_base`/`ret_sync` are ignored. The spill words are already in the object as `_priv`
+  offsets past the layout, so `scratch_words()` sees them as G4-A4 scratch words: contiguous,
+  each Type 14 written and read.
+  - I checked this on a scratch copy of the writer with only that one `parse_abi` change. All
+    four kernels package (`.kmod` 6640/5688/7592/6082 bytes), with `syncCycles` 262/326/210/392,
+    equal to `cycles.tsv`.
+  - Only the writer's error wording ("a routed param is stored and loaded through it") would
+    then be slightly off for spill words.
+  - I did not edit the writer, since it is not my folder.
+- BTST (vos-dev feedback) is out of scope for D-050 and was not touched.
+
+## Next check
+
+- Coordinator: apply the `parse_abi` change. Then `.kmod` packaging of the V13 kernels can join
+  the module lane's tests.
+- Optional: spill-word sharing (colour the spill words) to reduce `spill_words`.
+
+---
+
 # A8 LLVM lane: D-048, IR-SUBSET-V12 (chosen slot pointers, constant stores, mul by a constant)
 
 - **Branch:** lab/llvm. **Base commit:** 7c394c9 (main, fast-forwarded). The final commit is in

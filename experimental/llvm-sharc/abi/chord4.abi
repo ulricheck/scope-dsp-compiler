@@ -1,0 +1,40 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V13.md: register spilling).
+kernel chord4
+code_base 0x9000
+ret_sync 0x8192
+slot 0 clk sync_in i32 0xC100
+slot 1 rst sync_in i32 0xC102
+slot 2 len param i32 0xC300
+slot 3 root param i32 0xC301
+slot 4 inv param i32 0xC302
+slot 5 c00 param i32 0xC303
+slot 6 c01 param i32 0xC304
+slot 7 c02 param i32 0xC305
+slot 8 c03 param i32 0xC306
+slot 9 c10 param i32 0xC307
+slot 10 c11 param i32 0xC308
+slot 11 c12 param i32 0xC309
+slot 12 c13 param i32 0xC30A
+slot 13 c20 param i32 0xC30B
+slot 14 c21 param i32 0xC30C
+slot 15 c22 param i32 0xC30D
+slot 16 c23 param i32 0xC30E
+slot 17 c30 param i32 0xC30F
+slot 18 c31 param i32 0xC310
+slot 19 c32 param i32 0xC311
+slot 20 c33 param i32 0xC312
+slot 21 prev state i32 0xC200
+slot 22 step state i32 0xC201
+slot 23 v0 sync_out i32 0xC110
+slot 24 v1 sync_out i32 0xC112
+slot 25 v2 sync_out i32 0xC114
+slot 26 v3 sync_out i32 0xC116
+slot 27 cv0 sync_out f32 0xC118
+slot 28 cv1 sync_out f32 0xC11A
+slot 29 cv2 sync_out f32 0xC11C
+slot 30 cv3 sync_out f32 0xC11E
+slot 31 sout sync_out i32 0xC120
+slot 32 gout sync_out i32 0xC122
+slot 33 span sync_out i32 0xC124
+slot 34 next sync_out i32 0xC126
+spill 0xC380 32

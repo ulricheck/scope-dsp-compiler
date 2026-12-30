@@ -85,6 +85,31 @@ foreach(k IN LISTS LS_KERNELS_V12)
   add_test(NAME llvm_sharc.v12.asm.${k}
     COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_asm.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k} --v12)
 endforeach()
+# IR-SUBSET-V13.md kernels (register spilling; no new contract forms):
+# assembly and the v0.10-format listing.
+set(LS_KERNELS_V13 shift16 arp8 chord4 stress13)
+foreach(k IN LISTS LS_KERNELS_V13)
+  add_test(NAME llvm_sharc.v13.asm.${k}
+    COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_asm.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k} --v13)
+endforeach()
+# IR-SUBSET-V13.md: kernels that fit the register file compile byte-identically
+# with or without a spill area, and report no spill code.
+add_test(NAME llvm_sharc.v13.nospill
+  COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_nospill.py $<TARGET_FILE:sharc-kc> ${LS_DIR})
+# IR-SUBSET-V13.md §4: the --module texts (spill words after the slot layout,
+# expected/module_v13/<k>.s) and their cost (flow model syncCycles,
+# expected/module_v13/cycles.tsv).
+foreach(k IN LISTS LS_KERNELS_V13)
+  add_test(NAME llvm_sharc.v13.module.asm.${k}
+    COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_module.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k})
+endforeach()
+if(TARGET lab-asm AND EXISTS ${PROJECT_SOURCE_DIR}/module/cycles/flow_model.py)
+  add_test(NAME llvm_sharc.v13.cycles
+    COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_cycles13.py $<TARGET_FILE:sharc-kc> $<TARGET_FILE:lab-asm>
+            ${PROJECT_SOURCE_DIR}/module/cycles/flow_model.py ${LS_DIR})
+else()
+  message(STATUS "llvm-sharc: lab-asm or module/cycles/flow_model.py not present; llvm_sharc.v13.cycles not built")
+endif()
 # Golden comparisons ignore only the LLVM version token of the sharc-kc header
 # line (a newer 18.1.x point release must pass; any other change must fail).
 add_test(NAME llvm_sharc.golden.version_neutral
@@ -235,6 +260,34 @@ if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
   add_test(NAME llvm_sharc.v12.emulator COMMAND llvm_sharc_v12_test emulator 21065 512)
 else()
   message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v12.emulator not built")
+endif()
+# (g4) IR-SUBSET-V13.md (register spilling): golden (IR interpreter == native C
+# == lane-local executor, hand-written IR cases, spill diagnostics), squeeze
+# (every earlier kernel at max_regs 12..3), random (seeded high-pressure IR
+# programs) and, with the lanes' libraries, the asm21k words of the V13 kernels
+# (expected/asm21k_words_v13.tsv) == lab-asm words on the real lab::v10 decoder
+# and machine, and the --module texts (expected/module_v13/) run on lab::v10.
+add_library(llvm_sharc_hostkernels13 STATIC tests/host_kernels13.cpp)
+target_include_directories(llvm_sharc_hostkernels13 PRIVATE kernels)
+target_compile_options(llvm_sharc_hostkernels13 PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_features(llvm_sharc_hostkernels13 PRIVATE cxx_std_20)
+add_executable(llvm_sharc_v13_test tests/v13.cpp)
+target_link_libraries(llvm_sharc_v13_test PRIVATE llvm_sharc_core llvm_sharc_hostkernels13)
+target_compile_options(llvm_sharc_v13_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_definitions(llvm_sharc_v13_test PRIVATE LS_DIR="${LS_DIR}")
+add_test(NAME llvm_sharc.v13.golden COMMAND llvm_sharc_v13_test golden 21065 512)
+add_test(NAME llvm_sharc.v13.squeeze COMMAND llvm_sharc_v13_test squeeze 21065 48)
+# The allocator property test: 4 x 40 seeded programs (seeds 21065..21068).
+foreach(sd 21065 21066 21067 21068)
+  add_test(NAME llvm_sharc.v13.random.${sd} COMMAND llvm_sharc_v13_test random ${sd} 40)
+endforeach()
+if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
+  target_link_libraries(llvm_sharc_v13_test PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_definitions(llvm_sharc_v13_test PRIVATE LS_V13_EMULATOR=1)
+  add_test(NAME llvm_sharc.v13.emulator COMMAND llvm_sharc_v13_test emulator 21065 256)
+  add_test(NAME llvm_sharc.v13.module COMMAND llvm_sharc_v13_test module 21065 128)
+else()
+  message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v13.emulator/module not built")
 endif()
 # Cross-lane: compiled gain_q31 listing == decoded words of integration/kernels/gain.tsv.
 if(TARGET lab_decoder AND EXISTS ${PROJECT_SOURCE_DIR}/integration/kernels/gain.tsv)

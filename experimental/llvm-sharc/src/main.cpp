@@ -185,7 +185,9 @@ int main(int argc, char** argv) {
     std::cout << text;
   if (stats)
     std::cout << "kernel " << abi.kernel << " instructions " << mk->size << " body " << mk->body_len
-              << " nops " << mk->nops << " regs " << mk->regs_used << " s2 " << (ck->uses_s2 ? 1 : 0) << "\n";
+              << " nops " << mk->nops << " regs " << mk->regs_used << " s2 " << (ck->uses_s2 ? 1 : 0) << " spills "
+              << mk->spills << " reloads " << mk->reloads << " remats " << mk->remats << " spill_words " << mk->spill_words
+              << "\n";
   bool v7_refused = false;
   const bool v10 = uses_v10(*mk);
   auto refuse10 = [&](const char* which) {

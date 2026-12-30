@@ -32,6 +32,12 @@ depend on the expected text:
   layout gives the module body line for line, comments included; the header's
   instruction count equals the body's.
 
+- IR-SUBSET-V13.md section 4: the spill words of a kernel with an .abi spill
+  area are _priv + off right after the slot layout and the scratch words
+  (header `spill <off> <n>`, counted in the private words), the absolute
+  file's spill addresses map onto them in order, they appear only in Type 14
+  moves, and each one is both stored and loaded.
+
 A kernel that has no relocatable form must be refused with exit 4, no output,
 and the diagnostic in expected/module/<k>.refused.
 The .s comparison is byte-exact except for the LLVM version token of the
@@ -68,6 +74,30 @@ def parse_abi(path):
         slots.append(s)
     slots.sort(key=lambda s: s["arg"])
     return slots
+
+
+def parse_spill(path):
+    """The .abi `spill <addr> <N>` line (IR-SUBSET-V13.md section 2), or None."""
+    for line in open(path):
+        f = line.split("#")[0].split()
+        if f and f[0] == "spill":
+            return int(f[1], 0), int(f[2], 0)
+    return None
+
+
+SPILL_LINE = re.compile(r"\s+(?:DM\((0x[0-9A-F]+)\) = R\d+|R\d+ = DM\((0x[0-9A-F]+)\));\s*/\* T14 spill (store|reload)")
+
+
+def spill_words(abs_text, area):
+    """Number of spill words the absolute file uses (dense from the area start)."""
+    if area is None:
+        return 0
+    used = set()
+    for l in abs_text.splitlines():
+        m = SPILL_LINE.match(l)
+        if m:
+            used.add(int(m.group(1) or m.group(2), 16) - area[0])
+    return max(used) + 1 if used else 0
 
 
 def layout(slots):
@@ -114,7 +144,7 @@ def routed_params(abs_text, slots, amap, priv):
     return out
 
 
-def header_lines(slots, sym, npad, nout, priv, scratch=None):
+def header_lines(slots, sym, npad, nout, priv, scratch=None, nspill=0):
     out = []
     for s in slots:
         if s["kind"] in PAD_KINDS:
@@ -130,9 +160,11 @@ def header_lines(slots, sym, npad, nout, priv, scratch=None):
                 what += f"  (L = {s['len']} buffer words, index pointer word {ptext(off + s['len'])})"
             name = ptext(off)
         out.append(f" *   {name}  arg {s['arg']}  {s['name']}  {s['kind']}  {s['type']}  {what}")
-    out.append(f" * Module: pads {npad}, outputs {nout}, private words {priv + len(scratch or {})}")  # scratch included
+    out.append(f" * Module: pads {npad}, outputs {nout}, private words {priv + len(scratch or {}) + nspill}")  # scratch, spill included
     for name, off in (scratch or {}).items():
         out.append(f" *   scratch {name} {off}")
+    if nspill:
+        out.append(f" *   spill {priv + len(scratch or {})} {nspill}")
     return out
 
 
@@ -202,12 +234,13 @@ T14_SYM = re.compile(r"(?:[RFIMLB]\d+ = DM\(_priv(?: \+ (\d+))?\);|DM\(_priv(?: 
 T17_SYM = re.compile(r"[IB][0-7] = _priv(?: \+ (\d+))?;$")
 
 
-def module_rules(text, k, slots, npad, nout, priv, sym, scratch=None, abs_written=frozenset()):
+def module_rules(text, k, slots, npad, nout, priv, sym, scratch=None, abs_written=frozenset(), nspill=0):
     errors = []
     raw = text.splitlines()
     scratch = scratch or {}
-    want_head = header_lines(slots, sym, npad, nout, priv, scratch)
-    if sorted(l for l in raw if l.startswith(" *   scratch ")) != sorted(want_head[len(want_head) - len(scratch):]):
+    want_head = header_lines(slots, sym, npad, nout, priv, scratch, nspill)
+    want_scr = [h for h in want_head if h.startswith(" *   scratch ")]
+    if sorted(l for l in raw if l.startswith(" *   scratch ")) != sorted(want_scr):
         errors.append("scratch lines in the header differ from the routed params (G4-A4)")
     if not all(h in raw for h in want_head):
         errors.append("header layout differs from the .abi layout:\n    " + "\n    ".join(h for h in want_head if h not in raw))
@@ -217,7 +250,21 @@ def module_rules(text, k, slots, npad, nout, priv, sym, scratch=None, abs_writte
     except ValueError:
         return ["missing entry label or .ENDSEG"]
     full = [l.strip() for l in raw[start:end] if not l.strip().endswith(":")]
-    total = priv + len(scratch)
+    total = priv + len(scratch) + nspill
+    if [l for l in raw if l.startswith(" *   spill ")] != [h for h in want_head if h.startswith(" *   spill ")]:
+        errors.append("spill line in the header differs from the spill words of the absolute file (IR-SUBSET-V13.md section 4)")
+    spill0 = priv + len(scratch)
+    st, ld = set(), set()
+    for l in raw[start:end]:
+        c = l.split("/*")[0].strip()
+        for g in re.findall(r"_priv \+ (\d+)", c):
+            if spill0 <= int(g) < total:
+                if not re.fullmatch(r"(DM\(_priv \+ \d+\) = R\d+|R\d+ = DM\(_priv \+ \d+\));", c) or "T14 spill" not in l:
+                    errors.append(f"spill word outside a Type 14 spill store or reload: {l.strip()}")
+                (st if c.startswith("DM(") else ld).add(int(g))
+    for w in range(spill0, total):
+        if w not in st or w not in ld:
+            errors.append(f"spill word _priv + {w} is not both stored and loaded")
     errors += routing_rules([l.split("/*")[0].strip() for l in raw[start:end]],
                             [l.split("/* ", 1)[1] if "/* " in l else "" for l in full], scratch, sym, slots, abs_written)
     m = re.search(r"^ \* Instructions: (\d+) \(body (\d+), jump 1, nop (\d+)\)", text, re.M)
@@ -405,8 +452,11 @@ def main():
     # by the module and g21k lanes, whose kernel lists name each file there).
     v11 = k in ("gate_hyst", "gate_hyst_f", "gate_edge", "clock_div")
     v12 = k in ("chooser", "step_seq", "mul_const")  # IR-SUBSET-V12.md: expected/module_v12/
-    exp = check_asm.expected_dir(sys.argv[4:], os.path.join(root, "expected", "module_v12" if v12 else "module_v11" if v11 else "module"))
+    v13 = k in ("shift16", "arp8", "chord4", "stress13")  # IR-SUBSET-V13.md: expected/module_v13/
+    exp = check_asm.expected_dir(sys.argv[4:], os.path.join(root, "expected", "module_v13" if v13 else "module_v12" if v12 else
+                                                                  "module_v11" if v11 else "module"))
     slots = parse_abi(os.path.join(root, "abi", src + ".abi"))
+    area = parse_spill(os.path.join(root, "abi", src + ".abi"))
     npad, nout, priv, sym, amap = layout(slots)
     base = [kc, os.path.join(root, "kernels", src + ".ll"), "--abi", os.path.join(root, "abi", src + ".abi")] + extra
     with tempfile.TemporaryDirectory() as td:
@@ -440,12 +490,15 @@ def main():
             return 1
         text = open(s_path).read()
     scratch = routed_params(abs_text, slots, amap, priv)
+    nspill = spill_words(abs_text, area)
+    for j in range(nspill):  # IR-SUBSET-V13.md section 4: after the layout and the scratch words
+        amap[area[0] + j] = (priv + len(scratch) + j, {"kind": "spill", "name": f"spill word {j}"})
     a_raw = abs_text.splitlines()
     abs_body = [l.split("/*")[0].strip() for l in a_raw[a_raw.index(f"{src}_sync:") + 1:a_raw.index(".ENDSEG;")]]
     abs_written = {int(m.group(1)) for l in abs_body for m in [re.match(r"[RF](\d+) = ", l)] if m}
     def check_text(t):
         errs, cnt = check_asm.structural(t, src, v9=True, v10=True)
-        errs += module_rules(t, src, slots, npad, nout, priv, sym, scratch, abs_written)
+        errs += module_rules(t, src, slots, npad, nout, priv, sym, scratch, abs_written, nspill)
         mod_raw = t.splitlines()
         try:
             body = mod_raw[mod_raw.index(f"{src}_sync:") + 1:mod_raw.index(".ENDSEG;")]
@@ -484,8 +537,9 @@ def main():
     if not check_asm.golden_equal(open(path).read(), text):
         print(f"FAIL: {os.path.basename(path)} differs\n--- expected\n{open(path).read()}--- got\n{text}")
         return 1
-    print(f"OK {k}: {n} instructions; pads {npad}, outputs {nout}, private words {priv + len(scratch)}" +
-          (f" ({priv} slot words, scratch {', '.join(f'{a} {b}' for a, b in scratch.items())})" if scratch else ""))
+    print(f"OK {k}: {n} instructions; pads {npad}, outputs {nout}, private words {priv + len(scratch) + nspill}" +
+          (f" ({priv} slot words, scratch {', '.join(f'{a} {b}' for a, b in scratch.items())})" if scratch else "") +
+          (f" (spill words _priv + {priv + len(scratch)}..{priv + len(scratch) + nspill - 1})" if nspill else ""))
     return 0
 
 

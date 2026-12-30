@@ -1,0 +1,32 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V13.md: register spilling).
+kernel arp8
+code_base 0x9000
+ret_sync 0x8192
+slot 0 clk sync_in i32 0xC100
+slot 1 gate sync_in i32 0xC102
+slot 2 key sync_in i32 0xC104
+slot 3 clear sync_in i32 0xC106
+slot 4 mode param i32 0xC300
+slot 5 range param i32 0xC301
+slot 6 cprev state i32 0xC200
+slot 7 gprev state i32 0xC201
+slot 8 cnt state i32 0xC202
+slot 9 pos state i32 0xC203
+slot 10 dir state i32 0xC204
+slot 11 oct state i32 0xC205
+slot 12 n0 state i32 0xC206
+slot 13 n1 state i32 0xC207
+slot 14 n2 state i32 0xC208
+slot 15 n3 state i32 0xC209
+slot 16 n4 state i32 0xC20A
+slot 17 n5 state i32 0xC20B
+slot 18 n6 state i32 0xC20C
+slot 19 n7 state i32 0xC20D
+slot 20 note sync_out i32 0xC110
+slot 21 cv sync_out f32 0xC112
+slot 22 gout sync_out i32 0xC114
+slot 23 pout sync_out i32 0xC116
+slot 24 oout sync_out i32 0xC118
+slot 25 lowest sync_out i32 0xC11A
+slot 26 highest sync_out i32 0xC11C
+spill 0xC380 32
