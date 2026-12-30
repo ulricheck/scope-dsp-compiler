@@ -39,6 +39,7 @@ root, labasm, encode, probe, fork_tools, out = (Path(p) for p in sys.argv[1:7])
 T2B = len(sys.argv) > 8 and sys.argv[7] == "--t2b"
 T3 = len(sys.argv) > 8 and sys.argv[7] == "--t3"
 PROBE_EXT = set()  # T3 modules assembled with lab-asm --probe-ext (D-040)
+STATEFUL = set()  # T3 modules whose rows form one stateful sequence (D-049, seq_rows)
 T3DIR = (sys.argv[9] if len(sys.argv) > 9 else "t3") if T3 else None  # integration/studio_kit/<T3DIR>: t3 (round 1), t3r2
 V11PROBE = Path(sys.argv[8]) if (T2B or T3) else None
 MODE1_CARD = 0x000014FC  # lab::v11::mode1_pulsar2 (D-034, OBS T2b)
@@ -227,6 +228,71 @@ def t3_rows(k, dsp, pads, outs, mr):
     return rows
 
 
+def seq_rows(k, dsp, pads, outs, mr, mr10):
+    """Stateful sequence rows (D-049): the module stays loaded and its rows run in rows.tsv order, so each row
+    starts from the private words the previous rows left. The kit sets the pads one by one and the DSP reads
+    each pad through I7, so between two rows any mix of old and new pad values can run for any number of
+    samples. Each mix is run on the module image on lab::v11 at the card's MODE1 and on lab::v10, from every
+    possible state, and both must agree with the kernel's formula (t3r6_model.py). A row is kept only if every
+    possible run order ends in one state; its output words are then judged (both halves). Before the first set
+    the pads read _null (0); the first row's start state is taken as unknown."""
+    from itertools import product
+    sys.path.insert(0, str(root / "integration/studio_kit"))
+    import t3r6_model
+    n = len(pads)
+    priv = mr.priv(str(dsp), n)
+    if priv is None or priv != mr10.priv(str(dsp), n):
+        raise SystemExit("seq %s: no private word" % k)
+    maps = {}
+
+    def step(ins):
+        if ins not in maps:
+            m = {}
+            for g in t3r6_model.STATES[k]:
+                res = []
+                for r, m1 in ((mr, MODE1_CARD), (mr10, None)):
+                    st, o, mem = r.step(str(dsp), list(ins), m1, {priv: g})
+                    if st != "ok" or any(h[0] != h[1] for h in o):
+                        raise SystemExit("seq %s %s from state %d: %s %s" % (k, ins, g, st, o))
+                    res.append((mem[priv], tuple(h[0] for h in o)))
+                want = t3r6_model.formula(k, ins, g)
+                if res[0] != res[1] or res[0] != want:
+                    raise SystemExit("seq %s %s from state %d: lab::v11 %s, lab::v10 %s, formula %s"
+                                     % (k, ins, g, res[0], res[1], want))
+                m[g] = res[0]
+            maps[ins] = m
+        return maps[ins]
+
+    rows, old, possible = [], (0,) * n, set(t3r6_model.STATES[k])
+    for line in (root / "integration/studio_kit" / T3DIR / "rows.tsv").read_text().splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        m, tag, ins, hv = line.split("\t")
+        if m != k:
+            continue
+        new = tuple(int(x, 16) for x in ins.split(","))
+        if len(new) != n:
+            raise SystemExit("seq %s %s: %d inputs, module has %d pads" % (k, tag, len(new), n))
+        mixes = {tuple(new[i] if b else old[i] for i, b in enumerate(bits)) for bits in product((0, 1), repeat=n)}
+        reach = set(possible)
+        while True:  # every state any sequence of mixes can leave
+            more = {step(x)[g][0] for x in mixes for g in reach} - reach
+            if not more <= set(t3r6_model.STATES[k]):
+                raise SystemExit("seq %s %s: state words %s outside the model" % (k, tag, sorted(more)))
+            if not more:
+                break
+            reach |= more
+        final = {step(new)[g] for g in reach}
+        if len(final) != 1:
+            raise SystemExit("seq %s %s: the outcome depends on the order the pads change (%s)" % (k, tag, sorted(final)))
+        (g, o), = final
+        rows.append((tag, dict(zip([p["slot"] for p in pads], ["%08x" % v for v in new])),
+                     dict(zip([v["slot"] for _, v in outs], ["%08x" % w for w in o])),
+                     "%s; stateful sequence: lab::v11 at MODE1 %08x = lab::v10 = formula, state %d" % (hv, MODE1_CARD, g)))
+        old, possible = new, {g}
+    return rows
+
+
 def main():
     check_fork_commit()
     if KIT.exists():
@@ -235,7 +301,7 @@ def main():
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
     mt = modules_tsv()
-    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
+    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
           "fork_pin": ({"commit": "unpinned (offline replay only)", "files": {}} if str(fork_tools) == "-" else
                        {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}})}
@@ -286,8 +352,21 @@ def main():
         lines = [l.split() for l in lst.read_text().splitlines() if l.strip()] if lst.exists() else \
             [[k] for k in ("t3_shift", "t3_bit", "t3_fd", "t3_fix")]
         PROBE_EXT.update(l[0] for l in lines if "probe-ext" in l[1:])
-        # optional "trip=WORD=N" tokens: loop trip-count upper bounds for the cycle model (module/CYCLES.md, HYP-C2)
-        kernels = [(l[0], "integration/studio_kit/%s/%s.s" % (T3DIR, l[0]), "integration/studio_kit/%s/%s.abi" % (T3DIR, l[0]),
+        STATEFUL.update(l[0] for l in lines if "stateful" in l[1:])
+        if T3DIR == "t3r6":  # SSFR rows: region labels and the MUS attribution order (t3r6_model.check_ssfr_rows)
+            import t3r6_model
+            tab = [l.split("\t") for l in (root / "integration/studio_kit/t3r6/rows.tsv").read_text().splitlines()
+                   if l.strip() and not l.startswith("#")]
+            for mod in ("t6_ssfr", "t6_ssfrv"):
+                t3r6_model.check_ssfr_rows([(t, *(int(v, 16) for v in i.split(",")), lab) for m, t, i, lab in tab if m == mod])
+        mr10 = ModuleRunner(str(root), str(probe), str(work / "v10"))
+
+        def tok(l, key, default):
+            return next((t[len(key) + 1:] for t in l[1:] if t.startswith(key + "=")), default)
+        # optional "trip=WORD=N" tokens: loop trip-count upper bounds for the cycle model (module/CYCLES.md, HYP-C2);
+        # optional "src=PATH" / "abi=PATH" (repository paths): a module kept elsewhere, e.g. a sharc-kc --module text
+        kernels = [(l[0], tok(l, "src", "integration/studio_kit/%s/%s.s" % (T3DIR, l[0])),
+                    tok(l, "abi", "integration/studio_kit/%s/%s.abi" % (T3DIR, l[0])),
                     ",".join(t[5:] for t in l[1:] if t.startswith("trip=")) or "-")
                    for l in lines]
     else:
@@ -303,8 +382,15 @@ def main():
         slots = abi(root / abip)
         pads = sorted(facts["layout"]["inputs"].values(), key=lambda v: v["pad"])
         outs = sorted(facts["layout"]["outputs"].items(), key=lambda x: int(x[0][4:]))
-        if T3:
+        if T3 and k in STATEFUL:
+            rows = seq_rows(k, KIT / "modules" / name, pads, outs, mr, mr10)
+        elif T3:
             rows = t3_rows(k, KIT / "modules" / name, pads, outs, mr)
+            if T3DIR == "t3r6" and k == "t6_ssfrv":  # judged SSFR words also equal DOMAIN_V2 step 4 (t3r6_model)
+                for t, ins, o, _ in rows:
+                    x, y = (int(ins[p["slot"]], 16) for p in pads)
+                    if o is not None and int(o["r"], 16) != t3r6_model.ssfr_value(x, y):
+                        raise SystemExit("t6_ssfrv %s: lab::v11 %s, DOMAIN_V2 model %08x" % (t, o["r"], t3r6_model.ssfr_value(x, y)))
         elif T2B:
             rows = t2b_rows(k, KIT / "modules" / name, slots, pads, outs, mr, used)
         else:

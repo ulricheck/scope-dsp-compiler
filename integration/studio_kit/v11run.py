@@ -4,6 +4,10 @@ ModuleRunner(root, probe, work).run(dsp_path, inputs, mode1) relocates the modul
 (module/loader/link_image.py, reimpl, DSP 3, first fit on the lab OS stub). Input pads point at 2-word
 value slots holding the input words, both halves, as pulsard `set` writes them. Two samples run, with I7 = 0
 and then 1. It returns (status, [[half0, half1] per sync output in _out<j> order]).
+
+step(path, ins, mode1, mem) runs the same two samples starting from mem, the data memory a previous step left
+(None: the fresh image), and returns (status, outputs, mem). It carries a module's private words across calls,
+as a module that stays loaded keeps them (D-049, stateful sequences). mode1 None omits the MODE1 key (lab::v10).
 """
 import json
 import os
@@ -31,19 +35,30 @@ class ModuleRunner:
         return self.images[path]
 
     def run(self, path, ins, mode1):
+        st, outs, _ = self.step(path, ins, mode1, None)
+        return st, outs
+
+    def step(self, path, ins, mode1, mem):
         img = self.image(path, len(ins))
         pm = int(img["seg_sync"]["base"], 16)
         dm = {int(img["seg_mod"]["base"], 16) + j: int(w, 16) for j, w in enumerate(img["seg_mod"]["words"])}
+        if mem is not None:
+            dm.update(mem)
         for i, v in enumerate(ins):
             dm[VAL + 2 * i] = dm[VAL + 2 * i + 1] = v
         for i7 in (0, 1):
-            t = ["pc=%x stop=%x max=200000 MODE1=%08x I7=%x L7=0 pm:%x=000000000000 region:c000:dfff:rw"
-                 % (pm, RET, mode1, i7, RET)]
+            t = ["pc=%x stop=%x max=200000%s I7=%x L7=0 pm:%x=000000000000 region:c000:dfff:rw"
+                 % (pm, RET, "" if mode1 is None else " MODE1=%08x" % mode1, i7, RET)]
             t += ["pm:%x=%s" % (pm + a, w) for a, w in enumerate(img["seg_sync"]["words"])]
             t += ["dm:%x=%x" % (a, v) for a, v in dm.items()]
             head, kv = self.pr.state("run " + " ".join(t))
             if head["S"] != "ok":
-                return head["S"], None
+                return head["S"], None, dm
             dm.update({int(k[3:], 16): v for k, v in kv.items() if k.startswith("dm:")})
         outs = [int(img["outputs"]["_out%d" % j], 16) for j in range(len(img["outputs"]))]
-        return "ok", [[dm.get(s, 0), dm.get(s + 1, 0)] for s in outs]
+        return "ok", [[dm.get(s, 0), dm.get(s + 1, 0)] for s in outs], dm
+
+    def priv(self, path, nin):
+        """DM address of the module's first private word (_priv), or None."""
+        p = self.image(path, nin).get("private") or {}
+        return int(p["base"], 16) if p.get("base") and p.get("words") else None

@@ -1,0 +1,94 @@
+# SHARC Lab T3 round 6 rows (original, D-049). columns: module tag inputs(hex, pad order) label
+# gate_hyst (stateful): one sequence in file order; pads in, on, off (i32). Expected words: build_kit.seq_rows.
+# t6_ssfr / t6_ssfrv: pads x, y (1.31). The label starts with the DOMAIN_V2 region (in, a, b, c, bc; t3r6_model.ssfr_region).
+# t6_ssfrv rows in the domain are judged (control) against lab::v11 at MODE1 0x000014FC; t6_ssfr rows are recorded.
+gate_hyst	open	000003e8,000001f4,00000064	HV-gate (decisive in >= on)
+gate_hyst	hold_hi	0000012c,000001f4,00000064	HV-gate (hold in the band (from above))
+gate_hyst	at_off	00000064,000001f4,00000064	HV-gate (in = off holds (not < off))
+gate_hyst	close	00000063,000001f4,00000064	HV-gate (in < off closes)
+gate_hyst	hold_lo	0000012c,000001f4,00000064	HV-gate (hold in the band (from below))
+gate_hyst	at_on	000001f4,000001f4,00000064	HV-gate (in = on opens)
+gate_hyst	hold_hi2	00000065,000001f4,00000064	HV-gate (hold just above off)
+gate_hyst	neg_close	fffffc18,000001f4,00000064	HV-gate (negative input closes)
+gate_hyst	neg_thr	fffffc18,ffffff9c,fffffe0c	HV-gate (negative thresholds, still closed)
+gate_hyst	neg_hold_lo	fffffed4,ffffff9c,fffffe0c	HV-gate (hold in a negative band)
+gate_hyst	neg_at_on	ffffff9c,ffffff9c,fffffe0c	HV-gate (in = on (negative) opens)
+gate_hyst	neg_at_off	fffffe0c,ffffff9c,fffffe0c	HV-gate (in = off (negative) holds)
+gate_hyst	neg_close2	fffffe0b,ffffff9c,fffffe0c	HV-gate (in < off closes)
+gate_hyst	max_open	7fffffff,ffffff9c,fffffe0c	HV-gate (0x7FFFFFFF opens)
+gate_hyst	min_close	80000000,ffffff9c,fffffe0c	HV-gate (0x80000000 closes)
+gate_hyst	ext_thr	80000000,7fffffff,80000000	HV-gate (extreme thresholds: on = max, off = min, in = min holds closed)
+gate_hyst	ext_hold_lo	00000000,7fffffff,80000000	HV-gate (hold (closed) at 0)
+gate_hyst	ext_open	7fffffff,7fffffff,80000000	HV-gate (in = on = max opens)
+gate_hyst	ext_hold_hi	00000000,7fffffff,80000000	HV-gate (hold (open) at 0)
+gate_hyst	ext_at_off	80000000,7fffffff,80000000	HV-gate (in = off = min holds open: min never closes)
+gate_hyst	inv_open	0000012c,00000064,000001f4	HV-gate (on < off: in >= on wins (300))
+gate_hyst	inv_close	00000032,00000064,000001f4	HV-gate (on < off: in < on and < off closes)
+gate_hyst	inv_at_on	00000064,00000064,000001f4	HV-gate (on < off: in = on opens)
+gate_hyst	inv_hi	000001f3,00000064,000001f4	HV-gate (on < off: in >= on (499 < off))
+gate_hyst	reclose	ffffffff,00000064,000001f4	HV-gate (re-close below both)
+t3_fix	c_1000	000003e8,3e800000	control
+t3_fix	c_max	7fffffff,00000000	control
+t6_ssfr	ctl_zero	00000000,12345678	in HV-ssfr (x = 0: a 0 V CV is in the domain)
+t6_ssfr	ctl_half	40000000,40000000	in HV-ssfr
+t6_ssfr	ctl_neg	d0000000,40000000	in HV-ssfr
+t6_ssfr	ctl_rnd_up	d0000000,00000003	in HV-ssfr (rounds -1.125 LSB to -1)
+t6_ssfr	ctl_rnd_dn	d0000000,00000005	in HV-ssfr (rounds -1.875 LSB to -2)
+t6_ssfr	c_neg_to0	d0000000,00000001	c HV-ssfr (first (c) row: MUS gate (only y changes))
+t6_ssfr	c_neg_to1	d0000000,00000002	c HV-ssfr
+t6_ssfr	c_pos_to0	d0000000,ffffffff	c HV-ssfr
+t6_ssfr	c_pos_to1	d0000000,fffffffe	c HV-ssfr
+t6_ssfr	c_tiny_pos	00000001,00000001	c HV-ssfr
+t6_ssfr	c_tiny_neg	00000001,ffffffff	c HV-ssfr
+t6_ssfr	c_cv	00010000,00007fff	c HV-ssfr (small CV product of 0.99997 LSB)
+t6_ssfr	ctl_cv	00010000,00008001	in HV-ssfr (small CV product of 1.03 LSB)
+t6_ssfr	b_p2_5	40000000,00000005	b HV-ssfr (+2.5 LSB)
+t6_ssfr	b_p3_5	40000000,00000007	b HV-ssfr (+3.5 LSB)
+t6_ssfr	b_m2_5	40000000,fffffffb	b HV-ssfr (-2.5 LSB)
+t6_ssfr	b_m3_5	40000000,fffffff9	b HV-ssfr (-3.5 LSB)
+t6_ssfr	bc_p0_5	40000000,00000001	bc HV-ssfr (+0.5 LSB)
+t6_ssfr	bc_m0_5	40000000,ffffffff	bc HV-ssfr (-0.5 LSB)
+t6_ssfr	ctl_max	80000000,80000001	in HV-ssfr (D-014 (UM 17-bit MV reading; TR B-54 33-bit would set MV))
+t6_ssfr	a_minmin	80000000,80000000	a HV-ssfr (-1 * -1 (last: MOS))
+t6_ssfr	ctl_half2	40000000,40000000	in HV-ssfr (after (a))
+t6_ssfrv	ctl_zero	00000000,12345678	in control (x = 0: a 0 V CV is in the domain)
+t6_ssfrv	ctl_half	40000000,40000000	in control
+t6_ssfrv	ctl_neg	d0000000,40000000	in control
+t6_ssfrv	ctl_rnd_up	d0000000,00000003	in control (rounds -1.125 LSB to -1)
+t6_ssfrv	ctl_rnd_dn	d0000000,00000005	in control (rounds -1.875 LSB to -2)
+t6_ssfrv	c_neg_to0	d0000000,00000001	c HV-ssfr (first (c) row: MUS gate (only y changes))
+t6_ssfrv	c_neg_to1	d0000000,00000002	c HV-ssfr
+t6_ssfrv	c_pos_to0	d0000000,ffffffff	c HV-ssfr
+t6_ssfrv	c_pos_to1	d0000000,fffffffe	c HV-ssfr
+t6_ssfrv	c_tiny_pos	00000001,00000001	c HV-ssfr
+t6_ssfrv	c_tiny_neg	00000001,ffffffff	c HV-ssfr
+t6_ssfrv	c_cv	00010000,00007fff	c HV-ssfr (small CV product of 0.99997 LSB)
+t6_ssfrv	ctl_cv	00010000,00008001	in control (small CV product of 1.03 LSB)
+t6_ssfrv	b_p2_5	40000000,00000005	b HV-ssfr (+2.5 LSB)
+t6_ssfrv	b_p3_5	40000000,00000007	b HV-ssfr (+3.5 LSB)
+t6_ssfrv	b_m2_5	40000000,fffffffb	b HV-ssfr (-2.5 LSB)
+t6_ssfrv	b_m3_5	40000000,fffffff9	b HV-ssfr (-3.5 LSB)
+t6_ssfrv	bc_p0_5	40000000,00000001	bc HV-ssfr (+0.5 LSB)
+t6_ssfrv	bc_m0_5	40000000,ffffffff	bc HV-ssfr (-0.5 LSB)
+t6_ssfrv	ctl_max	80000000,80000001	in control (D-014 (UM 17-bit MV reading; TR B-54 33-bit would set MV))
+t6_ssfrv	a_minmin	80000000,80000000	a HV-ssfr (-1 * -1 (last: MOS))
+t6_ssfrv	ctl_half2	40000000,40000000	in control (after (a))
+# t6_btst: pads x, p. Outputs: ASTAT after BTST R0 BY R1 (p) and after BTST R0 BY n, n = 0 1 15 30 31 32 63 127.
+# Expected per DOMAIN_V10 s.4: sz = 1 iff p > 31 or x[p] = 0; sv, ss = 0. Negative p (HV-bitneg) is outside the domain.
+t6_btst	x0	00000000,0000001f	HV-btst
+t6_btst	xff	ffffffff,0000001f	HV-btst
+t6_btst	xmsb	80000000,0000001f	HV-btst
+t6_btst	x1	00000001,00000000	HV-btst
+t6_btst	xrnd	9e3779b9,0000001f	HV-btst
+t6_btst	p0	9e3779b9,00000000	HV-btst
+t6_btst	p1	9e3779b9,00000001	HV-btst
+t6_btst	p15	9e3779b9,0000000f	HV-btst
+t6_btst	p30	9e3779b9,0000001e	HV-btst
+t6_btst	p31	9e3779b9,0000001f	HV-btst
+t6_btst	p32	9e3779b9,00000020	HV-btst
+t6_btst	p63	9e3779b9,0000003f	HV-btst
+t6_btst	p127	9e3779b9,0000007f	HV-btst
+t6_btst	p_set1	ffffffff,0000001e	HV-btst
+t6_btst	p_clr1	00000000,0000001e	HV-btst
+t6_btst	pneg1	9e3779b9,ffffffff	HV-bitneg (negative count, outside the domain)
+t6_btst	pneg128	ffffffff,ffffff80	HV-bitneg (negative count, outside the domain)

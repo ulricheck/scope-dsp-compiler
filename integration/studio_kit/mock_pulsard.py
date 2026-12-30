@@ -7,6 +7,8 @@ output slot is read by running the relocated image on lab::v10 (integration/v10p
 samples (I7 = 0, then 1) with the pad values the kit set. Heap and cycle bookkeeping follow the
 TRIAL-NOOP expectations. MOCK_MODE1=HEX8 (v11 probe only) sets the MODE1 modules run with. MOCK_CORRUPT=1 flips bit 0 of every peeked output word; MOCK_NOMOVE=1 leaves
 outputs at their local word after connect (negative controls).
+A loaded module keeps the data memory it wrote (its private words) from one run to the next, and every `set`
+runs it for two samples, as the DSP keeps running while the kit sets pads one by one (D-049, stateful rows).
 Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
 """
 import json
@@ -59,6 +61,7 @@ def run_samples(n):
     pm = int(img["seg_sync"]["base"], 16)
     for j, w in enumerate(img["seg_mod"]["words"]):
         dm[int(img["seg_mod"]["base"], 16) + j] = int(w, 16)
+    dm.update(n.setdefault("mem", {}))  # what the module wrote in earlier runs (it stays loaded)
     for i, (slot, v) in n["values"].items():
         dm[slot], dm[slot + 1] = v, v
     dm[NULL], dm[NULL + 1] = 0, 0
@@ -73,7 +76,9 @@ def run_samples(n):
             if TOLERANT:  # T3 rehearsal: a row outside the contract leaves the outputs as they were
                 return dm
             raise RuntimeError("module stopped: %s" % head)
-        dm.update({int(k[3:], 16): v for k, v in kv.items() if k.startswith("dm:")})
+        w = {int(k[3:], 16): v for k, v in kv.items() if k.startswith("dm:")}
+        dm.update(w)
+        n["mem"].update(w)
     return dm
 
 
@@ -126,6 +131,10 @@ def handle(req):
             slot = state["valslot"]
             state["valslot"] += 2
         n["values"][str(i)] = (slot, int(req["value"]) & 0xFFFFFFFF)
+        try:
+            run_samples(n)  # the module keeps running between two sets
+        except RuntimeError:
+            pass  # a transient pad mix outside the contract: lab::v10/v11 cannot say what the DSP does with it
         return {}
     if c == "peek":
         if "sym" in req:

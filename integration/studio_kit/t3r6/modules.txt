@@ -1,0 +1,5 @@
+gate_hyst stateful src=experimental/llvm-sharc/expected/module_v11/gate_hyst.s abi=experimental/llvm-sharc/abi/gate_hyst.abi
+t3_fix
+t6_btst probe-ext
+t6_ssfr probe-ext
+t6_ssfrv

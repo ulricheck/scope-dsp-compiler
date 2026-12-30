@@ -855,3 +855,30 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   `mul` by a constant as a NAF Horner chain, at most 32 words, exact mod 2^32 (linear-map argument, 3.15M digit strings and 226 constants
   tested). Kernels chooser 51, step_seq 75, mul_const 54 syncCycles. Existing expected/ unchanged. Q11-1 extends to expected/module_v12/.
 - **Integration callers keep `--shared-outputs all`:** the kits read every output from the PC, which is the driver's shared case.
+
+**D-049 · 2026-12-30 · T3 round 6 kit: gate_hyst (first sharc-kc module, judged), SSFR edges, BTST flags.**
+- Owner instruction: "go ahead with the round 6 kit with gate_hyst". Scope (coordinator): gate_hyst, the SSFR
+  probes for the VCV request (DOMAIN_V2 step 3 (a)/(b)/(c)), and, added by the coordinator, BTST with ASTAT
+  readouts for `x & (1 << n) ? a : b`. t3_fix stays the control. Not in this round: HV-cb7 (changes the OS's I7)
+  and the SYNC-SLOTS.md cross-DSP plan (needs a second DSP; the kit's operator authority is DSP 3).
+- **Stateful judged rows (new, build_kit.seq_rows):** a module marked `stateful` in modules.txt keeps its private
+  words across its rows, which run in file order. The builder runs every mix of old and new pad values (the kit sets
+  pads one at a time while the DSP runs) from every state, on lab::v11 at MODE1 0x000014FC and on lab::v10, and
+  requires both to equal the kernel formula (integration/studio_kit/t3r6_model.py). A row is kept only if every
+  order of pad changes ends in one state. Mutations checked: a wrong formula (`>` for `>=`) and an order-dependent
+  hold row both stop the build. mock_pulsard now keeps a module's memory and runs it on every `set`.
+- **gate_hyst:** 25 judged rows (holds both ways, in = on / in = off, negative and extreme words, on < off,
+  re-close); syncCycles 20 checked at load. i32 only, so RND32 = 0 on the card is irrelevant.
+- **SSFR:** t6_ssfr (`--probe-ext`: STKY, ASTAT, STKY, R; recorded) and t6_ssfrv (contract forms; 8 in-domain rows
+  judged against lab::v11 and the DOMAIN_V2 step 4 model, 14 recorded). Rows: controls, (c) at 0.375/0.75 LSB of
+  both signs and small-CV products, (b) ±2.5/±3.5 LSB (tie rule), (b)∩(c) ±0.5 LSB, 0x80000000 × 0x80000001
+  (D-014, UM vs TR MV width), (a). The builder checks every region label and that no pad mix before the first (c)
+  row leaves the domain (MUS attribution). Sources: UM pp. 2-28, 2-30/2-31, 2-35/2-37 (Tables 2-10, 2-11), TR
+  p. B-54.
+- **BTST:** t6_btst (`--probe-ext`, recorded): ASTAT after `BTST R0 BY R1` and `BTST R0 BY n` for n = 0, 1, 15, 30,
+  31, 32, 63, 127; x = 0, 0xFFFFFFFF, 0x80000000, 1, 0x9E3779B9; p sweep incl. 32/63/127; p = −1, −128 recorded
+  as HV-bitneg. `IF SZ` / `IF NOT SZ` are not probed: lab-asm refuses them (DOMAIN_V10), no encoding invented. Only
+  existing P1 forms (ASTAT, STKY stores), so no new g21k cross-check is needed.
+- Safety: reset DSP 3 before and after the run (MOS from row (a)). Rehearsal
+  `integration.studio_kit.t3r6.rehearsal`: 35/35 judged rows equal, 53 recorded. Release only after the
+  independent review.

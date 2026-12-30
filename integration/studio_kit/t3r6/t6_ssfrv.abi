@@ -1,0 +1,7 @@
+# SHARC Lab T3 round 6 probe (original): SSFR value only, contract forms.
+kernel t6_ssfrv
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x sync_in i32 0xC100
+slot 1 y sync_in i32 0xC102
+slot 2 r sync_out i32 0xC104
