@@ -146,6 +146,23 @@ constexpr unsigned kMaxPcStack = 28;          // DOMAIN_V6/V7: PC stack entries 
 
 const llvm::ConstantInt* as_cint(const llvm::Value* v) { return llvm::dyn_cast<llvm::ConstantInt>(v); }
 
+// IR-SUBSET-V12.md §2: a stored constant is loaded as a 32-bit immediate
+// (Type 17) and stored. Any i32 constant is accepted; a float constant must
+// lie in the numeric domain N0 (finite normal or +0, IR-SUBSET.md §5), like
+// every other float value. `why` is set for a constant that is refused.
+static bool store_const_ok(const llvm::Value* v, std::string& why) {
+  auto* c = llvm::dyn_cast<llvm::ConstantFP>(v);
+  if (!c) return true;
+  if (!c->getType()->isFloatTy()) { why = "only float (binary32) constants can be stored"; return false; }
+  const std::uint32_t bits = c->getValueAPF().bitcastToAPInt().getZExtValue();
+  if (f32_value_in_domain(bits)) return true;
+  char b[16];
+  std::snprintf(b, sizeof b, "0x%08X", bits);
+  why = std::string("the float constant ") + b + " (NaN, an infinity, -0 or a subnormal) is outside the numeric domain "
+        "N0 (finite normal values and +0, IR-SUBSET.md §5), so it is not stored (IR-SUBSET-V12.md §2)";
+  return false;
+}
+
 // Range test recogniser (IR-SUBSET-V7.md §2). Returns false with `why`
 // for an integer compare it cannot express as lo <= X <= hi.
 bool match_guard(const llvm::BranchInst* br, RangeGuard& g, std::vector<const llvm::Instruction*>& parts,
@@ -459,8 +476,8 @@ bool FunctionChecker::v9_access(const llvm::Instruction& I, const llvm::Value* p
     fail(fname + ": " + it + ": slot '" + s->name + "' is param_array (read-only)");
     return true;
   }
-  if (is_store && llvm::isa<llvm::Constant>(llvm::cast<llvm::StoreInst>(I).getValueOperand())) {
-    fail(fname + ": " + it + ": storing a constant is not supported in this prototype (materialise it via arithmetic)");
+  if (std::string why; is_store && !store_const_ok(llvm::cast<llvm::StoreInst>(I).getValueOperand(), why)) {
+    fail(fname + ": " + it + ": " + why);
     return true;
   }
   Aff a;
@@ -520,11 +537,11 @@ void FunctionChecker::v9_circ_call(const llvm::CallInst& C, Circ co, const std::
   p.bb = C.getParent();
   const llvm::Value* v = C.getArgOperand(1);
   if (co == Circ::write) {
-    if (llvm::isa<llvm::Constant>(v)) {
-      fail(fname + ": " + it + ": storing a constant is not supported in this prototype (materialise it via arithmetic)");
+    if (std::string why; !store_const_ok(v, why)) {
+      fail(fname + ": " + it + ": " + why);
       return;
     }
-    if (!llvm::isa<llvm::Instruction>(v)) {
+    if (!llvm::isa<llvm::Instruction>(v) && !llvm::isa<llvm::ConstantInt>(v) && !llvm::isa<llvm::ConstantFP>(v)) {
       fail(fname + ": " + it + ": unsupported operand `" + text_of(v) + "`");
       return;
     }
@@ -1046,6 +1063,67 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
     }
     fail(fname + ": `" + text_of(&I) + "`: unsupported operand `" + text_of(v) + "`");
   };
+  // IR-SUBSET-V12.md §1: a pointer select or phi may only be (part of) the
+  // address of loads: every user is a load through it, or another pointer
+  // select (as an arm) or pointer phi with the same property.
+  std::function<bool(const llvm::Value*, int)> ptr_users_loads = [&](const llvm::Value* v, int depth) -> bool {
+    if (depth > 8) return false;
+    for (const llvm::User* u : v->users()) {
+      if (auto* ld = llvm::dyn_cast<llvm::LoadInst>(u); ld && ld->getPointerOperand() == v) continue;
+      if (auto* sel = llvm::dyn_cast<llvm::SelectInst>(u);
+          sel && sel->getType()->isPointerTy() && sel->getCondition() != v && ptr_users_loads(sel, depth + 1))
+        continue;
+      if (auto* ph = llvm::dyn_cast<llvm::PHINode>(u); ph && ph->getType()->isPointerTy() && ptr_users_loads(ph, depth + 1))
+        continue;
+      return false;
+    }
+    return true;
+  };
+  constexpr unsigned kMaxCandidates = 8;
+  // IR-SUBSET-V12.md §1: the address of load L is a tree of pointer selects
+  // (and, at the root only, one pointer phi in L's block) whose every leaf is a
+  // readable scalar slot argument of L's type. `leaves` collects the leaf slots.
+  std::function<bool(const llvm::LoadInst&, const llvm::Value*, bool, std::set<unsigned>&, unsigned&, std::string&)>
+      chosen_ok = [&](const llvm::LoadInst& L, const llvm::Value* p, bool root, std::set<unsigned>& leaves, unsigned& n,
+                      std::string& why) -> bool {
+    if (auto* a = llvm::dyn_cast<llvm::Argument>(p)) {
+      const Slot* s = slot_of(a);
+      if (!s) { why = "candidate `" + text_of(p) + "` is not a kernel slot argument"; return false; }
+      if (!(s->kind == SlotKind::sync_in || s->kind == SlotKind::param || s->kind == SlotKind::state)) {
+        why = "candidate slot '" + s->name + "' is " + kind_name(s->kind) +
+              "; only sync_in, param and state slots (one word each, always readable) can be chosen";
+        return false;
+      }
+      if (!scalar_ok(L.getType(), s->type)) {
+        why = "candidate slot '" + s->name + "' is declared " + scalar_name(s->type);
+        return false;
+      }
+      leaves.insert(a->getArgNo());
+      if (++n > kMaxCandidates) {
+        why = "more than " + std::to_string(kMaxCandidates) + " candidate pointers";
+        return false;
+      }
+      return true;
+    }
+    if (auto* sel = llvm::dyn_cast<llvm::SelectInst>(p); sel && sel->getType()->isPointerTy()) {
+      if (llvm::isa<llvm::UndefValue>(sel->getCondition())) { why = "an undef/poison select condition"; return false; }
+      return chosen_ok(L, sel->getTrueValue(), false, leaves, n, why) && chosen_ok(L, sel->getFalseValue(), false, leaves, n, why);
+    }
+    if (auto* ph = llvm::dyn_cast<llvm::PHINode>(p); ph && ph->getType()->isPointerTy()) {
+      if (!root || ph->getParent() != L.getParent()) {
+        why = "a pointer phi is accepted only as the address of a load in its own block (not inside a select of pointers)";
+        return false;
+      }
+      if (cf.innermost.count(ph->getParent())) { why = "a pointer phi inside a counted loop"; return false; }
+      for (const llvm::BasicBlock* pb : ph->blocks())
+        if (!store_range.count(pb)) { why = "a pointer phi with an incoming back edge"; return false; }
+      for (unsigned i = 0; i < ph->getNumIncomingValues(); ++i)
+        if (!chosen_ok(L, ph->getIncomingValue(i), false, leaves, n, why)) return false;
+      return true;
+    }
+    why = "candidate `" + text_of(p) + "` is not a kernel slot argument (a GEP, an array element or another pointer)";
+    return false;
+  };
   auto fmf_ok = [&](const llvm::Instruction& I) {
     if (auto* fp = llvm::dyn_cast<llvm::FPMathOperator>(&I)) {
       llvm::FastMathFlags f = fp->getFastMathFlags();
@@ -1126,6 +1204,16 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
       switch (I.getOpcode()) {
         case llvm::Instruction::PHI: {
           auto& P = llvm::cast<llvm::PHINode>(I);
+          if (P.getType()->isPointerTy()) {
+            // IR-SUBSET-V12.md §1: only as the address of loads, checked with each load.
+            if (!ptr_users_loads(&P, 0)) {
+              fail(fname + ": " + it + ": a pointer phi may only be the address of loads (a load through a chosen "
+                   "slot pointer, IR-SUBSET-V12.md §1); stores through it and other uses are outside the slot model");
+              break;
+            }
+            cf.absorbed_list.push_back(&I);
+            break;
+          }
           // float (IR-SUBSET-V7.md §1); i32 and i1 with the v0.8 integer copy
           // `Rn = PASS Rx` (IR-SUBSET-V11.md §1). Counted-loop induction
           // variables are lowered to LCNTR and never reach this point.
@@ -1146,6 +1234,35 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
           if (!L.isVolatile() && !L.isAtomic() && v9_access(I, L.getPointerOperand(), false, fname, it, loop_here)) break;
           const Slot* s = slot_of(L.getPointerOperand());
           if (L.isVolatile() || L.isAtomic()) { fail(fname + ": " + it + ": volatile/atomic loads are not supported"); break; }
+          if (!s && (llvm::isa<llvm::SelectInst>(L.getPointerOperand()) || llvm::isa<llvm::PHINode>(L.getPointerOperand()))) {
+            // IR-SUBSET-V12.md §1: a load through a chosen slot pointer is the
+            // loads of every candidate and a select/phi of the values.
+            std::set<unsigned> leaves;
+            unsigned n = 0;
+            std::string why;
+            if (!chosen_ok(L, L.getPointerOperand(), true, leaves, n, why)) {
+              fail(fname + ": " + it + ": a load through a chosen pointer: " + why + " (IR-SUBSET-V12.md §1)");
+              break;
+            }
+            if (auto* ph = llvm::dyn_cast<llvm::PHINode>(L.getPointerOperand())) {
+              // The candidates are loaded at the end of each predecessor: no
+              // store to any of them may come between the block start and L.
+              for (const llvm::Instruction& J : bb) {
+                if (&J == &L) break;
+                auto* st = llvm::dyn_cast<llvm::StoreInst>(&J);
+                auto* a = st ? llvm::dyn_cast<llvm::Argument>(st->getPointerOperand()) : nullptr;
+                if (a && leaves.count(a->getArgNo())) {
+                  fail(fname + ": " + it + ": a load through a pointer phi after a store to its candidate slot '" +
+                       abi.slots[a->getArgNo()].name + "' in the same block; the candidates are loaded in the "
+                       "predecessors (IR-SUBSET-V12.md §1)");
+                  break;
+                }
+              }
+              (void)ph;
+            }
+            uses_s2 = true;
+            break;
+          }
           if (!s) {
             fail(fname + ": " + it + ": load address must be a kernel argument (slot) itself; pointer arithmetic, "
                  "GEPs and other pointers are outside the slot model (MEMORY-MODEL.md §3)");
@@ -1179,8 +1296,7 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
           if (!scalar_ok(S.getValueOperand()->getType(), s->type))
             fail(fname + ": " + it + ": slot '" + s->name + "' is declared " + scalar_name(s->type));
           check_operand(I, S.getValueOperand());
-          if (llvm::isa<llvm::Constant>(S.getValueOperand()))
-            fail(fname + ": " + it + ": storing a constant is not supported in this prototype (materialise it via arithmetic)");
+          if (std::string why; !store_const_ok(S.getValueOperand(), why)) fail(fname + ": " + it + ": " + why);
           const unsigned a = llvm::cast<llvm::Argument>(S.getPointerOperand())->getArgNo();
           cnt[a].first++;
           cnt[a].second++;
@@ -1211,6 +1327,25 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
           if ((ob->hasNoSignedWrap() || ob->hasNoUnsignedWrap()) && I.getType()->isIntegerTy(64)) {
             fail(fname + ": " + it + ": nsw/nuw flags on an i64 add/sub are not supported (the carry chain wraps; "
                  "IR-SUBSET-V8.md §2, IR-SUBSET-V11.md §2)");
+            break;
+          }
+          check_operand(I, I.getOperand(0));
+          check_operand(I, I.getOperand(1));
+          break;
+        }
+        case llvm::Instruction::Mul: {
+          // IR-SUBSET-V12.md §3: i32 mul by a constant, expanded into v0.10
+          // LSHIFT by immediate counts and v0.8 add/sub (no multiply form).
+          if (!I.getType()->isIntegerTy(32)) {
+            fail(fname + ": " + it + ": opcode 'mul' is outside the supported IR subset (IR-SUBSET.md §4; "
+                 "IR-SUBSET-V12.md §3 lowers only i32 mul by a constant)");
+            break;
+          }
+          const bool c0 = llvm::isa<llvm::ConstantInt>(I.getOperand(0)), c1 = llvm::isa<llvm::ConstantInt>(I.getOperand(1));
+          if (c0 && c1) { fail(fname + ": " + it + ": constant expression should have been folded"); break; }
+          if (!c0 && !c1) {
+            fail(fname + ": " + it + ": mul of two non-constant i32 values: no contract has an integer multiply, and "
+                 "only mul by a constant is lowered (shifts and adds, IR-SUBSET-V12.md §3)");
             break;
           }
           check_operand(I, I.getOperand(0));
@@ -1467,6 +1602,11 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
         }
         case llvm::Instruction::Select: {
           auto& S = llvm::cast<llvm::SelectInst>(I);
+          if (S.getType()->isPointerTy() && ptr_users_loads(&S, 0)) {
+            // IR-SUBSET-V12.md §1: checked with each load through it.
+            cf.absorbed_list.push_back(&I);
+            break;
+          }
           if (S.getType()->isPointerTy()) {
             fail(fname + ": " + it + ": a select of pointers is a conditional address (a conditional store or load): "
                  "an IF condition on a Type 3/4 move is outside contract v0.9 (DOMAIN_V9 A9-6), and an address must be "

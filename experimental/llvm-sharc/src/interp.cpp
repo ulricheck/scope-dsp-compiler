@@ -129,14 +129,20 @@ struct Interp {
       // Phi nodes read their incoming values in parallel. A float value that
       // flows through a phi may be copied with PASS, so it must lie in N0.
       std::vector<std::pair<const llvm::Value*, std::uint64_t>> phis;
+      std::vector<std::pair<const llvm::Value*, std::pair<unsigned, std::int64_t>>> pphis;
       for (auto& I : *bb) {
         auto* P = llvm::dyn_cast<llvm::PHINode>(&I);
         if (!P) break;
+        if (P->getType()->isPointerTy()) {  // IR-SUBSET-V12.md §1 (read before any phi is written)
+          pphis.push_back({P, ptr_of(P->getIncomingValueForBlock(prev))});
+          continue;
+        }
         const std::uint64_t v = get64(P->getIncomingValueForBlock(prev));
         if (P->getType()->isFloatTy() && !f32_value_in_domain(static_cast<std::uint32_t>(v))) out_of_domain(P, "value outside domain flows through a phi");
         phis.push_back({P, v});
       }
       for (auto& [p, v] : phis) val[p] = v;
+      for (auto& [p, v] : pphis) ptrs[p] = v;
       const llvm::BasicBlock* next = nullptr;
       for (auto& Iref : *bb) {
         const llvm::Instruction* I = &Iref;
@@ -175,9 +181,19 @@ struct Interp {
             val[I] = static_cast<std::uint64_t>(sext_of(I->getOperand(0))) & mask;
             break;
           }
-          case llvm::Instruction::Mul: {  // index arithmetic only (checked)
+          case llvm::Instruction::Mul: {  // index arithmetic (checked), or i32 mul by a constant (IR-SUBSET-V12.md §3)
             const std::uint64_t mask = I->getType()->getIntegerBitWidth() >= 64 ? ~0ull : (1ull << I->getType()->getIntegerBitWidth()) - 1;
             val[I] = (get64(I->getOperand(0)) * get64(I->getOperand(1))) & mask;
+            if (I->getType()->isIntegerTy(32)) {
+              // nsw/nuw: a product outside the signed / unsigned 32-bit range is poison.
+              auto* ob = llvm::cast<llvm::OverflowingBinaryOperator>(I);
+              const std::uint64_t ua = get(I->getOperand(0)), ub = get(I->getOperand(1));
+              const std::int64_t sa = static_cast<std::int32_t>(static_cast<std::uint32_t>(ua));
+              const std::int64_t sb = static_cast<std::int32_t>(static_cast<std::uint32_t>(ub));
+              const std::int64_t sp = sa * sb;  // |sp| <= 2^62
+              if (ob->hasNoSignedWrap() && (sp < INT32_MIN || sp > INT32_MAX)) out_of_domain(I, "mul nsw overflows (poison)");
+              if (ob->hasNoUnsignedWrap() && (ub != 0 && ua > 0xFFFFFFFFull / ub)) out_of_domain(I, "mul nuw wraps (poison)");
+            }
             break;
           }
           case llvm::Instruction::FAdd:
@@ -444,6 +460,10 @@ struct Interp {
           }
           case llvm::Instruction::Select: {
             auto* S = llvm::cast<llvm::SelectInst>(I);
+            if (S->getType()->isPointerTy()) {  // IR-SUBSET-V12.md §1: a chosen slot pointer
+              ptrs[I] = get(S->getCondition()) ? ptr_of(S->getTrueValue()) : ptr_of(S->getFalseValue());
+              break;
+            }
             val[I] = get(S->getCondition()) ? get64(S->getTrueValue()) : get64(S->getFalseValue());
             break;
           }

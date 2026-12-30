@@ -1,0 +1,20 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V12.md: loads through a chosen pointer).
+kernel chooser
+code_base 0x9000
+ret_sync 0x8192
+slot 0  a     sync_in  f32 0xC100
+slot 1  b     sync_in  f32 0xC102
+slot 2  c     sync_in  f32 0xC104
+slot 3  d     sync_in  f32 0xC106
+slot 4  sel   sync_in  i32 0xC108
+slot 5  cv    sync_in  f32 0xC10A
+slot 6  k     param    i32 0xC300
+slot 7  ia    sync_in  i32 0xC10C
+slot 8  ib    sync_in  i32 0xC10E
+slot 9  hold  state    f32 0xC200
+slot 10 out   sync_out f32 0xC110
+slot 11 out3  sync_out f32 0xC112
+slot 12 out4  sync_out f32 0xC114
+slot 13 iout  sync_out i32 0xC116
+slot 14 held  sync_out f32 0xC118
+slot 15 count sync_out i32 0xC11A

@@ -8,7 +8,8 @@
 # v0.9 kernels: asm21k_words_v9.tsv, llvm_sharc.v9.emulator, which also
 # requires the lab-asm words to be identical; v0.10 kernels:
 # asm21k_words_v10.tsv, llvm_sharc.v10.emulator, likewise; IR-SUBSET-V11.md
-# kernels: asm21k_words_v11.tsv, llvm_sharc.v11.emulator). Tests never run this script or
+# kernels: asm21k_words_v11.tsv, llvm_sharc.v11.emulator; IR-SUBSET-V12.md kernels:
+# asm21k_words_v12.tsv, llvm_sharc.v12.emulator). Tests never run this script or
 # the assembler.
 # usage: asm21k_words.sh BUILD_DIR OUT_DIR [SRC_DIR]
 #   BUILD_DIR  route-2 build (binutils/app/asm21k, asm/a21000, link/ld21k)
@@ -60,12 +61,14 @@ V8=$(cd "$SRC" && ls -- *.v8.tsv 2>/dev/null | sed 's/\.v8\.tsv$//' | paste -sd,
 V9=$(cd "$SRC" && ls -- *.v9.tsv 2>/dev/null | sed 's/\.v9\.tsv$//' | paste -sd, -)
 V10=$(cd "$SRC" && ls -- *.v10.tsv 2>/dev/null | sed 's/\.v10\.tsv$//' | paste -sd, -)
 V11=$(cd "$SRC" && ls -- *.v11.tsv 2>/dev/null | sed 's/\.v11\.tsv$//' | paste -sd, -)
-python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words.tsv" --exclude "$V8,$V9,$V10,$V11"
+V12=$(cd "$SRC" && ls -- *.v12.tsv 2>/dev/null | sed 's/\.v12\.tsv$//' | paste -sd, -)
+python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words.tsv" --exclude "$V8,$V9,$V10,$V11,$V12"
 python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words_v8.tsv" --only "$V8"
 python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words_v9.tsv" --only "$V9"
 python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words_v10.tsv" --only "$V10"
 python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words_v11.tsv" --only "$V11"
-for t in asm21k_words.tsv asm21k_words_v8.tsv asm21k_words_v9.tsv asm21k_words_v10.tsv asm21k_words_v11.tsv; do
+python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words_v12.tsv" --only "$V12"
+for t in asm21k_words.tsv asm21k_words_v8.tsv asm21k_words_v9.tsv asm21k_words_v10.tsv asm21k_words_v11.tsv asm21k_words_v12.tsv; do
   if cmp -s "$OUT/$t" "$LS/expected/$t"; then echo "same: $t"
   else echo "DIFFERS or new: $OUT/$t (copy to expected/ after review)"; fi
 done

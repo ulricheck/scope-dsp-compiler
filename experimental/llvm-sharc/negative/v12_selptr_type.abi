@@ -1,0 +1,6 @@
+# IR-SUBSET-V12.md negative case v12_selptr_type
+kernel t
+slot 0 x sync_in f32 0xC100
+slot 1 a sync_in f32 0xC102
+slot 2 n sync_in i32 0xC106
+slot 3 o sync_out f32 0xC104

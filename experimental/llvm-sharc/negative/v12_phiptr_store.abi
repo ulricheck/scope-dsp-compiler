@@ -1,0 +1,6 @@
+# IR-SUBSET-V12.md negative case v12_phiptr_store
+kernel t
+slot 0 x sync_in f32 0xC100
+slot 1 s1 state f32 0xC200
+slot 2 s2 state f32 0xC201
+slot 3 o sync_out f32 0xC104

@@ -1,3 +1,127 @@
+# A8 LLVM lane: D-048, IR-SUBSET-V12 (chosen slot pointers, constant stores, mul by a constant)
+
+- **Branch:** lab/llvm. **Base commit:** 7c394c9 (main, fast-forwarded). The final commit is in
+  the coordinator report.
+- **Written paths:** only `experimental/llvm-sharc/`:
+  - `IR-SUBSET-V12.md` (new): rules, lowering, exactness arguments, bounds, kernels, rejections;
+    `IR-SUBSET-V11.md` §7 gets a pointer to V12 (the workaround is no longer needed);
+  - `src/subset.cpp` (checker), `src/codegen.cpp` (`mul_naf`, `lower_mul`, `chosen_value`,
+    `load_slot`, pointer-phi loads in the phi copies), `src/sharc_kc.hpp`, `src/interp.cpp`
+    (mul nsw/nuw poison, pointer select/phi);
+  - `kernels/{chooser,step_seq,mul_const}.{c,ll}`, `abi/<same>.abi` (new);
+  - `expected/<k>.s`, `expected/<k>.v12.tsv`, `expected/module_v12/<k>.s`,
+    `expected/asm21k_words_v12.tsv` (new);
+  - `tests/v12.cpp`, `tests/v12_inputs.hpp`, `tests/host_kernels12.cpp` (new),
+    `tests/module.cpp` (the three kernels added);
+  - `negative/cases.tsv` and 15 new `negative/v12_*.{ll,abi}`; `v11_selptr_load` and
+    `v9_store_const` moved to `accepted/`;
+  - `tools/check_asm.py` (`--v12`), `tools/check_module.py` (module_v12 dir),
+    `tools/asm21k_words.sh` (V12 table), `CMakeLists.txt`.
+- **Toolchain:** unchanged (LLVM/Clang 18.1.3, GCC 13, CMake, Python 3). No new dependency.
+- **Contract:** no new form. The code uses v0.8 forms (immediate, slot moves, COMP, conditional
+  PASS, add/sub), v0.9 DAG1 moves (constant stores into arrays and circular buffers) and the
+  v0.10 `LSHIFT Rx BY n` immediate, n in 1..31 (DOMAIN_V10 §1/§3/§4, value DOC). The shift form
+  was checked before use, so no STOP was needed. No integer multiply is used.
+
+## Summary per feature
+
+- **1. Load through a chosen pointer.** A load whose address is a tree of `select ptr` (any
+  block) with an optional root `phi ptr` (in the load's block), with leaves = sync_in, param or
+  state slot arguments of the load's type, and at most 8 leaves. Every candidate is loaded (a
+  slot read has no side effect and is always in range), then the values are selected with the
+  V8 COMP + conditional PASS (tied, no copies). A phi root is lowered as a value phi: the
+  candidates of each incoming tree are loaded at the end of that predecessor, then copied.
+  Restrictions (each with a negative case): no store through a chosen pointer, no GEP, array,
+  output or circ candidates, no phi in a counted loop or with a back edge, no phi nested in a
+  select, no store to a candidate before the load in the phi's block. Argument: V12 §1
+  (side-effect free reads; the loaded word equals the IR's word; select of values = select of
+  addresses; domain only on the chosen candidate).
+- **2. Constant stores.** Any i32 constant and any N0 f32 constant to sync_out, state,
+  state_array (constant index and loop stream) and circ (`__sharc_circ_write`). NaN, ±Inf, −0
+  and subnormals are rejected with a diagnostic. The code is the shared Type 17 immediate plus
+  the ordinary store.
+- **3. mul by a constant.** i32 `mul x, C` / `mul C, x` (nsw/nuw too) become a NAF Horner
+  chain: LSHIFT by the digit gaps, ± x, a final LSHIFT, and a negation when needed (with a
+  negated-partial-sum trick, so a negative top digit costs at most one `0 − acc`). Proof: the
+  digit bounds (highest bit ≤ 31, ≤ 16 digits) and exactness mod 2^32 (every step is
+  Z-linear, so x = 1 gives the coefficient for all x). At most 32 words, so there is no length
+  rejection (V12 §3). nsw/nuw overflow is poison (out of domain), as V11 §3. Variable mul and
+  non-i32 mul stay rejected.
+
+## Kernels
+
+| kernel | instr (body) | regs | steps on lab::v10 | `--module` syncCycles (flow_model) |
+|---|---|---|---|---|
+| chooser | 50 (49) | 7 | 36..50 | 51 |
+| step_seq | 78 (77) | 7 | 64..72 | 75 |
+| mul_const | 53 (52) | 4 | 53 | 54 |
+
+`--module`: chooser pads 9 / outputs 6 / private 1; step_seq 3/6/2; mul_const 3/6/1. The
+module texts are in `expected/module_v12/` (same reason as Q11-1).
+
+## Tests (new)
+
+- `llvm_sharc.v12.asm.{chooser,step_seq,mul_const}`: expected .s and .v12.tsv; `--listing7`
+  is refused.
+- `llvm_sharc.v12.golden` (seed 21065, 512 vectors): IR interpreter == native C (GCC 13) ==
+  lane-local executor (option variants × I7), with states carried over 16 samples. Also the
+  hand-written IR cases selptr, phiptr, store_const, store_const_dag (circ + array stream),
+  mul and mul_nsw, and the two `accepted/` cases. Floats outside N0 at every float input are
+  reported as agree, stop, or only moved (the false side of a chosen-pointer select).
+- `llvm_sharc.v12.mul` (seed 21065):
+  - `mul_naf` digit strings checked for 3.15 M constants: all of [−2^20, 2^20], every
+    ±2^k ±2^j, and random ones;
+  - 226 constants compiled as `mul x, C` and `mul C, x` (0, 1, −1, powers of two, 2^31,
+    0xFFFFFFFF, 0xAAAAAAAB, 0x55555555, LCG constants, random) and run on 3 · 1024 dense words
+    plus edge and random words (x = 1 included): about 3.0 M executor runs;
+  - instruction set and ≤ 32 words per product checked.
+- `llvm_sharc.v12.emulator`:
+  - asm21k words (`expected/asm21k_words_v12.tsv`, route-2 build) == lab-asm words;
+  - decode == listing;
+  - lab::v10::run bit-exact vs interpreter and native, steps == executor, setter adjacency
+    rule, no DM change outside outputs and state;
+  - covers the three kernels, all IR cases, the accepted cases and 48 mul constants.
+- `llvm_sharc.module.emulator` / `llvm_sharc.module.asm.<k>` now include the three kernels.
+- `llvm_sharc.reject`: 85 cases, all ok (15 new; `v9_selptr` and `i64_mul` unchanged).
+
+## Commands and results
+
+- `ctest --test-dir build -R llvm_sharc --parallel 24`: **98/98 passed**.
+- `LAB_JOBS=24 bash scripts/test.sh` (GCC 13, Debug): **100% passed, 0 failed out of 643** (25 skipped: the upstream/kit tests that need external inputs, as on main; 110 s).
+- `bash tools/asm21k_words.sh <route-2 g21k build-m32> <scratch dir>`: `same:` for
+  asm21k_words.tsv, _v8, _v9, _v10 and _v11; _v12 is new (181 rows) and copied to expected/.
+- Older outputs: no file under `expected/` changed (git status shows only new files there).
+- syncCycles: `lab-asm --format obj expected/module_v12/<k>.s` →
+  `python3 module/cycles/flow_model.py` (cross-check: gate_hyst 20 and clock_div 79, as in V11).
+
+## Evidence
+
+- OBS-sim: bit-exact runs on lab::v10 (the real decoder and machine), agreeing with native C
+  and the IR interpreter, seeded (21065).
+- Analytic: the NAF bounds and the exactness of the shift/add chain mod 2^32 (V12 §3), plus the
+  linearity check at x = 1 for every tested constant. The chosen-pointer exactness argument is
+  in V12 §1.
+- OBS-tool: asm21k (route-2 build) words == lab-asm words for the three kernels.
+- No hardware claim.
+
+## Uncertainty
+
+- If a chosen float candidate is outside N0, the IR is out of domain. The machine either stops
+  (`unsupported_number`, when the word reaches PASS) or moves the word unchanged (false side,
+  tied register). Both are outside the claim, and the tests count both.
+- The mul chains are NAF, not the shortest addition chains. 1664525 costs 18 instructions; a
+  factored chain could be shorter.
+- Equality chains still become `switch` (rejected); documented in V12 §7.
+
+## Blockers / questions
+
+- None for D-048. Q11-1 (module text directory) applies to `expected/module_v12/` as well.
+
+## Next check
+
+- The vos-dev developer compiles `c ? *a : *b` and constant stores without workarounds. An LCG
+  noise kernel would exercise the mul path on a real module.
+
 # A8 LLVM lane: golden comparisons independent of the LLVM 18 point release (+ V11 doc note)
 
 - **Branch:** lab/llvm. **Base commit:** 1861224 (main). Final commit in the coordinator report.

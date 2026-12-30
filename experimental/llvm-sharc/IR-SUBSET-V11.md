@@ -202,7 +202,7 @@ Input domain:
 | v11_fcmp_uno | an unordered fcmp as a value (NaN is outside the domain) |
 | oge (changed text) | an fcmp used by `uitofp` (§1) |
 | icmp_i64 (unchanged) | an i64 compare |
-| v11_selptr_load | a load through a `select` of two slot pointers (§7) |
+| v11_selptr_load | a load through a `select` of two slot pointers (§7); accepted since IR-SUBSET-V12.md §1 |
 
 ## 7. Known Clang patterns
 
@@ -237,6 +237,10 @@ float x = *a, y = *b;
 and the `if`/`else` form, because InstCombine, not SimplifyCFG sinking, merges
 the loads. Proper support (two loads plus a value `select` when every
 candidate pointer is a slot argument) is planned, not done.
+
+**Update (IR-SUBSET-V12.md §1):** a load through a select or phi of slot
+pointers is now accepted, and `v11_selptr_load` has moved to `accepted/`. The
+workaround above is no longer needed.
 
 ## 8. Out of scope
 

@@ -50,7 +50,6 @@ v9_store_param	is param_array (read-only)
 v9_escape	an array element pointer may only be used as a load or store address
 v9_outer_iv	the index uses the induction variable of an enclosing or another loop
 v9_reg_init	a loop with a register trip count must start its induction variable at 0
-v9_store_const	storing a constant is not supported in this prototype
 v10_shl_32	shift amount 32 is >= 32, which is poison in LLVM IR
 v10_fsh_two	a funnel shift of two different values; only rotates
 v10_fsh_i64	only i32 funnel shifts (rotates) are supported
@@ -70,4 +69,18 @@ v11_zext_i1_i64	only zext i32 to i64 is supported
 v11_i1_add	`%s = add i1 %c, %d`: only i32 add is supported
 v11_umin_i16	intrinsic @llvm.umin.i16 is not supported
 v11_fcmp_uno	predicate tests NaN-ness/constant; NaN is outside the domain
-v11_selptr_load	a select of pointers is a conditional address (a conditional store or load)
+v12_selptr_gep	candidate `%p1 = getelementptr inbounds float, ptr %b, i64 %ix` is not a kernel slot argument
+v12_selptr_store	a select of pointers is a conditional address (a conditional store or load)
+v12_selptr_out	candidate slot 'o' is sync_out; only sync_in, param and state slots
+v12_selptr_type	candidate slot 'n' is declared i32 (IR-SUBSET-V12.md §1)
+v12_selptr_array	candidate slot 'b' is param_array; only sync_in, param and state slots
+v12_selptr_many	more than 8 candidate pointers (IR-SUBSET-V12.md §1)
+v12_phiptr_store	a pointer phi may only be the address of loads
+v12_phiptr_late	a load through a pointer phi after a store to its candidate slot 's' in the same block
+v12_phiptr_nested	a pointer phi is accepted only as the address of a load in its own block
+v12_phiptr_loop	a pointer phi inside a counted loop (IR-SUBSET-V12.md §1)
+v12_store_nan	the float constant 0x7FC00000 (NaN, an infinity, -0 or a subnormal) is outside the numeric domain N0
+v12_store_negzero	the float constant 0x80000000 (NaN, an infinity, -0 or a subnormal) is outside the numeric domain N0
+v12_store_inf	the float constant 0x7F800000 (NaN, an infinity, -0 or a subnormal) is outside the numeric domain N0
+v12_mul_var	mul of two non-constant i32 values: no contract has an integer multiply
+v12_mul_i16	`%m = mul i16 %t, 3`: opcode 'mul' is outside the supported IR subset
