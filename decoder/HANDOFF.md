@@ -1172,3 +1172,94 @@ None. No root change needed. No ambiguous ISA semantics.
 
 - Machine lane: `lab::v13::decode` of the fixture words gives `do_until` with RELADDR 0, 1 or 2 for some texts (`DO self UNTIL NE` → RELADDR 0); the e ≥ P + 3 rule (`bad_sequence`) is the machine's.
 - Coordinator: integration can now decode the T3 round 3 probe modules (P2-P5) with `lab::v13::decode`; P1 words stay `unsupported`.
+
+---
+
+# Decoder lane handoff (G3l, contract v0.16, D-051)
+
+- **Base commit:** `lab/decoder` was at `8f0c055`. `git merge --ff-only main` fast-forwarded it to main `4c7f2f2` (contract v0.16). No merge commit.
+- Only `decoder/` changed. The v0.1-v0.13 decoders, TSVs and tests are unchanged.
+- **Sources (DOC):**
+  - UM Table 3-4: p. 3-13 (8 SZ, SZ = 1), p. 3-14 (24 NOT SZ, SZ = 0);
+  - TR Table A-2: p. A-13 (SZ, entry 8), p. A-14 (NOT SZ, entry 24; the contract cites A-13, but NOT SZ is on the continuation page);
+  - TR examples on A-39 (`IF NOT SZ R3=FEXT R1 BY 8:4;`) and A-56 (`IF SZ RTS, ELSE R0=LSHIFT R1 BY R15;`), both rows in cases_v16.tsv;
+  - field positions as already render-checked for v0.2-v0.13.
+
+  Page numbers only.
+- **Independence:** I did not read `research/g21k/`, `assembler/` or the integration kernels. The words in cases_v16.tsv were composed from the TR layouts, and their expected fields were written from the manual reading, not from decoder output.
+
+## Rule (FIELDS_V16.md)
+
+`lab::v16::decode(w)`:
+1. Run `lab::v13::decode(w)`. If the result is not `unsupported`, return it, converted (Cond 0-6 coincide; Op, Dag and Error are the same types).
+2. Otherwise, if 37-33 is 8 or 24, put each of the six v0.13 codes into 37-33 and decode with v13. Accept only if all six give ok with exactly that cond and identical other fields, and op ≠ do_until. Return the EQ reading with cond = `sz` / `not_sz`.
+3. Everything else is `unsupported`.
+
+The affected types are 2, 6, 8 (direct and PC-relative), 9, 11 and 3. Every v0.13 condition field is at 37-33. Type 13 TERM 8 / 24, MODIFY (Type 7) and Type 4 stay `unsupported`.
+
+## Paths changed
+
+- `decoder/src/decode_v16.cpp`: `lab::v16::decode`
+- `decoder/cases_v16.tsv`: 170 new rows, in the cases_v11.tsv layout with cond names `sz` / `not_sz`: 44 ok (22 per condition, all six types), 120 unsupported, 6 bad_word
+- `decoder/FIELDS_V16.md`: citations, affected types and fields, the rule, 17 worked words, rows, tests
+- `decoder/tests/decoder_v16_test.cpp`: `decoder.v16.valid`, `.invalid`, `.sweep`, `.v13_equiv`
+- `decoder/CMakeLists.txt`: the source, the executable and 4 CTest entries
+- `decoder/HANDOFF.md`
+
+No new dependencies. The TSV composer was scratch-only and is not committed.
+
+## Commands and results (GCC 13.3, 2026-12-30)
+
+    LAB_JOBS=24 bash scripts/test.sh    # Debug: exit 0; 677 tests, 0 failed (the usual env-gated skips:
+                                        # research.g21k.probeext*.fixture, integration.studio_kit.*rehearsal*, module.syncslots.fork)
+    g++-13 -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror \
+      -Iinclude decoder/src/decode*.cpp decoder/tests/decoder_v16_test.cpp -o <scratch>/rel   # Release: all 4 modes 0 failures
+
+- **decoder.v16.valid:** 10,308 checks, 0 failures (0.5 s).
+  - Every cases_v16 row is checked. Each ok row also equals the v13 decode of the same word with COND = EQ, field for field.
+  - Gates: at least 20 rows each for sz and not_sz, and an ok row for each of Types 2, 3, 6, 8, 9 and 11.
+  - Every ok row of cases_v11.tsv and cases_v13.tsv decodes unchanged.
+  - 35 earlier error rows (code 8 / 24 neighbours) are now ok. Each is checked against the oracle and none is ok for any other reason.
+- **decoder.v16.invalid:** 33,572,659 checks, 0 failures (21 s). It covers:
+  - every error row;
+  - bits 48-63 on every ok row;
+  - the 23 codes outside {0, 1, 2, 16, 17, 18, 31, 8, 24} on every ok row;
+  - TERM 8 / 24 in Type 13 for every 24-bit RELADDR, and for every blank combination (39-38, 32-24) × 4 RELADDRs.
+- **decoder.v16.sweep:** 7,209,342 checks, 0 failures (17 s). It checks structural equivalence:
+  - For each type (and Type 13), the control bits are enumerated exhaustively and crossed with a pool of low fields: the fields of every decoder fixture word plus random values. Every fixture word is also checked with COND 8 / 24, with single-bit flips and with random double flips. All 256 opcode heads are checked with random low bits. Seed 160051.
+  - Each accepted word must lie in Types 2/3/6/8/9/11. v13 must accept it under all six codes with identical fields.
+  - Accepted: 48 Type 2 ops, 15 Type 6 ops, jump / call / jump_pc / call_pc, jump_pc6 / call_pc6, rts, dm_load_post / dm_store_post. No do_until.
+- **decoder.v16.v13_equiv:** 9,696,545 words, 0 failures (7 s). Inputs: every word of the 13 decoder cases*.tsv files, their single-bit flips and all 32 codes, plus 8 M random words (seed 160052). Where v13 gives ok or bad_word, v16 gives the identical result (338,810 v13-ok words). Elsewhere v16 gives unsupported, or sz / not_sz when 37-33 holds 8 / 24.
+- **Mutation check (manual, scratch):** 9 of 10 mutants were killed:
+  - do_until accepted;
+  - code 7 (SV) accepted;
+  - sz ↔ not_sz swapped;
+  - cond not set;
+  - NOT SZ read as code 23;
+  - one of the six probe codes replaced by 31;
+  - bad_word path dropped;
+  - mreg dropped in the conversion;
+  - COND read at 36-32.
+
+  The survivor is equivalent: dropping the per-code cond equality while keeping the field equality. v13 maps 37-33 to one cond deterministically, so the check can never fail.
+
+## Evidence
+
+- **DOC:** UM Table 3-4 pp. 3-13 / 3-14, TR Table A-2 pp. A-13 / A-14, TR A-39 and A-56 examples, and the layouts in FIELDS_V2…V13.
+- **TEST:** the results above.
+- No OBS for the encoding yet.
+
+## Uncertainty
+
+- DOMAIN_V16 §2 requires an asm21k cross-check of `IF SZ` / `IF NOT SZ` words (g21k lane) before integration. I have not done it, on purpose (independence).
+- TR Table A-2 lists the codes in order without numbers. The numbers come from UM Table 3-4, and the order agrees with them.
+- TERM SZ is a hardware encoding (one code table for IF and DO UNTIL); its exclusion is a contract choice.
+
+## Blockers
+
+None. No root change needed. No ambiguous ISA semantics.
+
+## Next check
+
+- g21k lane: compare asm21k words for `IF SZ` / `IF NOT SZ` in each of Types 2, 3, 6, 8, 9 and 11 with the FIELDS_V16 worked words (C1-D2). Examples: `IF NOT SZ R3=FEXT R1 BY 8:4;` → `023008100831`, `IF SZ RTS, ELSE R0=LSHIFT R1 BY R15;` → `0a100220001f`.
+- Machine lane: `lab::v16::decode` is now available. Execution reads sz only when `unknown.sz` is false (DOMAIN_V16 §2/§3).

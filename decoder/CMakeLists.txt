@@ -1,4 +1,4 @@
-# SHARC Lab decoder lane (G1, G3, G3b, G3c, G3d, G3e, G3f, G3g, G3h, G3i). Owned by the decoder worker.
+# SHARC Lab decoder lane (G1, G3, G3b, G3c, G3d, G3e, G3f, G3g, G3h, G3i, G3j, G3k, G3l). Owned by the decoder worker.
 add_library(lab_decoder STATIC src/decode.cpp)
 target_link_libraries(lab_decoder PUBLIC lab_contract)
 target_compile_options(lab_decoder PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
@@ -133,4 +133,16 @@ set(LAB_DECODER_PROBE_EXT "${PROJECT_SOURCE_DIR}/research/g21k/fixtures")
 foreach(mode valid invalid sweep v11_equiv fixtures)
   add_test(NAME decoder.v13.${mode}
            COMMAND decoder_v13_test ${mode} "${LAB_DECODER_CASES_V13}" "${LAB_DECODER_CASES_V11}" "${LAB_DECODER_PROBE_EXT}")
+endforeach()
+
+# G3l: contract v0.16 decoder (lab::v16::decode, D-051): lab::v13::decode plus COND 8 (SZ) / 24 (NOT SZ).
+# cases_v16.tsv holds the new rows; every decoder cases*.tsv in this folder seeds the sweeps.
+target_sources(lab_decoder PRIVATE src/decode_v16.cpp)
+add_executable(decoder_v16_test tests/decoder_v16_test.cpp)
+target_link_libraries(decoder_v16_test PRIVATE lab_decoder)
+target_compile_options(decoder_v16_test PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+set(LAB_DECODER_CASES_V16 "${CMAKE_CURRENT_SOURCE_DIR}/cases_v16.tsv")
+foreach(mode valid invalid sweep v13_equiv)
+  add_test(NAME decoder.v16.${mode}
+           COMMAND decoder_v16_test ${mode} "${LAB_DECODER_CASES_V16}" "${CMAKE_CURRENT_SOURCE_DIR}")
 endforeach()
