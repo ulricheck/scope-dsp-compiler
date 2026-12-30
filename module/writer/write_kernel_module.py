@@ -53,6 +53,8 @@ FIELD = {2: (0xFFFFFF, 24), 3: (0xFFFFFFFF, 32)}
 MODULE_FLAGS = 0
 ASYNC_CYCLES = 0
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+U32_RE = re.compile(r"0[xX][0-9a-fA-F]+|[0-9]+")    # decimal or 0x hex, as sharc-kc's parse_u32 takes them
+MAX_SPILL = 256                                      # IR-SUBSET-V13.md s.2
 
 
 class KmodError(Exception):
@@ -61,8 +63,12 @@ class KmodError(Exception):
 
 # ------------------------------------------------------------------ inputs
 def parse_abi(path: str) -> dict:
-    """sharc-kc kernel ABI manifest: `kernel`, `code_base`, `ret_sync`, `slot` lines."""
-    kernel, slots = None, []
+    """sharc-kc kernel ABI manifest: `kernel`, `code_base`, `ret_sync`, `slot` and `spill` lines.
+
+    `spill <addr> <N>` (experimental/llvm-sharc/IR-SUBSET-V13.md s.2, D-050) is checked and then
+    ignored: in a module the spill words are _priv offsets past the slot layout (V13 s.4), i.e.
+    G4-A4 scratch words that scratch_words() sizes and checks from the object."""
+    kernel, slots, spill, spill_where = None, [], None, None
     with open(path, encoding="utf-8") as fh:
         for ln, line in enumerate(fh, 1):
             f = line.split("#", 1)[0].split()
@@ -73,6 +79,14 @@ def parse_abi(path: str) -> dict:
                 kernel = f[1]
             elif f[0] in ("code_base", "ret_sync") and len(f) == 2:
                 int(f[1], 0)                               # absolute-form addresses: unused in a module
+            elif f[0] == "spill":
+                if len(f) != 3 or not all(U32_RE.fullmatch(x) and int(x, 0) <= 0xFFFFFFFF for x in f[1:]):
+                    raise KmodError(f"{where}: expected: spill <DM address> <N> (IR-SUBSET-V13.md s.2)")
+                if spill is not None:
+                    raise KmodError(f"{where}: duplicate spill line (IR-SUBSET-V13.md s.2)")
+                spill, spill_where = (int(f[1], 0), int(f[2], 0)), where
+                if not 1 <= spill[1] <= MAX_SPILL:
+                    raise KmodError(f"{where}: the spill area must be 1..{MAX_SPILL} words (IR-SUBSET-V13.md s.2)")
             elif f[0] == "slot" and len(f) >= 6:
                 kind = f[3]
                 if kind not in KINDS:
@@ -82,7 +96,8 @@ def parse_abi(path: str) -> dict:
                 want = {"state_array": 7, "param_array": 7, "circ": 8}.get(kind, 6)
                 if len(f) != want:
                     raise KmodError(f"{where}: {kind} slot needs {want} fields")
-                s = {"arg": int(f[1], 0), "name": f[2], "kind": kind, "type": f[4], "len": 1}
+                s = {"arg": int(f[1], 0), "name": f[2], "kind": kind, "type": f[4], "len": 1,
+                     "where": where, "words": f[5:]}       # addresses: checked only against a spill line
                 if not NAME_RE.match(s["name"]):
                     raise KmodError(f"{where}: bad slot name {s['name']!r}")
                 if kind in ("state_array", "param_array", "circ"):
@@ -97,7 +112,28 @@ def parse_abi(path: str) -> dict:
     slots.sort(key=lambda s: s["arg"])
     if [s["arg"] for s in slots] != list(range(len(slots))):
         raise KmodError(f"{path}: slot args must be 0..{len(slots) - 1} without gaps or duplicates")
+    if spill is not None:
+        check_spill_area(spill, slots, spill_where)
     return {"kernel": kernel, "slots": slots}
+
+
+def check_spill_area(spill: tuple[int, int], slots: list[dict], where: str) -> None:
+    """IR-SUBSET-V13.md s.2: [addr, addr + N) does not wrap, misses 0x10000-0x1FFFF and every slot word
+    (both words of a sync_in/sync_out pair, each array or buffer word, a circ pointer word)."""
+    lo, hi = spill[0], spill[0] + spill[1]
+    if hi - 1 > 0xFFFFFFFF:
+        raise KmodError(f"{where}: the spill area exceeds the 32-bit DM space (IR-SUBSET-V13.md s.2)")
+    if lo < 0x20000 and hi > 0x10000:
+        raise KmodError(f"{where}: the spill area intersects the short-word space 0x10000-0x1FFFF (IR-SUBSET-V13.md s.2)")
+    for s in slots:
+        addrs = [s["words"][0]] + ([s["words"][2]] if s["kind"] == "circ" else [])
+        if not all(U32_RE.fullmatch(x) and int(x, 0) <= 0xFFFFFFFF for x in addrs):
+            raise KmodError(f"{s['where']}: bad slot address in {addrs}")
+        addr = int(addrs[0], 0)
+        width = 2 if s["kind"] in ("sync_in", "sync_out") else s["len"] if s["kind"] in ("state_array", "param_array", "circ") else 1
+        ranges = [(addr, addr + width)] + ([(int(addrs[1], 0), int(addrs[1], 0) + 1)] if s["kind"] == "circ" else [])
+        if any(lo < b and a < hi for a, b in ranges):
+            raise KmodError(f"{where}: the spill area overlaps a slot word ({s['name']}) (IR-SUBSET-V13.md s.2)")
 
 
 def layout(abi: dict) -> dict:
@@ -210,7 +246,7 @@ def scratch_words(obj: dict, lay: dict) -> list[int]:
     for k in offs:
         if 0x11 not in uses[k] or 0x10 not in uses[k]:
             raise KmodError(f"scratch word _priv + {k} is {'never written' if 0x11 not in uses[k] else 'never read'}"
-                            " by Type 14: a routed param is stored and loaded through it (G4-A4)")
+                            " by Type 14: a routed param (G4-A4) or a spill word (IR-SUBSET-V13.md s.4) is stored and loaded through it")
     return offs
 
 
