@@ -215,6 +215,7 @@ def execute(ins, m, rules=None):
     sh_ex = shifter_execute if rules is None else rules.shifter_execute
     mf_ex = multifunction if rules is None else rules.multifunction
     float_fn = FLOAT_FN if rules is None else getattr(rules, "float_fn", FLOAT_FN)
+    int_fn = {} if rules is None else getattr(rules, "int_fn", {})       # v16: mul_ssfr
     op = ins["op"]
     v11.check_mode1(m["mode1"])
     rnd = v11.rnd32_of(m["mode1"])
@@ -255,7 +256,7 @@ def execute(ins, m, rules=None):
             if op in v12.CARRY_OPS and unk & B["ac"]:
                 raise Rejected("carry_unknown", STATE)    # O12-1
             vals = [m["r"][ins[f]] for f in table[op][1]]
-            fn = v3.OPS[op] if fam == "v3" else v8.OPS[op][1]
+            fn = int_fn.get(op) or (v3.OPS[op] if fam == "v3" else v8.OPS[op][1])
             v, so = fn(vals[0], vals[1], st) if fam == "v3" else fn(*vals, st)
             r, uw, su = (None if v is None else (v, 0)), 0, 0
         return done({} if r is None else {ins["rn"]: r}, so, uw, su)
@@ -457,11 +458,16 @@ def sequential_bound(M, ins, st, unk):
     return True
 
 
-def step(M, exe=None, bound=True):
+def step(M, exe=None, bound=True, hooks=None):
     """One step on the program Machine M (dict). On success M is replaced in place and
     "ok" returned; on error M is unchanged and the error class returned (Ambiguous
     propagates). bound: ruling R15-5 (DOMAIN_V15, valid since v0.4: sequential_bound before
-    the instruction); the v0.13 and v0.14 outputs are the same with and without it."""
+    the instruction); the v0.13 and v0.14 outputs are the same with and without it.
+    hooks (v16_exact): an object with branch_ops, branch_execute and sequential_bound replacing
+    this module's (None: v0.13-v0.15)."""
+    b_ops = BRANCH_OPS if hooks is None else hooks.branch_ops
+    b_exe = branch_execute if hooks is None else hooks.branch_execute
+    s_bound = sequential_bound if hooks is None else hooks.sequential_bound
     try:
         v11.check_mode1(M["mode1"])
         st, unk = M["status"], M["unknown"]
@@ -479,7 +485,7 @@ def step(M, exe=None, bound=True):
             if loops[-1]["term"] not in CONDS:
                 raise Rejected("term", STATE)
             test = cond_true(loops[-1]["term"], st, unk)
-        if bound and sequential_bound(M, ins, st, unk):
+        if bound and s_bound(M, ins, st, unk):
             return BAD_ADDRESS
         N = copy.deepcopy(M)
         slots0 = M["slots"]
@@ -490,8 +496,8 @@ def step(M, exe=None, bound=True):
                 raise ValueError("nop fields")
         elif op in DO_OPS:
             do_execute(ins, N)
-        elif op in BRANCH_OPS:
-            set_pc = branch_execute(ins, N, st, unk, exe)
+        elif op in b_ops:
+            set_pc = b_exe(ins, N, st, unk, exe)
         elif op in v11.OP_NAMES or op == "modify":
             if ins["cop"] != "nop" or ins["else"] or ins["delayed"] or ins["count"]:
                 raise Rejected("field", UNSUPPORTED)
@@ -528,7 +534,7 @@ def step(M, exe=None, bound=True):
     return "ok"
 
 
-def run(M, stop_pc, max_steps, exe=None, bound=True):
+def run(M, stop_pc, max_steps, exe=None, bound=True, hooks=None):
     """DOMAIN_V2 run(): -> (error, steps, pc). M holds the final state."""
     steps = 0
     while True:
@@ -536,7 +542,7 @@ def run(M, stop_pc, max_steps, exe=None, bound=True):
             return "ok", steps, M["pc"]
         if steps == max_steps:
             return "step_limit", steps, M["pc"]
-        e = step(M, exe, bound)
+        e = step(M, exe, bound, hooks)
         if e != "ok":
             return e, steps, M["pc"]
         steps += 1

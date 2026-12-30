@@ -134,3 +134,11 @@ foreach(t IN ITEMS exact repeat coverage diff)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v15_${t}.py)
   set_tests_properties(oracle.v15.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
 endforeach()
+
+# Contract v0.16 (D-051): SSFR ties to even and region c, the SZ / NOT SZ conditions, sz known only after BTST
+# (lab.v16ops.v1 with the encoder's words, oracle/ORACLE.md "Contract v0.16").
+foreach(t IN ITEMS exact repeat coverage diff words)
+  add_test(NAME oracle.v16.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v16_${t}.py)
+  set_tests_properties(oracle.v16.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
+endforeach()

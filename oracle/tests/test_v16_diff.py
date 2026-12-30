@@ -1,0 +1,108 @@
+"""oracle.v16.diff: the v0.15 -> v0.16 difference set (DOMAIN_V16 sections 1 and 3), against oracle/v15/ops.json.
+
+On every row of the v0.15 slice (paired with oracle/v15/ops.json) and on every v0.15 program:
+- a row differs only if it is (S1) mul_ssfr with v0.15 unsupported_number, (x, y) in region b or c, and v0.16 ok
+  with the round-half-even value, or (F1) a computed shifter op other than BTST whose v0.15 sz was known and whose
+  v0.16 sz is unknown, everything else identical;
+- a program keeps its status, step count and pc; its final state differs at most in sz (known -> unknown);
+- completeness: every v0.15 row whose v0.16 outcome (second method) differs is in the slice; every v0.15 row the
+  slice leaves out as Q16-1 is a btst_r with p outside 0..127 that is computed.
+"""
+import json
+import unittest
+
+from common_v16 import V15_FILE, as_row, data_v16
+import generate_v12 as g12
+import v16_second as sec
+
+NUM = "unsupported_number"
+SZ = 1 << 20
+
+
+def key(r):
+    return json.dumps([r[k] for k in g12.ROW_IN[2:]], sort_keys=True)
+
+
+def outcome(r):
+    return {k: r[k] for k in g12.ROW_OUT}
+
+
+def without_sz(o):
+    o = json.loads(json.dumps(o))
+    if o["status"] == "ok":
+        o["status_out"] = f"{int(o['status_out'], 16) & ~SZ:06x}"
+        o["result"]["unknown"] = [f for f in o["result"]["unknown"] if f != "sz"]
+    return o
+
+
+class DiffV16(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        d15 = json.loads(V15_FILE.read_text(encoding="utf-8"))
+        d = data_v16()
+        cls.v15rows, cls.v15progs = d15["rows"], d15["programs"]
+        cls.slice = [r for r in d["rows"] if r["tag"].startswith("v15:")]
+        cls.pslice = [p for p in d["programs"] if p["tag"].startswith("v15:")]
+        idx = {(r["tag"], key(r)): r for r in cls.v15rows}
+        cls.pairs = [(idx[(b["tag"][4:], key(b))], b) for b in cls.slice]
+
+    def test_rows(self):
+        changed = {"S1": 0, "F1": 0}
+        for a, b in self.pairs:
+            self.assertEqual(b["tag"], "v15:" + a["tag"])
+            if outcome(a) == outcome(b):
+                continue
+            if a["op"] == "mul_ssfr":
+                self.assertEqual((a["status"], b["status"]), (NUM, "ok"), a)
+                changed["S1"] += 1
+                continue
+            self.assertIn(a["op"], sec.SHIFTERS, a)
+            self.assertFalse(a["op"].startswith("btst"), a)
+            self.assertEqual(without_sz(outcome(a)), without_sz(outcome(b)), a)
+            self.assertNotIn("sz", a["result"]["unknown"], a)
+            self.assertIn("sz", b["result"]["unknown"], b)
+            changed["F1"] += 1
+        self.assertGreater(changed["F1"], 100)
+
+    def test_programs(self):
+        self.assertEqual(len(self.pslice), len(self.v15progs))
+        changed = 0
+        for a, b in zip(self.v15progs, self.pslice):
+            self.assertEqual(b["tag"], "v15:" + a["tag"])
+            for k in ("source", "pm", "state_in", "stop_pc", "max_steps", "status", "steps", "pc"):
+                self.assertEqual(a[k], b[k], (k, a["tag"]))
+            if a["state_out"] == b["state_out"]:
+                continue
+            changed += 1
+            sa, sb = dict(a["state_out"]), dict(b["state_out"])
+            self.assertEqual(int(sa.pop("status"), 16) & ~SZ, int(sb.pop("status"), 16) & ~SZ, a["tag"])
+            ua, ub = sa.pop("unknown"), sb.pop("unknown")
+            self.assertEqual([f for f in ua if f != "sz"], [f for f in ub if f != "sz"], a["tag"])
+            self.assertIn("sz", ub, a["tag"])
+            self.assertEqual(sa, sb, a["tag"])
+        self.assertGreater(changed, 100)
+
+    def test_complete(self):
+        """Every v0.15 row whose v0.16 outcome (second method) differs is in the slice."""
+        have = {key(r) for r in self.slice}
+        n = q = 0
+        for a in self.v15rows:
+            ins, m = g12.machine(a)
+            try:
+                out = as_row(sec.run(ins, m, m["unknown"]))
+            except sec.s12.Open:
+                q += 1
+                self.assertEqual(a["op"], "btst_r", a)
+                self.assertNotIn(key(a), have, a)
+                p = sec.s12.s32(m["r"][ins["ry"]])
+                self.assertFalse(0 <= p <= 127, a)
+                continue
+            if out != outcome(a):
+                n += 1
+                self.assertIn(key(a), have, a)
+        self.assertGreater(n, 100)
+        self.assertEqual(q, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

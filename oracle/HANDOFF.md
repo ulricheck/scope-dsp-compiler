@@ -1855,3 +1855,93 @@ Coordinator: wire integration.v15.ops (as integration.v14.ops in integration/g3v
 the generator command above and the pinned sha256; in particular bound:tie (rounds to 2¹²⁸), bound:finite rows
 that round down to the largest finite F40, H1 with mos/mus/mis unknown before (must stay unknown), mvs unknown
 before (becomes 1), nc:alu_outside, and the H:line programs (DM words 0xFF800000 / 0x7F800000).
+
+# Oracle handoff (contract v0.16: lab.v16ops.v1)
+
+- Base commit: 4c7f2f2 (main fast-forwarded into lab/oracle: D-051, DOMAIN_V16 / contract_v16.hpp).
+- Paths changed: oracle/ only. New: v16_exact.py, v16_encode.py, generate_v16.py, v16/ops.json, tests/v16_second.py,
+  tests/common_v16.py, tests/test_v16_{exact,repeat,coverage,diff,words}.py. Modified: v13_exact.py (optional
+  `rules.int_fn` in execute, optional `hooks` in step / run), tests/v13_second.py (optional `hooks` in step2 /
+  run_program); defaults unchanged, the v0.13 / v0.14 / v0.15 outputs are byte-identical (pins f4d9add1…,
+  d15957f8…, be2d27d1…). CMakeLists.txt (CTest oracle.v16.*), ORACLE.md ("Contract v0.16"), HANDOFF.md.
+- Dependencies: none beyond the Python 3.10+ stdlib.
+- Independence: nothing under machine/, decoder/, assembler/ or research/g21k was read or run; lab::v16 was not
+  used. COND 8 / 24 and the word layouts come from UM Table 3-4 (pp. 3-13…3-15) and TR Appendix A (pp. A-19…A-26,
+  A-32, A-34, A-46, A-47, A-50, A-56, A-60), the compute field from TR p. B-2, through oracle/v16_encode.py. From
+  integration/ only the OPS table and the `ops` flow of g3v13.py were read (to describe the entry below).
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v16.py --seed 21616 --count 512 | sha256sum
+cmp <(python3 -I -B oracle/generate_v16.py --seed 21616 --count 512) oracle/v16/ops.json
+LAB_JOBS=24 bash scripts/test.sh
+ctest --test-dir build -R '^oracle\.v16\.' --output-on-failure
+~~~
+
+## Results (TEST)
+
+- lab.v16ops.v1: oracle/v16/ops.json, 3226 rows, 1646 programs and 95 words, seed 21616, count 512,
+  sha256 9cf6c248d40edb7bcd23527b15317f6de3ef6244e19cd0e2fd3a9022e36bcff6 (byte-identical under 3.11 and 3.12).
+- Rows: hand 40; S 257 (in 36, a 1, b even 50 / odd 50, c T=0 38 / T=−1 42, b∩c 4 + 4, rn = operand, square,
+  RND32, conditions); Z 414 (24 forms × IF SZ / IF NOT SZ × 8 sz states, order 30); F 650 (30 shifter ops × 4 sz
+  states, BTST counts 0…127 × r / i × bit set / clear = 512, zero results 18); v15 slice 1353 (399 changed: all
+  sz known → unknown after a non-BTST shifter op; 2 Q16-1 rows left out); draw 512.
+- Programs: v15 803 (333 change, only the final sz); Z 843 (count 256: every count 0…127 for btst_r and btst_i;
+  cross 414: 23 readers × 2 conditions × sz 0 / 1; unknown 92; cond_shift 40; keep 12; do_until 2; do_body 1;
+  r15_5 18; slot 2; loop 2; stack 4).
+- Words: 95 (80 ok, 15 unsupported).
+- Both derivations agree on every row and program; the diff set against oracle/v15/ops.json is exactly S1 / F1.
+- CTest: oracle.v16.exact (9 cases), .repeat (7), .coverage (5), .diff (3), .words (5); all pass. Full suite
+  `LAB_JOBS=24 bash scripts/test.sh` (main 4c7f2f2 + this lane, GCC 13 /usr/bin/g++-13): 100% passed, 0 failed of
+  678 (the 28 skips are the hardware / upstream / rehearsal tests); oracle.v13.* / v14.* / v15.* still pass.
+
+## Integration entry (coordinator: integration/g3v13.py)
+
+Add to OPS: `"16": ("generate_v16.py", 21616, 512, "9cf6c248d40edb7bcd23527b15317f6de3ef6244e19cd0e2fd3a9022e36bcff6")`
+and "16" to the `--contract` choices, with a v16probe against lab::v16. Needed in the probe / runner: the Cond names
+`sz` and `not_sz` (after `gt`; CONDS in g3v13.py sends "invalid" as 7 today, so the index map must change, e.g. sz =
+7, not_sz = 8, invalid = 9), and programs whose words use jump, jump_pc, call, call_pc, rts, call_pc6 (and
+jump_pc6) with any condition, `delayed`, `cop`, `else` (v0.13 programs only used jump_pc6). The two `Z:do_until`
+programs (DO UNTIL SZ / NOT SZ) may be unencodable for lab-asm; they are counted against the 30 budget. Suggested
+extra check for the `words` array: lab::v16::decode(word) must give `decode` and, when ok, an Instruction equal to
+`ins` (fields as the program-word encoding); and lab-asm's encode(`ins`) must give `word`. Together with the g21k
+lane's asm21k words for IF SZ / IF NOT SZ this is the three-way cross-check DOMAIN_V16 §2 asks for.
+
+## Evidence
+
+- DOC: COND 8 / 24 (UM Table 3-4), layouts (TR Appendix A), compute field (TR p. B-2). The encoder reproduces the
+  contract's asm21k word 023e7801fd01 (DOMAIN_V10, OBS of the assembler).
+- TEST: two methods (big-integer SSFR vs Fraction round-half-even; shared-path condition probe vs per-family
+  checks; v13 step hooks vs an own branch-word interpreter); a third SSFR formula in oracle.v16.coverage; the diff
+  against the committed v0.15 output; field positions re-typed in oracle.v16.words.
+- OBS cells of DOMAIN_V16 §1 and §3 are hand rows (values from the contract text, not from the round 6 tsv).
+- HYP as DOMAIN_V16 lists it: other ties (HV-ssfr-tie), MODE1 other than 0x14FC, the conditions and forms not on the
+  card.
+
+## Questions
+
+- **Q16-1 (rows held back, no outcome invented):** btst_r with p = s32(y) outside 0…127. DOMAIN_V13 F5 made every
+  p in-domain (no register written, sz = sv = 1, ss = 0; OBS for p = 128, 256, −1, −32). DOMAIN_V16 §3 states the
+  known-sz rule "btst_r, btst_i (0 ≤ p ≤ 127)" and "btst with p < 0 stays outside the domain (DOMAIN_V10)", and makes
+  sz unknown after "every other op that writes sz". Minimal example: `BTST R0 BY R1` with R0 = 0, R1 = 0xFFFFFFFF
+  (p = −1), status 0: v0.15 gives ok, sz = sv = 1; v0.16 could be (a) unchanged F5 (sz known 1), (b) sz unknown, or
+  (c) unsupported_number. Same question for p = 128. The oracle emits no such row (2 v0.15 rows dropped from the
+  slice). For btst_i, s8(DATA) < 0 is outside the domain since v0.10 and stays so.
+- Not a question, a reading to confirm (R16-3): `IF NOT SZ CALL addr` at pc 0xFFFFFF, sz = 0 (taken, nondelayed): the
+  R15-5 bound is waived, then the return address 2²⁴ is out of range → unsupported_state, 0 steps.
+
+## Uncertainty
+
+- Program rows are logical (no decoder); the words array is the only binary part.
+- jump / call / rts programs follow DOMAIN_V4–V7 as written; they were not in any earlier oracle program corpus
+  (only v0.4–v0.7 rows), so the integration run is the first program-level comparison of those ops against lab::v16.
+
+## Blockers
+
+None.
+
+## Next check
+
+Coordinator: add the OPS entry above, run integration.v16.ops against lab::v16 (rows, programs, and a words check),
+and rule on Q16-1.
