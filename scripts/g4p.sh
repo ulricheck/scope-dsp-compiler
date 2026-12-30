@@ -106,19 +106,22 @@ expected=(contract vectors decoder.valid decoder.invalid machine.product machine
           machine.v13.flags machine.v13.forms machine.v13.until machine.v13.brute machine.v13.v12same
           oracle.v13.exact oracle.v13.second oracle.v13.repeat oracle.v13.coverage oracle.v13.equivalence oracle.v13.studio)
 for f in experimental/llvm-sharc/expected/module/*.s; do expected+=("llvm_sharc.module.asm.$(basename "$f" .s)"); done
-for cfg in Debug Release; do
+# Debug and Release run concurrently in their own trees (LAB_JOBS split between them); LAB_G4P_SERIAL=1 runs them one
+# after the other with the full LAB_JOBS each. Each configuration's output goes to its own log, printed in order.
+run_cfg() {
+  local cfg=$1 cj=$2 dir listed out t
   dir=build-g4p-${cfg,,}
   
   rm -rf "$dir"
   cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE=$cfg >/dev/null
   grep -q 'CMAKE_CXX_COMPILER:FILEPATH=.*g++-1[3-9]' "$dir/CMakeCache.txt" || { echo "not GCC 13+"; exit 1; }
-  cmake --build "$dir" --parallel "$j" >/dev/null
+  cmake --build "$dir" --parallel "$cj" >/dev/null
   listed=$(ctest --test-dir "$dir" -N)
   for t in "${expected[@]}"; do
     grep -qE "Test +#[0-9]+: $t\$" <<<"$listed" || { echo "MISSING ctest $t in $cfg"; exit 1; }
   done
   echo "== $cfg ($dir): $(grep -c 'Test *#' <<<"$listed") tests listed"
-  out=$(ctest --test-dir "$dir" --output-on-failure --parallel "$j") || { echo "$out"; exit 1; }
+  out=$(ctest --test-dir "$dir" --output-on-failure --parallel "$cj") || { echo "$out"; exit 1; }
   echo "$out" | tail -12
   for t in module.kmod.upstream module.loader.upstream module.noop.upstream module.loader.upstream_fork \
            module.noop.upstream_fork module.loader.rack_fork module.noop.rack_fork module.kmod.upstream_fork \
@@ -129,4 +132,16 @@ for cfg in Debug Release; do
            integration.studio_kit.t3r2.rehearsal; do
     if echo "$out" | grep -qE "[0-9]+ - $t \(Skipped\)"; then echo "SKIPPED required test $t in $cfg"; exit 1; fi
   done
-done
+}
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+if [[ ${LAB_G4P_SERIAL:-0} == 1 ]]; then
+  for cfg in Debug Release; do run_cfg "$cfg" "$j" || exit 1; done
+else
+  half=$(( j > 1 ? j / 2 : 1 ))
+  for cfg in Debug Release; do ( (run_cfg "$cfg" "$half") > "$logs/$cfg.log" 2>&1; echo $? > "$logs/$cfg.rc" ) & done
+  wait
+  rc=0
+  for cfg in Debug Release; do cat "$logs/$cfg.log"; [[ $(cat "$logs/$cfg.rc" 2>/dev/null) == 0 ]] || rc=1; done
+  [[ $rc == 0 ]] || exit 1
+fi
