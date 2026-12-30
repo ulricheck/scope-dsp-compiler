@@ -466,3 +466,25 @@ or SZ conditions are added to any contract.
   overflow would only latch CB7I (as the round 4 draft's CB7S suggests) and stay pending until reset.
 - **Owner action:** reset DSP 3 now; FIXI and FLTOI are latched.
 
+
+## T3 round 6 (D-049), run 2026-12-30 20:58 (OBS)
+
+Kit sha256 7fe2ea7d…, lab_commit 2af0b81, DSP 3 only, run by the owner. Preflight PASS. The installed snd-pulsar tools were at
+57f785d, not the kit pin 739a2a6 (pulsar_boards.py, pulsar_modules.py and pulsard.py differ; preflight only reports this). T0: the
+installed loader's dry link equals the kit's relocation for all 6 modules. Sync-out slots were allocated at 0xC144…0xC154, not
+0xC0E4… as in the rehearsal (driver difference, OBS). Cleanup PASS. T3 ended "RESULT FAIL (23 failures)"; all 23 are record rows
+whose two I7 halves differ, and only in bits 0x0D00000D of ASTAT outputs (AZ, AN, AC and CACC bits), see below.
+
+- **gate_hyst (first sharc-kc module on the card):** 25/25 judged rows equal, as one stateful sequence (state carried across rows).
+  t3_fix 2/2 and t6_ssfrv 8/8 judged rows equal. 35/35 judged in total.
+- **ASTAT halves:** BTST and SSFR write no ALU flag, so the stored ASTAT carries AZ/AN/AC and CACC from code that ran before the
+  module (the OS); they differ between the even and odd sample (low nibble 0x9 vs 0x4). The kit's rule "recorded halves must
+  agree" does not fit ASTAT outputs. Kit defect, not a card fault; the shifter and multiplier bits agree in every pair.
+- **SSFR region (c) (T ∈ {0, −1}, F ≠ 0), 7 rows, both modules:** R equals the DOMAIN_V2 step 4 rule in every row; MU = 0 in ASTAT
+  and MUS stays clear in STKY for every row, including results 0, +1 and −1 LSB; MN = sign of the rounded result.
+- **SSFR ties (b):** ±2.5 → ±2, ±3.5 → ±4, ±0.5 → 0: **round half to even**. Step 4's F > 2³¹ rule would give 3, −3 and −1 for
+  3.5, −2.5 and −0.5, so it is wrong for ties (it was excluded, so no contract result changes).
+- **SSFR (a) −1 × −1:** R = 0x80000000, ASTAT MV = 1, MN = 0. STKY was 0x04000045 at entry of every row (AUS, AOS, MOS already
+  set by earlier modules), so MOS cannot be attributed to this row.
+- **BTST:** all 151 in-domain outputs (17 rows × 9 forms, count 0…127) give SZ = (p > 31 or bit clear), SV = (p > 31), SS = 0, as
+  DOMAIN_V10 §4 states. Negative counts (HV-bitneg): −1 and −128 give SV = 1, SZ = 1, SS = 0.

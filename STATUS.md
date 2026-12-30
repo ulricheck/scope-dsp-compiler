@@ -1635,3 +1635,7 @@ Merged through `integration/g2` into main at this commit.
 - **T3 round 6 kit released (D-049):** sharc-lab-studio-kit-t3r6.tar.gz, sha256 7fe2ea7dd32bcc86b8d565d63099a081934af16437ff097c2816e34a556a4669,
   lab_commit 2af0b81, fork pin 739a2a6. Independent review: no blocking findings; S1-S5 and N1/N2 fixed. Rehearsal: gate_hyst 25/25,
   t3_fix 2/2, t6_ssfrv 8/8 judged (35), 53 recorded (t6_ssfr 22, t6_ssfrv 14, t6_btst 17). DSP 3 only; reset before and after.
+- **T3 round 6 run (2026-12-30 20:58, OBS):** gate_hyst 25/25 on the card (first compiler-made module); 35/35 judged rows equal.
+  SSFR: region (c) follows step 4 with MU = MUS = 0; ties round half to even; BTST flags as DOMAIN_V10 for all 151 outputs. The 23
+  FAILs are record rows of ASTAT outputs whose inherited ALU/CACC bits differ by sample parity (kit rule defect). Installed driver
+  was 57f785d, not the pin. Details: HARDWARE-VALIDATION.md.
