@@ -899,3 +899,12 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   half-written pad words (any byte old or new), which the old value 300 failed; S5 reset steps and a T3 duration
   estimate in the README; N1 ctl_cv is 1.00003 LSB; N2 one 2-sample step per pad mix is exact only for idempotent
   single-word kernels (t3r6_model.IDEMPOTENT; others are refused).
+
+**D-051 · 2026-12-30 · Contract v0.16: SSFR ties and near-zero products, the SZ conditions.**
+- Owner instruction: "yes, start v0.16 and push main after the gate and scan".
+- Evidence: T3 round 6 (HARDWARE-VALIDATION.md). include/lab/DOMAIN_V16.md, contract_v16.hpp, tests/contract_v16.cpp.
+- S1: mul_ssfr regions (b) and (c) lifted; ties round half to even (OBS ±0.5/±2.5/±3.5); mu = 0, sticky unchanged
+  (OBS). (a) stays excluded. C1: Cond::sz (COND 8) / not_sz (COND 24), UM Table 3-4, everywhere eq..gt are
+  accepted except DO UNTIL. F1: sz known only after btst (OBS 151/151); other sz writers leave it unknown.
+- Lanes: decoder (lab::v16::decode), assembler (IF SZ / IF NOT SZ), g21k (asm21k cross-check of the words),
+  machine (lab::v16), oracle (lab.v16ops.v1). Then sharc-kc BTST lowering.
