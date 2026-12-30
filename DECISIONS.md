@@ -882,3 +882,11 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - Safety: reset DSP 3 before and after the run (MOS from row (a)). Rehearsal
   `integration.studio_kit.t3r6.rehearsal`: 35/35 judged rows equal, 53 recorded. Release only after the
   independent review.
+
+**D-050 · 2026-12-30 · sharc-kc register spilling (IR-SUBSET-V13).**
+- Owner instruction: "yes go ahead" (spilling first, as the VCV-on-SCOPE developer's main blocker).
+- Spill slots are module private words with existing contract forms; kernels that fit today stay byte-identical.
+  Proof kernels: 16-stage shift register in one pass, arpeggiator, chord sequencer, a float/int stress kernel.
+- Owner note (same day): kits may use DSP 3 and DSP 4 when a test needs them. The cross-DSP sync-slot plan
+  (module/SYNC-SLOTS.md) is planned as round 7; vos8 driver capacities reported by the developer (28 Pulsar II,
+  18/30 SCOPE SP) are third-party OBS until we have the source or our own run.
