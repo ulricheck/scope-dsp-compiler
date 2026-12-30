@@ -1,0 +1,13 @@
+source	section	index	r_type	r_name	symbol	sclass	scnum	sym_value	field_bits	field	field_s	addend	word	linked_field	link_check	line	text
+p1_imask_abs	seg_sync	5	3	R_ADDR32	_out0	2	0	00000000	31:0	00000000	0	0	117d00000000	0000c010	agree	12	DM(_out0)=IMASK;
+p1_imask_abs	seg_sync	6	3	R_ADDR32	_out0	2	0	00000000	31:0	00000001	1	1	117d00000001	0000c011	agree	13	DM(_out0+1)=IMASK;
+p1_imask_data	seg_sync	4	3	R_ADDR32	_out0	2	0	00000000	31:0	00000000	0	0	af7d00000000	0000c010	agree	11	DM(_out0,I7)=IMASK;
+p1_imask_data	seg_sync	5	3	R_ADDR32	_out0	2	0	00000000	31:0	00000003	3	3	a37d00000003	0000c013	agree	12	DM(_out0+3,I1)=IMASK;
+p1_imaskp_abs	seg_sync	5	3	R_ADDR32	_out0	2	0	00000000	31:0	00000000	0	0	117f00000000	0000c010	agree	12	DM(_out0)=IMASKP;
+p1_imaskp_abs	seg_sync	6	3	R_ADDR32	_out0	2	0	00000000	31:0	00000001	1	1	117f00000001	0000c011	agree	13	DM(_out0+1)=IMASKP;
+p1_imaskp_data	seg_sync	4	3	R_ADDR32	_out0	2	0	00000000	31:0	00000000	0	0	af7f00000000	0000c010	agree	11	DM(_out0,I7)=IMASKP;
+p1_imaskp_data	seg_sync	5	3	R_ADDR32	_out0	2	0	00000000	31:0	00000003	3	3	a37f00000003	0000c013	agree	12	DM(_out0+3,I1)=IMASKP;
+p1_irptl_abs	seg_sync	5	3	R_ADDR32	_out0	2	0	00000000	31:0	00000000	0	0	117900000000	0000c010	agree	12	DM(_out0)=IRPTL;
+p1_irptl_abs	seg_sync	6	3	R_ADDR32	_out0	2	0	00000000	31:0	00000001	1	1	117900000001	0000c011	agree	13	DM(_out0+1)=IRPTL;
+p1_irptl_data	seg_sync	4	3	R_ADDR32	_out0	2	0	00000000	31:0	00000000	0	0	af7900000000	0000c010	agree	11	DM(_out0,I7)=IRPTL;
+p1_irptl_data	seg_sync	5	3	R_ADDR32	_out0	2	0	00000000	31:0	00000003	3	3	a37900000003	0000c013	agree	12	DM(_out0+3,I1)=IRPTL;

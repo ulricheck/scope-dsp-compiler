@@ -1,0 +1,32 @@
+source	line	text	asm21k	word	tr_word	tr_status	class
+c_anchor	6	DM(0xC106)=ASTAT;	ok	117c0000c106	117c0000c106	word	agree
+c_anchor	7	DM(0xC106,I7)=STKY;	ok	af7e0000c106	af7e0000c106	word	agree
+c_anchor	8	DM(0xC106)=STKY;	ok	117e0000c106	117e0000c106	word	agree
+c_anchor	9	DM(0xC106,I0)=ASTAT;	ok	a17c0000c106	a17c0000c106	word	agree
+c_anchor	10	DM(0x1,I7)=ASTAT;	ok	af7c00000001	af7c00000001	word	agree
+c_anchor	11	DM(0x1,I7)=STKY;	ok	af7e00000001	af7e00000001	word	agree
+c_anchor	12	DM(0xC106)=MODE1;	ok	117b0000c106	117b0000c106	word	agree
+c_anchor	13	DM(0xC106,I7)=MODE1;	ok	af7b0000c106	af7b0000c106	word	agree
+c_loads	6	IMASK=DM(0xC106);	ok	107d0000c106	107d0000c106	word	agree
+c_loads	7	IRPTL=DM(0xC106);	ok	10790000c106	10790000c106	word	agree
+c_loads	8	IMASKP=DM(0xC106);	ok	107f0000c106	107f0000c106	word	agree
+c_loads	9	IMASK=DM(0x1,I7);	ok	ae7d00000001	ae7d00000001	word	agree
+c_loads	10	IRPTL=DM(0x1,I7);	ok	ae7900000001	ae7900000001	word	agree
+c_loads	11	IMASKP=DM(0x1,I7);	ok	ae7f00000001	ae7f00000001	word	agree
+c_pm	6	PM(0x1234)=IMASK;	ok	137d00001234	137d00001234	word	agree
+c_pm	7	PM(0x1,I8)=IRPTL;	ok	b17900000001	b17900000001	word	agree
+c_pm	8	PM(0x1,I15)=IMASKP;	ok	bf7f00000001	bf7f00000001	word	agree
+c_spelling	6	dm( 0xC106 ) = imask;	ok	117d0000c106	117d0000c106	word	agree
+c_spelling	7	dm( 0x1 , i7 ) = irptl;	ok	af7900000001	af7900000001	word	agree
+c_spelling	8	dm(0xc106,i0)=imaskp;	ok	a17f0000c106	a17f0000c106	word	agree
+c_ureg_adj	6	DM(0xC106)=USTAT1;	ok	11700000c106	11700000c106	word	agree
+c_ureg_adj	7	DM(0xC106)=MODE2;	ok	117a0000c106	117a0000c106	word	agree
+c_ureg_adj	8	DM(0x1,I7)=USTAT2;	ok	af7100000001	af7100000001	word	agree
+x_irq_addr33	6	DM(0x100000000)=IMASK;	ok	117dffffffff	-	not-in-tr: address outside <addr32>/<addr24> (TR A-63)	ACCEPTED-TR-EXCLUDES
+x_irq_compute	7	DM(0x1,I2)=IRPTL, R1=R2+R3;	reject: %asm21000 - x_irq_compute.is, line 7: Syntax Error DM(0x1,I2)=IRPTL, R1=R2+R3; ------------------------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	uncovered: multifunction form not in checker	agree-reject
+x_irq_cond_abs	7	IF EQ DM(0xC106)=IMASK;	reject: %asm21000 - x_irq_cond_abs.is, line 7: Syntax Error IF EQ DM(0xC106)=IMASK; -----------------------^------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	not-in-tr: T14 has no COND field (TR A-63/A-65/A-73)	agree-reject
+x_irq_cond_i	7	IF NE DM(0x1,I7)=IRPTL;	reject: %asm21000 - x_irq_cond_i.is, line 7: User Error IF NE DM(0x1,I7)=IRPTL; Illegal data file register. No object code or listing file has been produced.	-	-	not-in-tr: Type 4 transfers a dreg R0-R15 only (TR A-35)	agree-reject
+x_irq_i8	7	DM(0x1,I8)=IMASKP;	reject: %asm21000 - x_irq_i8.is, line 7: User Error DM(0x1,I8)=IMASKP; Illegal data memory index register. No object code or listing file has been produced.	-	-	not-in-tr: DM uses DAG1, PM uses DAG2	agree-reject
+x_irq_imaskx	7	DM(0xC106)=IMASKX;	reject: %asm21000 - x_irq_imaskx.is, line 7: Syntax Error DM(0xC106)=IMASKX; -------------------^------ Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-	-	uncovered: register IMASKX	agree-reject
+x_irq_pm_i7	7	PM(0x1,I7)=IMASK;	reject: %asm21000 - x_irq_pm_i7.is, line 7: User Error PM(0x1,I7)=IMASK; Illegal program memory index register. No object code or listing file has been produced.	-	-	not-in-tr: DM uses DAG1, PM uses DAG2	agree-reject
+x_irq_postmod	7	DM(I2,0x1)=IMASKP;	reject: %asm21000 - x_irq_postmod.is, line 7: User Error DM(I2,0x1)=IMASKP; Illegal data file register. No object code or listing file has been produced.	-	-	not-in-tr: Type 4 transfers a dreg R0-R15 only (TR A-35)	agree-reject

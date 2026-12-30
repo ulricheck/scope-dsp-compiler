@@ -634,6 +634,23 @@ TEST: two fresh runs, and all 7 tables are byte-identical.
 - `fields` regenerates fields and departures and re-derives every field of each form row from its text.
 - `findings` pins the words, departures, rejects and relocations.
 
+### R21. D-045 probe-ext P1 IRQ stores through route 2 (main `7b5583a`, 2026-12-30)
+
+**Repro:** `research/g21k/build/assemble_probe_ext_irq.sh <route-2 build> <fresh out dir>` (also in `run_all.sh`):
+`gen_probe_ext_irq.py --check`, `reloc_table.sh … fixtures/probe_ext_irq … fixtures/reloc/link`, `threeway.py`,
+`probe_ext.py`, then a byte comparison with `fixtures/probe_ext_irq_{status,words,relocs,symbols,linked,threeway,fields,departures}.tsv`.
+
+TEST: two fresh runs, all 8 tables byte-identical.
+
+- 22 probes: 15 assembled and linked with 0 warnings, 7 rejected. 111 words, 12 R_ADDR32 `_out0` relocations.
+- Three-way extraction: 111/111 words equal in object, cdump and listing.
+- 87 P1 rows (IMASK, IRPTL, IMASKP × 29): 87/87 equal the TR word, 0 DISAGREE, 0 reserved bits. 23 neighbour
+  rows all agree. Departures: ACCEPTED-TR-EXCLUDES 1 (hex > 2³²−1 saturates), REJECTED-TR-VALID 0.
+
+**Offline CTests** (`tests/check_probe_ext_irq.py`): `research.g21k.probeextirq.{probes,fixture,consistency,fields,findings}`;
+`fixture` exits 77 without `LAB_G21K_BUILD`. `consistency` adds the three-way check; `fields` re-derives each P1
+word from the TR bit layout independently of `tr_check.py`.
+
 ## Uncertainties
 
 - U1. TR figures were read from pdftotext layout, not rendered pages. Field positions agree with g21k and with the earlier rendered-page derivations (GAIN.md), but Type 6 DATAEX (bits 30:27) and Type 19 I (34:32) were inferred from text column alignment. Their agreement with g21k is TEST; their TR reading is HYP.

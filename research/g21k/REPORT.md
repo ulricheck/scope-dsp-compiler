@@ -756,6 +756,43 @@ negative-address check, the TR A-60 24-bit DO range and a Type 7 builder for `IF
 
 Execution of any probe-ext form is **not** evidenced by this lane.
 
+## Probe-ext IRQ stores (D-045, PROBE-EXT.md P1 for IMASK, IRPTL, IMASKP): asm21k OBS encodings (OBS/TEST/DOC, 2026-12-30)
+
+Inputs: main `7b5583a` (`include/lab/PROBE-EXT.md`, P1 extended by D-045); TR Table A-9 (p. A-26), Type 14
+(opcode figure p. A-63) and Type 15 (syntax p. A-65, opcode figure p. A-66; the D-040 section above cites
+A-65 for both), from `pdftotext -layout`. The assembler lane's files were not read, and lab-asm was not run.
+Sources: 22 original probes `fixtures/probe_ext_irq/*.s` written by `build/gen_probe_ext_irq.py`, assembled and
+linked exactly as D-040 (route 2, G4 stub, `_out0` = 0xC010; repro `build/assemble_probe_ext_irq.sh`,
+TEST-RESULTS R21). New: `build/threeway.py` takes every PM word three ways (our COFF reader, g21k `cdump`, the
+a21000 `-l` listing) into `fixtures/probe_ext_irq_threeway.tsv`.
+
+**Result:** 87 P1 form rows (3 registers × (7 Type 14 + 16 Type 15 with I0…I7 at 0x1 and 0xC106 + 6 Type 15
+offsets/symbols)). **All 87 equal the lane's TR encoder and an independent bit assembly in
+`tests/check_probe_ext_irq.py` (0 DISAGREE, no reserved bit). All 111 words agree three ways.**
+
+| Text | asm21k word (OBS) |
+|---|---|
+| `DM(0xC106)=IRPTL;` | `11790000c106` |
+| `DM(0xC106)=IMASK;` | `117d0000c106` |
+| `DM(0xC106)=IMASKP;` | `117f0000c106` |
+| `DM(0x0000C10E)=IRPTL;` / `=IMASK;` / `=IMASKP;` | `11790000c10e` / `117d0000c10e` / `117f0000c10e` |
+| `DM(0x1,I7)=IRPTL;` | `af7900000001` |
+| `DM(0x1,I7)=IMASK;` | `af7d00000001` |
+| `DM(0x1,I7)=IMASKP;` | `af7f00000001` |
+| `DM(_out0)=IMASK;` | object `117d00000000`, R_ADDR32 `_out0`, linked `117d0000c010` |
+
+- UREG (Table A-9, group 0111): IRPTL 0x79, IMASK 0x7D, IMASKP 0x7F. Layout as the D-040 P1 rows: Type 14
+  `11 uu aaaaaaaa`, Type 15 first byte `a1 + 2·a`.
+- Relocation: the 12 symbolic rows carry R_ADDR32, field 31:0, addend in the field; every link_check agrees.
+- Neighbours (all equal to the TR word): the ASTAT/STKY anchors equal `probe_ext_words.tsv` and the MODE1 rows
+  equal `v11_mode1_words.tsv`; the loads (not P1) give D=0 (`IRPTL=DM(0xC106);` `10790000c106`,
+  `IMASK=DM(0x1,I7);` `ae7d00000001`); PM forms give G=1; USTAT1/USTAT2/MODE2 give 0x70/0x71/0x7A; lower case
+  is accepted.
+- Departures: only `DM(0x100000000)=IMASK;` → `117dffffffff` (hex saturation, as D-040). The 7 other
+  negatives are rejected, as the TR excludes them (IF on Type 14/15, I8 with DM, I7 with PM, compute on Type 15,
+  postmodify spelling, `IMASKX`).
+- Not shown: what a store of these registers reads at run time (latch timing, IMASKP nesting); that is hardware.
+
 ## Remaining uncertainty
 
 - Everything rests on A-1 and A-4 (ISA-COMPATIBILITY, last section).
