@@ -1605,3 +1605,9 @@ Merged through `integration/g2` into main at this commit.
 - Lanes: machine bfa3535 (`machine.v15.h1`, `machine.v15.extend` 300000 cases, seed 21065), oracle 18e0312
   (lab.v15ops.v1, pin be2d27d1…, 4012 rows, 803 programs). Rulings R15-1..R15-5, O15-2 (DOMAIN_V15 §1).
 - `integration.v15.ops` PASS; `integration.studio.t3r{3,4run,5run}.flags_v15` PASS (H1 rows predicted).
+
+## 2026-12-30 · Gate speed (owner request)
+- `scripts/g4p.sh` runs Debug and Release concurrently (LAB_JOBS split; `LAB_G4P_SERIAL=1` keeps the old order).
+  Gate runs use LAB_JOBS=24 (the host is shared; never all cores). First run at 32d02ec: 619/619 in both, 282 s
+  wall time (the LAB_JOBS=4 serial gate took about 20–25 min). Failure in either configuration fails the gate
+  (checked for an explicit exit and a set -e failure).
