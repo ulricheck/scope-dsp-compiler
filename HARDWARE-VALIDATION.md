@@ -437,8 +437,32 @@ or SZ conditions are added to any contract.
 - **Written overflowing product (t4_mvw):** ±Inf (round to nearest), MN = sign, MV = 1, MU = MI = 0. MVS was
   already set by t4_mvd, so it is not attributable here. It stays outside the contract (DOMAIN_V14 §3).
 
-## T3 round 5 (D-045): interrupt registers read-only, MVS of a written product — kit released, not run
+## T3 round 5 (D-045): interrupt registers read-only, MVS of a written product — run 2026-12-30 12:18 (OBS)
 - Kit sha256 b56bbb59bb1b11ac80556e3d646548caf23b5c8ea570c02574e9f11320cacd26 (lab_commit 2e2f482), README_T3R5.md.
-- Questions: IMASK/IRPTL/IMASKP/MODE1 during the sync chain (is FLTOI, CB7I masked? does FLTOI latch?), and
-  STKY.MVS after a written overflowing product (HV-mvw-s). Results will be recorded here.
+  Results tarball sha256 36326d3308e2263ad320db0a7a6e1a807dfc5217385386164b091a2eaba23c58. DSP 3 reset before the run.
+- Preflight and T0 PASS (the tool files that differ from the fork pin are the same three as in round 4). T3: all 5
+  modules loaded, ran and unloaded; DSP 3's final status equals its baseline. `RESULT FAIL (2)`: both are t5_mvx
+  ASTAT words whose halves differ only in ALU flags and CACC, which a single-function multiply does not write.
+- **Rows:** 14 in `integration/studio_kit/observed/t3r5-20261230-121854.tsv`; 2 judged (t3_fix, both equal), 12
+  recorded. Every conclusion below is a check in `integration.studio.t3r5run.facts`.
+- **Interrupt state during the sync chain (OBS; before and after the overflows, identical except FLTOI):**
+  - MODE1 = 0x000014FC: IRPTEN = 1 (interrupts globally enabled), NESTM = 0.
+  - IMASK = 0x00020003: only bit 0, RSTI and EP1I (bit 17) are unmasked. **CB7I, FIXI, FLTOI, FLTUI and FLTII are
+    masked** (TR Table E-5). This replaces the DOC-3P assumption every overflow row since round 1 relied on.
+  - IMASKP = 0. EP1I is not latched while the chain runs, which fits the chain running in the EP1I service routine
+    (HYP; a latched bit stays cleared during its own service routine, UM p. 3-44).
+  - IRPTL at the baseline = 0x01000140: IRQ2I and IRQ0I (masked, pending) and **FIXI**, with STKY.AOS set
+    (STKY 0x04000004). Source not attributed: t3_fix's rows and intermediate states do not overflow, and round 4
+    showed AOS clear at the same point, so probably the OS after the reset (HYP).
+  - **FLTOI latches while masked:** IRPTL gains bit 25 at the first overflowing row and keeps it (0x03000140 in
+    t5_post). It would be taken as soon as anything unmasked it, so DSP 3 must be reset after any overflow run.
+- **HV-mvw-s (OBS):** t5_mvw's gate row shows MVS clear (s_out 0x04000004); the first written overflowing product
+  sets MVS (s_out 0x04000084) and leaves MOS, MUS and MIS clear. ASTAT: mn = sign, mv = 1, mu = mi = 0; F9 = ±Inf;
+  the multifunction ALU result F10 = 2.0 is unaffected (all four sign orders, as t4_mvw).
+- **Single-function form (t5_mvx, OBS):** the same multiplier flags in both halves (no overflow: mn = 1 for −6.0;
+  overflow: mn = sign, mv = 1, mu = mi = 0) and ±Inf.
+- **Consequences:** the written overflowing product can be lifted (a v0.15 candidate: result ±Inf, mn = sign,
+  mv = 1, mu = mi = 0, mvs = 1, mus/mis unchanged). HV-cb7's precondition is measured: CB7I is masked, so a CB7
+  overflow would only latch CB7I (as the round 4 draft's CB7S suggests) and stay pending until reset.
+- **Owner action:** reset DSP 3 now; FIXI and FLTOI are latched.
 

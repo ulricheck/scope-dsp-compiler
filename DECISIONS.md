@@ -791,3 +791,7 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   states. Applied: the README now says to reset DSP 3 after the run unconditionally (MVS is set by design, and
   masked interrupts latch, UM p. 3-46), corrects two page citations, and says IRPTL/IMASKP halves may differ;
   the released kit is built at the commit that holds its sources.
+- **Run (2026-12-30 12:18, after a DSP 3 reset):** results in HARDWARE-VALIDATION.md, round 5. The exception and
+  circular-buffer interrupts are masked (IMASK 0x00020003, OBS), FLTOI latches while masked, and a written
+  overflowing product sets MVS. Test `integration.studio.t3r5run.facts`. HV-mvw-s is closed.
+
