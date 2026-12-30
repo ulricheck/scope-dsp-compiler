@@ -52,6 +52,11 @@ above the largest finite F40), under RND32 = 0. v0.14: `unsupported_number`. **v
     refer to; it was implemented by the machine lane since v0.4 (NOTES_V4/V7) but never written out. Example: pc =
     0xFFFFFF, `IF EQ JUMP (PC, 1), F9 = F0 * F4` with EQ false → `bad_address`, 0 steps (not one step to
     0x1000000).
+  - **O15-2 (oracle lane question):** the waiver needs a branch that is *known* to be taken. A nondelayed branch at
+    0xFFFFFF whose condition cannot be decided (a flag it reads is unknown, DOMAIN_V12 §1) is not known to be taken,
+    so the bound applies first: `bad_address`, 0 steps (example: `IF EQ JUMP (PC, -1)` with az unknown). Decoder
+    errors still come before the bound (DOMAIN_V2 step order); an Instruction with invalid fields cannot come from
+    decode, so it never reaches step().
 - **Consumers:** ±Inf is outside N0₄₀, so every later float read of that register is still `unsupported_number`
   (unchanged rule). Integer reads and stores of the register see its bits (a DM store writes r).
 
