@@ -37,6 +37,14 @@ above the largest finite F40), under RND32 = 0. v0.14: `unsupported_number`. **v
 - **Boundary:** exactly the products L8's rule 4 rejects. Products that round to the largest finite F40 stay
   finite (unchanged). The rounding boundary itself is HYP (IEEE 754 round-to-nearest-even to the F40 significand),
   as for L8.
+- **Rulings (2026-12-30, machine lane questions):**
+  - **R15-1:** H1 removes only the rule-4 rejection; the DOMAIN_V8 §5 error order stays binding. A later check of
+    the same instruction still applies (example: `JUMP (PC, -1), F9 = F0 * F4` at pc = 0 with F0 = F4 = 1e38 →
+    `unsupported_state` from the target check, Machine unchanged; v0.14 gave `unsupported_number`).
+  - **R15-2:** if the ALU part of a multifunction is out of domain, the instruction stays `unsupported_number`.
+  - **R15-3:** a product whose destination is an ALU *input* (rxa, rya) but not the ALU destination is written (H1).
+  - **R15-4:** the HYP items of the table are binding contract rules (x = 0, mvs = 1 for every sign order and op,
+    the round-to-nearest-even boundary); their hardware status stays HYP.
 - **Consumers:** ±Inf is outside N0₄₀, so every later float read of that register is still `unsupported_number`
   (unchanged rule). Integer reads and stores of the register see its bits (a DM store writes r).
 
@@ -71,8 +79,9 @@ Unchanged: contract_v15.hpp reuses every lab::v13 type (Op, Instruction, Loop, M
 For every Machine and every instruction:
 - where v0.14 returns anything other than `unsupported_number`, v0.15 returns the same error and the same
   registers, memory, PC, stacks, status and unknown set;
-- where v0.14 returns `unsupported_number`, v0.15 returns the same, **except** in the H1 case, where it returns ok
-  with the state of §1 (no flag in §1 is unknown).
+- where v0.14 returns `unsupported_number`, v0.15 returns the same, **except** in the H1 case: there the product is
+  the §1 value and the instruction continues under the binding error order (R15-1), so v0.15 returns ok with the
+  §1 state, or the error of a later check with the Machine unchanged. No flag in §1 is unknown.
 
 So v0.15 extends v0.14: every v0.14 result that is not `unsupported_number` is unchanged.
 
