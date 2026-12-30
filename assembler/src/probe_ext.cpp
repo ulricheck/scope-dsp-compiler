@@ -1,4 +1,4 @@
-// SHARC Lab assembler lane: encoder of the probe-only forms P1-P5 (include/lab/PROBE-EXT.md, D-040).
+// SHARC Lab assembler lane: encoder of the probe-only forms P1-P5 (include/lab/PROBE-EXT.md, D-040; P1 extended by D-045).
 // Every bit position is cited to the TR rev 2.0 page render; assembler/ENCODING.md (section
 // "Probe-only extension") has the full table. These words are outside every lab contract.
 #include "lab_assembler/probe_ext.hpp"
@@ -54,6 +54,9 @@ unsigned probe_ureg_code(ProbeUreg u) {
     case ProbeUreg::stky: return 0x7E;      // column 0111, row 1110
     case ProbeUreg::curlcntr: return 0x67;  // column 0110, row 0111
     case ProbeUreg::lcntr: return 0x68;     // column 0110, row 1000
+    case ProbeUreg::irptl: return 0x79;     // column 0111, row 1001 (D-045)
+    case ProbeUreg::imask: return 0x7D;     // column 0111, row 1101 (D-045)
+    case ProbeUreg::imaskp: return 0x7F;    // column 0111, row 1111 (D-045)
   }
   return 0x100;  // out of range: never a valid UREG
 }
@@ -64,6 +67,9 @@ const char* probe_ureg_name(ProbeUreg u) {
     case ProbeUreg::stky: return "STKY";
     case ProbeUreg::curlcntr: return "CURLCNTR";
     case ProbeUreg::lcntr: return "LCNTR";
+    case ProbeUreg::irptl: return "IRPTL";
+    case ProbeUreg::imask: return "IMASK";
+    case ProbeUreg::imaskp: return "IMASKP";
   }
   return "?";
 }

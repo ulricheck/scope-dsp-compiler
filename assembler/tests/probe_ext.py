@@ -32,7 +32,8 @@ TR rev 2.0 fields (pages cited in assembler/ENCODING.md, "Probe-only extension")
   Type 7  p. A-42   000 00100 | 39 blank | G 38 = 0 | COND 37-33 = TRUE | I 32-30 | M 29-27 | COMPUTE 22-0 = 0
   Type 3  p. A-34   010 | U 44 = 1 | I 43-41 | M 40-38 | COND 37-33 | G 32 = 0 | D 31 | UREG 30-23 | COMPUTE = 0
   Type 13 p. A-60   000 01110 | TERM 37-33 | RELADDR 23-0
-  UREG (Table A-9 p. A-26): ASTAT 0x7C, STKY 0x7E, CURLCNTR 0x67, LCNTR 0x68; R0-R15 0x00-0x0F.
+  UREG (Table A-9 p. A-26): ASTAT 0x7C, STKY 0x7E, CURLCNTR 0x67, LCNTR 0x68, IRPTL 0x79, IMASK 0x7D,
+  IMASKP 0x7F (the last three since D-045); R0-R15 0x00-0x0F.
   COND/TERM (UM Table 3-4): EQ 0, LT 1, LE 2, NE 16, GE 17, GT 18, TRUE 31.
 
 Python 3.10+, standard library only.
@@ -50,7 +51,8 @@ ASM = sys.argv[2] if len(sys.argv) > 2 else "lab-asm"
 MODE = sys.argv[3] if len(sys.argv) > 3 else "fixture"
 TSV = ROOT / "assembler" / "tests" / "probe_ext_expected.tsv"
 
-UREG = {"ASTAT": 0x7C, "STKY": 0x7E, "CURLCNTR": 0x67, "LCNTR": 0x68}
+UREG = {"ASTAT": 0x7C, "STKY": 0x7E, "CURLCNTR": 0x67, "LCNTR": 0x68,
+        "IRPTL": 0x79, "IMASK": 0x7D, "IMASKP": 0x7F}  # the interrupt registers since D-045 (stores only)
 COND = {"EQ": 0, "NE": 16, "LT": 1, "GE": 17, "LE": 2, "GT": 18}
 CONDS = ["EQ", "NE", "LT", "GE", "LE", "GT"]
 # P2 computes and their COMPUTE fields (single function TR p. B-2, Tables B-1/B-2/B-3/B-6; multifunction p. B-101).
@@ -112,6 +114,9 @@ def rows() -> list[tuple[str, str, int]]:
         for i in range(8):
             d = datas[(i + len(s)) % 8]
             out.append((f"p1i_{s.lower()}_i{i}", f"DM({hexval(d)}, I{i}) = {s};", t15(u, i, d)))
+    # D-045: DM(0x1, I7) = S for the interrupt registers (the T3 round 5 probe texts).
+    for s in ("IRPTL", "IMASK", "IMASKP"):
+        out.append((f"p1x_{s.lower()}_i7", f"DM(0x1, I7) = {s};", t15(UREG[s], 7, 1)))
     # P2: every condition, two computes each, reladdr extremes; plus label forms.
     comps = list(COMPUTE.items())
     rels = [-32, 31, 0, 1, -1, 5, 17, -17, 3, -2, 30, -31]
@@ -256,7 +261,21 @@ def check_obj() -> None:
         p = run(["--probe-ext", "--format", "obj"], f".GLOBAL sync;\n.EXTERN _x;\n{text}\n")
         if p.returncode != 1 or p.stdout:
             fail(f"obj {text!r}: exit {p.returncode}, stdout {p.stdout!r}")
-    print("obj: 10 words, 5 type 3 relocations, rejections")
+    # D-045: the interrupt registers relocate as every other P1 source.
+    src = (".SEGMENT /PM seg_sync;\n.GLOBAL sync;\n.EXTERN _out0;\n"
+           "sync: DM(_out0, I7) = IMASKP;\nDM(_out0 + 2) = IRPTL;\nDM(_out0 - 3, I0) = IMASK;\n.ENDSEG;\n")
+    p = run(["--probe-ext", "--format", "obj"], src)
+    o = json.loads(p.stdout) if p.returncode == 0 else {}
+    if o.get("words") != [f"{w:012x}" for w in (t15(0x7F, 7, 0), t14(0x79, 2), t15(0x7D, 0, -3))]:
+        fail(f"obj D-045 words: exit {p.returncode} {o.get('words')} {p.stderr.strip()}")
+    if o.get("relocs") != [{"word": 0, "type": 3, "symbol": "_out0", "addend": 0},
+                           {"word": 1, "type": 3, "symbol": "_out0", "addend": 2},
+                           {"word": 2, "type": 3, "symbol": "_out0", "addend": -3}]:
+        fail(f"obj D-045 relocs {o.get('relocs')}")
+    p = run(["--format", "obj"], src)
+    if p.returncode != 1 or "store of IMASKP is not in the contract" not in p.stderr:
+        fail(f"obj D-045 without --probe-ext: exit {p.returncode} {p.stderr.strip()!r}")
+    print("obj: 10 words, 5 type 3 relocations, rejections; D-045: 3 words, 3 type 3 relocations")
 
 
 # The pre-D-040 diagnostics (lab-asm built from 27281e1), pinned in full. {s} = the P1 source register.
@@ -274,7 +293,12 @@ PROBE_REJECT = [
     "DM(0x100000000) = ASTAT;", "DM(-1) = STKY;", "DM(0x100000000, I0) = LCNTR;", "DM(-0x80000001, I7) = CURLCNTR;",
     "DM(1, I8) = ASTAT;", "DM(I1, M1) = ASTAT;", "DM(M1, I1) = STKY;", "DM(I1, 2) = LCNTR;", "IF TRUE DM(2, I1) = ASTAT;",
     "IF EQ DM(0x10) = ASTAT;", "ASTAT = DM(0x10);", "STKY = DM(0x1, I1);", "PM(0x10) = ASTAT;", "DM(0x10) = MODE2;",
-    "DM(0x10) = IMASK;", "DM(0x10) = USTAT1;", "R0 = ASTAT;",
+    "DM(0x10) = USTAT1;", "DM(0x10) = USTAT2;", "DM(0x1, I7) = PX;", "DM(0x10) = PC;", "DM(0x10) = PCSTK;",
+    "DM(0x1, I7) = LADDR;", "R0 = ASTAT;",
+    # D-045: IRPTL, IMASK, IMASKP are stored only; every load or write stays rejected.
+    "IRPTL = DM(0x10);", "IMASK = DM(0x1, I7);", "IMASKP = DM(I1, M1);", "R0 = IMASK;", "R1 = IRPTL;",
+    "IMASK = R0;", "IRPTL = 0x1;", "IMASKP = MODE1;", "BIT SET IMASK 0x1;", "BIT CLR IRPTL 0x1;",
+    "PM(0x10) = IMASK;", "IF EQ DM(0x10) = IRPTL;", "DM(I1, M1) = IMASKP;",
     "IF EQ JUMP (PC, 32), R1 = R2 + R3;", "IF EQ JUMP (PC, -33), R1 = R2 + R3;", "IF EQ CALL (PC, 3), R1 = R2 + R3;",
     "IF EQ RTS, R1 = R2 + R3;", "IF EQ JUMP (PC, 3) (DB), R1 = R2 + R3;", "IF EQ JUMP 0x9000, R1 = R2 + R3;",
     "IF EQ JUMP (PC, 3), R1 = LSHIFT R2 BY 4;", "IF SV JUMP (PC, 3), R1 = R2 + R3;", "IF AC JUMP (PC, 3), R1 = R2 + R3;",

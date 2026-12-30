@@ -1295,6 +1295,9 @@ Parsed parse_move_or_compute(const std::vector<std::vector<Tok>>& clauses, Cond 
         else if (src.up == "STKY") u = ProbeUreg::stky;
         else if (src.up == "CURLCNTR") u = ProbeUreg::curlcntr;
         else if (src.up == "LCNTR") u = ProbeUreg::lcntr;
+        else if (src.up == "IRPTL") u = ProbeUreg::irptl;  // D-045: stores only, never a write
+        else if (src.up == "IMASK") u = ProbeUreg::imask;
+        else if (src.up == "IMASKP") u = ProbeUreg::imaskp;
         if (u) {
           if (a.kind != DmKind::abs && a.kind != DmKind::t15)
             fail(std::string("--probe-ext P1 stores ") + probe_ureg_name(*u) + " only with DM(<addr32>) = " +

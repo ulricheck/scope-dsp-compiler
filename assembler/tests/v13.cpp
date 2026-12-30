@@ -485,7 +485,7 @@ static void text_mode(std::uint64_t seed, long count) {
   }
 
   // P1 stays probe-only.
-  for (const char* s : {"ASTAT", "STKY", "CURLCNTR", "LCNTR"}) {
+  for (const char* s : {"ASTAT", "STKY", "CURLCNTR", "LCNTR", "IRPTL", "IMASK", "IMASKP"}) {  // the last three: D-045
     text_reject(std::string("DM(0xC106) = ") + s + ";", std::string("store of ") + s + " is not in the contract", false);
     text_reject(std::string("DM(1, I7) = ") + s + ";", std::string("store of ") + s + " is not in the contract", false);
     const la::Program p = asm_src(std::string("DM(1, I7) = ") + s + ";", true);

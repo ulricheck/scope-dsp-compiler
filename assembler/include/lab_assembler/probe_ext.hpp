@@ -19,12 +19,16 @@ enum class ProbeForm {
   do_until,        // P5  DO <label> UNTIL c          Type 13 (TR p. A-60)
 };
 
-// P1 sources, with their universal register codes (TR Table A-9, p. A-26).
+// P1 sources, with their universal register codes (TR Table A-9, p. A-26). IRPTL, IMASK and IMASKP
+// since D-045; P1 only stores them (a probe never writes the interrupt registers).
 enum class ProbeUreg {
   astat,     // 0x7C: bits 7-4 = 0111, bits 3-0 = 1100
   stky,      // 0x7E: 0111 1110
   curlcntr,  // 0x67: 0110 0111
   lcntr,     // 0x68: 0110 1000
+  irptl,     // 0x79: 0111 1001 (D-045)
+  imask,     // 0x7D: 0111 1101 (D-045)
+  imaskp,    // 0x7F: 0111 1111 (D-045)
 };
 
 struct ProbeInstruction {
@@ -52,7 +56,7 @@ Encoded encode_probe(const ProbeInstruction& p);
 
 // The UREG code of a P1 source (TR Table A-9, p. A-26).
 unsigned probe_ureg_code(ProbeUreg u);
-const char* probe_ureg_name(ProbeUreg u);  // "ASTAT", "STKY", "CURLCNTR", "LCNTR"
+const char* probe_ureg_name(ProbeUreg u);  // "ASTAT", "STKY", "CURLCNTR", "LCNTR", "IRPTL", "IMASK", "IMASKP"
 const char* probe_form_name(ProbeForm f);  // "P1-abs", "P1-i", "P2", "P3", "P4", "P5"
 
 }  // namespace lab::assembler

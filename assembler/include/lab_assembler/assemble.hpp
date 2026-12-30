@@ -40,7 +40,8 @@ struct Options {
   bool keep_going = false;
   // Probe-only extension (include/lab/PROBE-EXT.md, D-040; lab-asm --probe-ext). Contract v0.13 (D-042)
   // admits P2-P5 as ordinary forms, so the option now only adds P1 (stores of ASTAT, STKY, CURLCNTR,
-  // LCNTR) and the DO UNTIL loops with a body shorter than 3 instructions (DOMAIN_V13 B4 rejects them).
+  // LCNTR, and since D-045 IRPTL, IMASK, IMASKP) and the DO UNTIL loops with a body shorter than 3
+  // instructions (DOMAIN_V13 B4 rejects them).
   // Every statement accepted without the option assembles to the same word with it.
   bool probe_ext = false;
 };
