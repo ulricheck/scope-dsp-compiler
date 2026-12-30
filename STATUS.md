@@ -1632,3 +1632,6 @@ Merged through `integration/g2` into main at this commit.
   directory, asm21k fixtures or kit tools (OBS, owner run). D-048 sync outputs: module 87df506 merged (see DECISIONS D-048).
 - **D-048 compiler (llvm 25a77ce) merged:** IR-SUBSET-V12: loads through chosen slot pointers, constant stores, mul by constant (NAF
   shift/add). Kernels chooser, step_seq, mul_const on lab::v10, bit-exact with the IR interpreter.
+- **T3 round 6 kit released (D-049):** sharc-lab-studio-kit-t3r6.tar.gz, sha256 7fe2ea7dd32bcc86b8d565d63099a081934af16437ff097c2816e34a556a4669,
+  lab_commit 2af0b81, fork pin 739a2a6. Independent review: no blocking findings; S1-S5 and N1/N2 fixed. Rehearsal: gate_hyst 25/25,
+  t3_fix 2/2, t6_ssfrv 8/8 judged (35), 53 recorded (t6_ssfr 22, t6_ssfrv 14, t6_btst 17). DSP 3 only; reset before and after.
