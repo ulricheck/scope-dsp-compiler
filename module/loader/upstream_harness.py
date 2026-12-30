@@ -26,7 +26,7 @@ The OS image is a synthetic stub built by our own writer (loader/os_stub.py).
 
 Modes:
   link MODULE.dsp       load + connect + unload; compares with reimpl_check.py
-  kmod MODULE.dsp WORK [--pm-base A] [--dm-base A] [--dsp N] [--input inputN=ADDR ...]
+  kmod MODULE.dsp WORK [--pm-base A] [--dm-base A] [--dsp N] [--input inputN=ADDR ...] [--shared-outputs S]
                         G4 kernel module: load vs reimpl, linked image vs reimpl link_image,
                         check_code, unload (used by module.kmod.upstream and link_image.py)
   disasm WORDS...       sharc_dis text for 48-bit words (one per line)
@@ -277,9 +277,10 @@ def _reserve_below(heap, want):
 
 
 def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=None, inputs=None,
-                   dsp: int = 1) -> tuple[dict, dict]:
+                   dsp: int = 1, shared=None) -> tuple[dict, dict]:
     """Upstream host-only load at a placement + link_input + alloc_sync_output; the same image
-    fields as reimpl_check.link_image. Returns (image, extra) where extra holds ops and heap facts."""
+    fields as reimpl_check.link_image. Returns (image, extra) where extra holds ops and heap facts.
+    shared: outputs that get a slot (None = all, ascending); the others keep their own word."""
     inputs = dict(inputs or {})
     empty = tempfile.mkdtemp(prefix="nolib_", dir=work)       # no .ol libraries on this DSP
     d = pm.PlutoDsp(stub, dsp, dsp_dir=empty)
@@ -298,11 +299,11 @@ def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=
     cops = []
     for i in sorted(inputs):
         cops += d.link_input(mod, i, inputs[i])
-    slots = []
-    for j in range(mod.cls.numSyncOut):
-        slot, sops = d.alloc_sync_output(mod, j)
-        slots.append(slot)
+    for j in (range(mod.cls.numSyncOut) if shared is None else sorted(shared)):
+        _, sops = d.alloc_sync_output(mod, j)
         cops += sops
+    slots = [mod.sync_slots[j] if mod.sync_slots[j] >= 0 else mod.seg_mod + mod.cls.off_sync_out(j)
+             for j in range(mod.cls.numSyncOut)]
     sync_addr, sync_bytes = code[0][2], code[0][3]
     words = [int.from_bytes(sync_bytes[i:i + 6], "big") for i in range(0, len(sync_bytes), 6)]
     words = apply_patches(sync_addr, words, ops + cops)
@@ -338,14 +339,18 @@ def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=
 
 
 def _image_args(argv):
-    """[--pm-base A] [--dm-base A] [--dsp N] [--input inputN=ADDR ...]"""
-    kw = {"pm_base": None, "dm_base": None, "inputs": {}, "dsp": 1}
+    """[--pm-base A] [--dm-base A] [--dsp N] [--input inputN=ADDR ...] [--shared-outputs all|none|J,K..]"""
+    kw = {"pm_base": None, "dm_base": None, "inputs": {}, "dsp": 1, "shared": None}
     it = iter(argv)
     for a in it:
         if a in ("--pm-base", "--dm-base"):
             kw[a[2:].replace("-", "_")] = int(next(it), 0)
         elif a == "--dsp":
             kw["dsp"] = int(next(it), 0)
+        elif a == "--shared-outputs":
+            sys.path.insert(0, HERE)
+            import reimpl_check
+            kw["shared"] = reimpl_check.parse_shared(next(it))
         elif a == "--input":
             k, _, v = next(it).partition("=")
             m = re.fullmatch(r"input(\d+)", k)

@@ -148,3 +148,13 @@ if(TARGET lab-asm AND TARGET lab_decoder)
                    --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin 6a1f116)
   set_tests_properties(module.kmod.mode1_link3 module.kmod.mode1_link3_fork PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 endif()
+
+# ---- cross-DSP sync-output slots (SYNC-SLOTS.md, D-048): synthetic modules with N sync outputs -------------
+foreach(_c IN ITEMS capacity full local shared dsp5 cli)
+  add_test(NAME module.syncslots.${_c}
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_sync_slots.py ${_c} --work ${_mod_out}/t_syncslots.${_c})
+endforeach()
+add_test(NAME module.syncslots.fork
+         COMMAND ${_mod_py} ${_mod_dir}/tests/test_sync_slots.py fork --work ${_mod_out}/t_syncslots.fork
+                 --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}")
+set_tests_properties(module.syncslots.fork PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)

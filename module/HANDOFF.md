@@ -1,5 +1,30 @@
 # HANDOFF: module lane
 
+## D-048: cross-DSP sync-output slots ("sync block full" with 17 sync outputs)
+
+- Branch `lab/module`, fast-forwarded to main `7c394c9` (from `12df7b2`). Paths changed (only `module/`):
+  new `SYNC-SLOTS.md`, new `tests/test_sync_slots.py`, `loader/reimpl_check.py`, `loader/link_image.py`,
+  `loader/upstream_harness.py`, `CMakeLists.txt`, this file.
+- **Answer** (SYNC-SLOTS.md): our `link_image` gave every sync output a slot. The driver (fork 739a2a6 =
+  pin 6a1f116 `pulsar_modules.py` :797-835) allocates one only for an output read on another DSP or by the
+  PC. Other outputs keep their own seg_mod word. Constants, 2-word slots, boot count 3 and the limit were
+  read correctly: the fork holds **12** cross-DSP sync outputs per DSP on DSPs 0-4 and **236** on DSP 5
+  (DOC-3P + TEST). The fork really refuses a 13th: it does not implement moving neighbour blocks. The
+  original SCOPE software does move them (DOC-3P [C]; board-wide capacity of about 299 slots is HYP-S1).
+  Catalogue `sync` = pad type bit 0xC000, not a slot request (OBS-cat aggregates only).
+- **Fix**: `link_image(shared=...)` / `link_image.py --shared-outputs all|none|J,K,..` (both loaders;
+  harness `kmod --shared-outputs`). The default `all` is unchanged (worst case), so all existing images are
+  identical. The refusal message now names the count and the capacity.
+- **Tests**: `module.syncslots.{capacity,full,local,shared,dsp5,cli}` (synthetic 4/17/64/236/237-output
+  modules) and `module.syncslots.fork` (skip 77 without `LAB_SNDPULSAR_FORK_DIR`; passed by hand against
+  `studio/fork` 6a1f116).
+- **For the coordinator**: integration kit callers (`integration/studio_kit/v11run.py`, `mock_pulsard.py`,
+  `integration/g4_exec.py`) use the default `all`. They should pass the outputs the plan wires across
+  DSPs. `scripts/g4p.sh` could add the `module.syncslots.*` names.
+- **Uncertainty / next check**: nothing has been run on a card. A silent plan (so17 on DSP 3, 12 then 13
+  wires to DSP 4, read-only DM read of 0xC0E0..0xC0FF) is in SYNC-SLOTS.md, and needs owner approval.
+  `tcb_limit` is valid for Pulsar II only (last DSP 5).
+
 ## T3 round 3: flow cycle model for the probe-only forms P1-P5 (D-040)
 
 - Branch `lab/module`, fast-forwarded to coord/t3r3 `9a2e675` (from `e58b384`). Paths changed (only `module/`):

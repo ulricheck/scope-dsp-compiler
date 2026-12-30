@@ -313,7 +313,33 @@ TCB_COUNT_BOOT = 3                                               # :384 (tcb_cou
 
 
 def tcb_limit(dsp: int) -> int:                                  # :710-715
+    """Pulsar II only: DSP 5 is the last DSP (fork 739a2a6 tcb_base_limit, pulsar_modules.py:752-757)."""
     return SYNCPC_LIMIT if dsp == 5 else os_stub.COMM_BASE + os_stub.TCB_SPAN * (dsp + 1)
+
+
+def sync_slot_capacity(dsp: int) -> int:
+    """Cross-DSP sync-out slots a DSP's block can hold after boot (alloc_sync_output's test, fork
+    pulsar_modules.py:739-741): 12 on DSPs 0-4, 236 on DSP 5. See module/SYNC-SLOTS.md."""
+    base, count = os_stub.COMM_BASE + os_stub.TCB_SPAN * dsp, TCB_COUNT_BOOT
+    while base + 2 * (count + 1) + 1 < tcb_limit(dsp):
+        count += 1
+    return count - TCB_COUNT_BOOT
+
+
+def parse_shared(spec: str | None, num_s: int | None = None) -> list[int] | None:
+    """--shared-outputs: `all` (None), `none` ([]) or a comma list of output indices."""
+    if spec is None or spec == "all":
+        return None
+    if spec == "none":
+        return []
+    out = []
+    for t in spec.split(","):
+        if not re.fullmatch(r"0|[1-9]\d*", t):
+            raise ValueError(f"--shared-outputs: {t!r} is not an output index")
+        out.append(int(t))
+    if len(set(out)) != len(out):
+        raise ValueError("--shared-outputs: duplicate output index")
+    return out
 
 
 def place(heap: FirstFit, n: int, want: int | None, what: str) -> int:
@@ -329,12 +355,18 @@ def place(heap: FirstFit, n: int, want: int | None, what: str) -> int:
 
 
 def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None,
-               inputs: dict[int, int] | None = None, dsp: int = os_stub.DSP_INDEX) -> dict:
-    """Load host-only at a placement, link inputs, allocate every sync-out slot; return the image.
+               inputs: dict[int, int] | None = None, dsp: int = os_stub.DSP_INDEX,
+               shared: list[int] | None = None) -> dict:
+    """Load host-only at a placement, link inputs, allocate sync-out slots; return the image.
 
     Same semantics as check() (pulsar_modules.py _allocate :496-533, relocate :437-485, link_input
     :716-731, alloc_sync_output :690-708, activation :616-640), for modules with seg_sync and seg_mod
-    only. The input words in seg_mod and every input/sync-out site carry the linked addresses."""
+    only. The input words in seg_mod and every input/sync-out site carry the linked addresses.
+
+    `shared`: the sync outputs that get a slot in the DSP's sync block, in ascending order. The driver
+    allocates one only for an output read on another DSP or by the PC (fork 739a2a6 Rack.connect /
+    share_sync_output, pulsar_modules.py:799-835); any other output keeps its own seg_mod word
+    (_map_syncout :515-521). None (default) = every output, the worst case (module/SYNC-SLOTS.md)."""
     with open(path, "rb") as fh:
         data = fh.read()
     obj = Obj(data)
@@ -365,14 +397,21 @@ def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None
     dm = FirstFit(*DM_HEAP, [os_stub.OS_DM_RESERVED])
     base = {"seg_mod": place(dm, size["seg_mod"], dm_base, "seg_mod"),
             "seg_sync": place(pm, size["seg_sync"], pm_base, "seg_sync")}
-    tcb_base, count = os_stub.COMM_BASE + os_stub.TCB_SPAN * dsp, TCB_COUNT_BOOT
-    slots = []
-    for _ in range(num_s):
-        if tcb_base + 2 * (count + 1) + 1 >= tcb_limit(dsp):
-            raise LoaderReject(f"DSP{dsp}: sync block full")
-        count += 1
-        slots.append(tcb_base - 4 + 2 * count)
     off_sync_out = 5 + 2 * num_a
+    want = list(range(num_s)) if shared is None else sorted(shared)
+    if len(set(want)) != len(want) or any(not 0 <= j < num_s for j in want):
+        raise LoaderReject(f"shared outputs {want} are not distinct indices below numSyncOut {num_s}")
+    if len(want) > sync_slot_capacity(dsp):
+        raise LoaderReject(f"DSP{dsp}: sync block full: {len(want)} of {num_s} sync outputs need a slot, "
+                           f"the block holds {sync_slot_capacity(dsp)}; only outputs read on another DSP "
+                           "need one (--shared-outputs, module/SYNC-SLOTS.md)")
+    tcb_base, count = os_stub.COMM_BASE + os_stub.TCB_SPAN * dsp, TCB_COUNT_BOOT
+    slots = [base["seg_mod"] + off_sync_out + j for j in range(num_s)]   # own word (_map_syncout, slot -1)
+    for j in want:
+        if tcb_base + 2 * (count + 1) + 1 >= tcb_limit(dsp):
+            raise LoaderReject(f"DSP{dsp}: sync block full")       # unreachable after the capacity test
+        count += 1
+        slots[j] = tcb_base - 4 + 2 * count
     sites: dict = {}
 
     def lookup(name):
