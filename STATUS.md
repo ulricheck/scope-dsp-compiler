@@ -1622,3 +1622,9 @@ Merged through `integration/g2` into main at this commit.
   select and branch on any i1, i32/i1 phis); nsw/nuw add/sub; unsigned icmp, umin/umax by sign bias (exhaustive 2³²
   check, `llvm_sharc.v11.bias`). Kernels on lab::v10, bit-exact with the IR interpreter: gate_hyst 20 cycles,
   gate_hyst_f 25, gate_edge 33, clock_div 79. Gate 630/630 at 47468f9, 286 s.
+- **Debian 13 build (studio PC, 2026-12-30):** `scripts/install_deps_debian13.sh` (plus libzstd-dev and zlib1g-dev, found missing there). With
+  Debian's LLVM 18.1.8, 73 llvm_sharc golden tests failed only because the sharc-kc header names the LLVM version. Fixed by llvm 51b3daa:
+  the comparisons ignore just that token (negative tests prove everything else stays byte-exact). The vos-dev reports SEQ 3, a chance clock
+  divider and a quantizer compiling and matching on lab::v10. Open from their feedback: SSFR MU region (card measurement), the pointer-select
+  load (planned in sharc-kc; IR-SUBSET-V11 §7), constant stores, mul by constant as shift-add, the syncCycles length floor (writer option
+  plus card test), and the 12-sync-output-per-DSP model, which the catalogue contradicts (73 modules have more than 12; to investigate).
