@@ -99,4 +99,6 @@ def run(ins, m, unknown):
 
 
 def run_program(S, stop, max_steps):
+    """Programs with ruling R15-5: bad_address before the word when the next pc would be pc + 1 >= 2^24
+    (tests/v13_second.next_is_sequential)."""
     return s13.run_program(S, stop, max_steps, core15)

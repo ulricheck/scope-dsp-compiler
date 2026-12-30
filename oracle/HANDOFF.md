@@ -1795,10 +1795,11 @@ G2 rows, G3 with mus/mis unknown before (they must stay unknown) and mvs unknown
 
 # Oracle handoff (contract v0.15: lab.v15ops.v1)
 
-- Base commit: 71e82bc (main fast-forwarded into lab/oracle: D-046, DOMAIN_V15 with the rulings R15-1…R15-4).
+- Base commit: de21e27 (main fast-forwarded into lab/oracle: D-046, DOMAIN_V15 with the rulings R15-1…R15-5).
 - Paths changed: oracle/ only. New: v15_exact.py, generate_v15.py, v15/ops.json, tests/v15_second.py,
   tests/common_v15.py, tests/test_v15_{exact,repeat,coverage,diff}.py. Modified: v13_exact.py (optional
-  `rules.float_fn`, default v0.13; v0.13 and v0.14 outputs unchanged), CMakeLists.txt (CTest oracle.v15.*),
+  `rules.float_fn`; the R15-5 bound in step(), `sequential_bound`), tests/v13_second.py (R15-5 in step2,
+  `next_is_sequential`); the v0.13 and v0.14 outputs are unchanged, CMakeLists.txt (CTest oracle.v15.*),
   ORACLE.md ("Contract v0.15"), HANDOFF.md.
 - Dependencies: none beyond the Python 3.10+ stdlib.
 - Independence: nothing under machine/ was read or run (lab::v15 not used); no integration/ file was read.
@@ -1814,15 +1815,18 @@ ctest --test-dir build -R '^oracle\.v15\.' --output-on-failure
 
 ## Results (TEST)
 
-- lab.v15ops.v1: oracle/v15/ops.json, 4012 rows and 768 programs, seed 21515, count 512,
-  sha256 bd649063e61ac80e528da03e1aa7d474cb52cf4d47023926e1b24f27ef035d98 (byte-identical under 3.11 and 3.12).
+- lab.v15ops.v1: oracle/v15/ops.json, 4012 rows and 803 programs, seed 21515, count 512,
+  sha256 c3e8c79bc64e677896a83ce3bc240ef933317a763e352d3613d7560b1ef61f15 (byte-identical under 3.11 and 3.12).
 - Rows: hand 27; H1 pos 791, neg 789; bound finite 78, overflow 78, tie 16; C 60; nc 404; v14 slice 1257
   (45 changed, all H1: v14 tags draw 19, nc:overflow_written 18, v13:nc:overflow_written 2, v13:draw 2, hand 1,
   nc:mul_f32 1, v13:hand 1, v13:v12:L8:notlifted 1; 1212 unchanged sample); draw 512.
-- Programs: v14 666 (none changes), H 102 (H:r15_1 45, b1 36, line 18, rnd32_1 1, loop 1, until 1).
+- Programs: v14 666 (none changes), H 137 (H:r15_5 35, H:r15_1 45, b1 36, line 18, rnd32_1 1, loop 1, until 1).
+- R15-5: integration.v15.ops programs 740, 743, 746 (IF EQ false JUMP (PC, 1) at 0xFFFFFF) now give
+  bad_address, 0 steps, pc 0xFFFFFF, state unchanged. Applying the bound in v13_exact.step changes none of the
+  623 v0.13 or 666 v0.14 programs (hashes unchanged); v0.4–v0.12 have no affected step (ORACLE.md R15-5).
 - Both derivations agree on every row and program; the diff set is exactly the H1 rows (v0.14
   unsupported_number → ok with ±Inf).
-- CTest: oracle.v15.exact (8 cases), .repeat (7), .coverage (8), .diff (3); all pass. Full suite `LAB_JOBS=4 bash scripts/test.sh`: 100% tests passed, 0 failed out of 613.
+- CTest: oracle.v15.exact (9 cases), .repeat (7), .coverage (9), .diff (3); all pass. Full suite `LAB_JOBS=4 bash scripts/test.sh` (main de21e27): 618 of 619 pass; the one failure is integration.v15.ops, whose coordinator-owned pin in integration/g3v13.py is still bd649063… (the new pin is c3e8c79b…).
 
 ## Evidence
 
@@ -1834,11 +1838,14 @@ ctest --test-dir build -R '^oracle\.v15\.' --output-on-failure
 
 ## Uncertainty
 
-- The coordinator rulings R15-1…R15-4 (DOMAIN_V15 §1, main 71e82bc) arrived during the work; nothing in this
-  oracle contradicts them. R15-2/R15-3/R15-4 matched the first reading; R15-1 needed no model change (the
-  Type 9 compute is applied to a copy before the target check), only the added `H:r15_1` programs.
-- Pass-through of pc off the end for a not-taken word at 0xFFFFFF (pc 0x1000000, step_limit) is the existing
-  v0.13 behaviour, unchanged here.
+- The rulings R15-1…R15-5 (DOMAIN_V15 §1) arrived during the work; nothing in this oracle contradicts them.
+  R15-1 needed no model change (the Type 9 compute is applied to a copy before the target check). R15-5 changed
+  the step model (bad_address before execute at pc = 0xFFFFFF); the first commit (2285c68) gave step_limit,
+  1 step, pc 0x1000000 for three programs.
+- O15-2 (question for the coordinator): R15-5 does not say how a nondelayed jump at 0xFFFFFF is judged when its
+  condition cannot be decided (an unknown flag) or its fields are invalid. The oracle lets the jump's own checks
+  decide. Minimal example: pc = 0xFFFFFF, `IF EQ JUMP (PC, -1)`, AZ unknown → `unsupported_state` (cond_unknown),
+  0 steps; the alternative would be `bad_address`.
 
 ## Blockers
 

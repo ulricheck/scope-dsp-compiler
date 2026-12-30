@@ -1993,7 +1993,7 @@ Seed 21414, count 512 (recorded here, in HANDOFF.md and in tests/common_v14.py).
 
 ## Contract v0.15 (D-046): H1, the written overflowing product (`lab.v15ops.v1`)
 
-Binding semantics: include/lab/DOMAIN_V15.md (main 71e82bc, with the rulings R15-1…R15-4). No file under machine/ was read and the lab machine
+Binding semantics: include/lab/DOMAIN_V15.md (main de21e27, with the rulings R15-1…R15-5). No file under machine/ was read and the lab machine
 was not run. Nothing from integration/ was read for v0.15 (the OBS values are the ones DOMAIN_V15 §1 lists).
 
 ### Files
@@ -2014,7 +2014,7 @@ oracle.v15.repeat).
 
 ~~~bash
 python3 -I -B oracle/generate_v15.py --seed 21515 --count 512 | sha256sum
-# bd649063e61ac80e528da03e1aa7d474cb52cf4d47023926e1b24f27ef035d98  (4012 rows, 768 programs)
+# c3e8c79bc64e677896a83ce3bc240ef933317a763e352d3613d7560b1ef61f15  (4012 rows, 803 programs)
 ~~~
 
 ### Format
@@ -2041,7 +2041,9 @@ per v0.14 row in file order); `draw` (count rows, SplitMix64(seed ^ 0x5631350000
 overflowing mul_f32, overflowing mf_mul_* written or discarded, near-boundary products, and the v0.14 draw
 kinds).
 
-Programs: `v14:<tag>` (all 666 lab.v14ops.v1 programs under v0.15; none changes) and `H:*` (102: `H:r15_1`
+Programs: `v14:<tag>` (all 666 lab.v14ops.v1 programs under v0.15; none changes) and `H:*` (137: `H:r15_5:*` (35: words at pc = 0xFFFFFF (nop, mul_f32, pass_i32, a DM store, a float
+read, JUMP not taken / delayed / taken / with an H1 compute) under three prior states, delay slots 2 and 1, a
+counter loop ending at 0xFFFFFF, a straight line into 0xFFFFFF: R15-5); `H:r15_1`
 (45: JUMP (PC, d) with an H1 compute (mul_f32, mf_mul_add, mf_mul_addsub), always / true / false, targets −1,
 −32, 2²⁴ and 2²⁴ + 29 out of range and one in range: R15-1); IF cond JUMP
 with mul_f32, a written and a discarded mf_mul_add as the compute; a straight line mul_f32 → DM store of −Inf →
@@ -2064,6 +2066,17 @@ already read the text the same way except that it had no R15-1 rows.
   (V5), so the ALU part sees the old value (rows `H1:*` with rn = 8, 12; also rn = 0, 4).
 - R15-4 (HYP items binding): x = 0, mvs = 1 for every sign order and op, the round-to-nearest-even boundary
   (rows `bound:*`, the tie rounds to 2¹²⁸).
+- R15-5 (the sequential bound, since v0.4): v13_exact.step (so v0.13, v0.14 and v0.15) returns `bad_address`,
+  Machine unchanged, before the word's own checks when the next pc would be pc + 1 ≥ 2²⁴; waived in the last
+  delay slot, for a taken nondelayed jump_pc6 outside a slot (condition on the status before the word) and at the
+  innermost loop end (the DOMAIN_V7 loop rule, checked after the step as before). The second method
+  (tests/v13_second.next_is_sequential) decides the same from the state before the word. All 623 v0.13 and 666
+  v0.14 programs give the same result with and without the bound (their pinned hashes are unchanged), and the
+  v0.4–v0.12 oracles have no step() at pc = 0xFFFFFF outside a loop end (v6/v7 `next.pc` = 2²⁴ rows describe
+  execute(), as DOMAIN_V6 §3 says), so no earlier output changes.
+- O15-2 (reading, R15-5): a nondelayed jump_pc6 at 0xFFFFFF whose fields are invalid (imm ≥ 64, an invalid ELSE
+  form) or whose condition cannot be decided (an unknown flag) is not judged by the bound; the jump's own checks
+  decide (rows `H:r15_5:top` with az unknown: `unsupported_state`).
 - O15-1 (the H1 case): exactly the products v12's rule 4 rejects with both operands nonzero N0₄₀ values; an
   operand outside N0₄₀ (including ±Inf and −0) or a tiny product is not H1 and is unchanged.
 
@@ -2071,13 +2084,13 @@ already read the text the same way except that it had no R15-1 rows.
 
 - oracle.v15.exact: format, hand rows, every row and program equals the second method, programs re-run, six
   mutations of the second method (H1 off, X = 0xFF, mvs left alone, mn from one operand, mos set, af of
-  mul_f32 toggled) are caught.
+  mul_f32 toggled) and the second method without R15-5 are caught.
 - oracle.v15.repeat: pinned hash and counts, committed file, python3.10 / 3.11 / 3.12 when installed, Python
   3.10 grammar, seeds, prefix, the v0.14 hash and committed oracle/v14/ops.json unchanged, bad arguments.
 - oracle.v15.coverage: §4 recomputed from the inputs (H1 table per op, sign pair and prior mvs/mus/mis/mos 0, 1,
   unknown; the ALU part equal to v14_exact with the product discarded; the boundary by exact Fraction arithmetic
   with an own RN₃₂, straddling pairs, the tie, the largest finite F40 reached; discarded still G3; RND32 = 1
-  rejected; consumers in rows and programs), nc and C rows equal v14_exact, the regression sample covers every
+  rejected; consumers in rows and programs; R15-1 against v14_exact; R15-5 at pc = 0xFFFFFF), nc and C rows equal v14_exact, the regression sample covers every
   v0.14 tag.
 - oracle.v15.diff: §5 against the committed oracle/v14/ops.json: rows and programs differ only where v0.14
   returns `unsupported_number` on an H1 instruction; every changed v0.14 row (found with the second method) is

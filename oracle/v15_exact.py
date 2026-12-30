@@ -14,6 +14,8 @@ unsupported_number. v0.15:
   by the product. An ALU part outside the domain still rejects the
   instruction (unsupported_number).
 - RND32 = 1: unchanged (unsupported_number). A discarded product: G3, unchanged.
+Programs: ruling R15-5 (step() returns bad_address before execute() when the
+next pc would be the sequential pc + 1 >= 2^24; v13_exact.sequential_bound).
 Everything else is v0.14 (section 5). Consumers need no change: +-Inf is
 outside N0_40, so v11.value40 rejects every later float read; integer reads and
 DM stores see the bits.
@@ -102,6 +104,7 @@ def execute(ins, m):
 
 
 def step(M):
+    """v13_exact.step with this execute (it applies ruling R15-5, the sequential address bound before execute())."""
     return v13.step(M, execute)
 
 

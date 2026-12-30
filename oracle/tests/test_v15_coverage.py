@@ -236,12 +236,55 @@ class CoverageV15(unittest.TestCase):
                 self.assertIn(p["state_out"]["r"][9], ("7f800000", "ff800000"), p)
                 self.assertEqual(e14, "unsupported_number", p)
                 n["in_range"] += 1
+            elif pc == 0xFFFFFF:                                   # R15-5: the sequential pc would be 2^24
+                self.assertEqual((p["status"], p["steps"], p["state_out"]), ("bad_address", 0, p["state_in"]), p)
+                n["not_taken_top"] += 1
             else:
                 self.assertEqual(p["state_out"]["r"][9], p["state_in"]["r"][9], p)
                 n["not_taken"] += 1
         self.assertGreaterEqual(n["order"], 20)
         self.assertGreater(n["in_range"], 0)
         self.assertGreater(n["not_taken"], 0)
+        self.assertEqual(n["not_taken_top"], 3)
+
+    def test_r15_5_sequential_bound(self):
+        """R15-5: at pc = 0xFFFFFF, step() returns bad_address with 0 steps and the Machine unchanged unless the
+        next pc is not sequential: a taken nondelayed jump outside a slot, the last delay slot, a loop-back."""
+        n = collections.Counter()
+        for p in self.progs:
+            if not p["tag"].startswith("H:r15_5"):
+                continue
+            s = p["state_in"]
+            w = dict(p["pm"])[s["pc"]] if s["pc"] in dict(p["pm"]) else None
+            if p["tag"] == "H:r15_5:top":
+                st = int(s["status"], 16)
+                jump = w["op"] == "jump_pc6"
+                waived = jump and not w["delayed"] and (w["cond"] == "always" or ("az" not in s["unknown"] and st & 1))
+                if jump and not w["delayed"] and w["cond"] == "eq" and "az" in s["unknown"]:
+                    self.assertEqual((p["status"], p["steps"]), ("unsupported_state", 0), p)   # O15-2
+                    n["undecided"] += 1
+                elif waived:
+                    self.assertEqual((p["steps"], p["state_out"]["pc"]), (1, "fffffe"), p)
+                    n["waived"] += 1
+                else:
+                    self.assertEqual((p["status"], p["steps"], p["state_out"]), ("bad_address", 0, s), p)
+                    n["bound"] += 1
+            elif p["tag"] == "H:r15_5:slot":
+                if s["slots"] == 2:
+                    self.assertEqual((p["status"], p["steps"], p["state_out"]), ("bad_address", 0, s), p)
+                    n["slot2"] += 1
+                else:
+                    self.assertGreaterEqual(p["steps"], 1, p)             # the last slot goes to the target
+                    n["slot1"] += 1
+            else:
+                self.assertEqual(p["status"], "bad_address", p)
+                self.assertEqual(p["pc"], "ffffff", p)
+                n[p["tag"]] += 1
+        self.assertGreaterEqual(n["bound"], 20)
+        for k in ("waived", "undecided", "slot2", "slot1", "H:r15_5:loop", "H:r15_5:line"):
+            self.assertGreater(n[k], 0, k)
+        loop = [p for p in self.progs if p["tag"] == "H:r15_5:loop"][0]
+        self.assertEqual(loop["steps"], 4)                                # two passes; the exit is bad_address
 
     def test_unchanged_neighbours(self):
         """C:* and nc:* rows equal v0.14 (v14_exact) exactly (incl. the ALU part outside the domain)."""
