@@ -423,3 +423,21 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
   - `tr_check.py` misses IF on Type 14. `probe_ext.py` covers this, and the gap is noted in REPORT.
 - **Blockers:** none. No disagreement between asm21k and the TR, so nothing to stop on.
 - **Next check:** the coordinator diffs lab-asm `--probe-ext` words against `probe_ext_fields.tsv`, using column `linked` for relocated rows. It also checks that lab-asm rejects every `x_` text, including those asm21k accepts.
+
+## D-045 probe-ext P1 IRQ stores (T3 round 5, coordinator): OBS, 2026-12-30
+
+- **Base.** `git merge --ff-only main` (`7b5583a`, "D-045: T3 round 5 plan; PROBE-EXT P1 extended to stores of IMASK, IRPTL, IMASKP") from lab/g21k `8302d7c`.
+- **Inputs:** AGENTS.md, `include/lab/PROBE-EXT.md`, this file; TR Table A-9 p. A-26, Type 14 p. A-63, Type 15 pp. A-65/A-66 (`pdftotext -layout`).
+- **Independence:** `assembler/` was not read and lab-asm was not run (the ASTAT/STKY/MODE1 anchors are compared with this lane's own D-040 and v0.11 asm21k tables).
+- **g21k:** as D-040 (`4a1ac30`, route-2 build `<projects>/sharc-lab-external/g21k/runall/build-m32`, image `sharc-lab-g21k-multilib:1`, `--rm --network none`, no pull). Nothing written into `sharc-lab-external/`.
+- **Paths changed** (all under `research/g21k/`):
+  - new: `build/gen_probe_ext_irq.py`, `fixtures/probe_ext_irq/*.s` (22 probes), `build/assemble_probe_ext_irq.sh`, `build/threeway.py`, `tests/check_probe_ext_irq.py`;
+  - outputs: `fixtures/probe_ext_irq_{status,words,relocs,symbols,linked,threeway,fields,departures}.tsv`. **The fixture is `fixtures/probe_ext_irq_words.tsv`** (same columns as `probe_ext_words.tsv`, 111 rows: 87 P1 form rows, 24 neighbour/negative rows; `form` in `probe_ext_irq_fields.tsv` marks P1 rows `p1`, loads and other neighbours `nbr`);
+  - edited: `CMakeLists.txt` (`research.g21k.probeextirq.{probes,fixture,consistency,fields,findings}`), `build/run_all.sh`, BUILD.md, REPORT.md ("Probe-ext IRQ stores"), TEST-RESULTS.md (R21), this file.
+- **Commands:** `research/g21k/build/assemble_probe_ext_irq.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>` twice: all 8 tables "same". `python3 -B -I research/g21k/tests/check_probe_ext_irq.py . {probes|consistency|fields|findings}` pass; `fixture` passes with `LAB_G21K_BUILD` and exits 77 without. Hand mutations: one listing word in the threeway table (consistency fails), one word in fields (fields fails).
+- **Results:** 87/87 P1 rows equal the TR word (0 DISAGREE, no reserved bit); 111/111 words agree object = cdump = listing; 12/12 R_ADDR32 link_checks agree. Key words: `DM(0xC106)=IRPTL;` `11790000c106`, `=IMASK;` `117d0000c106`, `=IMASKP;` `117f0000c106`; `DM(0x1,I7)=IRPTL;` `af7900000001`, `=IMASK;` `af7d00000001`, `=IMASKP;` `af7f00000001`. One departure: `DM(0x100000000)=IMASK;` saturates to `117dffffffff` (as D-040).
+- **Evidence:** OBS/TEST of asm21k (words, relocations, rejects); DOC: TR field positions and UREG codes. No execution is evidenced.
+- **Uncertainty:** D = 1 for a write is read from DMD/PMD (Table A-5 has no plain D entry), as since v0.9; asm21k agrees. Only route 2 was run. The D-040 docstring of `build/probe_ext.py` cites Type 15 as A-65; its opcode figure is on A-66 (no effect on any word).
+- **Blockers:** none; no disagreement between asm21k and the TR reading.
+- **Next check:** the coordinator diffs lab-asm `--probe-ext` words for these forms against `probe_ext_irq_fields.tsv` (column `linked` for the `_out0` rows) and checks that lab-asm rejects the loads and the `x_irq_*` texts.
+- **`CC=gcc-13 CXX=g++-13 LAB_JOBS=4 bash scripts/test.sh`: 100% passed, 0 failed out of 606**; the only new skip is `research.g21k.probeextirq.fixture` (77, `LAB_G21K_BUILD` unset).

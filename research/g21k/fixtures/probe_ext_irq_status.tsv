@@ -1,0 +1,23 @@
+source	status	warnings	message	link
+c_anchor	ok	0	-	ok
+c_loads	ok	0	-	ok
+c_pm	ok	0	-	ok
+c_spelling	ok	0	-	ok
+c_ureg_adj	ok	0	-	ok
+p1_imask_abs	ok	0	-	ok
+p1_imask_data	ok	0	-	ok
+p1_imask_ireg	ok	0	-	ok
+p1_imaskp_abs	ok	0	-	ok
+p1_imaskp_data	ok	0	-	ok
+p1_imaskp_ireg	ok	0	-	ok
+p1_irptl_abs	ok	0	-	ok
+p1_irptl_data	ok	0	-	ok
+p1_irptl_ireg	ok	0	-	ok
+x_irq_addr33	ok	0	-	ok
+x_irq_compute	reject	1	%asm21000 - x_irq_compute.is, line 7: Syntax Error DM(0x1,I2)=IRPTL, R1=R2+R3; ------------------------^---------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_irq_cond_abs	reject	1	%asm21000 - x_irq_cond_abs.is, line 7: Syntax Error IF EQ DM(0xC106)=IMASK; -----------------------^------- Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_irq_cond_i	reject	1	%asm21000 - x_irq_cond_i.is, line 7: User Error IF NE DM(0x1,I7)=IRPTL; Illegal data file register. No object code or listing file has been produced.	-
+x_irq_i8	reject	1	%asm21000 - x_irq_i8.is, line 7: User Error DM(0x1,I8)=IMASKP; Illegal data memory index register. No object code or listing file has been produced.	-
+x_irq_imaskx	reject	1	%asm21000 - x_irq_imaskx.is, line 7: Syntax Error DM(0xC106)=IMASKX; -------------------^------ Syntax error or missing semicolon at end of previous line. No object code or listing file has been produced.	-
+x_irq_pm_i7	reject	1	%asm21000 - x_irq_pm_i7.is, line 7: User Error PM(0x1,I7)=IMASK; Illegal program memory index register. No object code or listing file has been produced.	-
+x_irq_postmod	reject	1	%asm21000 - x_irq_postmod.is, line 7: User Error DM(I2,0x1)=IMASKP; Illegal data file register. No object code or listing file has been produced.	-
