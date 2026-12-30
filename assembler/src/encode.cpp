@@ -710,6 +710,63 @@ std::optional<lab::v13::Op> op_from_name_v13(const std::string& name) {
   return static_cast<lab::v13::Op>(static_cast<int>(*o));
 }
 
+// ------------------------------------------------------------------------------------------ v0.16
+// Contract v0.16 (DOMAIN_V16 s.2, D-051): lab::v16::Cond = the v0.13 conditions followed by sz (COND 8) and
+// not_sz (COND 24); Op, Dag and the field usage are lab::v13's.
+static_assert(std::is_same_v<lab::v16::Op, lab::v13::Op> && std::is_same_v<lab::v16::Dag, lab::v13::Dag>,
+              "v0.16 reuses the v0.13 Op and Dag");
+static_assert(static_cast<int>(lab::v16::Cond::gt) == static_cast<int>(lab::v13::Cond::gt) &&
+                  static_cast<int>(lab::v16::Cond::sz) == static_cast<int>(lab::v13::Cond::gt) + 1 &&
+                  static_cast<int>(lab::v16::Cond::not_sz) == static_cast<int>(lab::v13::Cond::gt) + 2,
+              "v0.16 Cond extends v0.13 Cond");
+namespace {
+// UM Table 3-4 (p. 3-13: "8 SZ Shifter zero SZ = 1"; p. 3-14: "24 NOT SZ not shifter zero SZ = 0").
+constexpr unsigned kCondSz = 8, kCondNotSz = 24;
+constexpr std::array<const char*, 2> kV16CondNames = {"sz", "not_sz"};
+constexpr u64 kCondMask = u64{0x1F} << 33;  // COND 37-33 (Types 2, 3, 6, 8, 9, 11; TR pp. A-31..A-56)
+}  // namespace
+
+Encoded encode(const lab::v16::Instruction& v) {
+  const int c = static_cast<int>(v.cond);
+  if (c < 0 || c > static_cast<int>(lab::v16::Cond::not_sz)) return fail(EncodeError::bad_cond, "condition value out of range");
+  const bool sz = v.cond == lab::v16::Cond::sz || v.cond == lab::v16::Cond::not_sz;
+  lab::v13::Instruction t{};
+  t.op = v.op; t.rn = v.rn; t.rx = v.rx; t.ry = v.ry; t.ireg = v.ireg; t.imm = v.imm; t.delayed = v.delayed;
+  t.ra = v.ra; t.rs = v.rs; t.rxa = v.rxa; t.rya = v.rya; t.cop = v.cop; t.else_compute = v.else_compute;
+  t.count = v.count; t.mreg = v.mreg; t.dag = v.dag;
+  if (!sz) {
+    t.cond = static_cast<lab::v13::Cond>(c);
+    return encode(t);
+  }
+  // DOMAIN_V16 s.2: the DO UNTIL termination field keeps eq..gt.
+  if (v.op == lab::v13::Op::do_until)
+    return fail(EncodeError::bad_cond, "do_until does not terminate on sz or not_sz (DOMAIN_V16 s.2)");
+  // SZ / NOT SZ are allowed exactly where eq..gt are: encode the eq form, check that its condition sits in
+  // COND 37-33 (the ne form differs from it only there, 0 -> 16), and put 8 or 24 there.
+  t.cond = lab::v13::Cond::eq;
+  const Encoded e = encode(t);
+  if (e.error != EncodeError::ok) return e;
+  t.cond = lab::v13::Cond::ne;
+  const Encoded n = encode(t);
+  if (n.error != EncodeError::ok || (*e.word & kCondMask) != 0 || *n.word != (*e.word | (u64{16} << 33)))
+    return fail(EncodeError::bad_cond, "internal: this op has no COND 37-33 field");
+  return ok((*e.word & ~kCondMask) | (u64{v.cond == lab::v16::Cond::sz ? kCondSz : kCondNotSz} << 33));
+}
+
+const char* cond_name(lab::v16::Cond c) {
+  const int v = static_cast<int>(c);
+  if (v == static_cast<int>(lab::v16::Cond::sz) || v == static_cast<int>(lab::v16::Cond::not_sz))
+    return kV16CondNames[static_cast<std::size_t>(v - static_cast<int>(lab::v16::Cond::sz))];
+  return cond_name(static_cast<Cond>(v));
+}
+std::optional<lab::v16::Cond> cond_from_name_v16(const std::string& name) {
+  if (name == kV16CondNames[0]) return lab::v16::Cond::sz;
+  if (name == kV16CondNames[1]) return lab::v16::Cond::not_sz;
+  const auto c = cond_from_name_v10(name);
+  if (!c) return std::nullopt;
+  return static_cast<lab::v16::Cond>(static_cast<int>(*c));
+}
+
 Encoded encode(const lab::v8::Instruction& v) {
   // Only op needs the v0.8 range: a cop value in the v0.9-only range is not a compute op, so the
   // v9 path rejects it exactly as an out-of-range cop (bad_cop).

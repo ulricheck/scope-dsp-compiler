@@ -763,6 +763,9 @@ struct Parsed {
   // finish() turns them into a lab::v13::Instruction, except a DO UNTIL body shorter than 3 instructions,
   // which is rejected (B4), or kept as a probe-only form with Options::probe_ext.
   std::optional<ProbeInstruction> probe;
+  // Contract v0.16 (Options::contract = 16): the statement's condition is SZ / NOT SZ. The parse used the
+  // stand-in EQ (same acceptance rules, DOMAIN_V16 s.2); finish() puts COND 8 / 24 into the word.
+  std::optional<lab::v16::Cond> cond16;
 };
 
 Cond parse_cond(Cursor& c) {
@@ -1472,7 +1475,7 @@ Parsed parse_probe_do_until(const std::vector<std::vector<Tok>>& clauses, bool e
   return r;
 }
 
-Parsed parse_instruction(const std::vector<Tok>& toks, bool probe = false) {
+Parsed parse_instruction_v15(const std::vector<Tok>& toks, bool probe) {
   if (toks.empty()) fail("empty statement");
   Cursor c(toks);
   Cond cond = Cond::always;
@@ -1512,6 +1515,40 @@ Parsed parse_instruction(const std::vector<Tok>& toks, bool probe = false) {
   if (w == "MODIFY") return parse_probe_modify(clauses, explicit_if);
   if (other.count(w)) fail(clauses[0][0].raw + " is outside the contract");
   return parse_move_or_compute(clauses, cond, explicit_if, probe);
+}
+
+// Contract v0.16 (DOMAIN_V16 s.2): with v16, `IF SZ` / `IF NOT SZ` parse as the stand-in `IF EQ` and set
+// Parsed::cond16; a DO UNTIL termination SZ / NOT SZ is refused. Without v16 the v0.15 parse (and its
+// diagnostics) is unchanged.
+Parsed parse_instruction(const std::vector<Tok>& toks, bool probe = false, bool v16 = false) {
+  if (!v16) return parse_instruction_v15(toks, probe);
+  for (std::size_t k = 0; k + 1 < toks.size(); ++k)
+    if (toks[k].up == "UNTIL" &&
+        (toks[k + 1].up == "SZ" || (toks[k + 1].up == "NOT" && k + 2 < toks.size() && toks[k + 2].up == "SZ")))
+      fail("DO ... UNTIL " + std::string(toks[k + 1].up == "SZ" ? "SZ" : "NOT SZ") +
+           ": the DO UNTIL termination does not take SZ or NOT SZ (DOMAIN_V16 s.2; EQ NE LT GE LE GT only)");
+  std::optional<lab::v16::Cond> c16;
+  std::vector<Tok> t = toks;
+  if (t.size() >= 2 && t[0].up == "IF") {
+    std::size_t n = 0;
+    if (t[1].up == "SZ") {
+      c16 = lab::v16::Cond::sz;
+      n = 1;
+    } else if (t[1].up == "NOT" && t.size() >= 3 && t[2].up == "SZ") {
+      c16 = lab::v16::Cond::not_sz;
+      n = 2;
+    }
+    if (c16) {
+      Tok stand_in = t[1];
+      stand_in.up = "EQ";
+      stand_in.raw = n == 1 ? t[1].raw : t[1].raw + " " + t[2].raw;
+      t.erase(t.begin() + 1, t.begin() + 1 + static_cast<std::ptrdiff_t>(n));
+      t.insert(t.begin() + 1, stand_in);
+    }
+  }
+  Parsed r = parse_instruction_v15(t, probe);
+  r.cond16 = c16;
+  return r;
 }
 
 // ---------------------------------------------------------------- source splitting
@@ -1584,6 +1621,7 @@ std::string normalise(std::string_view s) {
 struct Pending {
   Item item;
   std::optional<Fixup> fix;
+  std::optional<lab::v16::Cond> cond16;
 };
 
 // Item::ins10: the v0.10 view of a v0.11 instruction. The MODE1 stores become op 127, which names no
@@ -1679,8 +1717,47 @@ lab::v13::Instruction v13_of_probe(const ProbeInstruction& p) {
   return r;
 }
 
+// Item::ins16 of a v0.13 instruction (the same values; lab::v16::Cond extends lab::v13::Cond).
+lab::v16::Instruction v16_projection(const lab::v13::Instruction& i) {
+  lab::v16::Instruction r{};
+  r.op = i.op;
+  r.cond = static_cast<lab::v16::Cond>(static_cast<int>(i.cond));
+  r.rn = i.rn; r.rx = i.rx; r.ry = i.ry; r.ireg = i.ireg; r.imm = i.imm; r.delayed = i.delayed;
+  r.ra = i.ra; r.rs = i.rs; r.rxa = i.rxa; r.rya = i.rya;
+  r.cop = i.cop;
+  r.else_compute = i.else_compute; r.count = i.count; r.mreg = i.mreg;
+  r.dag = i.dag;
+  return r;
+}
+
+// Sets Item::ins16 of an encoded contract item. For IF SZ / IF NOT SZ (cond16) the item was parsed and encoded
+// with the stand-in EQ: encode(lab::v16::Instruction) gives the word, which must equal the EQ word with COND
+// 37-33 = 8 / 24; the older views then get op values that name no enumerator.
+void set_v16(Item& it, const std::optional<lab::v16::Cond>& cond16) {
+  lab::v16::Instruction v = v16_projection(it.ins13);
+  if (!cond16) {
+    it.ins16 = v;
+    return;
+  }
+  if (it.ins13.cond != lab::v13::Cond::eq) fail("internal: SZ stand-in condition lost");
+  v.cond = *cond16;
+  const Encoded e = encode(v);
+  if (e.error != EncodeError::ok) fail(std::string("internal encoder rejection (") + to_string(e.error) + "): " + e.reason);
+  const std::uint64_t code = *cond16 == lab::v16::Cond::sz ? 8u : 24u;
+  const std::uint64_t want = (it.word & ~(std::uint64_t{0x1F} << 33)) | (code << 33);
+  if (*e.word != want) fail("internal: encode(v16) " + hex12(*e.word) + " differs from the EQ word with COND " + std::to_string(code));
+  it.word = *e.word;
+  it.ins16 = v;
+  it.ins13 = lab::v13::Instruction{};
+  it.ins13.op = static_cast<lab::v13::Op>(255);
+  it.ins11 = Instruction{};
+  it.ins11.op = static_cast<Op>(255);
+  it.ins10 = v10_projection(it.ins11);
+  it.ins = v9_projection(it.ins11);
+}
+
 void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, const Frame& frame, std::vector<Reloc>* relocs,
-            std::size_t index, bool probe_ext) {
+            std::size_t index, bool probe_ext, const std::optional<lab::v16::Cond>& cond16 = std::nullopt) {
   std::int64_t fix_rel = 0;  // symbol - P of the fixup (DO UNTIL body-length rule)
   if (fix) {
     auto v = lookup(fix->symbol);
@@ -1775,6 +1852,7 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
       it.ins11.op = static_cast<Op>(255);
       it.ins10 = v10_projection(it.ins11);
       it.ins = v9_projection(it.ins11);
+      set_v16(it, cond16);
       return;
     }
   }
@@ -1788,8 +1866,11 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
     it.ins11.op = static_cast<Op>(255);
     it.ins13 = lab::v13::Instruction{};
     it.ins13.op = static_cast<lab::v13::Op>(255);
+    it.ins16 = lab::v16::Instruction{};
+    it.ins16.op = static_cast<lab::v16::Op>(255);
     it.ins10 = v10_projection(it.ins11);
     it.ins = v9_projection(it.ins11);
+    if (cond16) fail("internal: probe-only form with SZ");
     return;
   }
   Encoded e = encode(it.ins11);
@@ -1799,6 +1880,7 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
   it.ins13 = v13_projection(it.ins11);
   it.ins10 = v10_projection(it.ins11);
   it.ins = v9_projection(it.ins11);
+  set_v16(it, cond16);
 }
 
 }  // namespace
@@ -1810,7 +1892,7 @@ std::string hex12(std::uint64_t w) {
 }
 
 Item assemble_statement(std::string_view statement, std::uint32_t addr, const std::map<std::string, std::uint32_t>& labels,
-                        const Frame& frame, bool probe_ext) {
+                        const Frame& frame, bool probe_ext, int contract) {
   Item it;
   it.addr = addr;
   std::string s(statement);
@@ -1818,7 +1900,8 @@ Item assemble_statement(std::string_view statement, std::uint32_t addr, const st
   it.text = normalise(s) + ";";
   try {
     const auto toks = lex(s, 1);
-    Parsed p = parse_instruction(toks, probe_ext);
+    if (contract < 13 || contract > 16) fail("contract " + std::to_string(contract) + " is not one of 13, 14, 15, 16");
+    Parsed p = parse_instruction(toks, probe_ext, contract == 16);
     it.ins11 = p.ins;
     it.probe = p.probe;
     Lookup lookup = [&](const std::string& sym) -> std::optional<std::pair<std::uint32_t, bool>> {
@@ -1828,7 +1911,7 @@ Item assemble_statement(std::string_view statement, std::uint32_t addr, const st
         if (upper(k) == upper(sym)) return std::make_pair(frame.object_style ? 0u : v, true);
       return std::nullopt;
     };
-    finish(it, p.fix, lookup, frame, nullptr, 0, probe_ext);
+    finish(it, p.fix, lookup, frame, nullptr, 0, probe_ext, p.cond16);
   } catch (const AsmError& e) {
     it.ok = false;
     it.word = 0;
@@ -1849,6 +1932,10 @@ Program assemble(std::string_view source, const Options& opt) {
   std::vector<std::pair<std::string, int>> globals;                     // (spelling, line), first per name
   int segments = 0;
   auto error = [&](int line, const std::string& text, const std::string& msg) { prog.errors.push_back({line, text, msg}); };
+  if (opt.contract < 13 || opt.contract > 16) {
+    error(0, "", "contract " + std::to_string(opt.contract) + " is not one of 13, 14, 15, 16");
+    return prog;
+  }
 
   std::string trailing;
   int trailing_line = 1;
@@ -1957,10 +2044,11 @@ Program assemble(std::string_view source, const Options& opt) {
     p.item.line = line;
     p.item.text = text;
     try {
-      Parsed parsed = parse_instruction(body, opt.probe_ext);
+      Parsed parsed = parse_instruction(body, opt.probe_ext, opt.contract == 16);
       p.item.ins11 = parsed.ins;
       p.item.probe = parsed.probe;
       p.fix = parsed.fix;
+      p.cond16 = parsed.cond16;
     } catch (const AsmError& e) {
       p.item.error = e.what();
       error(line, text, e.what());
@@ -2009,7 +2097,7 @@ Program assemble(std::string_view source, const Options& opt) {
     Pending& p = pend[n];
     if (p.item.error.empty()) {
       try {
-        finish(p.item, p.fix, lookup, frame, &prog.relocs, n, opt.probe_ext);
+        finish(p.item, p.fix, lookup, frame, &prog.relocs, n, opt.probe_ext, p.cond16);
       } catch (const AsmError& e) {
         p.item.error = e.what();
         p.item.ok = false;

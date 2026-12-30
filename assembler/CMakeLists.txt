@@ -145,3 +145,35 @@ foreach(_c IN ITEMS fixture corpus cli)
                    ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> ${_c})
 endforeach()
 set_tests_properties(assembler.v13.corpus PROPERTIES SKIP_RETURN_CODE 77)
+
+# Contract v0.16 (D-051, DOMAIN_V16 s.2): the conditions SZ (COND 8) and NOT SZ (COND 24) with Options::contract = 16
+# (lab-asm --contract 16). words: V16_SZ_WORDS.tsv against TR field builds, lab-asm and encode(lab::v16); roundtrip:
+# every row against its IF EQ..GT twins (structure equal except COND) and seeded encode(v16) vs encode(v13);
+# refuse: SZ refused without 16 (unchanged diagnostic), DO UNTIL SZ refused at 16; decode: the EQ twins through
+# lab::v13::decode (SKIP without the decoder); cli/normal: lab-asm formats, --encode, and every repository source
+# unchanged by --contract 13..16.
+add_executable(assembler_v16_test tests/v16.cpp)
+target_link_libraries(assembler_v16_test PRIVATE lab_assembler)
+set_target_properties(assembler_v16_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(assembler_v16_test PRIVATE ${LAB_ASM_WARNINGS})
+foreach(_c IN ITEMS words refuse)
+  add_test(NAME assembler.v16.${_c} COMMAND assembler_v16_test ${_c} ${CMAKE_CURRENT_SOURCE_DIR}/V16_SZ_WORDS.tsv)
+endforeach()
+add_test(NAME assembler.v16.roundtrip
+         COMMAND assembler_v16_test roundtrip ${CMAKE_CURRENT_SOURCE_DIR}/V16_SZ_WORDS.tsv 1616 40000)
+if(_lab_asm_v13_decode)
+  add_executable(assembler_v16_decode_test tests/v16.cpp)
+  target_link_libraries(assembler_v16_decode_test PRIVATE lab_assembler lab_decoder)
+  target_compile_definitions(assembler_v16_decode_test PRIVATE LAB_ASM_V13_DECODE)
+  set_target_properties(assembler_v16_decode_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(assembler_v16_decode_test PRIVATE ${LAB_ASM_WARNINGS})
+  add_test(NAME assembler.v16.decode COMMAND assembler_v16_decode_test decode ${CMAKE_CURRENT_SOURCE_DIR}/V16_SZ_WORDS.tsv)
+else()
+  add_test(NAME assembler.v16.decode COMMAND assembler_v16_test decode ${CMAKE_CURRENT_SOURCE_DIR}/V16_SZ_WORDS.tsv)
+endif()
+set_tests_properties(assembler.v16.decode PROPERTIES SKIP_RETURN_CODE 77)
+foreach(_c IN ITEMS cli normal)
+  add_test(NAME assembler.v16.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/v16.py
+                   ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> ${_c})
+endforeach()

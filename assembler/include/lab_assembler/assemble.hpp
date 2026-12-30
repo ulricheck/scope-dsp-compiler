@@ -14,6 +14,7 @@
 #include "lab/contract_v10.hpp"
 #include "lab/contract_v11.hpp"
 #include "lab/contract_v13.hpp"
+#include "lab/contract_v16.hpp"
 #include "lab_assembler/probe_ext.hpp"
 
 namespace lab::assembler {
@@ -44,6 +45,11 @@ struct Options {
   // instructions (DOMAIN_V13 B4 rejects them).
   // Every statement accepted without the option assembles to the same word with it.
   bool probe_ext = false;
+  // Contract level (lab-asm --contract N, N = 13..16; default 15). 13, 14 and 15 accept the same forms
+  // (lab::v14 / v15 reuse the lab::v13 Instruction). 16 (DOMAIN_V16 s.2, D-051) also accepts the
+  // conditions SZ and NOT SZ wherever EQ..GT are accepted, except the DO UNTIL termination. Every
+  // statement accepted at 15 gives the same word, Item and diagnostic-free result at 16.
+  int contract = 15;
 };
 
 enum class RelocKind {
@@ -82,6 +88,10 @@ struct Item {
   // P2-P5 forms (jump_pc6 IF c + cop, modify, conditional dm_*_post, do_until). A probe-only item holds
   // op 255 (no enumerator).
   lab::v13::Instruction ins13{};
+  // The contract v0.16 instruction (D-051): ins13 with the same values for every v0.13 form; for an
+  // IF SZ / IF NOT SZ statement (Options::contract = 16) the only view that holds the instruction (cond
+  // sz / not_sz); ins13 / ins11 / ins10 / ins then hold op 255 / 255 / 127 / 63. A probe-only item holds op 255.
+  lab::v16::Instruction ins16{};
   // The v0.11 view (D-033). For a v0.13-only form (P2-P5) or a probe-only form it holds op 255, which
   // names no lab::v11::Op enumerator.
   lab::v11::Instruction ins11{};
@@ -123,7 +133,7 @@ Program assemble(std::string_view source, const Options& options = {});
 // plus `labels`. Convenience for tests and probes.
 Item assemble_statement(std::string_view statement, std::uint32_t addr,
                         const std::map<std::string, std::uint32_t>& labels = {},
-                        const Frame& frame = {}, bool probe_ext = false);
+                        const Frame& frame = {}, bool probe_ext = false, int contract = 15);
 
 const char* kind_name(RelocKind k);         // abs24 pcrel24 pcrel6 abs32
 std::string listing(const Program& p);      // "ADDR WORD  line  text" per word, then relocations

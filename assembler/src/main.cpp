@@ -5,13 +5,17 @@
 //   --probe-ext  also accept the probe-only forms of include/lab/PROBE-EXT.md (D-040) in every output
 //                format including obj: P1, and DO UNTIL loops with a body under 3 instructions. P2-P5
 //                are contract v0.13 forms (D-042) and need no option.
+//   --contract N contract level 13, 14, 15 (the default; the three accept the same forms) or 16 (DOMAIN_V16
+//                s.2, D-051: also IF SZ / IF NOT SZ wherever IF EQ..GT is accepted, not DO UNTIL SZ). Without
+//                --contract 16 SZ / NOT SZ are refused with the v0.10 diagnostic, as before.
 //   lab-asm [--probe-ext] --format obj FILE|-  (lab.obj.v1 relocatable object, include/lab/MODULE-PACKAGING.md
 //                                 s.3; --base, --extern and --object are usage errors with it)
 //   lab-asm --encode            (stdin: one logical instruction per line, runner field order
 //                                op cond rn rx ry ireg imm8 delayed ra rs rxa rya cop else count8
 //                                [mreg dag]; the two v0.9 fields are optional, default 0 none;
 //                                ops and cops by their lab::v13 names, e.g. fdep_se_i,
-//                                mode1_store_abs, modify, do_until)
+//                                mode1_store_abs, modify, do_until; with a preceding --contract 16
+//                                also the conds sz and not_sz, encoded as lab::v16)
 //
 // Exit status: 0 on success, 1 if any statement is rejected, 2 on usage errors.
 #include <cstdio>
@@ -32,9 +36,9 @@ namespace {
 
 int usage() {
   std::cerr << "usage: lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going] [--probe-ext]\n"
-               "               [--format listing|words|tsv|relocs] FILE|-\n"
-               "       lab-asm [--keep-going] [--probe-ext] --format obj FILE|-\n"
-               "       lab-asm --encode < fields\n";
+               "               [--contract 13|14|15|16] [--format listing|words|tsv|relocs] FILE|-\n"
+               "       lab-asm [--keep-going] [--probe-ext] [--contract 13|14|15|16] --format obj FILE|-\n"
+               "       lab-asm [--contract 13|14|15|16] --encode < fields\n";
   return 2;
 }
 
@@ -54,7 +58,7 @@ bool parse_field(const std::string& s, unsigned& out, int base = 10) {
   return true;
 }
 
-int encode_mode() {
+int encode_mode(bool v16) {
   std::string line;
   int bad = 0;
   while (std::getline(std::cin, line)) {
@@ -68,7 +72,8 @@ int encode_mode() {
     }
     lab::v13::Instruction i{};  // contract v0.13 (D-042): the v0.11 names plus modify, do_until
     auto op = la::op_from_name_v13(f[0]);
-    auto cond = la::cond_from_name_v11(f[1]);
+    auto cond = la::cond_from_name_v16(f[1]);
+    if (cond && !v16 && (*cond == lab::v16::Cond::sz || *cond == lab::v16::Cond::not_sz)) cond.reset();
     auto cop = la::op_from_name_v13(f[12]);
     unsigned rn, rx, ry, ireg, imm, del, ra, rs, rxa, rya, el, count;
     if (!op || !cond || !cop || !parse_field(f[2], rn) || !parse_field(f[3], rx) || !parse_field(f[4], ry) ||
@@ -79,7 +84,7 @@ int encode_mode() {
       ++bad;
       continue;
     }
-    i.op = *op; i.cond = *cond; i.rn = rn; i.rx = rx; i.ry = ry; i.ireg = ireg; i.imm = imm; i.delayed = del != 0;
+    i.op = *op; i.cond = static_cast<lab::v13::Cond>(static_cast<int>(*cond)); i.rn = rn; i.rx = rx; i.ry = ry; i.ireg = ireg; i.imm = imm; i.delayed = del != 0;
     i.ra = ra; i.rs = rs; i.rxa = rxa; i.rya = rya; i.cop = *cop; i.else_compute = el != 0; i.count = count;
     if (f.size() == 17) {
       unsigned mreg;
@@ -92,7 +97,16 @@ int encode_mode() {
       i.mreg = mreg;
       i.dag = *dag;
     }
-    const la::Encoded e = la::encode(i);
+    la::Encoded e;
+    if (v16) {
+      lab::v16::Instruction j{};
+      j.op = i.op; j.cond = *cond; j.rn = i.rn; j.rx = i.rx; j.ry = i.ry; j.ireg = i.ireg; j.imm = i.imm;
+      j.delayed = i.delayed; j.ra = i.ra; j.rs = i.rs; j.rxa = i.rxa; j.rya = i.rya; j.cop = i.cop;
+      j.else_compute = i.else_compute; j.count = i.count; j.mreg = i.mreg; j.dag = i.dag;
+      e = la::encode(j);
+    } else {
+      e = la::encode(i);
+    }
     if (e.error == la::EncodeError::ok) {
       std::cout << la::hex12(*e.word) << "\n";
     } else {
@@ -111,7 +125,13 @@ int main(int argc, char** argv) {
   bool frame_options = false;  // --base / --extern / --object given
   for (int k = 1; k < argc; ++k) {
     const std::string a = argv[k];
-    if (a == "--encode") return encode_mode();
+    if (a == "--encode") return encode_mode(opt.contract == 16);
+    if (a == "--contract" && k + 1 < argc) {
+      const std::string v = argv[++k];
+      if (v != "13" && v != "14" && v != "15" && v != "16") return usage();
+      opt.contract = std::stoi(v);
+      continue;
+    }
     if (a == "--object") { opt.frame.object_style = true; frame_options = true; continue; }
     if (a == "--keep-going") { opt.keep_going = true; continue; }
     if (a == "--probe-ext") { opt.probe_ext = true; continue; }

@@ -334,6 +334,38 @@ Only P1 stays probe-only. Logical form (`Item::ins13`, contract_v13.hpp field us
   probe_ext): 27 sources accepted without the option, all equal to the asm21k linked words (281 words);
   17 need the option for P1, 8 for a short DO UNTIL, 56 are rejected both ways (`assembler.v13.corpus`).
 
+## Contract v0.16: the conditions SZ and NOT SZ (D-051, include/lab/DOMAIN_V16.md s.2)
+
+- **Selection:** `Options::contract` (lab-asm `--contract N`, N = 13, 14, 15 or 16; default 15). 13, 14 and
+  15 accept the same forms (lab::v14 / v15 reuse the lab::v13 Instruction). Only 16 accepts `IF SZ` and
+  `IF NOT SZ`; without it they are refused with the unchanged v0.10 diagnostic ("condition SZ is outside
+  contract v0.10 ..."). Every other statement gives the same word, Item views and diagnostics at 13..16
+  (`assembler.v16.normal`: every repository source, 3 output modes, 4 values). `--contract` is independent of
+  `--probe-ext`. `lab-asm --contract 16 --encode` (the option before `--encode`) accepts the cond names `sz`
+  and `not_sz` and encodes through `encode(lab::v16::Instruction)`.
+- **Codes (DOC):** COND 37-33 = 8 for SZ, 24 for NOT SZ (UM Table 3-4, p. 3-13 "8 SZ Shifter zero SZ = 1",
+  p. 3-14 "24 NOT SZ not shifter zero SZ = 0"; same order as EQ 0 ... GT 18 already used).
+- **Where:** exactly where IF EQ..GT is accepted: Type 2 compute (ALU, multiplier, shifter, multifunction),
+  Type 6 immediate shift, Type 8 JUMP / CALL absolute and (PC, n) with or without (DB), Type 9 JUMP / CALL
+  (PC, n) with ELSE, Type 9 jump_pc6 with a compute (B1), Type 11 RTS (with (DB) / ELSE), Type 3
+  dm_load_post / dm_store_post (B3). The parse uses the stand-in EQ (so the acceptance rules and every
+  other diagnostic are those of IF EQ) and `finish()` puts 8 / 24 into COND 37-33; the word is cross-checked
+  against `encode(lab::v16::Instruction)`. A form that refuses IF EQ refuses IF SZ (with the IF EQ
+  diagnostic, e.g. Type 14, MODIFY, premodify, NOP).
+- **Not:** the DO UNTIL termination (`DO lbl UNTIL SZ;` / `UNTIL NOT SZ`, also after `LCNTR = n,`):
+  "the DO UNTIL termination does not take SZ or NOT SZ (DOMAIN_V16 s.2 ...)" at 16; at 13..15 the old
+  diagnostics. SV, NOT SV, TF, AC, ... unchanged at 16.
+- **Encoder:** `encode(const lab::v16::Instruction&)`: cond always..gt = `encode(lab::v13)` (word, error and
+  reason identical); sz / not_sz = the eq word with COND 37-33 = 8 / 24, after checking that the eq and ne
+  words differ only there; the eq error otherwise; do_until with sz / not_sz is bad_cond.
+- **Item views:** `Item::ins16` = ins13 with the same values for every v0.13 form. For an SZ item it is the
+  only view (cond sz / not_sz); ins13 / ins11 / ins10 / ins hold op 255 / 255 / 127 / 63. Probe-only items
+  hold ins16.op = 255.
+- **Words:** assembler/V16_SZ_WORDS.tsv (26 rows over every condition field above, 2 negative rows), built
+  from the TR fields in tests/v16.cpp. One row is a TR example with its printed word (TR p. A-39,
+  `IF NOT SZ R3=FEXT R1 BY 8:4;` -> 023008100831, DOC). The asm21k comparison is the g21k lane's (DOMAIN_V16
+  s.2 cross-check, required before integration); not done by this lane.
+
 ## Probe-only extension (`lab-asm --probe-ext`, D-040, include/lab/PROBE-EXT.md)
 
 *Contract v0.13 (section above) admits P2-P5 without the option; the rest of this section is the D-040 text,

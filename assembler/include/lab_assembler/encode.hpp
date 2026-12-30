@@ -11,6 +11,7 @@
 #include "lab/contract_v10.hpp"
 #include "lab/contract_v11.hpp"
 #include "lab/contract_v13.hpp"
+#include "lab/contract_v16.hpp"
 
 namespace lab::assembler {
 
@@ -69,6 +70,13 @@ Encoded encode(const lab::v11::Instruction& ins);
 Encoded encode(const lab::v13::Instruction& ins);
 const char* op_name(lab::v13::Op op);                                   // v0.11 names, "modify", "do_until"
 std::optional<lab::v13::Op> op_from_name_v13(const std::string& name);
+
+// Contract v0.16 (DOMAIN_V16 s.2, D-051): every v0.13 form unchanged (cond always..gt as lab::v13), plus
+// cond = sz (COND 8) / not_sz (COND 24, UM Table 3-4 pp. 3-13..3-15) wherever encode(v13) accepts eq: the
+// eq word with COND 37-33 replaced. do_until with sz / not_sz is bad_cond (the termination keeps eq..gt).
+Encoded encode(const lab::v16::Instruction& ins);
+const char* cond_name(lab::v16::Cond c);                                // v0.11 names, "sz", "not_sz"
+std::optional<lab::v16::Cond> cond_from_name_v16(const std::string& name);
 
 // v0.9 compatibility (integration/v9probe.cpp and older callers): the v0.9 Instruction is copied
 // field for field into a v10 one. An op value outside lab::v9::Op is bad_op, and a cop value outside

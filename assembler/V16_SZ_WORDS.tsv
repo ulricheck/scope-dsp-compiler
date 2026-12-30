@@ -1,0 +1,29 @@
+id	form	text	word
+t2_alu_sz	Type 2 compute (ALU), TR p. A-31	IF SZ R5 = PASS R6;	011000021560
+t2_alu_nsz	Type 2 compute (ALU), TR p. A-31	IF NOT SZ R5 = PASS R6;	013000021560
+t2_sh_sz	Type 2 compute (shifter), TR p. A-31	IF SZ R5 = LSHIFT R6 BY R7;	011000200567
+t2_sh_nsz	Type 2 compute (shifter), TR p. A-31	IF NOT SZ R5 = LSHIFT R6 BY R7;	013000200567
+t6_sz	Type 6 immediate shift, TR p. A-39	IF SZ R5 = LSHIFT R6 BY 3;	021000000356
+t6_nsz	Type 6 immediate shift, TR p. A-39 (TR example)	IF NOT SZ R3 = FEXT R1 BY 8:4;	023008100831
+t8_jump_sz	Type 8 JUMP absolute, TR p. A-46	IF SZ JUMP 0x9010;	061000009010
+t8_jump_nsz	Type 8 JUMP absolute, TR p. A-46	IF NOT SZ JUMP 0x9010;	063000009010
+t8_call_sz	Type 8 CALL absolute (DB), TR p. A-46	IF SZ CALL 0x9100 (DB);	069004009100
+t8_call_nsz	Type 8 CALL absolute, TR p. A-46	IF NOT SZ CALL 0x9100;	06b000009100
+t8pc_jump_sz	Type 8 JUMP (PC, n), TR p. A-46	IF SZ JUMP (PC, 4);	071000000004
+t8pc_jump_nsz	Type 8 JUMP (PC, n), TR p. A-46	IF NOT SZ JUMP (PC, 4);	073000000004
+t8pc_call_sz	Type 8 CALL (PC, n), TR p. A-46	IF SZ CALL (PC, 0x10);	079000000010
+t8pc_call_nsz	Type 8 CALL (PC, n) (DB), TR p. A-46	IF NOT SZ CALL (PC, 0x10) (DB);	07b004000010
+t11_rts_sz	Type 11 RTS, TR p. A-55	IF SZ RTS;	0a1000000000
+t11_rts_nsz	Type 11 RTS (DB), TR p. A-55	IF NOT SZ RTS (DB);	0a3004000000
+t11_else_sz	Type 11 RTS, ELSE compute, TR p. A-55	IF SZ RTS, ELSE R0 = LSHIFT R1 BY R15;	0a100220001f
+t11_else_nsz	Type 11 RTS, ELSE compute, TR p. A-55	IF NOT SZ RTS, ELSE R5 = PASS R6;	0a3002021560
+t9_b1_sz	Type 9 jump_pc6 + compute (DOMAIN_V13 B1), TR p. A-50	IF SZ JUMP (PC, 5), R1 = R2 + R3;	091028001123
+t9_b1_nsz	Type 9 jump_pc6 + compute (DOMAIN_V13 B1), TR p. A-50	IF NOT SZ JUMP (PC, -3), R5 = LSHIFT R6 BY R7;	0931e8200567
+t9_else_sz	Type 9 JUMP (PC, n), ELSE compute, TR p. A-50	IF SZ JUMP (PC, 4), ELSE R12 = BSET R13 BY R14;	0910222c0cde
+t9_else_nsz	Type 9 CALL (PC, n), ELSE compute, TR p. A-50	IF NOT SZ CALL (PC, 3), ELSE R1 = R2 - R3;	09b01a002123
+t3_load_sz	Type 3 dm_load_post (DOMAIN_V13 B3), TR p. A-34	IF SZ R1 = DM(I1, M2);	529000800000
+t3_load_nsz	Type 3 dm_load_post (DOMAIN_V13 B3), TR p. A-34	IF NOT SZ R1 = DM(I1, M2);	52b000800000
+t3_store_sz	Type 3 dm_store_post (DOMAIN_V13 B3), TR p. A-34	IF SZ DM(I1, M2) = R3;	529081800000
+t3_store_nsz	Type 3 dm_store_post (DOMAIN_V13 B3), TR p. A-34	IF NOT SZ DM(I7, M0) = R15;	5e3087800000
+neg_do_until_sz	Type 13 DO UNTIL termination (DOMAIN_V16 s.2: refused)	DO end1 UNTIL SZ;	-
+neg_sv	condition SV (not in contract v0.16)	IF SV R5 = PASS R6;	-
