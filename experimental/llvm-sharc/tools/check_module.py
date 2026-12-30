@@ -404,7 +404,8 @@ def main():
     # IR-SUBSET-V11.md kernels: expected/module_v11/ (expected/module/ is read
     # by the module and g21k lanes, whose kernel lists name each file there).
     v11 = k in ("gate_hyst", "gate_hyst_f", "gate_edge", "clock_div")
-    exp = check_asm.expected_dir(sys.argv[4:], os.path.join(root, "expected", "module_v11" if v11 else "module"))
+    v12 = k in ("chooser", "step_seq", "mul_const")  # IR-SUBSET-V12.md: expected/module_v12/
+    exp = check_asm.expected_dir(sys.argv[4:], os.path.join(root, "expected", "module_v12" if v12 else "module_v11" if v11 else "module"))
     slots = parse_abi(os.path.join(root, "abi", src + ".abi"))
     npad, nout, priv, sym, amap = layout(slots)
     base = [kc, os.path.join(root, "kernels", src + ".ll"), "--abi", os.path.join(root, "abi", src + ".abi")] + extra

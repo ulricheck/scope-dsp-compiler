@@ -282,6 +282,11 @@ std::uint32_t v10_data8(std::int32_t n);
 std::optional<std::uint32_t> v10_shift(MOp op, std::uint32_t x, std::int32_t n, std::uint32_t z);
 std::optional<std::uint32_t> v10_field(MOp op, std::uint32_t x, unsigned bit6, unsigned len6, std::uint32_t z);
 
+// IR-SUBSET-V12.md §3: the non-adjacent form of int32(C) as (bit, +-1) pairs,
+// highest bit first (every bit <= 31, at most 16 digits); mul x, C is lowered
+// from it with LSHIFT by immediate counts and add/sub.
+std::vector<std::pair<int, int>> mul_naf(std::uint32_t C);
+
 enum class Cond { eq, ne, lt, ge, le, gt, always };
 const char* cond_name(Cond c);
 Cond negate(Cond c);

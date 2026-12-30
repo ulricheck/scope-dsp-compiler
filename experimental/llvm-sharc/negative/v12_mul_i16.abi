@@ -1,0 +1,4 @@
+# IR-SUBSET-V12.md negative case v12_mul_i16
+kernel t
+slot 0 a sync_in i32 0xC100
+slot 1 o sync_out i32 0xC104

@@ -1,0 +1,5 @@
+# IR-SUBSET-V12.md negative case v12_store_nan
+kernel t
+slot 0 x sync_in f32 0xC100
+slot 1 o sync_out f32 0xC104
+slot 2 o2 sync_out f32 0xC106

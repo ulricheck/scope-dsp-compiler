@@ -126,6 +126,24 @@ static bool foldable(const MInst& m) {
   }
 }
 
+// IR-SUBSET-V12.md §3: the non-adjacent form of s = int32(C), as (bit, +-1)
+// pairs from the highest bit down. |s| <= 2^31, so every bit is <= 31 and
+// there are at most 16 digits.
+std::vector<std::pair<int, int>> mul_naf(std::uint32_t C) {
+  std::int64_t s = static_cast<std::int32_t>(C);
+  std::vector<std::pair<int, int>> d;
+  for (int pos = 0; s != 0; ++pos) {
+    if (s & 1) {
+      const int z = (((s % 4) + 4) % 4) == 1 ? 1 : -1;
+      s -= z;
+      d.push_back({pos, z});
+    }
+    s /= 2;
+  }
+  std::reverse(d.begin(), d.end());
+  return d;
+}
+
 namespace {
 
 // Register classes for multifunction operands (TR pp. B-94...B-101).
@@ -1077,6 +1095,10 @@ struct Lowering {
       return;
     }
     if (lower_v11(I)) return;  // IR-SUBSET-V11.md
+    if (I->getOpcode() == llvm::Instruction::Mul && I->getType()->isIntegerTy(32)) {
+      lower_mul(I);  // IR-SUBSET-V12.md §3
+      return;
+    }
     if (I->getType()->isIntegerTy(64) || (I->getOpcode() == llvm::Instruction::Trunc)) {
       lower_i64(I);
       return;
@@ -1084,14 +1106,13 @@ struct Lowering {
     switch (I->getOpcode()) {
       case llvm::Instruction::Load: {
         auto* L = llvm::cast<llvm::LoadInst>(I);
-        const Slot& s = slot(L->getPointerOperand());
-        MInst m;
-        m.op = (s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out) ? MOp::load_sync : MOp::load_abs;
-        m.d = fresh();
-        m.imm = s.addr;
-        m.comment = std::string("load ") + s.name + " (" + kind_name(s.kind) + ", " + scalar_name(s.type) + ")";
-        code.push_back(m);
-        vreg_of[I] = m.d;
+        const llvm::Value* p = L->getPointerOperand();
+        if (llvm::isa<llvm::PHINode>(p)) {
+          // IR-SUBSET-V12.md §1: loaded at the end of every predecessor (phi_copies).
+          phi_vreg(L);
+          break;
+        }
+        vreg_of[I] = llvm::isa<llvm::SelectInst>(p) ? chosen_value(p, L) : load_slot(slot(p), "");
         break;
       }
       case llvm::Instruction::Store: {
@@ -1270,6 +1291,95 @@ struct Lowering {
     }
   }
 
+  int load_slot(const Slot& s, const std::string& why) {
+    MInst m;
+    m.op = (s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out) ? MOp::load_sync : MOp::load_abs;
+    m.d = fresh();
+    m.imm = s.addr;
+    m.comment = std::string("load ") + s.name + " (" + kind_name(s.kind) + ", " + scalar_name(s.type) + ")" + why;
+    code.push_back(m);
+    return m.d;
+  }
+  // IR-SUBSET-V12.md §1: the value of a load through a select tree of slot
+  // pointers: every candidate slot is loaded (a slot read has no side effect
+  // and is always in range), then the values are selected exactly as the
+  // pointers are. Each loaded or selected vreg is used once, so the false
+  // value's register is tied (no copy).
+  int chosen_value(const llvm::Value* p, const llvm::LoadInst* L) {
+    if (llvm::isa<llvm::Argument>(p)) return load_slot(slot(p), ", a candidate of a chosen pointer");
+    auto* S = llvm::cast<llvm::SelectInst>(p);
+    const int t = chosen_value(S->getTrueValue(), L);
+    const int f = chosen_value(S->getFalseValue(), L);
+    const Flag fl = flag_prep(S->getCondition(), "");
+    flag_emit(fl);
+    MInst m;
+    m.op = L->getType()->isFloatTy() ? MOp::cond_fpass : MOp::ipass;
+    m.a = t;
+    m.cond = fl.c;
+    m.d = fresh();
+    m.tie_src = f;
+    m.tied_to_a = true;
+    m.comment = "chosen pointer: the true candidate's value if the condition holds";
+    code.push_back(m);
+    return m.d;
+  }
+
+  // IR-SUBSET-V12.md §3: i32 mul x, C (C a constant) without a multiply.
+  // With s = int32(C) and its non-adjacent form s = sum d_j 2^p_j (d_j = +-1,
+  // p_1 > ... > p_w, all p_j <= 31), Horner's rule gives
+  //   x * C = (((d_1 x) << (p_1 - p_2) + d_2 x) << ... + d_w x) << p_w  (mod 2^32),
+  // using LSHIFT Rx BY n (0 < n <= 31, x << n mod 2^32, DOMAIN_V10 §4) and
+  // the wrapping add/sub. A digit at bit 31 has either sign (2^31 = -2^31 mod
+  // 2^32). acc may hold the negated partial sum (neg): then the next +x is
+  // x - acc and the next -x is acc + x; a final 0 - acc fixes the sign.
+  void lower_mul(const llvm::Instruction* I) {
+    const bool c0 = llvm::isa<llvm::ConstantInt>(I->getOperand(0));
+    const llvm::Value* xv = I->getOperand(c0 ? 1 : 0);
+    const std::uint32_t C = static_cast<std::uint32_t>(llvm::cast<llvm::ConstantInt>(I->getOperand(c0 ? 0 : 1))->getZExtValue());
+    const auto digits = mul_naf(C);
+    const int x = operand(xv);
+    const std::string what = "mul by " + std::to_string(static_cast<std::int32_t>(C));
+    if (digits.empty()) {  // C = 0
+      MInst z;
+      z.op = MOp::load_imm;
+      z.d = fresh();
+      z.imm = 0;
+      z.comment = what + ": 0";
+      code.push_back(z);
+      vreg_of[I] = z.d;
+      return;
+    }
+    int acc = x;
+    bool neg = digits[0].second < 0 && digits[0].first != 31;
+    for (std::size_t j = 1; j < digits.size(); ++j) {
+      const int gap = digits[j - 1].first - digits[j].first;
+      const int t = fresh();
+      code.push_back(sh_inst(MOp::sh_lshift, t, acc, v10_data8(gap), what + ": partial sum << " + std::to_string(gap)));
+      const int r = fresh();
+      const bool plus = digits[j].second > 0;
+      if (!neg) code.push_back(op3(plus ? MOp::iadd : MOp::isub, r, t, x, what + (plus ? ": + x" : ": - x")));
+      else if (plus) { code.push_back(op3(MOp::isub, r, x, t, what + ": + x (partial sum was negated)")); neg = false; }
+      else code.push_back(op3(MOp::iadd, r, t, x, what + ": - x (partial sum stays negated)"));
+      acc = r;
+    }
+    if (const int p = digits.back().first; p > 0) {
+      const int t = fresh();
+      code.push_back(sh_inst(MOp::sh_lshift, t, acc, v10_data8(p), what + ": << " + std::to_string(p)));
+      acc = t;
+    }
+    if (neg) {
+      const int r = fresh();
+      code.push_back(op3(MOp::isub, r, zero(), acc, what + ": negate"));
+      acc = r;
+    }
+    if (acc == x) {  // C = 1
+      const int r = fresh();
+      code.push_back(op3(MOp::ipass, r, x, -1, what + ": x"));
+      acc = r;
+    }
+    vreg_of[I] = acc;
+  }
+
   void lower_call(const llvm::CallInst* C, int callee) {
     MInst call;
     call.op = MOp::call;
@@ -1345,6 +1455,21 @@ struct Lowering {
               "supported (IR-SUBSET-V7.md §1)");
         return;
       }
+    }
+    // IR-SUBSET-V12.md §1: a load through a pointer phi of `succ` is a value
+    // phi: on this edge it is the value of the incoming candidate (tree).
+    for (auto& I : *succ) {
+      auto* L = llvm::dyn_cast<llvm::LoadInst>(&I);
+      auto* P = L ? llvm::dyn_cast<llvm::PHINode>(L->getPointerOperand()) : nullptr;
+      if (!P || P->getParent() != succ) continue;
+      const llvm::Value* in = P->getIncomingValueForBlock(from);
+      MInst cp;
+      cp.op = MOp::copy;
+      cp.a = llvm::isa<llvm::Argument>(in) ? load_slot(slot(in), ", a candidate of a pointer phi") : chosen_value(in, L);
+      cp.d = phi_vreg(L);
+      cp.int_copy = !L->getType()->isFloatTy();
+      cp.comment = "load through a pointer phi";
+      code.push_back(cp);
     }
   }
 

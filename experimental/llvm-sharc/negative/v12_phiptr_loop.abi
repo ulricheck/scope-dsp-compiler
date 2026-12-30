@@ -1,0 +1,5 @@
+# IR-SUBSET-V12.md negative case v12_phiptr_loop
+kernel t
+slot 0 a sync_in f32 0xC100
+slot 1 b sync_in f32 0xC102
+slot 2 o sync_out f32 0xC104

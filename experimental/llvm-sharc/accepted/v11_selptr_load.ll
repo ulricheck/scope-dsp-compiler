@@ -1,3 +1,4 @@
+; ACCEPTED since IR-SUBSET-V12.md (moved from negative/): §1 load through a chosen pointer / §2 constant store.
 ; IR-SUBSET-V11.md §7 negative case: `*out = (*level > 0.0f) ? *a : *b` at
 ; clang-18 -O1. InstCombine sinks the two loads into one load of a pointer phi,
 ; SimplifyCFG turns the phi into a select of pointers; the load through it is

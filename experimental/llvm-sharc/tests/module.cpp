@@ -6,7 +6,8 @@
 // For every committed kernel (abi/*.abi, plus the --abs-branches variant
 // clip_knee_abs):
 //   - the --module text equals expected/module/<k>.s (IR-SUBSET-V11.md
-//     kernels: expected/module_v11/<k>.s);
+//     kernels: expected/module_v11/<k>.s; IR-SUBSET-V12.md kernels:
+//     expected/module_v12/<k>.s);
 //   - lab-asm does not take symbolic DM operands yet, so the symbols are
 //     replaced textually by concrete addresses (two placements: input<i> at
 //     chosen sync-slot pairs, _out<j> at chosen pairs, _priv at a chosen base,
@@ -51,6 +52,7 @@
 #include "sharc_kc.hpp"
 #include "v10_inputs.hpp"
 #include "v11_inputs.hpp"
+#include "v12_inputs.hpp"
 #include "v8_inputs.hpp"
 #include "v9_inputs.hpp"
 
@@ -76,6 +78,9 @@ bool native_v10(const std::string&, std::vector<std::uint32_t>&);
 namespace hostk11 {
 bool native_v11(const std::string&, std::vector<std::uint32_t>&);
 }  // namespace hostk11
+namespace hostk12 {
+bool native_v12(const std::string&, std::vector<std::uint32_t>&);
+}  // namespace hostk12
 
 namespace {
 namespace v10 = lab::v10;
@@ -101,9 +106,10 @@ const Kernel kKernels[] = {
     {"quant", "quant", false}, {"fir8", "fir8", false}, {"comb", "comb", false}, {"blockgain", "blockgain", false},
     {"xorshift", "xorshift", false}, {"bitcrush", "bitcrush", false}, {"field12", "field12", false},
     {"flagrot", "flagrot", false}, {"delayv", "delayv", false}, {"gate_hyst", "gate_hyst", false},
-    {"gate_hyst_f", "gate_hyst_f", false}, {"gate_edge", "gate_edge", false}, {"clock_div", "clock_div", false}};
+    {"gate_hyst_f", "gate_hyst_f", false}, {"gate_edge", "gate_edge", false}, {"clock_div", "clock_div", false},
+    {"chooser", "chooser", false}, {"step_seq", "step_seq", false}, {"mul_const", "mul_const", false}};
 
-enum class Family { v2, v7, v8, v9, v10, v11 };
+enum class Family { v2, v7, v8, v9, v10, v11, v12 };
 Family family(const std::string& k) {
   static const std::set<std::string> v2 = {"gain_f32", "attenuverter", "mixer2", "muladd",
                                            "onepole", "phase_acc", "phase_u32", "gain_q31"};
@@ -112,6 +118,7 @@ Family family(const std::string& k) {
   if (k == "fir8" || k == "comb" || k == "blockgain" || k == "delayv") return Family::v9;
   if (k == "xorshift" || k == "bitcrush" || k == "field12" || k == "flagrot") return Family::v10;
   if (k == "gate_hyst" || k == "gate_hyst_f" || k == "gate_edge" || k == "clock_div") return Family::v11;
+  if (k == "chooser" || k == "step_seq" || k == "mul_const") return Family::v12;
   return Family::v7;
 }
 
@@ -149,6 +156,7 @@ void gen(const std::string& k, const sharc::Abi& abi, Words& w, Rng& r, unsigned
     case Family::v9: v9in::gen(k, abi, w, r, v, fresh); return;
     case Family::v10: v10in::gen(k, abi, w, r, v, fresh); return;
     case Family::v11: v11in::gen(k, abi, w, r, v, fresh); return;
+    case Family::v12: v12in::gen(k, abi, w, r, v, fresh); return;
   }
 }
 
@@ -189,6 +197,9 @@ bool native(const std::string& k, const sharc::Abi& abi, Words& w) {
       return true;
     case Family::v11:
       if (!hostk11::native_v11(k, w)) fail("no native kernel " + k);
+      return true;
+    case Family::v12:
+      if (!hostk12::native_v12(k, w)) fail("no native kernel " + k);
       return true;
   }
   return false;
@@ -579,7 +590,8 @@ void check_kernel(const Kernel& kn, std::uint64_t seed, unsigned nvec) {
   if (!mtext) { fail(k + ": --module refused: " + why); return; }
   // IR-SUBSET-V11.md kernels: expected/module_v11/ (expected/module/ is the
   // module and g21k lanes' kernel list; adding there needs their fixtures).
-  const std::string mdir = family(k) == Family::v11 ? "/expected/module_v11/" : "/expected/module/";
+  const std::string mdir = family(k) == Family::v12 ? "/expected/module_v12/"
+                           : family(k) == Family::v11 ? "/expected/module_v11/" : "/expected/module/";
   if (!sharc::read_text_file(dir + mdir + k + ".s", text) || !sharc::golden_text_equal(text, *mtext))
     fail(k + ": " + mdir.substr(1) + k + ".s is missing or stale");
   const std::string abs_text = sharc::emit_asm(*ck, *mk);
