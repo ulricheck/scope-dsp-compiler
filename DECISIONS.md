@@ -815,3 +815,17 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
     set as v0.13.
   - The T3 round 3, 4 and 5 records replay on lab::v15 with no difference; every recorded written overflowing
     product (t3_mffl, t4_mvw, t5_mvw, t5_mvx) is predicted, values, multiplier flags and MVS.
+
+**D-047 · 2026-12-30 · sharc-kc IR-SUBSET-V11: what the VCV-on-SCOPE musical logic needs (owner).**
+- Owner instruction: "yes, push and start the VCV compiler work". Input: a request from the VCV-on-SCOPE developer
+  (read at de7c8ee; treated as a requirements note, none of its code or files enter this repository).
+- **Scope (llvm lane only, no contract change):**
+  1. a compare is a value: icmp (and the in-domain fcmp predicates) with several uses, joined by and/or/xor, zext/sext
+     of i1, select and branch on any i1 value;
+  2. `nsw`/`nuw` on add/sub accepted (poison = outside the kernel input domain; the emitted add wraps); unsigned
+     icmp of two values and `llvm.umin`/`llvm.umax` by the sign-bias (xor 0x80000000) method;
+  3. not now: more than 16 live values (spilling to private words), until a kernel needs it.
+- **Proof kernels:** original, written by the lane from the request's description: a gate with hysteresis (on at one
+  threshold, off below another, state kept), then a clock counter (clock, reset, run, divide by N).
+- Every instruction needed is a contract form since v0.10; contract v0.15 is the current machine.
+- Open, not in this scope: the input-pad limit per module (to be read from the catalogue tables, then a kit row).
