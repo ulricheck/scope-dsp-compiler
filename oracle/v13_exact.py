@@ -437,9 +437,10 @@ def sequential_bound(M, ins, st, unk):
     """DOMAIN_V15 ruling R15-5 (the v0.4 address bound, clarified): True if step() must return bad_address
     before execute() because the next pc would be the sequential pc + 1 >= 2^24. Waived in the last delay slot
     (next pc = the pending target), at the innermost loop end outside a delay slot (the loop rule decides, the
-    DOMAIN_V7 check after the step) and for a taken nondelayed branch outside a delay slot (condition on the
-    status before the instruction; if that condition or the branch fields are not evaluable here, the step
-    proceeds and the branch's own checks decide: reading O15-2)."""
+    DOMAIN_V7 check after the step) and for a nondelayed branch outside a delay slot that is known to be taken
+    (condition on the status before the instruction). Ruling O15-2: a condition that cannot be decided (an unknown
+    flag) is not known to be taken, so the bound applies. Invalid branch fields never come from decode; here they
+    leave the step to the branch's own checks."""
     p = M["pc"]
     if p + 1 < ADDR or M["slots"] == 1:
         return False
@@ -452,7 +453,7 @@ def sequential_bound(M, ins, st, unk):
         try:
             return not cond_true(ins["cond"], st, unk)
         except Rejected:
-            return False
+            return True                                    # ruling O15-2: not known to be taken
     return True
 
 

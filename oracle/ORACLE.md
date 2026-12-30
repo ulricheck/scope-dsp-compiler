@@ -1993,7 +1993,7 @@ Seed 21414, count 512 (recorded here, in HANDOFF.md and in tests/common_v14.py).
 
 ## Contract v0.15 (D-046): H1, the written overflowing product (`lab.v15ops.v1`)
 
-Binding semantics: include/lab/DOMAIN_V15.md (main de21e27, with the rulings R15-1…R15-5). No file under machine/ was read and the lab machine
+Binding semantics: include/lab/DOMAIN_V15.md (main e39cd29, with the rulings R15-1…R15-5 and O15-2). No file under machine/ was read and the lab machine
 was not run. Nothing from integration/ was read for v0.15 (the OBS values are the ones DOMAIN_V15 §1 lists).
 
 ### Files
@@ -2014,7 +2014,7 @@ oracle.v15.repeat).
 
 ~~~bash
 python3 -I -B oracle/generate_v15.py --seed 21515 --count 512 | sha256sum
-# c3e8c79bc64e677896a83ce3bc240ef933317a763e352d3613d7560b1ef61f15  (4012 rows, 803 programs)
+# be2d27d13209f6da4537cc846c96d8446664d0a13767a1b557f13789bc9a6d4c  (4012 rows, 803 programs)
 ~~~
 
 ### Format
@@ -2074,9 +2074,10 @@ already read the text the same way except that it had no R15-1 rows.
   v0.14 programs give the same result with and without the bound (their pinned hashes are unchanged), and the
   v0.4–v0.12 oracles have no step() at pc = 0xFFFFFF outside a loop end (v6/v7 `next.pc` = 2²⁴ rows describe
   execute(), as DOMAIN_V6 §3 says), so no earlier output changes.
-- O15-2 (reading, R15-5): a nondelayed jump_pc6 at 0xFFFFFF whose fields are invalid (imm ≥ 64, an invalid ELSE
-  form) or whose condition cannot be decided (an unknown flag) is not judged by the bound; the jump's own checks
-  decide (rows `H:r15_5:top` with az unknown: `unsupported_state`).
+- O15-2 (coordinator ruling, main e39cd29): the waiver needs a branch known to be taken. A nondelayed jump_pc6
+  at 0xFFFFFF whose condition cannot be decided (an unknown flag) is not, so the bound applies: `bad_address`,
+  0 steps, Machine unchanged (programs `H:r15_5:top` with az unknown). Invalid branch fields never come from
+  decode; the oracle leaves them to the branch's own checks (no program has them at 0xFFFFFF).
 - O15-1 (the H1 case): exactly the products v12's rule 4 rejects with both operands nonzero N0₄₀ values; an
   operand outside N0₄₀ (including ±Inf and −0) or a tiny product is not H1 and is unchanged.
 

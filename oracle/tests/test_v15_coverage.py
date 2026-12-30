@@ -261,7 +261,7 @@ class CoverageV15(unittest.TestCase):
                 jump = w["op"] == "jump_pc6"
                 waived = jump and not w["delayed"] and (w["cond"] == "always" or ("az" not in s["unknown"] and st & 1))
                 if jump and not w["delayed"] and w["cond"] == "eq" and "az" in s["unknown"]:
-                    self.assertEqual((p["status"], p["steps"]), ("unsupported_state", 0), p)   # O15-2
+                    self.assertEqual((p["status"], p["steps"], p["state_out"]), ("bad_address", 0, s), p)  # O15-2
                     n["undecided"] += 1
                 elif waived:
                     self.assertEqual((p["steps"], p["state_out"]["pc"]), (1, "fffffe"), p)
