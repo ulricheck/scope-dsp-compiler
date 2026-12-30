@@ -806,3 +806,12 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   and assembler have no v0.15 work.
 - **HYP kept explicit:** x = 0 of the Inf register (HV-h1x), mvs for the sign orders after the first, mf_mul_sub and
   mf_mul_addsub, and the rounding boundary.
+- **Integration (same day):** merged machine bfa3535, oracle 2285c68, 988cf84 and 18e0312.
+  - Rulings R15-1..R15-4 (machine lane questions), R15-5 (the pc + 1 < 2²⁴ step bound, a machine-lane rule since
+    v0.4 that DOMAIN_V6/V7 refer to, written out after integration.v15.ops found three disagreeing programs at
+    0xFFFFFF) and O15-2 (the bound's waiver needs a branch known to be taken). The v13 and v14 oracle pins are
+    unchanged; no earlier output depends on R15-5.
+  - `integration.v15.ops`: lab::v15 equals the oracle on all 4012 rows and 779 programs; 24 unencodable, the same
+    set as v0.13.
+  - The T3 round 3, 4 and 5 records replay on lab::v15 with no difference; every recorded written overflowing
+    product (t3_mffl, t4_mvw, t5_mvw, t5_mvx) is predicted, values, multiplier flags and MVS.

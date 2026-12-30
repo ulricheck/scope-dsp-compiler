@@ -33,7 +33,7 @@ from g3v10 import LABELLED, corpus_rows  # noqa: E402
 
 OPS = {"13": ("generate_v13.py", 21065, 1024, "f4d9add1486376b5e89a9499ce9547e5a767063afd5ff522964b3cc5a0c3e302"),
        "14": ("generate_v14.py", 21414, 512, "d15957f8719e33dfbfa9b45f599aa165b7db8f1e0d0a4ed2ea68cc0c6736c2ff"),
-       "15": ("generate_v15.py", 21515, 512, "c3e8c79bc64e677896a83ce3bc240ef933317a763e352d3613d7560b1ef61f15")}
+       "15": ("generate_v15.py", 21515, 512, "be2d27d13209f6da4537cc846c96d8446664d0a13767a1b557f13789bc9a6d4c")}
 NAMES = "az av an ac as ai af mn mv mu mi aus avs aos ais mos mvs mus mis sv sz ss".split()
 CONDS = ["always", "eq", "ne", "lt", "ge", "le", "gt", "invalid"]  # "invalid": a term outside Cond (A13-5), sent as 7
 FIELDS = ("op", "cond", "rn", "rx", "ry", "ra", "rs", "rxa", "rya", "ireg", "mreg", "imm", "dag")

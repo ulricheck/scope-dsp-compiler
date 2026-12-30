@@ -1599,3 +1599,9 @@ Merged through `integration/g2` into main at this commit.
 - Next candidates: contract v0.15 (lift the written overflowing product); IR-SUBSET-V11 for the VCV-on-SCOPE
   request (compares as values, nsw/nuw, unsigned compares); HV-cb7 with a reset after the run.
 
+
+## 2026-12-30 · Contract v0.15 (D-046): INTEGRATED
+- H1: a written overflowing float product gives ±Inf, mn = sign, mv = 1, mu = mi = 0, mvs = 1 (OBS, T3 rounds 4–5).
+- Lanes: machine bfa3535 (`machine.v15.h1`, `machine.v15.extend` 300000 cases, seed 21065), oracle 18e0312
+  (lab.v15ops.v1, pin be2d27d1…, 4012 rows, 803 programs). Rulings R15-1..R15-5, O15-2 (DOMAIN_V15 §1).
+- `integration.v15.ops` PASS; `integration.studio.t3r{3,4run,5run}.flags_v15` PASS (H1 rows predicted).
