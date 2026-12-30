@@ -1,7 +1,7 @@
 // sharc-kc: experimental restricted LLVM IR -> SHARC assembly translator.
 // Usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv]
 //                 [--listing7 out.tsv] [--listing8 out.tsv] [--listing9 out.tsv] [--listing10 out.tsv] [--stats]
-//                 [--abs-branches] [--no-multifunction] [--module]
+//                 [--abs-branches] [--no-multifunction] [--module] [--contract 15|16] [--listing16 out.tsv]
 //                 [--no-short-branches] [--interpret --set name=value ... --samples N]
 // Exit status: 0 ok, 1 usage or I/O error, 2 rejected by the subset checker or
 // register allocator, 3 logical listing requested but not expressible in v0.2
@@ -17,6 +17,11 @@
 // (IR-SUBSET-V10.md §6).
 // A listing of an older contract is refused (exit 3) when the kernel needs a
 // newer form.
+// --contract 16 (IR-SUBSET-V14.md) lowers single-bit tests to BTST + IF SZ /
+// IF NOT SZ (contract v0.16; assemble with lab-asm --contract 16). The default
+// (15) is byte-identical to the earlier subsets. --listing16 writes the
+// v0.10-format listing with the lab::v16::Cond names sz / not_sz; the older
+// listings are refused (exit 3) for a kernel that reads SZ.
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -35,6 +40,7 @@ static int usage() {
   std::cerr << "usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv] [--listing7 out.tsv]\n"
                "                [--listing8 out.tsv] [--listing9 out.tsv] [--listing10 out.tsv]\n"
                "                [--stats] [--abs-branches] [--no-multifunction] [--no-short-branches] [--module]\n"
+               "                [--contract 15|16] [--listing16 out.tsv]\n"
                "                [--interpret [--set name=value]... [--samples N]]\n";
   return 1;
 }
@@ -47,7 +53,7 @@ static bool write_file(const std::string& path, const std::string& text) {
 }
 
 int main(int argc, char** argv) {
-  std::string in, abi_path, out_path, listing_path, listing7_path, listing8_path, listing9_path, listing10_path;
+  std::string in, abi_path, out_path, listing_path, listing7_path, listing8_path, listing9_path, listing10_path, listing16_path;
   bool stats = false, interp = false, module = false;
   CompileOptions opt;
   unsigned samples = 1;
@@ -62,6 +68,12 @@ int main(int argc, char** argv) {
     else if (a == "--listing8") listing8_path = next();
     else if (a == "--listing9") listing9_path = next();
     else if (a == "--listing10") listing10_path = next();
+    else if (a == "--listing16") listing16_path = next();
+    else if (a == "--contract") {
+      const std::string c = next();
+      if (c != "15" && c != "16") return usage();
+      opt.contract = static_cast<unsigned>(std::stoul(c));
+    }
     else if (a == "--abs-branches") opt.pcrel = false;
     else if (a == "--no-multifunction") opt.multifunction = false;
     else if (a == "--no-short-branches") opt.short_branches = false;
@@ -80,7 +92,7 @@ int main(int argc, char** argv) {
   }
   if (in.empty() || abi_path.empty()) return usage();
   if (module && (interp || !listing_path.empty() || !listing7_path.empty() || !listing8_path.empty() ||
-                 !listing9_path.empty() || !listing10_path.empty()))
+                 !listing9_path.empty() || !listing10_path.empty() || !listing16_path.empty()))
     return usage();
   std::string abi_text, err;
   if (!read_text_file(abi_path, abi_text)) { std::cerr << "sharc-kc: cannot read " << abi_path << "\n"; return 1; }
@@ -181,7 +193,7 @@ int main(int argc, char** argv) {
   }
   if (!out_path.empty() && !write_file(out_path, text)) { std::cerr << "sharc-kc: cannot write " << out_path << "\n"; return 1; }
   if (out_path.empty() && listing_path.empty() && listing7_path.empty() && listing8_path.empty() && listing9_path.empty() &&
-      listing10_path.empty() && !stats)
+      listing10_path.empty() && listing16_path.empty() && !stats)
     std::cout << text;
   if (stats)
     std::cout << "kernel " << abi.kernel << " instructions " << mk->size << " body " << mk->body_len
@@ -190,6 +202,16 @@ int main(int argc, char** argv) {
               << "\n";
   bool v7_refused = false;
   const bool v10 = uses_v10(*mk);
+  const bool v16 = uses_v16(*mk);
+  if (!listing16_path.empty() && !write_file(listing16_path, listing9_tsv(logical_listing7(*ck, *mk)))) {
+    std::cerr << "sharc-kc: cannot write " << listing16_path << "\n";
+    return 1;
+  }
+  if (v16 && (!listing10_path.empty() || !listing9_path.empty() || !listing8_path.empty() || !listing7_path.empty() ||
+              !listing_path.empty())) {
+    std::cerr << in << ": note: the kernel reads SZ (contract v0.16 forms); no older listing (use --listing16)\n";
+    return 3;
+  }
   auto refuse10 = [&](const char* which) {
     std::cerr << in << ": note: the kernel uses contract v0.10 forms; no " << which << " listing (use --listing10)\n";
     v7_refused = true;

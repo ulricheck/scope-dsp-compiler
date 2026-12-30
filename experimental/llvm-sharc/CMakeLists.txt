@@ -334,3 +334,43 @@ if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
 else()
   message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.module.emulator not built")
 endif()
+# (g5) IR-SUBSET-V14.md (contract v0.16: single-bit tests as BTST + IF SZ /
+# IF NOT SZ, sharc-kc --contract 16): the goldens (expected/v14/), the cost
+# against the default lowering over every kernel (expected/v14/cycles.tsv),
+# golden (IR interpreter == native C == lane-local executor, hand-written IR
+# cases), negative (the SZ rule; with the lanes' libraries the real lab::v16
+# machine, decoder and lab-asm), and with the lanes' libraries the asm21k
+# words (expected/asm21k_words_v14.tsv) == lab-asm --contract 16 words on the
+# real lab::v16 decoder and machine, and the --module texts on lab::v16.
+set(LS_KERNELS_V14 bitgate trigmask bitrev clkdiv2n step_seq)
+if(TARGET lab-asm)
+  foreach(k IN LISTS LS_KERNELS_V14)
+    add_test(NAME llvm_sharc.v14.asm.${k}
+      COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_v14.py $<TARGET_FILE:sharc-kc> $<TARGET_FILE:lab-asm> ${LS_DIR} ${k})
+  endforeach()
+  if(EXISTS ${PROJECT_SOURCE_DIR}/module/cycles/flow_model.py)
+    add_test(NAME llvm_sharc.v14.cycles
+      COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_cycles14.py $<TARGET_FILE:sharc-kc> $<TARGET_FILE:lab-asm>
+              ${PROJECT_SOURCE_DIR}/module/cycles/flow_model.py ${LS_DIR})
+  endif()
+else()
+  message(STATUS "llvm-sharc: lab-asm not present; llvm_sharc.v14.asm/cycles not built")
+endif()
+add_library(llvm_sharc_hostkernels14 STATIC tests/host_kernels14.cpp)
+target_include_directories(llvm_sharc_hostkernels14 PRIVATE kernels)
+target_compile_options(llvm_sharc_hostkernels14 PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_features(llvm_sharc_hostkernels14 PRIVATE cxx_std_20)
+add_executable(llvm_sharc_v14_test tests/v14.cpp)
+target_link_libraries(llvm_sharc_v14_test PRIVATE llvm_sharc_core llvm_sharc_hostkernels14 llvm_sharc_hostkernels12)
+target_compile_options(llvm_sharc_v14_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_definitions(llvm_sharc_v14_test PRIVATE LS_DIR="${LS_DIR}")
+add_test(NAME llvm_sharc.v14.golden COMMAND llvm_sharc_v14_test golden 21065 256)
+add_test(NAME llvm_sharc.v14.negative COMMAND llvm_sharc_v14_test negative 0 0)
+if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
+  target_link_libraries(llvm_sharc_v14_test PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_definitions(llvm_sharc_v14_test PRIVATE LS_V14_EMULATOR=1)
+  add_test(NAME llvm_sharc.v14.emulator COMMAND llvm_sharc_v14_test emulator 21065 256)
+  add_test(NAME llvm_sharc.v14.module COMMAND llvm_sharc_v14_test module 21065 128)
+else()
+  message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v14.emulator/module not built")
+endif()

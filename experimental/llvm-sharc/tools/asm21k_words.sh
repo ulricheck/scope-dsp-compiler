@@ -10,7 +10,8 @@
 # asm21k_words_v10.tsv, llvm_sharc.v10.emulator, likewise; IR-SUBSET-V11.md
 # kernels: asm21k_words_v11.tsv, llvm_sharc.v11.emulator; IR-SUBSET-V12.md kernels:
 # asm21k_words_v12.tsv, llvm_sharc.v12.emulator; IR-SUBSET-V13.md kernels:
-# asm21k_words_v13.tsv, llvm_sharc.v13.emulator). Tests never run this script or
+# asm21k_words_v13.tsv, llvm_sharc.v13.emulator; IR-SUBSET-V14.md kernels, with
+# SRC_DIR = expected/v14: asm21k_words_v14.tsv, llvm_sharc.v14.emulator). Tests never run this script or
 # the assembler.
 # usage: asm21k_words.sh BUILD_DIR OUT_DIR [SRC_DIR]
 #   BUILD_DIR  route-2 build (binutils/app/asm21k, asm/a21000, link/ld21k)
@@ -58,6 +59,14 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
 # Contract v0.8 kernels (those with an expected <k>.v8.tsv), v0.9 kernels
 # (<k>.v9.tsv) and v0.10 kernels (<k>.v10.tsv) go to their own tables, so the v0.7 fixture of
 # llvm_sharc.v7.emulator and the v0.8 fixture stay as they were.
+# IR-SUBSET-V14.md kernels (SRC_DIR = expected/v14, contract v0.16 listings
+# <k>.v16.tsv): one table, asm21k_words_v14.tsv, llvm_sharc.v14.emulator.
+if compgen -G "$SRC/*.v16.tsv" > /dev/null; then
+  python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words_v14.tsv"
+  if cmp -s "$OUT/asm21k_words_v14.tsv" "$LS/expected/asm21k_words_v14.tsv"; then echo "same: asm21k_words_v14.tsv"
+  else echo "DIFFERS or new: $OUT/asm21k_words_v14.tsv (copy to expected/ after review)"; fi
+  exit 0
+fi
 V8=$(cd "$SRC" && ls -- *.v8.tsv 2>/dev/null | sed 's/\.v8\.tsv$//' | paste -sd, -)
 V9=$(cd "$SRC" && ls -- *.v9.tsv 2>/dev/null | sed 's/\.v9\.tsv$//' | paste -sd, -)
 V10=$(cd "$SRC" && ls -- *.v10.tsv 2>/dev/null | sed 's/\.v10\.tsv$//' | paste -sd, -)

@@ -1,3 +1,115 @@
+# A8 LLVM lane: D-051, IR-SUBSET-V14 (single-bit tests: BTST + IF SZ / IF NOT SZ)
+
+- **Branch:** lab/llvm. **Base commit:** 32f2718 (main, contract v0.16; fast-forwarded from
+  d9dd04b). The final commit is in the coordinator report.
+- **Written paths:** only `experimental/llvm-sharc/`:
+  - `IR-SUBSET-V14.md` (new): the lowered IR, the semantics relied on (with evidence class),
+    the exactness argument incl. variable positions, the SZ rule, cost, kernels, tests;
+  - `src/sharc_kc.hpp`: `MOp::sh_btst`, `Cond::sz`/`not_sz`, `CompileOptions::contract`
+    (15 default, 16 enables BTST), `sz_rule_violation`, `uses_v16`;
+  - `src/codegen.cpp`: bit-test matching (`match_bit_test`, `plan_bit_tests`), BTST as the
+    flag setter in `flag_prep`/`flag_emit`, guard-branch override, `last_use_is` through
+    skipped `and`s, BTST text/listing, the v0.16 header note, `sz_rule_violation` (checked
+    on every contract 16 compile; violation = internal error);
+  - `src/mexec.cpp`: BTST and sz (unknown at entry and after every other shifter op);
+  - `src/main.cpp`: `--contract 15|16`, `--listing16`; older listings refused (exit 3) when
+    the kernel reads SZ;
+  - `kernels/{bitgate,trigmask,bitrev,clkdiv2n}.{c,ll}`, `abi/<same>.abi` (new);
+  - `expected/v14/<k>.s`, `expected/v14/<k>.v16.tsv`, `expected/v14/module/<k>.s`,
+    `expected/v14/cycles.tsv`, `expected/asm21k_words_v14.tsv` (new; k = the four kernels
+    and step_seq);
+  - `tests/v14.cpp`, `tests/v14_inputs.hpp`, `tests/host_kernels14.cpp` (new);
+  - `tools/check_v14.py`, `tools/check_cycles14.py` (new); `tools/asm21k_words.sh` (a
+    SRC_DIR with `*.v16.tsv` writes the single V14 table; before, a SRC_DIR without
+    `*.v8.tsv` etc. stopped the script under `set -e -o pipefail` after the container run);
+  - `CMakeLists.txt`.
+- **Toolchain:** unchanged (LLVM/Clang 18.1.3, GCC 13, CMake, Python 3). No new dependency.
+- **Contract:** v0.16 forms only (COND 8/24 in compute, PASS and JUMP conditions; BTST of
+  v0.10). No DO UNTIL SZ. No ISA ambiguity met, no STOP.
+- **Existing goldens:** none changed. The default (contract 15) output is byte-identical
+  for all 44 kernels (`llvm_sharc.v14.cycles` compares the texts; every earlier
+  `llvm_sharc.*` golden test passes).
+
+## Design summary
+
+- `icmp eq|ne (and X, 1<<p), 0`, `and X, (shl 1, N)`, `and (lshr X, K|N), 1` read by a
+  select, a branch (also a range-guard branch) or as a value become `BTST X BY p|Rn` +
+  `IF SZ` (eq) / `IF NOT SZ` (ne). The BTST is re-emitted directly before each reader group,
+  like COMP. The `and` / `shl` / `lshr` are dropped when only bit tests read them.
+- Variable position: no count check. IR is poison for N ≥ 32; BTST BY Rn is total on v0.16
+  (sz = 1, R16-1), so the machine refines the IR. Relied-on count range: none.
+- Bit 31 from C is `icmp slt X, 0` (Clang) and stays COMP (same cost); `and X, 0x80000000`
+  in IR gives `BTST BY 31` (IR case `bits`).
+- Only where no slower: each BTST replaces one COMP; `llvm_sharc.v14.cycles` fails if any
+  kernel gets more instructions or syncCycles at contract 16.
+
+## Cycle table (instructions / syncCycles, flow_model on the lab-asm `--contract 16` object)
+
+| kernel | BTST | instr 15 → 16 | syncCycles 15 → 16 | lab::v16 steps (seeded) |
+|---|---|---|---|---|
+| bitgate (flag word gates 4 floats, swap, reset, lamp) | 8 | 58 → 45 | 59 → 46 | 45 |
+| trigmask (trigger/mode bitmask selector, variable channel bit) | 8 | 87 → 65 | 83 → 60 | 45..57 |
+| bitrev (bit-reversed 16-step pattern, variable BTST, 16-pass DO) | 3 | 67 → 63 | 188 → 169 | 162..168 |
+| clkdiv2n (÷2/4/8/16 from counter bits, selectable bit) | 5 | 73 → 64 | 74 → 65 | 58..64 |
+| step_seq (V12 kernel, unchanged C) | 1 | 78 → 77 | 75 → 74 | 63..71 |
+
+The other 39 kernels: identical at both contracts (`expected/v14/cycles.tsv`). The existing
+VCV-style kernels (gate_edge, clock_div, flagrot, …) have no single-bit test in their IR, so
+none was rewritten (that would change their goldens for no reason).
+
+## Commands and results
+
+- `git merge --ff-only main` (d9dd04b → 32f2718).
+- `LAB_JOBS=24 bash scripts/test.sh` (Debug, GCC 13): **100% passed, 0 failed of 712**
+  (28 skipped: environment-gated module/integration tests, as on main).
+- Scratch Release build (`CC=gcc-13 CXX=g++-13 cmake -DCMAKE_BUILD_TYPE=Release`, all
+  targets, `--parallel 24`, outside the checkout), `ctest -R llvm_sharc`: **126/126 passed**, no warning in the build log.
+- `ctest -R llvm_sharc.v14` (Debug): 10/10 passed (golden 51 s, emulator 22 s, module 22 s).
+- asm21k fixture: `tools/asm21k_words.sh <route-2 build-m32> <fresh dir outside checkout>
+  expected/v14` (one `--network none` container, image sharc-lab-g21k-multilib:1); asm21k
+  accepted `BTST Rx BY n`, `BTST Rx BY Ry`, `IF SZ`/`IF NOT SZ` compute and PASS forms and
+  `IF SZ JUMP`, with no warning; 314 words, two identical runs. Tests never run asm21k.
+- Mutation check: swapping SZ/NOT SZ in the lowering makes `llvm_sharc.v14.golden` fail
+  (40 failures reported); restored.
+
+## Evidence (SPEC.md)
+
+- DOC: COND 8 = SZ, 24 = NOT SZ (UM Table 3-4, pp. 3-13…3-15; TR Table A-2, pp. A-13/A-14);
+  BTST (TR p. B-73).
+- OBS (through DOMAIN_V16 §3): BTST sz at counts 0…127 (151/151); btst_r out-of-range counts.
+- TEST: asm21k words == lab-asm `--contract 16` words for all 5 kernels (314 words, 50 of
+  them BTST or SZ), decoded by the real lab::v16::decode to sharc-kc's listing
+  (`llvm_sharc.v14.emulator`); real lab::v16::run bit-exact against the IR interpreter and
+  native C (12288 samples per kernel at I7 = 0/1, sz unknown at entry); module placements
+  (`.module`); SZ rule and refusals (`.negative`).
+- HYP: none used for the lowering. BTST with immediate > 31 is never emitted.
+
+## Uncertainty
+
+- The lane-local executor and lab::v16 agree on steps for every run; syncCycles is the
+  flow-model bound, not a hardware measurement.
+- No hardware run of the new kernels (offline lane).
+
+## Blockers / requests for the coordinator
+
+- None. Please add the new tests below to `scripts/g4p.sh`.
+
+## Next check
+
+- On hardware (owner-run, DSP 3/4 kit only): one bitgate or trigmask module, to confirm the
+  BTST + IF SZ words in situ.
+- If HV-sz-other is observed, LSHIFT/FEXT results could feed IF SZ directly (not used now).
+
+## New tests (all `llvm_sharc.v14.*`; no `module.asm.*` added)
+
+- `llvm_sharc.v14.asm.bitgate`, `llvm_sharc.v14.asm.trigmask`, `llvm_sharc.v14.asm.bitrev`,
+  `llvm_sharc.v14.asm.clkdiv2n`, `llvm_sharc.v14.asm.step_seq`
+- `llvm_sharc.v14.cycles`
+- `llvm_sharc.v14.golden`
+- `llvm_sharc.v14.negative`
+- `llvm_sharc.v14.emulator` (needs lab_machine, lab_decoder, lab_assembler)
+- `llvm_sharc.v14.module` (same)
+
 # A8 LLVM lane: D-050, IR-SUBSET-V13 (register spilling)
 
 - **Branch:** lab/llvm. **Base commit:** 4ca7d80 (main, fast-forwarded from 25a77ce). The
