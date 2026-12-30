@@ -845,3 +845,8 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   if no exact shift form exists in the contract). Existing expected/ outputs must not change.
 - module lane: resolve the conflict between the loader model (12 sync outputs per DSP 0-4) and the catalogue
   (73 of 1098 modules have more than 12 sync-flagged outputs, OBS-cat aggregate), in module/SYNC-SLOTS.md.
+- **Sync outputs (module 87df506, DOC-3P fork-739a2a6):** the driver gives a sync-block slot only to an output read on another DSP or by
+  the PC (pulsar_modules.py `_map_syncout` :515, `alloc_sync_output` :734, `share_sync_output` :824). Unshared outputs keep their seg_mod
+  word. Capacity 12 shared outputs per DSP 0-4 (all modules together), 236 on DSP 5; the fork refuses a 13th. The catalogue `sync` flag is
+  the audio-rate pad type, so there is no conflict. `link_image --shared-outputs` (default `all`, unchanged images) models it. Open:
+  integration callers (`v11run.py`, `mock_pulsard.py`, `g4_exec.py`) still pass the default; the card test plan in SYNC-SLOTS.md is not run.
