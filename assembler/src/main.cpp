@@ -72,11 +72,14 @@ int encode_mode(bool v16) {
     }
     lab::v13::Instruction i{};  // contract v0.13 (D-042): the v0.11 names plus modify, do_until
     auto op = la::op_from_name_v13(f[0]);
-    auto cond = la::cond_from_name_v16(f[1]);
-    if (cond && !v16 && (*cond == lab::v16::Cond::sz || *cond == lab::v16::Cond::not_sz)) cond.reset();
+    // Plain value + flag (no optional reset: GCC 13 -O2 reports a false maybe-uninitialized on that).
+    const auto cond_name = la::cond_from_name_v16(f[1]);
+    const lab::v16::Cond cond = cond_name.value_or(lab::v16::Cond::always);
+    const bool cond_ok =
+        cond_name.has_value() && (v16 || (cond != lab::v16::Cond::sz && cond != lab::v16::Cond::not_sz));
     auto cop = la::op_from_name_v13(f[12]);
     unsigned rn, rx, ry, ireg, imm, del, ra, rs, rxa, rya, el, count;
-    if (!op || !cond || !cop || !parse_field(f[2], rn) || !parse_field(f[3], rx) || !parse_field(f[4], ry) ||
+    if (!op || !cond_ok || !cop || !parse_field(f[2], rn) || !parse_field(f[3], rx) || !parse_field(f[4], ry) ||
         !parse_field(f[5], ireg) || !parse_field(f[6], imm, 16) || !parse_field(f[7], del) || !parse_field(f[8], ra) ||
         !parse_field(f[9], rs) || !parse_field(f[10], rxa) || !parse_field(f[11], rya) || !parse_field(f[13], el) ||
         !parse_field(f[14], count, 16) || del > 1 || el > 1) {
@@ -84,7 +87,7 @@ int encode_mode(bool v16) {
       ++bad;
       continue;
     }
-    i.op = *op; i.cond = static_cast<lab::v13::Cond>(static_cast<int>(*cond)); i.rn = rn; i.rx = rx; i.ry = ry; i.ireg = ireg; i.imm = imm; i.delayed = del != 0;
+    i.op = *op; i.cond = static_cast<lab::v13::Cond>(static_cast<int>(cond)); i.rn = rn; i.rx = rx; i.ry = ry; i.ireg = ireg; i.imm = imm; i.delayed = del != 0;
     i.ra = ra; i.rs = rs; i.rxa = rxa; i.rya = rya; i.cop = *cop; i.else_compute = el != 0; i.count = count;
     if (f.size() == 17) {
       unsigned mreg;
@@ -100,7 +103,7 @@ int encode_mode(bool v16) {
     la::Encoded e;
     if (v16) {
       lab::v16::Instruction j{};
-      j.op = i.op; j.cond = *cond; j.rn = i.rn; j.rx = i.rx; j.ry = i.ry; j.ireg = i.ireg; j.imm = i.imm;
+      j.op = i.op; j.cond = cond; j.rn = i.rn; j.rx = i.rx; j.ry = i.ry; j.ireg = i.ireg; j.imm = i.imm;
       j.delayed = i.delayed; j.ra = i.ra; j.rs = i.rs; j.rxa = i.rxa; j.rya = i.rya; j.cop = i.cop;
       j.else_compute = i.else_compute; j.count = i.count; j.mreg = i.mreg; j.dag = i.dag;
       e = la::encode(j);
