@@ -12,7 +12,9 @@
 //                                                it), the contract views of a probe item, seeded text ->
 //                                                word
 //   assembler_probeext_test decode [seed count]  every probe word is still rejected by lab::v11::decode
-//                                                (= lab::v12::decode); exits 77 (SKIP) without a decoder
+//                                                (= lab::v12::decode), and every P1 word by lab::v13::decode
+//                                                (= lab::v14::decode) when it is built; exits 77 (SKIP)
+//                                                without a decoder
 //
 // Expected words are built from the TR rev 2.0 field layouts (written out again here, independent of
 // probe_ext.cpp):
@@ -23,7 +25,8 @@
 //   Type 7, p. A-42:    47-40 = 000 00100, 39 blank, G 38 = 0, COND 37-33, I 32-30, M 29-27, COMPUTE 22-0
 //   Type 3, p. A-34:    47-45 = 010, U 44 = 1, I 43-41, M 40-38, COND 37-33, G 32 = 0, D 31, UREG 30-23
 //   Type 13, p. A-60:   47-40 = 000 01110, TERM 37-33, RELADDR 23-0
-//   UREG (Table A-9, p. A-26): ASTAT 0x7C, STKY 0x7E, CURLCNTR 0x67, LCNTR 0x68; R0-R15 0x00-0x0F.
+//   UREG (Table A-9, p. A-26): ASTAT 0x7C, STKY 0x7E, CURLCNTR 0x67, LCNTR 0x68, IRPTL 0x79, IMASK 0x7D,
+//                       IMASKP 0x7F (the last three since D-045); R0-R15 0x00-0x0F.
 //   COND/TERM (UM Table 3-4, pp. 3-13..3-15): EQ 0, LT 1, LE 2, NE 16, GE 17, GT 18, TRUE 31.
 #include <cstdio>
 #include <cstdlib>
@@ -71,7 +74,11 @@ struct UregT { ProbeUreg u; const char* text; unsigned code; };
 static const UregT kUregs[] = {{ProbeUreg::astat, "ASTAT", 0x7C},
                                {ProbeUreg::stky, "STKY", 0x7E},
                                {ProbeUreg::curlcntr, "CURLCNTR", 0x67},
-                               {ProbeUreg::lcntr, "LCNTR", 0x68}};
+                               {ProbeUreg::lcntr, "LCNTR", 0x68},
+                               {ProbeUreg::irptl, "IRPTL", 0x79},  // D-045
+                               {ProbeUreg::imask, "IMASK", 0x7D},
+                               {ProbeUreg::imaskp, "IMASKP", 0x7F}};
+static constexpr std::size_t kNUregs = sizeof kUregs / sizeof kUregs[0];
 
 // ---- TR words (fields above)
 static u64 t14(unsigned ureg, std::uint32_t addr) { return (u64{0b000100} << 42) | (u64{1} << 40) | (u64{ureg} << 32) | addr; }
@@ -150,6 +157,28 @@ static void encode_mode(std::uint64_t seed, long count) {
       }
     }
   }
+  // D-045: the interrupt registers, words written out by hand from the TR fields above (Type 14 top byte
+  // 000 100 0 1 = 0x11, Type 15 with I7: 101 0 111 1 = 0xAF).
+  {
+    struct W { ProbeUreg u; ProbeForm f; unsigned i; std::uint32_t v; u64 want; const char* what; };
+    const W ws[] = {{ProbeUreg::irptl, ProbeForm::ureg_store_abs, 0, 0xC106, 0x11790000C106, "DM(0xC106) = IRPTL"},
+                    {ProbeUreg::imask, ProbeForm::ureg_store_abs, 0, 0xC106, 0x117D0000C106, "DM(0xC106) = IMASK"},
+                    {ProbeUreg::imaskp, ProbeForm::ureg_store_abs, 0, 0xC106, 0x117F0000C106, "DM(0xC106) = IMASKP"},
+                    {ProbeUreg::irptl, ProbeForm::ureg_store, 7, 0x1, 0xAF7900000001, "DM(0x1, I7) = IRPTL"},
+                    {ProbeUreg::imask, ProbeForm::ureg_store, 7, 0x1, 0xAF7D00000001, "DM(0x1, I7) = IMASK"},
+                    {ProbeUreg::imaskp, ProbeForm::ureg_store, 7, 0x1, 0xAF7F00000001, "DM(0x1, I7) = IMASKP"}};
+    for (const auto& w : ws) {
+      ProbeInstruction p = P(w.f);
+      p.ureg = w.u;
+      p.ireg = w.i;
+      p.imm = w.v;
+      expect_word(p, w.want, std::string("D-045 ") + w.what);
+    }
+    CHECK(std::string(la::probe_ureg_name(ProbeUreg::irptl)) == "IRPTL" &&
+              std::string(la::probe_ureg_name(ProbeUreg::imask)) == "IMASK" &&
+              std::string(la::probe_ureg_name(ProbeUreg::imaskp)) == "IMASKP",
+          "D-045 names");
+  }
   {
     ProbeInstruction p = P(ProbeForm::ureg_store);
     p.ireg = 8;
@@ -161,7 +190,7 @@ static void encode_mode(std::uint64_t seed, long count) {
     p.cond = Cond::eq;
     expect_error(p, la::EncodeError::bad_cond, "P1 with cond");
     p = P(ProbeForm::ureg_store_abs);
-    p.ureg = static_cast<ProbeUreg>(9);
+    p.ureg = static_cast<ProbeUreg>(kNUregs);
     expect_error(p, la::EncodeError::bad_register, "P1 ureg out of range");
   }
 
@@ -322,7 +351,7 @@ static void encode_mode(std::uint64_t seed, long count) {
     u64 want = 0;
     switch (form) {
       case 0: {
-        const auto& u = kUregs[rng() % 4];
+        const auto& u = kUregs[rng() % kNUregs];
         p = P(ProbeForm::ureg_store);
         p.ureg = u.u; p.ireg = i; p.imm = v;
         want = t15(u.code, i, v);
@@ -335,7 +364,7 @@ static void encode_mode(std::uint64_t seed, long count) {
         break;
       case 3: p = P(ProbeForm::do_until); p.cond = c.c; p.imm = v & 0xFFFFFFu; want = t13(c.code, v); break;
       default: {
-        const auto& u = kUregs[rng() % 4];
+        const auto& u = kUregs[rng() % kNUregs];
         p = P(ProbeForm::ureg_store_abs); p.ureg = u.u; p.imm = v; want = t14(u.code, v);
         break;
       }
@@ -426,9 +455,36 @@ static void text_mode(std::uint64_t seed, long count) {
     text_reject("DM(0xC106) = " + s + ";", false, "store of " + s + " is not in the contract");
     text_reject("DM(1, I7) = " + s + ";", false, "store of " + s + " is not in the contract");
   }
-  // Other system registers stay rejected with --probe-ext.
-  for (const char* other : {"MODE2", "IMASK", "IRPTL", "USTAT1", "PX", "PC", "LADDR", "IMASKP"})
+  // Other system registers stay rejected with --probe-ext (IRPTL, IMASK, IMASKP are P1 since D-045).
+  for (const char* other : {"MODE2", "USTAT1", "USTAT2", "PX", "PX1", "PX2", "PC", "PCSTK", "PCSTKP", "LADDR", "FADDR",
+                            "DADDR"}) {
     text_reject(std::string("DM(0x10) = ") + other + ";", true, "is not in the contract");
+    text_reject(std::string("DM(0x1, I7) = ") + other + ";", true, "is not in the contract");
+  }
+  // D-045: the interrupt registers are stored only. Every load or write of them stays rejected with and
+  // without --probe-ext (UM p. 3-44: a write of the IRPTL reset bit is an illegal state).
+  for (const char* s : {"IRPTL", "IMASK", "IMASKP"}) {
+    const std::string S = s;
+    for (bool probe : {false, true}) {
+      text_reject(S + " = DM(0x10);", probe, "the contract");
+      text_reject(S + " = DM(0x1, I7);", probe, "the contract");
+      text_reject(S + " = DM(I1, M1);", probe, "the contract");
+      text_reject("R0 = " + S + ";", probe, "the contract");
+      text_reject(S + " = R0;", probe, "");
+      text_reject(S + " = 0x1;", probe, "");
+      text_reject(S + " = MODE1;", probe, "");
+      text_reject("BIT SET " + S + " 0x1;", probe, "");
+      text_reject("BIT CLR " + S + " 0x1;", probe, "");
+      text_reject("PM(0x10) = " + S + ";", probe, "PM data accesses");
+    }
+  }
+  // D-045 words in text (literal, from the TR fields; see encode mode).
+  text_word("DM(0xC106) = IRPTL;", 0x11790000C106, 0, Kind::p1);
+  text_word("DM(0xC106) = IMASK;", 0x117D0000C106, 0, Kind::p1);
+  text_word("DM(0xC106) = IMASKP;", 0x117F0000C106, 0, Kind::p1);
+  text_word("DM(0x1, I7) = IRPTL;", 0xAF7900000001, 0, Kind::p1);
+  text_word("DM(0x1, I7) = IMASK;", 0xAF7D00000001, 0, Kind::p1);
+  text_word("DM(0x1, I7) = IMASKP;", 0xAF7F00000001, 0, Kind::p1);
   // MODE1 is unchanged by the option.
   for (bool probe : {false, true}) {
     const la::Program p = asm_src("DM(0xC106) = MODE1;", probe);
@@ -461,6 +517,25 @@ static void text_mode(std::uint64_t seed, long count) {
                 rs[2].addend == -1,
             "P1 obj relocs");
     }
+    // D-045: the interrupt registers relocate exactly as the other P1 sources (type 3, lab.obj.v1).
+    const la::Program d = asm_src(".SEGMENT /PM seg_sync;\n.GLOBAL sync;\n.EXTERN _out0;\nsync: DM(_out0, I7) = IMASKP;\n"
+                                  "DM(_out0 + 2) = IRPTL;\nDM(_out0 - 3, I0) = IMASK;\n.ENDSEG;\n", true, r);
+    CHECK(d.ok() && d.items.size() == 3, "D-045 obj: %s", d.ok() ? "count" : d.errors[0].message.c_str());
+    if (d.ok() && d.items.size() == 3) {
+      CHECK(d.items[0].word == 0xAF7F00000000 && d.items[1].word == t14(0x79, 2) && d.items[2].word == t15(0x7D, 0, 0xFFFFFFFD),
+            "D-045 obj words %s %s %s", hex(d.items[0].word).c_str(), hex(d.items[1].word).c_str(), hex(d.items[2].word).c_str());
+      const auto rs = la::object_relocs(d);
+      CHECK(rs.size() == 3 && rs[0].type == 3 && rs[0].symbol == "_out0" && rs[0].addend == 0 && rs[0].word == 0 &&
+                rs[1].type == 3 && rs[1].addend == 2 && rs[1].word == 1 && rs[2].type == 3 && rs[2].addend == -3 &&
+                rs[2].word == 2,
+            "D-045 obj relocs");
+    }
+    la::Frame f0;
+    f0.externs["_out0"] = 0x00C010;
+    const la::Program e = asm_src(".EXTERN _out0;\nDM(_out0, I7) = IMASKP;\nDM(_out0) = IRPTL;\n", true, f0);
+    CHECK(e.ok() && e.items.size() == 2 && e.items[0].word == t15(0x7F, 7, 0xC010) && e.items[1].word == t14(0x79, 0xC010) &&
+              e.relocs.size() == 2 && e.relocs[0].kind == la::RelocKind::abs32 && e.relocs[0].external,
+          "D-045 symbolic with an extern address: %s", e.ok() ? "words" : e.errors[0].message.c_str());
     // A label in a DM field stays rejected; so does an undeclared symbol.
     text_reject("x: DM(x) = ASTAT;", true, "only .EXTERN symbols are relocated");
     text_reject("DM(_nowhere) = ASTAT;", true, "undefined label");
@@ -656,13 +731,13 @@ static void text_mode(std::uint64_t seed, long count) {
     if (form < 2) kind = Kind::p1;
     switch (form) {
       case 0: {
-        const auto& u = kUregs[rng() % 4];
+        const auto& u = kUregs[rng() % kNUregs];
         t = std::string("DM(") + buf + ") = " + u.text + ";";
         want = t14(u.code, v);
         break;
       }
       case 1: {
-        const auto& u = kUregs[rng() % 4];
+        const auto& u = kUregs[rng() % kNUregs];
         t = std::string("DM(") + buf + ", I" + std::to_string(i) + ") = " + u.text + ";";
         want = t15(u.code, i, v);
         break;
@@ -718,6 +793,17 @@ static void decode_mode(std::uint64_t seed, long count) {
   for (const auto& u : kUregs) {
     decode_one(t14(u.code, 0xC106), "P1 abs");
     for (unsigned i = 0; i < 8; ++i) decode_one(t15(u.code, i, 0x10), "P1 t15");
+#ifdef LAB_ASM_V13_DECODE
+    // Contract v0.13/v0.14: P1 (every S, including the D-045 interrupt registers) is not a contract form.
+    for (std::uint32_t v : {0u, 0xC106u, 0xFFFFFFFFu}) {
+      const auto d14 = lab::v13::decode(t14(u.code, v));
+      CHECK(d14.error != lab::v13::Error::ok && !d14.instruction, "P1 abs %s decodes in v13", u.text);
+      for (unsigned i = 0; i < 8; ++i) {
+        const auto d15 = lab::v13::decode(t15(u.code, i, v));
+        CHECK(d15.error != lab::v13::Error::ok && !d15.instruction, "P1 I%u %s decodes in v13", i, u.text);
+      }
+    }
+#endif
   }
   for (const auto& c : kConds) {
     for (const auto& k : kComps) decode_one(t9(c.code, 3, k.field), "P2");

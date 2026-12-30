@@ -358,8 +358,17 @@ enumerator. All fields below were read from the TR rev 2.0 page renders (PDF pag
 | P5 | `DO <label> UNTIL c` | Type 13 (relative addressing), p. A-60 (fields A-61) | 47-40 = `000 01110`, 39-38 blank, TERM 37-33 = c, 32-24 blank, RELADDR 23-0 |
 
 - **S (UREG, TR Table A-9, p. A-26; bits 7-4 = column, bits 3-0 = row):** ASTAT = 0x7C (0111 1100),
-  STKY = 0x7E (0111 1110), CURLCNTR = 0x67 (0110 0111), LCNTR = 0x68 (0110 1000). MODE1 (0x7B) is the
-  contract form and unchanged; every other system register stays rejected.
+  STKY = 0x7E (0111 1110), CURLCNTR = 0x67 (0110 0111), LCNTR = 0x68 (0110 1000), and since D-045 the
+  interrupt registers IRPTL = 0x79 (0111 1001), IMASK = 0x7D (0111 1101), IMASKP = 0x7F (0111 1111).
+  MODE1 (0x7B) is the contract form and unchanged; every other system register (MODE2, USTAT1/2, PX, PC,
+  PCSTK, LADDR, ...) stays rejected.
+- **D-045 words (DOC, TR Type 14 p. A-63, Type 15 p. A-66, Table A-9 p. A-26):** `DM(0xC106) = IRPTL;`
+  → `11790000c106`, `DM(0xC106) = IMASK;` → `117d0000c106`, `DM(0xC106) = IMASKP;` →
+  `117f0000c106`, `DM(0x1, I7) = IRPTL;` → `af7900000001`, `DM(0x1, I7) = IMASK;` → `af7d00000001`,
+  `DM(0x1, I7) = IMASKP;` → `af7f00000001`. Not yet compared with asm21k (OBS by the g21k lane). P1 only
+  stores these three: every load (`IMASK = DM(...)`), `Rk = IMASK`, `IMASK = Rk|<data>|MODE1` and
+  `BIT SET|CLR IMASK ...` stay rejected with and without the option (UM p. 3-44: writing the IRPTL reset bit
+  is an illegal state).
 - **G, D, U, B, J, E, A, CI:** TR Table A-5 (pp. A-19…A-22): G 0 = DAG1 or data memory, DMD/D 1 = write,
   U 1 = postmodify with update (DM(Ia, Mb) is the postmodify spelling, p. A-33), B 0 = jump, J 0 =
   nondelayed, E 0 = no ELSE.

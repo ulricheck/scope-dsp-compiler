@@ -15,7 +15,8 @@ Owned by lab/assembler. See DECISIONS.md D-028 and roles/assembler.md.
     listing.
 - `lab-asm` CLI: `lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going] [--probe-ext] [--format listing|words|tsv|relocs] FILE|-`.
   PROBE-EXT P2-P5 are contract v0.13 forms and need no option (ENCODING.md "Contract v0.13").
-  `--probe-ext` adds only the probe-only forms: P1 (stores of ASTAT, STKY, CURLCNTR, LCNTR) and DO UNTIL
+  `--probe-ext` adds only the probe-only forms: P1 (stores of ASTAT, STKY, CURLCNTR, LCNTR, and since D-045
+  of IRPTL, IMASK, IMASKP; loads and writes of those stay rejected) and DO UNTIL
   loops with a body under three instructions, in every output format including `--format obj`
   (ENCODING.md "Probe-only extension", `encode_probe` in include/lab_assembler/probe_ext.hpp).
   `lab-asm --format obj FILE|-` writes the `lab.obj.v1` relocatable object of include/lab/MODULE-PACKAGING.md

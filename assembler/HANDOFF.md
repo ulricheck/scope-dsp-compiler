@@ -2,12 +2,51 @@
 
 - **Branch:** lab/assembler
 - **Worktree:** <projects>/sharc-lab-workers/assembler
-- **Base commit:** 5627bc4 (main, contract v0.13, D-042; `git merge main` fast-forwarded from 76e2212) for the
+- **Base commit:** 7b5583a (main, D-045, PROBE-EXT P1 extended; fast-forwarded from 4062c90) for the D-045
+  section; 5627bc4 (main, contract v0.13, D-042; `git merge main` fast-forwarded from 76e2212) for the
   v0.13 section; a954055 (coord/t3r3, fast-forwarded for the probe-ext follow-up); the probe-ext
   section was on 27281e1 (main + PROBE-EXT.md, D-040), fast-forwarded from eabc907;
   the v0.11 section below was on 8801cce, earlier sections on 5d5b489
 
-## Contract v0.13: PROBE-EXT P2-P5 as ordinary forms (D-042, DOMAIN_V13 s.2)
+## D-045 (T3 round 5): PROBE-EXT P1 stores of IRPTL, IMASK, IMASKP
+
+- **What changed:** with `--probe-ext`, P1 also accepts `DM(<addr32>) = S;` (Type 14) and `DM(<data32>, Ia) = S;`
+  (Type 15, Ia = I0-I7) for S = IRPTL, IMASK, IMASKP, with symbolic operands relocated as for the other P1
+  sources (abs32 fixup; lab.obj.v1 type 3). P1 is now ASTAT, STKY, CURLCNTR, LCNTR, IRPTL, IMASK, IMASKP.
+  `ProbeUreg` gained `irptl`, `imask`, `imaskp` (`probe_ureg_code` / `probe_ureg_name`).
+- **UREG codes (DOC, TR Table A-9 p. A-26, read from the table myself):** column 0111, rows 1001 / 1101 / 1111:
+  IRPTL = 0x79, IMASK = 0x7D, IMASKP = 0x7F. Consistent with the neighbours already in use (MODE1 0x7B row 1011,
+  ASTAT 0x7C row 1100, STKY 0x7E row 1110).
+- **Words (DOC, Type 14 p. A-63, Type 15 p. A-66):** `DM(0xC106) = IRPTL;` 11790000c106, `DM(0xC106) = IMASK;`
+  117d0000c106, `DM(0xC106) = IMASKP;` 117f0000c106, `DM(0x1, I7) = IRPTL;` af7900000001, `DM(0x1, I7) = IMASK;`
+  af7d00000001, `DM(0x1, I7) = IMASKP;` af7f00000001. Derived without reading research/g21k outputs for these
+  forms; the asm21k comparison (OBS) is the g21k lane's.
+- **Still rejected:** without `--probe-ext`, every such store with the pre-D-040 message ("store of IMASK is not
+  in the contract ..."; assembler.v11.text, assembler.probeext.reject, v13 text). With and without the option:
+  every load (`IMASK = DM(...)` in Types 3/14/15), `Rk = IMASK`, `IMASK = Rk|<data>|MODE1`, `BIT SET|CLR` on them,
+  `PM(...) = IMASK`, `IF c DM(...) = IRPTL`, `DM(Ia, Mb) = IMASKP`; every other system register (MODE2,
+  USTAT1/2, PX/PX1/PX2, PC, PCSTK, PCSTKP, LADDR, FADDR, DADDR).
+- **Contract unchanged:** the decoder is not touched; `assembler.probeext.decode` checks that every P1 word (all
+  seven S, Types 14/15, I0-I7) is rejected by lab::v11::decode and, new, by lab::v13::decode (= lab::v14) when
+  the decoder lane's v0.13 source is built (CMake detects it as for v0.11; `LAB_ASM_V13_DECODE`).
+- **Paths changed** (assembler/ only): `include/lab_assembler/{probe_ext,assemble}.hpp`,
+  `src/{probe_ext,assemble}.cpp`, `tests/{probe_ext.cpp,probe_ext.py,probe_ext_expected.tsv,v13.cpp,v13.py}`,
+  `CMakeLists.txt`, `ENCODING.md`, `README.md`, this file.
+- **Tests:** probe_ext.cpp: kUregs + 3 (every form x I0-I7 x 6 values, MODE1
+  cross-check, seeded draws over 7 S), the six literal words above in encode and text, loads/writes/other
+  registers rejected, `DM(_out0, I7) = IMASKP;` + two more in lab.obj.v1 (words, type 3 relocs, addends 0/2/-3)
+  and with `--extern _out0=0xC010`. probe_ext.py: fixture 127 rows (+33: 3 x 11 TR rows + `DM(0x1, I7) = S`
+  rows `p1x_*`), obj check for the three registers (and rejection without the option), 13 new reject texts.
+  v13.py: pinned "p1 rejected" 44 -> 80, P1 diagnostic regex includes the three; v13.cpp: P1 stays probe-only for
+  all seven.
+- **Build/test:** `LAB_JOBS=4 bash scripts/test.sh` (GCC 13 via scripts/test.sh, Debug): 100% passed, 601/601
+  (skips as before: module/studio rehearsals, research.g21k.probeext.fixture). probeext.encode 31102 checks,
+  text 20026, decode 11132; v13.text 27108; v11.text 40090.
+- **Uncertainty:** none on the fields (table and layouts are unambiguous). Not checked on hardware or asm21k by
+  this lane. The research/g21k probe corpus pins in v13.py (`PINNED`) are unchanged; if the g21k lane adds
+  sources with the new forms, those pins move (their counts, not these words).
+- **Next check:** compare the six words with the independent asm21k fixture rows (g21k lane, OBS).
+
 
 - **What changed:** lab-asm without `--probe-ext` accepts B1 = P2 `IF c JUMP (PC, n|label), <compute>;`, B2 = P3
   `MODIFY (Ia, Mb);`, B3 = P4 `IF c Rn = DM(Ia, Mb);` / `IF c DM(Ia, Mb) = Rn;`, B4 = P5 `DO label UNTIL c;`, with

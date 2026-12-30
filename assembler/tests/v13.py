@@ -96,7 +96,7 @@ def check_fixture() -> None:
         if w != r["word"]:
             fail(f"{r['id']}: --format obj: lab-asm {w}, want {r['word']}")
         count[f"{form} same word"] += 1
-    want = {"p1 rejected": 44, "p2 same word": 14, "p3 same word": 10, "p4 same word": 16, "p5 same word": 4,
+    want = {"p1 rejected": 80, "p2 same word": 14, "p3 same word": 10, "p4 same word": 16, "p5 same word": 4,
             "p5 rejected": 3}
     if dict(count) != want:
         fail(f"counts {dict(count)}, pinned {want}")
@@ -109,7 +109,7 @@ REJECT_CLASSES = {"ACCEPTED-TR-EXCLUDES", "ACCEPTED-UNDEFINED", "LINK-FAIL", "HA
 # Rejection diagnostics allowed without --probe-ext: P1, a short DO UNTIL, and the forms left out with the
 # option as well (asm21k accepts them; lab-asm is narrower, PROBE-EXT.md / DOMAIN_V13).
 ALLOWED = [
-    ("P1", re.compile(r"store of (ASTAT|STKY|CURLCNTR|LCNTR) is not in the contract", re.I)),
+    ("P1", re.compile(r"store of (ASTAT|STKY|CURLCNTR|LCNTR|IRPTL|IMASK|IMASKP) is not in the contract", re.I)),
     ("short DO UNTIL", re.compile(r"at least 3 instructions \(end label >= DO address \+ 3, DOMAIN_V13 B4\)")),
 ]
 # Pinned after review of every source (HANDOFF.md, v0.13 section).

@@ -81,11 +81,24 @@ else()
   add_test(NAME assembler.v11.decode COMMAND assembler_v11_test decode)
 endif()
 set_tests_properties(assembler.v11.decode PROPERTIES SKIP_RETURN_CODE 77)
+# lab::v13::decode (= lab::v14::decode), detected the same way: the probe decode test then also checks
+# that every P1 word (D-045 included) stays outside contract v0.13/v0.14.
+set(_lab_asm_v13_decode FALSE)
+if(_lab_asm_v11_decode)
+  foreach(_f IN LISTS _lab_asm_dec_srcs)
+    file(STRINGS "${_f}" _hit REGEX "namespace lab::v13")
+    get_filename_component(_n "${_f}" NAME)
+    string(FIND "${_lab_asm_dec_cmake}" "${_n}" _listed)
+    if(_hit AND NOT _listed EQUAL -1)
+      set(_lab_asm_v13_decode TRUE)
+    endif()
+  endforeach()
+endif()
 
 # Probe-only extension (include/lab/PROBE-EXT.md, D-040): lab-asm --probe-ext forms P1-P5. encode/text:
 # TR-derived words for every form x register x condition x S, rejections with and without the option,
-# seeded properties; decode: every probe word is still rejected by lab::v11::decode (SKIP without the
-# decoder); cli: lab-asm in every output format against tests/probe_ext_expected.tsv, lab.obj.v1
+# seeded properties; decode: every probe word is still rejected by lab::v11::decode, every P1 word (D-045
+# included) by lab::v13::decode when built (SKIP without the decoder); cli: lab-asm in every output format against tests/probe_ext_expected.tsv, lab.obj.v1
 # relocations, rejections; normal: every repository source assembles identically with and without the
 # option.
 add_executable(assembler_probeext_test tests/probe_ext.cpp)
@@ -99,6 +112,9 @@ if(_lab_asm_v11_decode)
   add_executable(assembler_probeext_decode_test tests/probe_ext.cpp)
   target_link_libraries(assembler_probeext_decode_test PRIVATE lab_assembler lab_decoder)
   target_compile_definitions(assembler_probeext_decode_test PRIVATE LAB_ASM_V11_DECODE)
+  if(_lab_asm_v13_decode)
+    target_compile_definitions(assembler_probeext_decode_test PRIVATE LAB_ASM_V13_DECODE)
+  endif()
   set_target_properties(assembler_probeext_decode_test PROPERTIES CXX_EXTENSIONS OFF)
   target_compile_options(assembler_probeext_decode_test PRIVATE ${LAB_ASM_WARNINGS})
   add_test(NAME assembler.probeext.decode COMMAND assembler_probeext_decode_test decode 4040 5000)
