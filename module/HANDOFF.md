@@ -1,5 +1,62 @@
 # HANDOFF: module lane
 
+## D-050: the `.abi` line `spill <addr> <N>` (IR-SUBSET-V13 register spilling)
+
+- Branch `lab/module`, fast-forwarded to main `2872d21` (from `87df506`). Paths changed (only
+  `module/`): `writer/write_kernel_module.py`, new `tests/test_spill.py`, `CMakeLists.txt`, this file.
+- **Fix** (`parse_abi`): `spill <addr> <N>` is checked by the rule of experimental/llvm-sharc/IR-SUBSET-V13.md
+  s.2 and then ignored, as `code_base`/`ret_sync` are. Refused (exit 1, `<file>:<line>:`, V13 s.2 wording,
+  nothing written): not exactly two numbers (decimal or `0x` hex, <= 0xFFFFFFFF; `-1`, `1.5`, `0b11`, `0xC38G`
+  are bad), N outside 1..256, a second spill line, an area that wraps past 0xFFFFFFFF, touches
+  0x10000-0x1FFFF, or overlaps a slot word (both words of a sync pair, array/buffer words, a circ pointer word;
+  the message names the slot). Slot addresses are only parsed when a spill line is present, so no existing
+  `.abi` is read differently. The scratch-word "never written/read" message now names spill words too.
+- **Why ignoring is right (checked, not assumed):** in `--module` mode sharc-kc puts spill word w at
+  `_priv + (slot layout + scratch) + w` (V13 s.4), Type 14 only. The existing G4-A4 `scratch_words()` sees these
+  as scratch words (contiguous after the layout, each Type 14 written and read) and sizes `_priv` by them; the
+  spill `addr` is meaningless in a module. `module.writer.spill` proves for each V13 kernel:
+
+  | kernel | private words (slot + spill) | header `spill off n` | syncCycles (= cycles.tsv) | .dsp bytes |
+  |---|---|---|---|---|
+  | shift16 | 27 = 17 + 10 | 17 10 | 262 | 6640 |
+  | arp8 | 23 = 14 + 9 | 14 9 | 326 | 5688 |
+  | chord4 | 10 = 2 + 8 | 2 8 | 210 | 7592 |
+  | stress13 | 8 = 2 + 6 | 2 6 | 392 | 6082 |
+
+  Checked against `expected/module_v13/<k>.s`: `Module: pads, outputs, private words`, every `_priv + off` slot
+  line, the `spill off n` line (= writer scratch words `off..off+n-1` right after `slot_words`), every
+  `T14 spill store/reload (spill word w)` comment at `_priv + off + w` (147 sites = header counts), all n words
+  used; syncCycles = `cycles.tsv` and = max(model, words); the independent reader (with the `.abi`) is clean and
+  agrees; output deterministic; the image is byte-identical with the spill line removed.
+- **Tests:** `module.writer.spill`, `module.writer.spill.negative` (26 arp8 spill lines, 6 accepted incl.
+  N = 1/256, decimal, 0xFFFFFFF0+16, 0xFFE0+32, first free word after a sync pair; 20 refused; plus circ
+  pointer/buffer overlap on a synthetic `.abi`). Python runs with `-I`.
+- **No image changed:** writer/kmod golden and pin tests pass (`module.kmod.build` pins, `module.writer.*`).
+  By hand: main's writer vs this one on all 35 `modules.tsv` kernels and all 36 llvm `expected/module{,_v11,_v12}`
+  kernels with an `.abi`: 70 byte-identical, 1 (pow_n, no trip bound given by hand) refused identically.
+
+### Build and test
+
+```
+git merge --ff-only main
+LAB_JOBS=24 bash scripts/test.sh          # GCC 13 (scripts/test.sh default), Debug
+build/assembler/lab-asm --format obj experimental/llvm-sharc/expected/module_v13/arp8.s > arp8.obj.json
+python3 -I -B module/writer/write_kernel_module.py arp8.obj.json experimental/llvm-sharc/abi/arp8.abi arp8.dsp
+```
+
+Results (TEST, 2026-12-30, GCC 13): **672/672 pass** (0 failed, 28 skipped: upstream/fork/studio checkouts
+absent, as before), 0 compiler warnings; both new tests pass.
+
+### Evidence, uncertainty, next check
+
+- Evidence: TEST (above); layout rule DOC (IR-SUBSET-V13.md s.2/s.4, MODULE-PACKAGING.md G4-A4).
+- Uncertainty: none of the V13 modules has run on a card or in the loaders' link/rack cases (they are not in
+  `modules.tsv`, whose build case expects `scratch <param>` header lines for every scratch word). Spill words
+  are zero-initialised like scratch words, which V13 s.2 allows (no initial value needed).
+- Blockers: none.
+- Next check: add the V13 kernels to `modules.tsv` (teach `t_build` that header `spill` words are scratch
+  words) so they join `module.kmod.{link,rack,reimpl}`; then a dry-run load of the four on the vos8 loader.
+
 ## D-048: cross-DSP sync-output slots ("sync block full" with 17 sync outputs)
 
 - Branch `lab/module`, fast-forwarded to main `7c394c9` (from `12df7b2`). Paths changed (only `module/`):
