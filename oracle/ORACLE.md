@@ -2096,3 +2096,128 @@ already read the text the same way except that it had no R15-1 rows.
 - oracle.v15.diff: §5 against the committed oracle/v14/ops.json: rows and programs differ only where v0.14
   returns `unsupported_number` on an H1 instruction; every changed v0.14 row (found with the second method) is
   H1 and in the slice.
+
+## Contract v0.16 (D-051): SSFR ties and region c, SZ / NOT SZ, sz only after BTST (`lab.v16ops.v1`)
+
+Binding semantics: include/lab/DOMAIN_V16.md and include/lab/contract_v16.hpp (main 9d7852d, with the rulings R16-1 and R16-3). Independence: no file
+under machine/, decoder/, assembler/ or research/g21k was read and no lab binary was run. The condition codes and
+layouts come from the manuals (UM Table 3-4 pp. 3-13…3-15; TR Appendix A, pp. A-19…A-26, A-32, A-34, A-46, A-47,
+A-50, A-56, A-60; TR p. B-2 compute field), the Type 6 layout and SHIFTOP rule from DOMAIN_V10 §1.
+
+### Files
+
+| Path | Purpose |
+|---|---|
+| v16_exact.py | Primary. S1: own big-integer SSFR (M = 2xy, T = M >> 32, F = M mod 2³²; R = T + 1 iff F > 2³¹ or F = 2³¹ with T odd; (a) unsupported_number; flags via v3 mul_status) as `rules.int_fn`. C1: sz / not_sz conditions (unknown sz → unsupported_state); on one instruction the v0.15 checks before the condition are taken from the v0.15 path with a known-false EQ, then the condition, then the op unconditional. Programs: `branch_execute` for jump, jump_pc, call, call_pc, rts, jump_pc6, call_pc6 (DOMAIN_V4–V7 order, B1, PC stack) and `sequential_bound` (R15-5 / O15-2 for every branch op), through v13_exact.step hooks. F1: sz unknown after every shifter op but btst_r / btst_i |
+| v16_encode.py | The oracle's own 48-bit encoder for every condition-field form (Types 2, 3, 6, 8, 9, 11, 13) and the `words` list with the expected decode outcome |
+| generate_v16.py | `python3 -I -B oracle/generate_v16.py --seed 21616 --count 512` -> lab.v16ops.v1 on stdout |
+| v16/ops.json | The committed seed-21616 count-512 output (byte-identical check in oracle.v16.repeat) |
+| tests/v16_second.py | Second method: SSFR as Python round() of the exact Fraction xy / 2³¹ (half to even) on the v0.15 method's unsupported_number; per-family field / register checks written out before an SZ condition on the concrete sz bit; sz "U" after a non-BTST shifter op; its own branch-word interpreter (explicit PC stack, all seven branch ops) and R15-5 for every branch op, plugged into the v0.13 program interpreter |
+| tests/test_v16_{exact,repeat,coverage,diff,words}.py | CTest `oracle.v16.*` |
+
+v13_exact.execute gained an optional `rules.int_fn` and v13_exact.step / run an optional `hooks` (branch ops,
+branch_execute, sequential_bound); tests/v13_second.step2 / run_program an optional `hooks`. Defaults are the
+v0.13–v0.15 behaviour: the v0.13, v0.14 and v0.15 outputs are unchanged (f4d9add1…, d15957f8…, be2d27d1…, checked
+by oracle.v16.repeat and the earlier repeat tests).
+
+### Canonical output (TEST, Python 3.11 and 3.12, byte-identical)
+
+~~~bash
+python3 -I -B oracle/generate_v16.py --seed 21616 --count 512 | sha256sum
+# 9269029f3e0c5ee92c1b0fce69dd1da03687153d3abf88bcf2bc0f88b43ad37d  (3265 rows, 1774 programs, 95 words)
+~~~
+
+### Format
+
+`{"schema": "lab.v16ops.v1", "mode": "v16-ops", "rows": [...], "programs": [...], "words": [...]}`. Rows and
+programs are the lab.v15ops.v1 (= lab.v13ops.v1) encodings; `cond` (rows and program words) may also be `"sz"` or
+`"not_sz"`; program words may use the ops jump, jump_pc, call, call_pc, rts, call_pc6 (fields as contract_v13.hpp:
+imm = absolute address (jump, call), raw 24-bit RELADDR (jump_pc, call_pc), raw 6-bit RELADDR (jump_pc6,
+call_pc6), 0 (rts); `delayed`, `cop`, `else`). A loop `term` is never sz / not_sz. A lab.v15ops.v1 runner reads
+rows and programs unchanged once its Cond map has the two new values. `words`: `{"form", "text", "word" (12 hex
+digits), "decode" ("ok" / "unsupported"), "ins" (the expected lab::v16::decode Instruction in the program-word
+encoding, null when unsupported)}`.
+
+### Sections and seed
+
+Rows (tag): `hand` (42, asserted: the OBS SSFR ties ±0.5, ±2.5, ±3.5 LSB → 0, ±2, ±4; region c 0, +1, −1 LSB with
+mn = R < 0, mu = 0, sticky unchanged; (a) still rejected; IF SZ / IF NOT SZ true, false, unknown; bad_register before
+the condition; B3 false without a DAG check; MODIFY with a condition; BTST sz / sv; sz unknown after LSHIFT and ROT;
+an ALU op keeps sz; R16-1 BTST p = −1 and 128); `S:*` (mul_ssfr: `S:in`, `S:a`, `S:b:even` / `S:b:odd` (the parity of T), `S:c:t0` / `S:c:tm1`,
+`S:bc:t0` / `S:bc:tm1`, both signs, near ties F = 2³¹ ± 2, operands from SplitMix64(seed ^ 0x5631364600000000);
+`S:rn_rx`, `S:square`, `S:rnd32` (MODE1 RND32 = 1: fixed point, unaffected), `S:cond`); `Z:sz`, `Z:not_sz` (24
+forms: ALU, float, FIX, FLOAT, SSFR, multifunction, register and immediate shifter ops, BTST, Type 3 load / store
+true / with a failing DAG / I7, each with sz 1, 0, unknown and other flags set or unknown); `Z:order` (bad_register,
+unsupported immediate, MODIFY, bad MODE1 before the condition); `F:*` (every one of the 30 shifter ops with sz 1 /
+0 / unknown before; BTST at every count 0…127, register and immediate, bit set and clear; zero results; `F:btst_f5`: btst_r with p = −1,
+−128, 128, 256, 0x80000000 under four sz / sv states and IF SZ / IF NOT SZ / IF EQ (R16-1));
+`v15:<tag>` (1355: every v0.15 row whose outcome changes (399, all sz after a non-BTST shifter op) plus the first of
+each v0.15 tag and one in 8 from SplitMix64(seed ^ 0x5631365300000000), including the 2 v0.15 btst_r rows with p = 128, unchanged); `draw`
+(count rows, SplitMix64(seed ^ 0x5631360000000000), round robin over SSFR (ties, region c, random), a v0.15 draw
+with an SZ condition and a drawn sz state, a v0.13 shifter draw with a drawn sz state, the v0.15 draw kinds).
+
+Programs: `v15:<tag>` (all 803 lab.v15ops.v1 programs under v0.16; 333 change, only in the final sz: known →
+unknown after a shifter op) and `Z:*` (971): `Z:count:btst_r` / `Z:count:btst_i` (BTST at P0 with count 0…127 and x
+from SplitMix64(seed ^ 0x5631365400000000), then one of 23 readers at P0 + 1 with IF SZ or IF NOT SZ, cycling);
+`Z:cross` (every reader × both conditions × sz 0 and 1, at counts 0, 31, 32, 127 (btst_r) and 5, 100 (btst_i));
+readers: compute (add_i32), SSFR (the 2.5 LSB tie), lshift_r, rot_i, Type 3 load / store, jump, jump (DB), jump_pc,
+jump_pc (DB), call, call (DB), call_pc, call_pc (DB), jump_pc6, jump_pc6 with a compute (B1), jump_pc6 ELSE SSFR,
+jump_pc6 (DB), call_pc6, call_pc6 (DB) ELSE compute, rts, rts (DB), rts ELSE compute; markers R8…R13 at the next six
+words and a subroutine (R14 += 1; RTS) at P0 + 0x10; `Z:f5` (128: btst_r with p = −1, 128 (every reader) and −128, 256, 0x80000000 (six readers), IF SZ
+/ IF NOT SZ, sz unknown at entry: sz = 1 known after the BTST (R16-1)); `Z:unknown:shift` (LSHIFT between BTST and the reader) and
+`Z:unknown:entry` (sz unknown at entry): unsupported_state at the reader; `Z:cond_shift` (IF SZ / IF NOT SZ ROT
+between: sz unknown only when it ran); `Z:keep` (a float add or a DM store between: sz stays known); `Z:do_until` (DO
+UNTIL SZ / NOT SZ: unsupported, Machine unchanged); `Z:do_body` (BTST and IF SZ inside a DO UNTIL EQ body);
+`Z:r15_5` (IF SZ / NOT SZ jump_pc6, jump_pc6 with a compute, jump, call, a compute, a delayed jump at 0xFFFFFF with sz
+1, 0, unknown); `Z:slot`, `Z:loop` (bad_sequence / unsupported_state before the condition, sz unknown or not);
+`Z:stack` (rts with an empty stack, call with 28 entries, taken and not taken).
+
+Words (95, `v16_encode.words()`): Type 2 ALU and shifter, Type 6 shifter, Type 3 load and store, Type 8 jump / call
+direct and PC-relative, nondelayed and delayed, Type 9 jump_pc6 plain / with a compute / ELSE / and call_pc6 (DB),
+Type 11 RTS / RTS (DB) / ELSE, each with TRUE, EQ, SZ, NOT SZ; controls: IF SV / NOT SV (unsupported), a condition
+with a parallel compute on RTS, CALL (PC, n) and JUMP (PC, n) (DB) (unsupported, B1 not lifted), DO (PC, 3) UNTIL EQ
+/ GE (ok) and SZ / NOT SZ / SV / FOREVER (unsupported). COND 8 = SZ and 24 = NOT SZ (UM Table 3-4); the encoder
+reproduces DOMAIN_V10's asm21k example `023e7801fd01` (ASHIFT R1 BY −3).
+
+Seed 21616, count 512 (recorded here, in HANDOFF.md and in tests/common_v16.py).
+
+### Readings
+
+- R16-1 (order on one instruction): an SZ condition is evaluated where v0.15 evaluates eq…gt: after the MODE1
+  check, the canonical-status check, the field checks (unsupported) and the register checks (bad_register); a false
+  condition makes no DAG check (B3). An unknown sz is unsupported_state even when the op would fail later.
+- R16-2 (branches): the jump, jump_pc, call, call_pc, rts, jump_pc6 and call_pc6 rules of DOMAIN_V4–V7 and B1 with
+  the condition generalised: fields, cop registers, bad_sequence in a slot, unsupported_state inside a loop, the
+  condition, the compute (ELSE: when false; B1: when true), then target / return range and stack depth / emptiness.
+  A condition with a parallel compute stays unsupported except on a nondelayed jump_pc6 (B1).
+- R16-3' (R15-5 for every branch op, the oracle's reading): the waiver needs a nondelayed branch outside a slot, valid fields and a
+  condition known to be true (O15-2); `IF NOT SZ CALL` at 0xFFFFFF taken is unsupported_state (return address 2²⁴).
+- R16-4 (F1): only the shifter family writes sz (written group SHF); every shifter op but btst_r / btst_i leaves sz
+  unknown (also when the v0.15 value was 1 for a zero result), including a conditional one that ran; a false
+  conditional shifter op leaves sz as it was.
+- R16-5 (SSFR flags): mn = R < 0 (the rounded result, so −0.5 LSB → 0 gives mn = 0), mv = mu = mi = 0, every
+  sticky bit and every unknown non-MUL flag unchanged; RND32 does not affect it.
+- R16-1 (coordinator ruling on Q16-1, DOMAIN_V16 §3, main 9d7852d): btst_r with p = s32(y) outside 0…127 keeps
+  DOMAIN_V13 F5 unchanged: no register written, sz = 1 (known), sv = 1, ss = 0; btst_i keeps 0 ≤ p ≤ 127. The first
+  v0.16 commit held these inputs back (Ambiguous); they are now emitted (`F:btst_f5`, `Z:f5`, the 2 v0.15 rows).
+- R16-3 (confirmed): a taken nondelayed `IF NOT SZ CALL` at 0xFFFFFF behaves as the same CALL with any true
+  condition (R15-5 waiver, then the return-address check: unsupported_state).
+
+### Tests
+
+- oracle.v16.exact: format (incl. the new conds and branch ops), hand rows, every row and program equals the second
+  method, programs re-run, mutations of the second method caught (ties away from zero, truncation, mn from the
+  operands, sz kept known after a shifter op, BTST sz unknown, IF SZ inverted, unknown sz read as 0 in branches,
+  call pushing pc + 2, rts not popping, no R15-5 bound).
+- oracle.v16.repeat: pinned hash and counts, committed file, python3.10 / 3.11 / 3.12 when installed, Python 3.10
+  grammar, seeds, prefix, the v0.13 / v0.14 / v0.15 hashes and committed files unchanged, bad arguments.
+- oracle.v16.coverage: SSFR recomputed with a third formula ((2xy + 2³¹) >> 32, minus 1 on an odd exact tie) and the
+  region recomputed per row; every region, both signs; every Z form × condition × sz 0 / 1 / unknown against the
+  unconditional op; every shifter op × sz before; BTST every count both forms; every BTST program against the same
+  program with the reader TRUE / removed (ELSE: the compute alone); unknown-sz and DO UNTIL programs; R16-1 rows (F5 flags, nothing written) and `Z:f5` programs equal the same
+  program with p = 32.
+- oracle.v16.diff: against the committed oracle/v15/ops.json: rows differ only by S1 (unsupported_number → ok) or F1
+  (sz known → unknown, all else equal); programs keep status, steps and pc and differ only in sz; completeness over
+  all 4012 v0.15 rows with the second method; the v0.15 btst_r rows with p outside 0…127 are in the slice unchanged.
+- oracle.v16.words: words equal the encoder; every field re-read with positions typed again from the TR; the expected
+  decode outcome by the DOMAIN_V16 §2 rule; the Type 6 example; distinct words, SZ and NOT SZ for every form.

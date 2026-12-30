@@ -352,9 +352,13 @@ def next_is_sequential(S, frames, ins):
     return True
 
 
-def step2(S, frames, core=None, bound=True):
-    """-> "ok" (S, frames mutated) or the error (S, frames unchanged). bound: ruling R15-5 (DOMAIN_V15, since v0.4)."""
+def step2(S, frames, core=None, bound=True, hooks=None):
+    """-> "ok" (S, frames mutated) or the error (S, frames unchanged). bound: ruling R15-5 (DOMAIN_V15, since v0.4).
+    hooks (tests/v16_second.py): an object with branch_ops, branch_word and next_is_sequential (None: v0.13-v0.15)."""
     import copy
+    b_ops = ("jump_pc6",) if hooks is None else hooks.branch_ops
+    b_word = branch_word if hooks is None else hooks.branch_word
+    n_seq = next_is_sequential if hooks is None else hooks.next_is_sequential
     if S["mode1"] & 0x0000A003 or S["status"] & S["unknown"]:
         return US
     p = S["pc"]
@@ -366,7 +370,7 @@ def step2(S, frames, core=None, bound=True):
         snap = None
         if F and F[-1]["term"] and p == F[-1]["end"] - TEST_AT and not S["slots"]:
             snap = cond_u(F[-1]["term"], S["status"], S["unknown"])
-        if bound and p + 1 >= ADDR and next_is_sequential(S, frames, ins):
+        if bound and p + 1 >= ADDR and n_seq(S, frames, ins):
             return BA
         had_slots = S["slots"]
         nxt = "seq"
@@ -374,8 +378,8 @@ def step2(S, frames, core=None, bound=True):
             pass
         elif ins["op"] in ("do_lce", "do_lce_r", "do_until"):
             do_word(ins, T, F)
-        elif ins["op"] == "jump_pc6":
-            t = branch_word(ins, T, F, core)
+        elif ins["op"] in b_ops:
+            t = b_word(ins, T, F, core)
             if t is not None:
                 nxt = t
         else:
@@ -390,7 +394,7 @@ def step2(S, frames, core=None, bound=True):
                 nxt = S["target"] if T["slots"] == 0 else p + 1
             else:
                 nxt = p + 1
-        armed = ins["op"] == "jump_pc6" and T["slots"] == 2
+        armed = ins["op"] in b_ops and T["slots"] == 2
         if not had_slots and not armed and F and p == F[-1]["end"]:
             f = F[-1]
             again = f["count"] > 1 if f["term"] is None else not f["snap"]
@@ -415,7 +419,7 @@ def step2(S, frames, core=None, bound=True):
     return "ok"
 
 
-def run_program(S, stop, max_steps, core=None, bound=True):
+def run_program(S, stop, max_steps, core=None, bound=True, hooks=None):
     """S: program state (as generate_v13.dec_state), mutated. -> (error, steps, pc)."""
     frames = to_frames(S["loop_stack"])
     n = 0
@@ -426,7 +430,7 @@ def run_program(S, stop, max_steps, core=None, bound=True):
         if n == max_steps:
             res = ("step_limit", n, S["pc"])
             break
-        e = step2(S, frames, core, bound)
+        e = step2(S, frames, core, bound, hooks)
         if e != "ok":
             res = (e, n, S["pc"])
             break
