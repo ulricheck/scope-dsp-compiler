@@ -1580,3 +1580,13 @@ Merged through `integration/g2` into main at this commit.
 - The round 3 and round 4 hardware records replay on lab::v14 with no difference and no unknown flag left in
   round 4. Rulings: A14-1 and R14-1.
 - Open (DOMAIN_V14 §6): MVS of a written overflowing product, HV-cb7 (needs read-only IMASK and IRPTL first), HV-lbr.
+
+## 2026-12-30 · T3 round 5 (D-045): kit RELEASED, not run
+- P1 extended to stores of IMASK, IRPTL, IMASKP (PROBE-EXT.md). Merged assembler 0b2ed4d (DOC) and g21k b2f0227
+  (OBS, asm21k): lab-asm equals asm21k on all 87 P1 fixture rows; tests `assembler.probeext.*`,
+  `research.g21k.probeextirq.*`.
+- Kit: t3_fix, t5_irq, t5_mvw, t5_mvx, t5_post (README_T3R5.md); rehearsal `integration.studio_kit.t3r5.rehearsal`.
+  Independent review: no blockers; fixes applied (2e2f482), rebuilt kit confirmed.
+- Released kit `sharc-lab-studio-kit-t3r5.tar.gz`, sha256 b56bbb59…, lab_commit 2e2f482. Reset DSP 3 before and
+  after the run.
+- Gate 607/607 Debug and Release (d77c338; 2e2f482 changes only README_T3R5 and DECISIONS).

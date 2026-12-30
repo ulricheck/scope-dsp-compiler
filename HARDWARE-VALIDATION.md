@@ -436,3 +436,9 @@ or SZ conditions are added to any contract.
   - Contract: DOMAIN_V14 G3 amended (mvs = 1).
 - **Written overflowing product (t4_mvw):** ±Inf (round to nearest), MN = sign, MV = 1, MU = MI = 0. MVS was
   already set by t4_mvd, so it is not attributable here. It stays outside the contract (DOMAIN_V14 §3).
+
+## T3 round 5 (D-045): interrupt registers read-only, MVS of a written product — kit released, not run
+- Kit sha256 b56bbb59bb1b11ac80556e3d646548caf23b5c8ea570c02574e9f11320cacd26 (lab_commit 2e2f482), README_T3R5.md.
+- Questions: IMASK/IRPTL/IMASKP/MODE1 during the sync chain (is FLTOI, CB7I masked? does FLTOI latch?), and
+  STKY.MVS after a written overflowing product (HV-mvw-s). Results will be recorded here.
+
