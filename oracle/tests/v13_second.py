@@ -336,8 +336,24 @@ def from_frames(frames):
     return out
 
 
-def step2(S, frames, core=None):
-    """-> "ok" (S, frames mutated) or the error (S, frames unchanged)."""
+def next_is_sequential(S, frames, ins):
+    """R15-5 (v0.15 second method): the next pc is pc + 1, judged on the state before the word: not the last delay
+    slot, not the innermost loop end, not a taken nondelayed jump_pc6 outside a slot with valid fields (a
+    condition that cannot be decided leaves it to the jump's own checks)."""
+    if S["slots"] == 1 or (not S["slots"] and frames and S["pc"] == frames[-1]["end"]):
+        return False
+    if ins["op"] == "jump_pc6" and S["slots"] == 0 and not ins["delayed"]:
+        if ins["imm"] > 63 or (ins["else"] and (ins["cond"] == "always" or ins["cop"] == "nop")):
+            return False
+        try:
+            return not cond_u(ins["cond"], S["status"], S["unknown"])
+        except Fail:
+            return False
+    return True
+
+
+def step2(S, frames, core=None, bound=True):
+    """-> "ok" (S, frames mutated) or the error (S, frames unchanged). bound: ruling R15-5 (DOMAIN_V15, since v0.4)."""
     import copy
     if S["mode1"] & 0x0000A003 or S["status"] & S["unknown"]:
         return US
@@ -350,6 +366,8 @@ def step2(S, frames, core=None):
         snap = None
         if F and F[-1]["term"] and p == F[-1]["end"] - TEST_AT and not S["slots"]:
             snap = cond_u(F[-1]["term"], S["status"], S["unknown"])
+        if bound and p + 1 >= ADDR and next_is_sequential(S, frames, ins):
+            return BA
         had_slots = S["slots"]
         nxt = "seq"
         if ins["op"] == "nop":
@@ -397,7 +415,7 @@ def step2(S, frames, core=None):
     return "ok"
 
 
-def run_program(S, stop, max_steps, core=None):
+def run_program(S, stop, max_steps, core=None, bound=True):
     """S: program state (as generate_v13.dec_state), mutated. -> (error, steps, pc)."""
     frames = to_frames(S["loop_stack"])
     n = 0
@@ -408,7 +426,7 @@ def run_program(S, stop, max_steps, core=None):
         if n == max_steps:
             res = ("step_limit", n, S["pc"])
             break
-        e = step2(S, frames, core)
+        e = step2(S, frames, core, bound)
         if e != "ok":
             res = (e, n, S["pc"])
             break

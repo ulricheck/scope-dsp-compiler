@@ -405,6 +405,24 @@ def h_programs():
                 pm = {pc: W(op="jump_pc6", cond=cond, imm=imm, **cop)}
                 M = base_machine(pm, h_regs(), pc=pc, status=st, unknown=0)
                 out.append(prog("H:r15_1", M, 0xFFFFFFF, 1))
+    # R15-5: step() returns bad_address before execute() when the next pc would be the sequential pc + 1 >= 2^24
+    top = 0xFFFFFF
+    for w in (W(), W(op="mul_f32", rn=9, rx=0, ry=4), W(op="pass_i32", rn=7, rx=9),
+              W(op="dm_store_post", rn=9, ireg=1, mreg=1), W(op="add_f32", rn=6, rx=9, ry=8),
+              W(op="jump_pc6", cond="eq", imm=0x3F), W(op="jump_pc6", cond="always", imm=0x3F, delayed=True),
+              W(op="jump_pc6", cond="always", imm=0x3F),
+              W(op="jump_pc6", cond="eq", imm=0x3F, **H_COPS[0])):
+        for st, u in ((0, 0), (B["az"], 0), (0, B["az"])):
+            M = base_machine({top: w}, h_regs(), pc=top, status=st, unknown=u)
+            out.append(prog("H:r15_5:top", M, 0xFFFFFFF, 2))
+    for slots, target in ((2, P0), (1, P0), (1, 0xFFFFFF)):
+        for w in (W(), W(op="mul_f32", rn=9, rx=0, ry=4)):
+            M = base_machine({top: w, P0: W()}, h_regs(), pc=top, slots=slots, target=target, unknown=0)
+            out.append(prog("H:r15_5:slot", M, 0xFFFFFFF, 2))
+    pm = {top - 2: W(op="do_lce", imm=2, count=2), top - 1: W(), top: W(op="mul_f32", rn=9, rx=0, ry=4)}
+    out.append(prog("H:r15_5:loop", base_machine(pm, h_regs(), pc=top - 2, unknown=0), 0xFFFFFFF, 10))
+    pm = {top - 1: W(op="mul_f32", rn=9, rx=0, ry=4), top: W(op="dm_store_post", rn=9, ireg=1, mreg=1)}
+    out.append(prog("H:r15_5:line", base_machine(pm, h_regs(), pc=top - 1, unknown=0), 0xFFFFFFF, 10))
     # RND32 = 1: the first instruction is rejected
     pm = {P0: W(op="mul_f32", rn=9, rx=0, ry=4)}
     out.append(prog("H:rnd32_1", base_machine(pm, h_regs(), mode1=D), P0 + 1, 4))

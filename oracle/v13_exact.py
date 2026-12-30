@@ -433,10 +433,34 @@ def do_execute(ins, N):
     stack.append(p + 1)
 
 
-def step(M, exe=None):
+def sequential_bound(M, ins, st, unk):
+    """DOMAIN_V15 ruling R15-5 (the v0.4 address bound, clarified): True if step() must return bad_address
+    before execute() because the next pc would be the sequential pc + 1 >= 2^24. Waived in the last delay slot
+    (next pc = the pending target), at the innermost loop end outside a delay slot (the loop rule decides, the
+    DOMAIN_V7 check after the step) and for a taken nondelayed branch outside a delay slot (condition on the
+    status before the instruction; if that condition or the branch fields are not evaluable here, the step
+    proceeds and the branch's own checks decide: reading O15-2)."""
+    p = M["pc"]
+    if p + 1 < ADDR or M["slots"] == 1:
+        return False
+    if not M["slots"] and M["loop_stack"] and p == M["loop_stack"][-1]["end"]:
+        return False
+    if ins["op"] in BRANCH_OPS and not M["slots"] and not ins["delayed"]:
+        if ins["imm"] >= 64 or ins["cond"] not in CONDS or (ins["else"] and (ins["cond"] == "always"
+                                                                            or ins["cop"] == "nop")):
+            return False
+        try:
+            return not cond_true(ins["cond"], st, unk)
+        except Rejected:
+            return False
+    return True
+
+
+def step(M, exe=None, bound=True):
     """One step on the program Machine M (dict). On success M is replaced in place and
     "ok" returned; on error M is unchanged and the error class returned (Ambiguous
-    propagates)."""
+    propagates). bound: ruling R15-5 (DOMAIN_V15, valid since v0.4: sequential_bound before
+    the instruction); the v0.13 and v0.14 outputs are the same with and without it."""
     try:
         v11.check_mode1(M["mode1"])
         st, unk = M["status"], M["unknown"]
@@ -454,6 +478,8 @@ def step(M, exe=None):
             if loops[-1]["term"] not in CONDS:
                 raise Rejected("term", STATE)
             test = cond_true(loops[-1]["term"], st, unk)
+        if bound and sequential_bound(M, ins, st, unk):
+            return BAD_ADDRESS
         N = copy.deepcopy(M)
         slots0 = M["slots"]
         op = ins["op"]
@@ -501,7 +527,7 @@ def step(M, exe=None):
     return "ok"
 
 
-def run(M, stop_pc, max_steps, exe=None):
+def run(M, stop_pc, max_steps, exe=None, bound=True):
     """DOMAIN_V2 run(): -> (error, steps, pc). M holds the final state."""
     steps = 0
     while True:
@@ -509,7 +535,7 @@ def run(M, stop_pc, max_steps, exe=None):
             return "ok", steps, M["pc"]
         if steps == max_steps:
             return "step_limit", steps, M["pc"]
-        e = step(M, exe)
+        e = step(M, exe, bound)
         if e != "ok":
             return e, steps, M["pc"]
         steps += 1

@@ -5,7 +5,7 @@
 - every row and every program equals the second method (tests/v15_second.py: integer decoding and rounding
   for the rule-4 test, explicit sign logic for the Inf word and the flags, its own program interpreter);
 - mutations of the second method (H1 off, Inf with the extension bits set, mvs left alone, mn from one operand,
-  mos set, the ALU flags of mul_f32 written) are caught.
+  mos set, the ALU flags of mul_f32 written) are caught, and so is the second method without ruling R15-5.
 """
 import unittest
 
@@ -88,6 +88,17 @@ class ExactV15(unittest.TestCase):
             e, steps, pc = sec.run_program(S, int(p["stop_pc"], 16), p["max_steps"])
             self.assertEqual((p["status"], p["steps"], p["pc"], p["state_out"]),
                              (e, steps, f"{pc:06x}", g13.enc_state(S)), p["tag"])
+
+    def test_bound_mutation_is_caught(self):
+        """Without ruling R15-5 (the sequential pc + 1 < 2^24 bound before execute) the second method disagrees."""
+        diff = 0
+        for p in self.progs:
+            if not p["tag"].startswith(("H:r15_1", "H:r15_5")):
+                continue
+            S = g13.dec_state(p["state_in"], g13.dec_pm(p["pm"]))
+            e, steps, pc = sec.s13.run_program(S, int(p["stop_pc"], 16), p["max_steps"], sec.core15, bound=False)
+            diff += (p["status"], p["steps"], p["state_out"]) != (e, steps, g13.enc_state(S))
+        self.assertGreater(diff, 20)
 
     def test_programs_rerun(self):
         for p in self.progs:
