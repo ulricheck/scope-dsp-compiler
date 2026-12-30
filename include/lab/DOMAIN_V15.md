@@ -45,6 +45,13 @@ above the largest finite F40), under RND32 = 0. v0.14: `unsupported_number`. **v
   - **R15-3:** a product whose destination is an ALU *input* (rxa, rya) but not the ALU destination is written (H1).
   - **R15-4:** the HYP items of the table are binding contract rules (x = 0, mvs = 1 for every sign order and op,
     the round-to-nearest-even boundary); their hardware status stays HYP.
+  - **R15-5 (clarification, every version since v0.4; found by integration.v15.ops):** step() returns
+    `bad_address`, Machine unchanged, before execute() when the next sequential pc would be pc + 1 ≥ 2²⁴. The bound
+    is waived only for a taken nondelayed branch outside a delay slot and in the last delay slot (v0.6), and at a
+    loop end the loop rule decides the next pc first (DOMAIN_V7 §3). This is the "v0.4 rule" DOMAIN_V6 and V7
+    refer to; it was implemented by the machine lane since v0.4 (NOTES_V4/V7) but never written out. Example: pc =
+    0xFFFFFF, `IF EQ JUMP (PC, 1), F9 = F0 * F4` with EQ false → `bad_address`, 0 steps (not one step to
+    0x1000000).
 - **Consumers:** ±Inf is outside N0₄₀, so every later float read of that register is still `unsupported_number`
   (unchanged rule). Integer reads and stores of the register see its bits (a DM store writes r).
 

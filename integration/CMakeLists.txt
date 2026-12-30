@@ -585,7 +585,10 @@ if(TARGET integration_v15probe AND TARGET lab-asm)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r3_compare.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:integration_v15probe> ${_obs}/t3r5-20261230-121854.tsv
                    --contract 15 --round t3r5)
-  set_tests_properties(integration.studio.t3r3.flags_v15 integration.studio.t3r4run.flags_v15
+  add_test(NAME integration.v15.ops
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v13.py ops --contract 15
+                   --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v15probe>)
+  set_tests_properties(integration.v15.ops integration.studio.t3r3.flags_v15 integration.studio.t3r4run.flags_v15
                        integration.studio.t3r5run.flags_v15 PROPERTIES TIMEOUT 900)
 endif()
 
