@@ -12,7 +12,12 @@ Per flag the outcome is one of: equal, DIFF (lab::v12 known and different: a con
 (lab::v12 has the flag unknown, D-039; the card value is recorded as a v0.13 candidate). STKY words are not
 compared: the card's STKY was already saturated by earlier rounds (s_in shows the bits set), so only bits that
 appear for the first time are informative; they are listed.
-Usage: t3r3_compare.py ROOT LAB_ASM V12PROBE OBSERVED_TSV [--list] [--contract 13] [--round t3r4]
+Usage: t3r3_compare.py ROOT LAB_ASM V12PROBE OBSERVED_TSV [--list] [--contract 13|14|15] [--round t3r4|t3r5]
+
+--contract 15 (D-046): replay on lab::v15 (integration/v15probe). The written overflowing product (H1) now runs, so
+t3_mffl prec_ovf is no longer an expected difference; round t3r4 adds t4_mvd and t4_mvw; --round t3r5 replays
+t5_mvw and t5_mvx of observed/t3r5-*.tsv. In rounds t3r4/t3r5 no compared flag may stay unknown, and every
+multiplier sticky bit lab::v15 knows to be 1 after a step must be set in the card's next STKY word.
 
 --round t3r4 (D-043, with --contract 13): the round 4 shifter and zero-sum probes (t4_ashi, t4_shz, t4_zsum) of
 observed/t3r4draft-*.tsv. Their modules are byte-identical in the draft kit the card ran and in the committed
@@ -34,7 +39,8 @@ ROOT, LABASM, PROBE, OBS = sys.argv[1:5]
 # --contract 14 (D-044): replay on lab::v14 (integration/v14probe); same expectations as 13, and in round t3r4 no flag
 # may stay unknown (G1/G2 make every recorded sv known).
 CONTRACT = sys.argv[sys.argv.index("--contract") + 1] if "--contract" in sys.argv else "12"
-V13 = CONTRACT in ("13", "14")
+V13 = CONTRACT in ("13", "14", "15")
+V15 = CONTRACT == "15"
 LAB = "lab::v" + CONTRACT
 NAME = f"integration.studio.t3r3.flags_v{CONTRACT}" if V13 else "integration.studio.t3r3.flags"
 # The differences the round 3 record shows (HARDWARE-VALIDATION.md, round 3). Any other difference fails.
@@ -51,6 +57,8 @@ EXPECTED = {
 LIST = "--list" in sys.argv
 if V13:
     EXPECTED = {f"t3_mffl prec_ovf: {LAB} does not run 'F1 = F0 * F4, F2 = F8 + F12, F3 = F8 - F12;'"}
+if V15:
+    EXPECTED = set()  # H1 (DOMAIN_V15 §1): the written overflowing product runs
 MODULES = ("t3_shfl", "t3_btfl", "t3_fdfl", "t3_fixfl", "t3_alufl", "t3_mffl")
 ROUND, MIN_FLAGS, MIN_VALUES = "t3r3", 1000, 150
 if "--round" in sys.argv and sys.argv[sys.argv.index("--round") + 1] == "t3r4":
@@ -58,10 +66,16 @@ if "--round" in sys.argv and sys.argv[sys.argv.index("--round") + 1] == "t3r4":
         raise SystemExit("--round t3r4 needs --contract 13 or 14")
     ROUND, MIN_FLAGS, MIN_VALUES = "t3r4", 500, 90
     NAME = f"integration.studio.t3r4.flags_v{CONTRACT}"
-    MODULES = ("t4_ashi", "t4_shz", "t4_zsum")
+    MODULES = ("t4_ashi", "t4_shz", "t4_zsum") + (("t4_mvd", "t4_mvw") if V15 else ())
     # the draft kit's 'big' row overflows (outside the contract); the corrected kit replaced it (big_cancel)
     EXPECTED = {f"t4_zsum big: {LAB} does not run 'F2 = F0 + F1;'"} \
         if "\nt4_zsum.dsp\tbig\t" in Path(OBS).read_text() else set()
+if "--round" in sys.argv and sys.argv[sys.argv.index("--round") + 1] == "t3r5":
+    if not V15:
+        raise SystemExit("--round t3r5 needs --contract 15")
+    ROUND, MIN_FLAGS, MIN_VALUES = "t3r5", 40, 13
+    NAME = "integration.studio.t3r5.flags_v15"
+    MODULES, EXPECTED = ("t5_mvw", "t5_mvx"), set()
 SHIFT_N = re.compile(r"(?:R\d+ = R\d+ OR |R\d+ = )ASHIFT R(\d+) BY (R(\d+)|-?\d+);")
 
 
@@ -108,6 +122,8 @@ def program(module: str):
         if m:
             inregs[int(m.group(1))] = int(m.group(2))
             continue
+        if re.fullmatch(r"DM\(_out\d+, I7\) = (IRPTL|IMASK|IMASKP|MODE1);", t):
+            continue  # interrupt registers and MODE1: recorded only (README_T3R5), not part of the Machine
         m = re.fullmatch(r"DM\(_out(\d+), I7\) = (ASTAT|STKY|R(\d+));", t)
         if m:
             steps.append(("astat", int(m.group(1))) if m.group(2) == "ASTAT" else
@@ -208,6 +224,15 @@ def main() -> int:
                     valdiff.append(f"{m} {tag} {abi[m][s[1]]}: card {card[s[1]]:08x} {LAB} {regs['R' + str(s[2])]:08x}")
             elif s[0] == "stky":
                 c = card[s[1]]
+                if V15 and ok and last_units:
+                    for b, n in STKY.items():
+                        k = LAB_BITS.index(n)
+                        if n in ("mos", "mvs", "mus", "mis") and not unk >> k & 1 and st >> k & 1:
+                            if c >> b & 1:
+                                tally["sticky 1 equal"] += 1
+                            else:
+                                tally["flag DIFF"] += 1
+                                diffs.append(f"{m} {tag} {abi[m][s[1]]}: {n} card 0 {LAB} 1")
                 if prev_stky is not None:
                     new = [n for b, n in STKY.items() if c >> b & 1 and not prev_stky >> b & 1]
                     if new:
@@ -232,7 +257,7 @@ def main() -> int:
             print("MISSING " + d)
         print(f"{NAME}: FAIL")
         return 1
-    if ROUND == "t3r4" and CONTRACT == "14" and tally[f"flag unknown in {LAB}"]:
+    if ROUND in ("t3r4", "t3r5") and CONTRACT in ("14", "15") and tally[f"flag unknown in {LAB}"]:
         print(f"{NAME}: FAIL ({tally[f'flag unknown in {LAB}']} flags still unknown in {LAB})")
         return 1
     if tally["flag equal"] < MIN_FLAGS or tally["value equal"] < MIN_VALUES:
