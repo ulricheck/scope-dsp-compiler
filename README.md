@@ -31,6 +31,8 @@ python3 scripts/check.py --reference reference
 LAB_JOBS=2 bash scripts/test.sh
 ~~~
 
+On Debian 13, `bash scripts/install_deps_debian13.sh --dry-run` lists the packages (including LLVM 18 for sharc-kc), and running it without `--dry-run` installs them with apt. The gate proves GCC 13 and LLVM 18.1.3 only; run `bash scripts/test.sh` there before trusting sharc-kc output.
+
 First command group assumes the ZIP is in Downloads. The CMake default generator is sufficient. Confirm Git identity is configured before the first local commit. The following creates a private local repository with no remote. Only run this part once.
 
 ~~~bash
