@@ -41,7 +41,9 @@ available() { "$apt_cache" show "$1" >/dev/null 2>&1; }
 # Required for the lab build and tests.
 base=(build-essential cmake ninja-build git python3 python3-venv unzip)
 # Required for sharc-kc. Without them CMake skips experimental/llvm-sharc.
-llvm=(llvm-18-dev clang-18)
+# LLVM 18's CMake package needs the zstd and zlib headers (libzstd-dev was
+# missing on the studio PC, 2026-12-30).
+llvm=(llvm-18-dev clang-18 libzstd-dev zlib1g-dev)
 
 pkgs=("${base[@]}")
 missing=()

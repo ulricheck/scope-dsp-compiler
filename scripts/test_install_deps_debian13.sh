@@ -10,7 +10,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 printf 'ID=debian\nVERSION_ID="13"\n' > "$t/os"
 stub none;  out=$(run) || fail "all available"
-grep -q 'llvm-18-dev clang-18 g++-13' <<<"$out" || fail "package list: $out"
+grep -q 'llvm-18-dev clang-18 libzstd-dev zlib1g-dev g++-13' <<<"$out" || fail "package list: $out"
 grep -q 'CC=/usr/bin/gcc-13' <<<"$out" || fail "gcc-13 env"
 stub 'g++-13'; out=$(run) || fail "no g++-13"
 grep -q 'not proven by the gate' <<<"$out" || fail "default gcc note"
