@@ -1618,3 +1618,7 @@ Merged through `integration/g2` into main at this commit.
 - **Pad count (VCV-on-SCOPE question), OBS-cat (private catalogue, aggregate only):** the largest catalogued
   module has 384 inputs, at most 128 of them sync; 60 of 1098 modules have ≥ 45 inputs. Neither the module writer
   nor sharc-kc sets a pad limit. Not yet checked: a lab module with that many pads (packaging test, then a kit row).
+- **D-047 integrated (llvm a58a86d):** IR-SUBSET-V11. Compares are values (0/1 registers, and/or/xor, zext/sext,
+  select and branch on any i1, i32/i1 phis); nsw/nuw add/sub; unsigned icmp, umin/umax by sign bias (exhaustive 2³²
+  check, `llvm_sharc.v11.bias`). Kernels on lab::v10, bit-exact with the IR interpreter: gate_hyst 20 cycles,
+  gate_hyst_f 25, gate_edge 33, clock_div 79. Gate 630/630 at 47468f9, 286 s.

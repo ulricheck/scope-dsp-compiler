@@ -829,3 +829,10 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   threshold, off below another, state kept), then a clock counter (clock, reset, run, divide by N).
 - Every instruction needed is a contract form since v0.10; contract v0.15 is the current machine.
 - Open, not in this scope: the input-pad limit per module (to be read from the catalogue tables, then a kit row).
+- **Integration (same day):** merged llvm a58a86d. No contract form was needed beyond v0.8. Ruling Q11-1: the four
+  V11 `--module` texts stay in `experimental/llvm-sharc/expected/module_v11/` until a kernel is packaged for a kit
+  (moving them to expected/module/ needs modules.tsv rows and a g21k reloc fixture regeneration). Kernels
+  (syncCycles from the cycle model): gate_hyst 20, gate_hyst_f 25, gate_edge 33, clock_div 79. The i32 kernels
+  accept every 32-bit word at every input; gate_hyst_f needs finite normal or +0 floats. Gate 630/630.
+- **Noted for the machine lane:** `machine/execute_v1{1..4}.cpp` (`mask40`) fail under Clang 18 with
+  `-Werror,-Wunused-const-variable` (GCC 13, the gate compiler, is clean).
