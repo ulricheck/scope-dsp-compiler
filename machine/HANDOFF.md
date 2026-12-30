@@ -2048,3 +2048,119 @@ Observations only, each with a minimal example in NOTES_V7.md:
 - Integration: run lab.v15ops.v1 against lab_decoder + lab::v15; replay the T3 round 5 tables (t5_mvw, t5_mvx)
   through lab::v15.
 - Hardware: HV-h1x (the 8 extension bits of the Inf register).
+
+# Machine lane handoff (contract v0.16, D-051)
+
+- **Branch:** lab/machine. **Base commit:** main 5c3ffce. The work started at 4c7f2f2, then fast-forwarded to
+  pick up the 9d7852d rulings and the 6ddcdcd decoder merge.
+- **What this implements:** `lab::v16::execute / step / run` (include/lab/contract_v16.hpp), per DOMAIN_V16:
+  - **S1:** mul_ssfr (b) and (c) are lifted. Ties round to even, mn = R < 0, mv = mu = mi = 0, the sticky bits
+    are unchanged, and (a) stays `unsupported_number`.
+  - **C1:** Cond::sz / not_sz are accepted in every condition field except the DO UNTIL termination:
+    `do_until` gives `unsupported`, and a Loop with that term gives `unsupported_state`. An unknown sz read is
+    `unsupported_state`, with the Machine unchanged.
+  - **F1:** sz is known only after btst. btst_r outside 0…127 follows F5: sz = 1 known (ruling R16-1). Every
+    other sz write leaves sz unknown.
+
+  Everything else, including the error order, is v0.15. Notes are in machine/NOTES_V16.md, including R16-3
+  (IF NOT SZ CALL at 0xFFFFFF).
+- **Decode switch:** machine/execute_v16.cpp, the line `#define LAB_MACHINE_V16_DECODE 1`.
+  - **1 (set now):** step() uses lab::v16::decode, the decoder lane's, merged at 6ddcdcd.
+  - **0:** a lab::v13::decode adapter mapped to the v0.16 types, for a build without lab::v16::decode.
+    COND 8 / 24 words are then `unsupported`.
+  - **Switching:** only that one line changes. The machine.v16.* tests link a TEST-ONLY lab::v16::decode stub
+    (tests/stub_decoder_v16.cpp) and pass in both positions (checked). Integration links lab_decoder, as
+    usual, and must not link the stub.
+- **Paths changed (machine/ only):**
+  - new: execute_v16.cpp, NOTES_V16.md, tests/check_v16.hpp, tests/stub16.hpp, tests/stub_decoder_v16.cpp,
+    tests/ssfr_v16.cpp, tests/sz_v16.cpp, tests/refine_v16.cpp, tests/switched_v16.cpp;
+  - changed: CMakeLists.txt (G3o block, appended), HANDOFF.md.
+  - execute_v1…v15.cpp and every older test are byte-unchanged.
+- **Dependencies:** none new.
+
+## Commands
+
+    cd <worktree>
+    LAB_JOBS=24 bash scripts/test.sh                                  # Debug, ./build, gcc-13
+    ctest --test-dir build -R 'machine\.v16\.'                        # the v0.16 lane tests only
+    ./build/machine/machine_v16_ssfr_test <seed> <count>
+    ./build/machine/machine_v16_refine_test <seed> <count>
+    ./build/machine/machine_v16_switched_test <seed> <count>
+
+## Tests (CTest names)
+
+- **machine.v16.ssfr:**
+  - The 22 T3 round 6 t6_ssfr rows reproduce the card's R and MN, with MV = MU = 0, STKY 0x04000045
+    unchanged and MUS clear. (a) a_minmin stays `unsupported_number`.
+  - An independent formula (floor(p / 2³¹), round half to even on the remainder; no M / T / F) is checked
+    over every pair of a 741-value edge grid, plus 10⁶ seeded pairs aimed at the regions (ties, (c),
+    random registers and flags).
+  - Conditional (IF EQ / SZ / NOT SZ), B1 jump_pc6 and rts ELSE compute forms, and step() / run().
+- **machine.v16.sz:**
+  - btst_r / btst_i at every p in 0…127 (40 x per p), then a random reader of 13 forms.
+  - Every (form × SZ / NOT SZ × sz ∈ {0, 1, unknown}): unknown gives `unsupported_state` and an unchanged
+    Machine. A non-canonical sz gives `unsupported_state`. Error order: bad_sequence and bad_register before
+    the sz read; `unsupported` on ops that take no condition.
+  - All 28 other shifter forms (standalone, conditional, branch cop) give sz unknown, and the next sz read
+    fails.
+  - btst_r outside 0…127 gives F5 (sz = 1 known). btst_i p < 0 gives `unsupported_number`.
+  - Non-writers keep sz. DO UNTIL sz / not_sz gives `unsupported`; a Loop term sz gives `unsupported_state`.
+  - R16-3 via execute(), the select kernel, and step() on stub13 words.
+- **machine.v16.refine:** lab::v16 against lab::v15 on the machine.v15.extend generators plus SSFR-aimed and
+  shifter-aimed families, through execute() and step().
+  - Identical Machine and error, except for the S1 lift (expected from a v15 run with zero operands plus the
+    formula) and the F1 sz-unknown cases (whether the shifter ran is probed by v15 with sz unknown).
+- **machine.v16.switched:** execute_v16.cpp is built with the switch at 1 and the stub16 decoder.
+  - The select program through run() (JUMP / JUMP (PC) / delayed JUMP / CALL + RTS, IF SZ / NOT SZ).
+  - An unknown sz read through step() and run(), and B1 / B3 with sz.
+  - A DO UNTIL EQ loop whose body counts bits with BTST + IF NOT SZ.
+  - A do_until word with term sz gives `unsupported`.
+  - R16-3 at pc 0xFFFFFF (NOT SZ versus EQ, call or jump, sz 0 / 1 / unknown).
+
+## Results (TEST, 2026-12-30, Ubuntu 24.04, GCC 13, /usr/bin/g++-13, LAB_JOBS=24)
+
+- **Debug** (`LAB_JOBS=24 bash scripts/test.sh`) at main 5c3ffce plus this change: exit 0, no compiler warnings (-Werror). Full ctest:
+  687 tests, 0 failed, 28 skipped (297 s; the skips are environment-dependent, none from machine/). The 4 new
+  tests machine.v16.ssfr, machine.v16.sz, machine.v16.refine and machine.v16.switched pass.
+- **machine.v16.ssfr, seed 21065, 10⁶:** in 679627, a 630, b 151769, c 669619, b and c 47436 (the grid
+  included). Seed 7, 2·10⁶: pass.
+- **machine.v16.refine, seed 21065, 300000** (600000 execute + step comparisons): identical 358582,
+  SSFR lifted 47380, SSFR then a later error 398, (a) kept 12816, sz unknown 154223, btst sz known 5610,
+  btst outside 0…127 2488, shifter skipped 18503. Seed 7, 600000: pass.
+- **Mutation check:** 10 mutants of execute_v16.cpp each fail at least one machine.v16 test, or fail to build
+  on the card static_asserts:
+  - ties rounded up (the old step-4 rule), ties away from zero, (c) still excluded, mn from the operand signs;
+  - sz known after every shifter op, btst outside the range unknown (the pre-ruling reading);
+  - unknown sz read as 0, NOT SZ read as SZ;
+  - do_until accepting sz, a loop term sz accepted.
+- **Bug found by the tests and fixed before the commit:** a typo in stub16's field copy dropped rn, rx and ry
+  (caught by machine.v16.switched).
+
+## Evidence
+
+- **TEST:** the commands above at this commit.
+- **OBS (data only):**
+  - the round 6 inputs, from integration/studio_kit/t3r6/rows.tsv;
+  - the card R and ASTAT values, from HARDWARE-VALIDATION.md "T3 round 6" and the run summary
+    (results/t3-20261230-205816/summary.txt in sharc-lab-studio-results-20261230-205845.tar.gz, read-only;
+    22 values transcribed into tests/ssfr_v16.cpp).
+- **DOC / HYP:** as DOMAIN_V16 marks them. The tie rule at other magnitudes is HYP (HV-ssfr-tie).
+- **Independence:** decoder/ and oracle/ were not read. The test expectations come from the DOMAIN text,
+  from an independent formula, or from lab::v15.
+
+## Uncertainty
+
+- **R16-4:** a shifter op as the ELSE compute of an IF SZ branch reads the old (known) sz, then leaves it
+  unknown. This is the usual old-status reading.
+- **Switch position 1:** lab::v16 step() has not yet run against the real lab_decoder in an integration test.
+  That is the next check.
+
+## Blockers
+
+- None.
+
+## Next check
+
+- Integration: lab_machine + lab_decoder. Replay the T3 round 6 t6_ssfr / t6_ssfrv / t6_btst tables, and
+  lab-asm `IF SZ` / `IF NOT SZ` words (V16_SZ_WORDS.tsv), through lab::v16::step.
+- Hardware: HV-ssfr-a, HV-ssfr-tie, HV-sz-other.
