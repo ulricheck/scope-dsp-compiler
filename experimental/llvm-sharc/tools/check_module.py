@@ -34,7 +34,10 @@ depend on the expected text:
 
 A kernel that has no relocatable form must be refused with exit 4, no output,
 and the diagnostic in expected/module/<k>.refused.
-Usage: check_module.py <sharc-kc> <llvm-sharc dir> <kernel> [--update]"""
+The .s comparison is byte-exact except for the LLVM version token of the
+header line (check_asm.version_neutral). --expected DIR replaces the expected
+module directory (used by the version tests).
+Usage: check_module.py <sharc-kc> <llvm-sharc dir> <kernel> [--update] [--expected DIR]"""
 import importlib.util
 import os
 import re
@@ -401,7 +404,7 @@ def main():
     # IR-SUBSET-V11.md kernels: expected/module_v11/ (expected/module/ is read
     # by the module and g21k lanes, whose kernel lists name each file there).
     v11 = k in ("gate_hyst", "gate_hyst_f", "gate_edge", "clock_div")
-    exp = os.path.join(root, "expected", "module_v11" if v11 else "module")
+    exp = check_asm.expected_dir(sys.argv[4:], os.path.join(root, "expected", "module_v11" if v11 else "module"))
     slots = parse_abi(os.path.join(root, "abi", src + ".abi"))
     npad, nout, priv, sym, amap = layout(slots)
     base = [kc, os.path.join(root, "kernels", src + ".ll"), "--abi", os.path.join(root, "abi", src + ".abi")] + extra
@@ -477,7 +480,7 @@ def main():
     if not os.path.exists(path):
         print(f"FAIL: missing expected file {path}")
         return 1
-    if open(path).read() != text:
+    if not check_asm.golden_equal(open(path).read(), text):
         print(f"FAIL: {os.path.basename(path)} differs\n--- expected\n{open(path).read()}--- got\n{text}")
         return 1
     print(f"OK {k}: {n} instructions; pads {npad}, outputs {nout}, private words {priv + len(scratch)}" +

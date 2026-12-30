@@ -741,7 +741,7 @@ int emulator(std::uint64_t seed, unsigned nvec) {
     const auto& rows = fixture[k];
     std::string src;
     if (!sharc::read_text_file(dir + "/expected/" + k + ".s", src)) { fail(k + ": no expected .s"); continue; }
-    if (src != sharc::emit_asm(*c.ck, mk)) fail(k + ": expected/" + k + ".s is stale");
+    if (!sharc::golden_text_equal(src, sharc::emit_asm(*c.ck, mk))) fail(k + ": expected/" + k + ".s is stale");
     const lab::assembler::Program prog = lab::assembler::assemble(src);
     if (!prog.ok()) {
       fail(k + ": lab-asm rejects expected/" + k + ".s: " + (prog.errors.empty() ? std::string() : prog.errors[0].message));
