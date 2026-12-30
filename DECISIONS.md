@@ -768,3 +768,18 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
     other's folder.
 - **Build script:** build_studio_kit.sh no longer deletes foreign files in build-studio-kit/kit; a results
   tarball the owner copied there was lost to a rebuild on 2026-12-29 (the kept copy was intact).
+
+**D-045 · 2026-12-30 · Studio T3 round 5: interrupt registers read-only, and the MVS of a written product (owner).**
+- Owner instruction: "yes, go ahead with T3 round 5".
+- **Why:** every overflow row since round 1 relies on the exception and circular-buffer interrupts being masked
+  during the sync chain. That is DOC-3P (the fork's static analysis), never measured. HV-cb7 also needs IMASK and
+  IRPTL first (DOMAIN_V14 §6). The MVS of a written overflowing product is the last open multiplier item.
+- **P1 extended (PROBE-EXT.md):** stores of IMASK (UREG 0x7D), IRPTL (0x79) and IMASKP (0x7F), TR Table A-9
+  p. A-26. Stores only; no probe writes a system register. Assembler lane implements, g21k lane checks the words
+  against asm21k (OBS), as for D-040.
+- **Modules** (alphabetical run order): t3_fix (control); t5_irq (MODE1, IMASK, IRPTL, IMASKP, STKY at the
+  post-reset baseline); t5_mvw (the t4_mvw form and rows, first module with an overflowing product; its first row
+  does not overflow and gates MVS; IRPTL before and after the product); t5_mvx (single-function `F9 = F0 * F4`,
+  recorded only); t5_post (the t5_irq readout after the overflows: does FLTOI, IRPTL bit 25, TR Table E-5 p. E-15,
+  latch while masked?).
+- **Not in this round:** HV-cb7 itself (any I7 change), HV-lbr.
