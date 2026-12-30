@@ -13,12 +13,16 @@ lab::v13::decode.
   asm   Every asm21k corpus row (g3v10 corpus_rows) and every probe_ext fixture word through `asmdec`: rows lab-asm
         accepts must give the asm21k word and decode under lab::v13 to an equal Instruction; rows it rejects must not
         decode, except words that are another valid encoding (the decoder reads bits; listed and counted).
-Usage: g3v13.py {ops|asm} --root ROOT --probe V13PROBE [--contract 14|15]
+Usage: g3v13.py {ops|asm} --root ROOT --probe V13PROBE [--contract 14|15|16]
 
 --contract 14 (D-044, ops only): lab.v14ops.v1 (oracle/generate_v14.py, pinned hash) through lab::v14
 (integration/v14probe). Types and decode are v0.13's, so the row and program checks are unchanged.
 --contract 15 (D-046, ops only): lab.v15ops.v1 (oracle/generate_v15.py, pinned hash) through lab::v15
 (integration/v15probe), the same way.
+--contract 16 (D-051, ops only): lab.v16ops.v1 (oracle/generate_v16.py, pinned hash) through lab::v16
+(integration/v16probe; decode is lab::v16::decode). Cond adds sz and not_sz, so a loop term outside Cond ("invalid")
+is sent as 9. The corpus `words` array is checked too (DOMAIN_V16 section 2): lab::v16::decode(word) must give the
+oracle's result and Instruction, and encode(that Instruction) must give the word back.
 """
 import argparse
 import hashlib
@@ -33,9 +37,11 @@ from g3v10 import LABELLED, corpus_rows  # noqa: E402
 
 OPS = {"13": ("generate_v13.py", 21065, 1024, "f4d9add1486376b5e89a9499ce9547e5a767063afd5ff522964b3cc5a0c3e302"),
        "14": ("generate_v14.py", 21414, 512, "d15957f8719e33dfbfa9b45f599aa165b7db8f1e0d0a4ed2ea68cc0c6736c2ff"),
-       "15": ("generate_v15.py", 21515, 512, "be2d27d13209f6da4537cc846c96d8446664d0a13767a1b557f13789bc9a6d4c")}
+       "15": ("generate_v15.py", 21515, 512, "be2d27d13209f6da4537cc846c96d8446664d0a13767a1b557f13789bc9a6d4c"),
+       "16": ("generate_v16.py", 21616, 512, "9269029f3e0c5ee92c1b0fce69dd1da03687153d3abf88bcf2bc0f88b43ad37d")}
 NAMES = "az av an ac as ai af mn mv mu mi aus avs aos ais mos mvs mus mis sv sz ss".split()
 CONDS = ["always", "eq", "ne", "lt", "ge", "le", "gt", "invalid"]  # "invalid": a term outside Cond (A13-5), sent as 7
+CONDS16 = ["always", "eq", "ne", "lt", "ge", "le", "gt", "sz", "not_sz", "invalid"]  # v0.16: "invalid" sent as 9
 FIELDS = ("op", "cond", "rn", "rx", "ry", "ra", "rs", "rxa", "rya", "ireg", "mreg", "imm", "dag")
 
 
@@ -176,7 +182,34 @@ def run_program(pr, p, override_out=None):
     return None
 
 
+def check_words(pr, words):
+    """DOMAIN_V16 section 2: oracle word -> lab::v16::decode (result and Instruction) -> encode -> the same word."""
+    bad = 0
+    for w in words:
+        out = pr.ask("wordchk " + w["word"]).split()
+        res = dict(zip(out[0::2], out[1::2]))
+        e = None
+        if res["D"] != w["decode"]:
+            e = f"decode {res['D']} != {w['decode']}"
+        elif w["decode"] == "ok":
+            i = w["ins"]
+            want = ",".join(str(x) for x in (i["op"], i["cond"], i["rn"], i["rx"], i["ry"], i["ra"], i["rs"], i["rxa"],
+                                             i["rya"], i["ireg"], i["mreg"], "%x" % int(i["imm"], 16), i["dag"], i["cop"],
+                                             int(i["else"]), int(i["delayed"]), "%x" % int(i["count"], 16)))
+            if res["I"] != want:
+                e = f"instruction {res['I']} != {want}"
+            elif res["W"] != w["word"].lower():
+                e = f"re-encoded {res['W']} != {w['word']}"
+        if e:
+            bad += 1
+            print(f"FAIL word {w['word']} ({w['text']}): {e}")
+    return bad
+
+
 def cmd_ops(a):
+    global CONDS
+    if a.contract == "16":
+        CONDS = CONDS16
     gen, seed, count, pin = OPS[a.contract]
     raw = subprocess.run([sys.executable, "-I", "-B", str(Path(a.root) / "oracle" / gen), "--seed", str(seed),
                           "--count", str(count)], capture_output=True, check=True).stdout
@@ -223,11 +256,14 @@ def cmd_ops(a):
         l["ending"] = not l["ending"]
         if run_program(pr, lp, override_out=c) is None:
             fail("negative control: a flipped loop `ending` was not detected")
+    wbad = check_words(pr, d["words"]) if "words" in d else 0
+    if "words" in d:
+        print(f"words: {len(d['words'])} checked ({sum(w['decode'] == 'ok' for w in d['words'])} ok), {wbad} differ")
     if unenc:
         print(f"note: {len(unenc)} programs hold an instruction the encoder rejects (never reachable through step): "
               + ", ".join(sorted(set(unenc))[:12]))
-    if bad or pbad:
-        fail(f"ops: {bad} rows and {pbad} programs differ")
+    if bad or pbad or wbad:
+        fail(f"ops: {bad} rows, {pbad} programs and {wbad} words differ")
     if len(unenc) > 30:
         fail(f"too many unencodable programs ({len(unenc)})")
     print("ops:", len(d["rows"]), "rows", json.dumps(counts), "|", len(d["programs"]) - len(unenc), "programs run",
@@ -281,7 +317,7 @@ def main():
     ap.add_argument("cmd", choices=("ops", "asm"))
     ap.add_argument("--root", required=True)
     ap.add_argument("--probe", required=True)
-    ap.add_argument("--contract", choices=("13", "14", "15"), default="13")
+    ap.add_argument("--contract", choices=("13", "14", "15", "16"), default="13")
     a = ap.parse_args()
     (cmd_ops if a.cmd == "ops" else cmd_asm)(a)
     return 0

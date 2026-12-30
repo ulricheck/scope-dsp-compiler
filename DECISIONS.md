@@ -908,3 +908,12 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   accepted except DO UNTIL. F1: sz known only after btst (OBS 151/151); other sz writers leave it unknown.
 - Lanes: decoder (lab::v16::decode), assembler (IF SZ / IF NOT SZ), g21k (asm21k cross-check of the words),
   machine (lab::v16), oracle (lab.v16ops.v1). Then sharc-kc BTST lowering.
+- **Integration (D-051, same day):** integration/v16probe.cpp (lab::v16 with the real lab_decoder; pmi: through
+  encode(lab::v16::Instruction); new `wordchk`). integration.v16.ops: lab.v16ops.v1 (pin 9269029f…) 3265 rows,
+  1748 programs run, 26 unencodable (the 24 of v15 plus the 2 DO UNTIL SZ programs), and all 95 corpus words: decode
+  result and Instruction equal the oracle's, and re-encoding gives the word back (80 ok, 15 refused). With the g21k
+  fixture (asm21k = lab-asm, 26/26) this is the three-way encoding check DOMAIN_V16 §2 asks for.
+  Records replayed on lab::v16 (`t3r3_compare.py --contract 16`): t3r3 1130 flags equal + 119 sz unknown by F1
+  (v15: 1249), t3r4 717 + 87 (v15: 804), t3r5 67, and the new round t3r6 (t6_ssfr, t6_ssfrv, t6_btst) 543 flags and
+  42 values equal, both I7 halves agreeing on every compared flag; only (a) −1 × −1 does not run (expected).
+  t3r6_facts.py asserts the HARDWARE-VALIDATION round 6 facts (mutation-checked); observed/t3r6-20261230-205816.tsv.

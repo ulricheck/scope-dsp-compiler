@@ -12,7 +12,14 @@ Per flag the outcome is one of: equal, DIFF (lab::v12 known and different: a con
 (lab::v12 has the flag unknown, D-039; the card value is recorded as a v0.13 candidate). STKY words are not
 compared: the card's STKY was already saturated by earlier rounds (s_in shows the bits set), so only bits that
 appear for the first time are informative; they are listed.
-Usage: t3r3_compare.py ROOT LAB_ASM V12PROBE OBSERVED_TSV [--list] [--contract 13|14|15] [--round t3r4|t3r5]
+Usage: t3r3_compare.py ROOT LAB_ASM V12PROBE OBSERVED_TSV [--list] [--contract 13|14|15|16] [--round t3r4|t3r5|t3r6]
+
+--contract 16 (D-051): replay on lab::v16 (integration/v16probe). As 15, except that sz after a shifter op other
+than BTST is unknown in lab::v16 by design (DOMAIN_V16 section 3, F1); those sz comparisons are counted as
+"sz unknown (v0.16 F1)" and listed, not failed. --round t3r6 replays t6_ssfr, t6_ssfrv (SSFR regions in, (b), (c);
+(a) stays outside the contract) and t6_btst of observed/t3r6-*.tsv. Only the flags of the unit the preceding
+instruction drives are compared, so the inherited ALU/CACC bits of the stored ASTAT (0x0D00000D) are never read;
+in t3r6 both I7 halves of every compared flag must agree.
 
 --contract 15 (D-046): replay on lab::v15 (integration/v15probe). The written overflowing product (H1) now runs, so
 t3_mffl prec_ovf is no longer an expected difference; round t3r4 adds t4_mvd and t4_mvw; --round t3r5 replays
@@ -39,8 +46,9 @@ ROOT, LABASM, PROBE, OBS = sys.argv[1:5]
 # --contract 14 (D-044): replay on lab::v14 (integration/v14probe); same expectations as 13, and in round t3r4 no flag
 # may stay unknown (G1/G2 make every recorded sv known).
 CONTRACT = sys.argv[sys.argv.index("--contract") + 1] if "--contract" in sys.argv else "12"
-V13 = CONTRACT in ("13", "14", "15")
-V15 = CONTRACT == "15"
+V13 = CONTRACT in ("13", "14", "15", "16")
+V15 = CONTRACT in ("15", "16")
+V16 = CONTRACT == "16"
 LAB = "lab::v" + CONTRACT
 NAME = f"integration.studio.t3r3.flags_v{CONTRACT}" if V13 else "integration.studio.t3r3.flags"
 # The differences the round 3 record shows (HARDWARE-VALIDATION.md, round 3). Any other difference fails.
@@ -74,8 +82,16 @@ if "--round" in sys.argv and sys.argv[sys.argv.index("--round") + 1] == "t3r5":
     if not V15:
         raise SystemExit("--round t3r5 needs --contract 15")
     ROUND, MIN_FLAGS, MIN_VALUES = "t3r5", 40, 13
-    NAME = "integration.studio.t3r5.flags_v15"
+    NAME = f"integration.studio.t3r5.flags_v{CONTRACT}"
     MODULES, EXPECTED = ("t5_mvw", "t5_mvx"), set()
+if "--round" in sys.argv and sys.argv[sys.argv.index("--round") + 1] == "t3r6":
+    if not V16:
+        raise SystemExit("--round t3r6 needs --contract 16")
+    ROUND, MIN_FLAGS, MIN_VALUES = "t3r6", 500, 40
+    NAME = "integration.studio.t3r6.flags_v16"
+    MODULES = ("t6_ssfr", "t6_ssfrv", "t6_btst")
+    # region (a), x = y = -2^31, stays outside the contract (DOMAIN_V16 section 1)
+    EXPECTED = {f"{m} a_minmin: lab::v16 does not run 'R2 = R0 * R1 (SSFR);'" for m in ("t6_ssfr", "t6_ssfrv")}
 SHIFT_N = re.compile(r"(?:R\d+ = R\d+ OR |R\d+ = )ASHIFT R(\d+) BY (R(\d+)|-?\d+);")
 
 
@@ -172,11 +188,12 @@ def main() -> int:
         if m not in MODULES:
             continue
         card = [int(g.split("/")[0], 16) for g in got.split(";")]
+        card1 = [int(g.split("/")[1], 16) for g in got.split(";")]
         inputs = [int(x, 16) for x in ins.split(",")]
         steps, inregs = progs[m]
         regs = {f"R{r}": inputs[i] for r, i in inregs.items()}
         st, unk = 0, (1 << len(LAB_BITS)) - 1
-        last_units, ok, last_n = (), True, None
+        last_units, ok, last_n, last_btst = (), True, None, False
         for s in steps:
             if s[0] == "op":
                 mm = SHIFT_N.fullmatch(s[1])
@@ -190,11 +207,18 @@ def main() -> int:
                     break
                 regs, st, unk = res
                 last_units = units(s[1])
+                last_btst = "BTST" in s[1]
             elif s[0] == "astat" and last_units:
                 c = card[s[1]]
                 for f in last_units:
                     b = LAB_BITS.index(f)
                     cv = c >> ASTAT[f] & 1
+                    if ROUND == "t3r6" and card1[s[1]] >> ASTAT[f] & 1 != cv:
+                        diffs.append(f"{m} {tag} {abi[m][s[1]]}: {f} differs between the I7 halves")
+                    if V16 and f == "sz" and unk >> b & 1 and not last_btst:
+                        tally["sz unknown (v0.16 F1)"] += 1
+                        unk_rows.append(f"{m} {tag} {abi[m][s[1]]}: sz={cv} (v0.16 F1)")
+                        continue
                     if unk >> b & 1:
                         unknown[f"{f}={cv}"] += 1
                         unk_rows.append(f"{m} {tag} {abi[m][s[1]]}: {f}={cv}")
@@ -257,7 +281,7 @@ def main() -> int:
             print("MISSING " + d)
         print(f"{NAME}: FAIL")
         return 1
-    if ROUND in ("t3r4", "t3r5") and CONTRACT in ("14", "15") and tally[f"flag unknown in {LAB}"]:
+    if ROUND in ("t3r4", "t3r5", "t3r6") and CONTRACT in ("14", "15", "16") and tally[f"flag unknown in {LAB}"]:
         print(f"{NAME}: FAIL ({tally[f'flag unknown in {LAB}']} flags still unknown in {LAB})")
         return 1
     if tally["flag equal"] < MIN_FLAGS or tally["value equal"] < MIN_VALUES:

@@ -1639,3 +1639,6 @@ Merged through `integration/g2` into main at this commit.
   SSFR: region (c) follows step 4 with MU = MUS = 0; ties round half to even; BTST flags as DOMAIN_V10 for all 151 outputs. The 23
   FAILs are record rows of ASTAT outputs whose inherited ALU/CACC bits differ by sample parity (kit rule defect). Installed driver
   was 57f785d, not the pin. Details: HARDWARE-VALIDATION.md.
+- **Contract v0.16 integrated (D-051):** decoder 35c6f5a, assembler 0ffca4c (`lab-asm --contract 16`), g21k 1117f75
+  (asm21k = lab-asm on 26/26 SZ words), machine bad9914, oracle 47182b2 (lab.v16ops.v1). integration.v16.ops PASS
+  (3265 rows, 1748 programs, 95 words); rounds 3-6 replayed on lab::v16 (flags_v16); round 6 facts hold.
