@@ -450,3 +450,25 @@ set_target_properties(machine_v14_refine_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(machine_v14_refine_test PRIVATE ${LAB_MACHINE_WARNINGS})
 target_include_directories(machine_v14_refine_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 add_test(NAME machine.v14.refine COMMAND machine_v14_refine_test 21065 300000)
+
+# ---- G3n: contract v0.15 (lab::v15::execute/step/run, D-046) -----------------
+# execute_v15.cpp is execute_v14.cpp in namespace lab::v15 with the DOMAIN_V15
+# §1 case H1 (a written overflowing product -> +-Inf). lab::v15::decode is
+# lab::v13::decode, so the tests use the TEST-ONLY v13 stub decoder.
+target_sources(lab_machine PRIVATE execute_v15.cpp)
+
+add_executable(machine_v15_h1_test tests/h1_v15.cpp)
+target_link_libraries(machine_v15_h1_test PRIVATE lab_machine machine_stub_decoder_v13)
+set_target_properties(machine_v15_h1_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v15_h1_test PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v15_h1_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME machine.v15.h1 COMMAND machine_v15_h1_test)
+
+# machine.v15.extend: seeded DOMAIN_V15 §5 extension of the real lab::v14.
+add_executable(machine_v15_extend_test tests/extend_v15.cpp)
+target_link_libraries(machine_v15_extend_test PRIVATE lab_machine machine_stub_decoder_v13 machine_stub_decoder_v11
+                      machine_stub_decoder_v10 machine_stub_decoder_v9 machine_stub_decoder_v8 machine_stub_decoder_v7)
+set_target_properties(machine_v15_extend_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v15_extend_test PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v15_extend_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME machine.v15.extend COMMAND machine_v15_extend_test 21065 300000)

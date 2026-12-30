@@ -1982,3 +1982,69 @@ Observations only, each with a minimal example in NOTES_V7.md:
 - Integration: run lab.v14ops.v1 against lab_decoder + lab::v14. Then replay the T3 round 4 tables
   (draft and corrected) through lab::v14.
 - Coordinator: update DOMAIN_V14 §5 for mvs, mus and mis (R14-1).
+
+# Machine lane handoff (contract v0.15, D-046)
+
+- **Branch:** lab/machine. **Base commit:** main c2c6500 (fast-forward from 2b034a2).
+- **What this implements:** `lab::v15::execute / step / run` (include/lab/contract_v15.hpp) per DOMAIN_V15 §1,
+  H1: under RND32 = 0 a written overflowing product (mul_f32, or the multiplier part of mf_mul_add / mf_mul_sub
+  / mf_mul_addsub when rn is no ALU destination) of operands in N0₄₀, rejected by v0.14 only through L8 rule 4,
+  writes ±Inf (r = sign | 0x7f800000, x = 0) with mn = sign, mv = 1, mu = mi = 0, mvs = 1; mos, mus, mis and
+  the ALU flags of mul_f32 unchanged; the ALU part of a multifunction as v0.14. Everything else, including
+  the error order, is v0.14. Readings R15-1 … R15-4 are in machine/NOTES_V15.md.
+- **Paths changed (machine/ only):**
+  - new: execute_v15.cpp, NOTES_V15.md, tests/h1_v15.cpp, tests/extend_v15.cpp;
+  - changed: CMakeLists.txt (G3n block, appended) and HANDOFF.md.
+  - execute_v1…v14.cpp and every older test are byte-unchanged, so lab::v1…v14 are frozen.
+- **Dependencies:** none new. `lab::v15::decode` is `lab::v13::decode` (decoder lane, external symbol). The
+  tests use the TEST-ONLY v13 stub.
+
+## Commands
+
+    cd <worktree>
+    LAB_JOBS=4 bash scripts/test.sh                                   # Debug, ./build, gcc-13
+    ctest --test-dir build -R 'machine\.v15\.'                        # the v0.15 lane tests only
+    ./build/machine/machine_v15_extend_test <seed> <count>            # extra seeded extension runs
+
+## Results (TEST, 2026-12-30, Ubuntu 24.04, GCC 13, /usr/bin/g++-13)
+
+- **Debug** (`LAB_JOBS=4 bash scripts/test.sh`): exit 0, no compiler warnings (-Werror). Full ctest: 611
+  tests, 0 failed, 25 skipped (583 s). The skips are environment-dependent; none comes from machine/.
+  - The 2 new tests, machine.v15.h1 and machine.v15.extend, pass.
+- **Extension sample:** machine.v15.extend, seed 21065, 300000 cases (600000 execute + step comparisons):
+  390762 ok rows, 209238 error rows; 43081 H1 lifted, 3175 H1 with the ALU part rejected, 148 H1 with a
+  later error (R15-1), 38222 unsupported_number kept. Extra run: seed 7, 600000 cases: pass (H1 lifted 86618).
+- **Mutation check:** seven mutants of execute_v15.cpp each fail both v15 tests (mul_f32 H1 without mvs; Inf
+  with x = 1; H1 under RND32 = 1 for mul and for mf; mf Inf sign forced +; mul_f32 H1 setting mus; mf H1 off).
+
+## Evidence
+
+- **TEST:** the commands above at this commit.
+- **OBS (DOMAIN_V15 §1, copied as data):** t5_mvw pos (F10 = 2.0, STKY mvs 0 → 1, mos 0), t4_mvw / t5_mvw
+  sign rows, t5_mvx (mul_f32 1e38 × ±1e38 → ±Inf).
+- **HYP as DOMAIN_V15 marks it:** x = 0; mvs = 1 for the other sign orders and mul_f32; mf_mul_sub and
+  mf_mul_addsub; the rounding boundary (round to nearest even at 32 bits; pairs A–F in NOTES_V15.md, checked
+  with exact rationals).
+- **Independence:** oracle/, its outputs and the observed TSVs were not read. The extend test derives the
+  H1 expectation from lab::v14 plus the DOMAIN text, not from lab::v15.
+
+## Uncertainty
+
+- **R15-1 (question):** an H1 product as the compute of a taken branch whose target / return address /
+  stack then fails: v0.15 returns the position-6 `unsupported_state` (error order kept), while §5 read
+  literally allows only `unsupported_number` or ok. Minimal example: pc = 0, jump_pc6 imm 0x3f (target −1),
+  cop F9 = F0 * F4, F0 = F4 = 1e38, RND32 = 0: v14 `unsupported_number`, v15 `unsupported_state`, Machine
+  unchanged. Needs a ruling (and a §5 wording update either way).
+- **R15-2:** an out-of-domain ALU part keeps the whole multifunction `unsupported_number` (product not lifted).
+- **R15-3:** rn = an ALU input (rxa / rya) is a written product.
+
+## Blockers
+
+- None.
+
+## Next check
+
+- Coordinator: rule on R15-1.
+- Integration: run lab.v15ops.v1 against lab_decoder + lab::v15; replay the T3 round 5 tables (t5_mvw, t5_mvx)
+  through lab::v15.
+- Hardware: HV-h1x (the 8 extension bits of the Inf register).
