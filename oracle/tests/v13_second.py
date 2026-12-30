@@ -338,8 +338,8 @@ def from_frames(frames):
 
 def next_is_sequential(S, frames, ins):
     """R15-5 (v0.15 second method): the next pc is pc + 1, judged on the state before the word: not the last delay
-    slot, not the innermost loop end, not a taken nondelayed jump_pc6 outside a slot with valid fields (a
-    condition that cannot be decided leaves it to the jump's own checks)."""
+    slot, not the innermost loop end, not a nondelayed jump_pc6 outside a slot with valid fields that is known to be
+    taken (O15-2: an undecidable condition is not)."""
     if S["slots"] == 1 or (not S["slots"] and frames and S["pc"] == frames[-1]["end"]):
         return False
     if ins["op"] == "jump_pc6" and S["slots"] == 0 and not ins["delayed"]:
@@ -348,7 +348,7 @@ def next_is_sequential(S, frames, ins):
         try:
             return not cond_u(ins["cond"], S["status"], S["unknown"])
         except Fail:
-            return False
+            return True                                    # O15-2: undecided -> not known to be taken
     return True
 
 

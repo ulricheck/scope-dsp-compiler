@@ -12,7 +12,7 @@ import unittest
 from common_v15 import COUNT, ORACLE, ROWS_FILE, SEED, gen_v15, run_script
 from test_v14_repeat import SHA as V14_SHA
 
-SHA = "c3e8c79bc64e677896a83ce3bc240ef933317a763e352d3613d7560b1ef61f15"
+SHA = "be2d27d13209f6da4537cc846c96d8446664d0a13767a1b557f13789bc9a6d4c"
 ROWS, PROGRAMS = 4012, 803
 FILES = ("v15_exact.py", "generate_v15.py", "tests/v15_second.py", "tests/common_v15.py", "tests/test_v15_exact.py",
          "tests/test_v15_repeat.py", "tests/test_v15_coverage.py", "tests/test_v15_diff.py", "v13_exact.py",
