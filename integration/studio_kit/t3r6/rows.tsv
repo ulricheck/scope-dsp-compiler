@@ -3,7 +3,7 @@
 # t6_ssfr / t6_ssfrv: pads x, y (1.31). The label starts with the DOMAIN_V2 region (in, a, b, c, bc; t3r6_model.ssfr_region).
 # t6_ssfrv rows in the domain are judged (control) against lab::v11 at MODE1 0x000014FC; t6_ssfr rows are recorded.
 gate_hyst	open	000003e8,000001f4,00000064	HV-gate (decisive in >= on)
-gate_hyst	hold_hi	0000012c,000001f4,00000064	HV-gate (hold in the band (from above))
+gate_hyst	hold_hi	00000164,000001f4,00000064	HV-gate (hold in the band (from above))
 gate_hyst	at_off	00000064,000001f4,00000064	HV-gate (in = off holds (not < off))
 gate_hyst	close	00000063,000001f4,00000064	HV-gate (in < off closes)
 gate_hyst	hold_lo	0000012c,000001f4,00000064	HV-gate (hold in the band (from below))
@@ -41,7 +41,7 @@ t6_ssfr	c_pos_to1	d0000000,fffffffe	c HV-ssfr
 t6_ssfr	c_tiny_pos	00000001,00000001	c HV-ssfr
 t6_ssfr	c_tiny_neg	00000001,ffffffff	c HV-ssfr
 t6_ssfr	c_cv	00010000,00007fff	c HV-ssfr (small CV product of 0.99997 LSB)
-t6_ssfr	ctl_cv	00010000,00008001	in HV-ssfr (small CV product of 1.03 LSB)
+t6_ssfr	ctl_cv	00010000,00008001	in HV-ssfr (small CV product of 1.00003 LSB)
 t6_ssfr	b_p2_5	40000000,00000005	b HV-ssfr (+2.5 LSB)
 t6_ssfr	b_p3_5	40000000,00000007	b HV-ssfr (+3.5 LSB)
 t6_ssfr	b_m2_5	40000000,fffffffb	b HV-ssfr (-2.5 LSB)
@@ -63,7 +63,7 @@ t6_ssfrv	c_pos_to1	d0000000,fffffffe	c HV-ssfr
 t6_ssfrv	c_tiny_pos	00000001,00000001	c HV-ssfr
 t6_ssfrv	c_tiny_neg	00000001,ffffffff	c HV-ssfr
 t6_ssfrv	c_cv	00010000,00007fff	c HV-ssfr (small CV product of 0.99997 LSB)
-t6_ssfrv	ctl_cv	00010000,00008001	in control (small CV product of 1.03 LSB)
+t6_ssfrv	ctl_cv	00010000,00008001	in control (small CV product of 1.00003 LSB)
 t6_ssfrv	b_p2_5	40000000,00000005	b HV-ssfr (+2.5 LSB)
 t6_ssfrv	b_p3_5	40000000,00000007	b HV-ssfr (+3.5 LSB)
 t6_ssfrv	b_m2_5	40000000,fffffffb	b HV-ssfr (-2.5 LSB)
@@ -74,7 +74,7 @@ t6_ssfrv	ctl_max	80000000,80000001	in control (D-014 (UM 17-bit MV reading; TR B
 t6_ssfrv	a_minmin	80000000,80000000	a HV-ssfr (-1 * -1 (last: MOS))
 t6_ssfrv	ctl_half2	40000000,40000000	in control (after (a))
 # t6_btst: pads x, p. Outputs: ASTAT after BTST R0 BY R1 (p) and after BTST R0 BY n, n = 0 1 15 30 31 32 63 127.
-# Expected per DOMAIN_V10 s.4: sz = 1 iff p > 31 or x[p] = 0; sv, ss = 0. Negative p (HV-bitneg) is outside the domain.
+# Expected per DOMAIN_V10 s.4: sz = 1 iff p > 31 or x[p] = 0; sv = (p > 31); ss = 0. Negative p (HV-bitneg) is outside the domain.
 t6_btst	x0	00000000,0000001f	HV-btst
 t6_btst	xff	ffffffff,0000001f	HV-btst
 t6_btst	xmsb	80000000,0000001f	HV-btst

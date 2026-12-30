@@ -40,6 +40,18 @@ T2B = len(sys.argv) > 8 and sys.argv[7] == "--t2b"
 T3 = len(sys.argv) > 8 and sys.argv[7] == "--t3"
 PROBE_EXT = set()  # T3 modules assembled with lab-asm --probe-ext (D-040)
 STATEFUL = set()  # T3 modules whose rows form one stateful sequence (D-049, seq_rows)
+# Test hooks for integration.studio_kit.t3r6.guards only: another rows table and another directory for
+# t3r6_model.py. With either set, the builder checks the rows and stops with status 3 before writing any kit.
+OVERRIDE_ROWS, OVERRIDE_MODEL = os.environ.get("LAB_KIT_TEST_ROWS"), os.environ.get("LAB_KIT_TEST_MODEL_DIR")
+if OVERRIDE_MODEL:  # load it now under its module name, so every later `import t3r6_model` gets this copy
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("t3r6_model", os.path.join(OVERRIDE_MODEL, "t3r6_model.py"))
+    sys.modules["t3r6_model"] = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(sys.modules["t3r6_model"])
+
+
+def T3ROWS():
+    return Path(OVERRIDE_ROWS) if OVERRIDE_ROWS else root / "integration/studio_kit" / T3DIR / "rows.tsv"
 T3DIR = (sys.argv[9] if len(sys.argv) > 9 else "t3") if T3 else None  # integration/studio_kit/<T3DIR>: t3 (round 1), t3r2
 V11PROBE = Path(sys.argv[8]) if (T2B or T3) else None
 MODE1_CARD = 0x000014FC  # lab::v11::mode1_pulsar2 (D-034, OBS T2b)
@@ -204,7 +216,7 @@ def t3_rows(k, dsp, pads, outs, mr):
     """T3 probe rows (integration/studio_kit/t3/rows.tsv). Rows lab::v11 runs at the card's MODE1 are judged;
     the others (outside contract v0.11) are recorded only. Every control row must be judged."""
     rows = []
-    for line in (root / "integration/studio_kit" / T3DIR / "rows.tsv").read_text().splitlines():
+    for line in T3ROWS().read_text().splitlines():
         if line.startswith("#") or not line.strip():
             continue
         m, tag, ins, hv = line.split("\t")
@@ -235,11 +247,21 @@ def seq_rows(k, dsp, pads, outs, mr, mr10):
     samples. Each mix is run on the module image on lab::v11 at the card's MODE1 and on lab::v10, from every
     possible state, and both must agree with the kernel's formula (t3r6_model.py). A row is kept only if every
     possible run order ends in one state; its output words are then judged (both halves). Before the first set
-    the pads read _null (0); the first row's start state is taken as unknown."""
+    the pads read _null (0); the first row's start state is taken as unknown.
+
+    Model limits (review N2, S4):
+    - Each pad mix is one step of two samples (I7 = 0, then 1) from a state word. That is exact for gate_hyst: its
+      transition is idempotent (running a mix twice equals once) and its only state is one word not indexed by
+      I7. A counter-like kernel (state that changes every sample) would need single-sample steps and is refused
+      here (t3r6_model.IDEMPOTENT).
+    - A pad word could also be seen half-written (any byte old or new). The formula alone is run over those byte
+      mixes, and they must give the same outcome as the word mixes."""
     from itertools import product
     sys.path.insert(0, str(root / "integration/studio_kit"))
     import t3r6_model
     n = len(pads)
+    if k not in t3r6_model.IDEMPOTENT:
+        raise SystemExit("seq %s: not marked idempotent in t3r6_model (one 2-sample step per mix is not exact)" % k)
     priv = mr.priv(str(dsp), n)
     if priv is None or priv != mr10.priv(str(dsp), n):
         raise SystemExit("seq %s: no private word" % k)
@@ -264,7 +286,7 @@ def seq_rows(k, dsp, pads, outs, mr, mr10):
         return maps[ins]
 
     rows, old, possible = [], (0,) * n, set(t3r6_model.STATES[k])
-    for line in (root / "integration/studio_kit" / T3DIR / "rows.tsv").read_text().splitlines():
+    for line in T3ROWS().read_text().splitlines():
         if line.startswith("#") or not line.strip():
             continue
         m, tag, ins, hv = line.split("\t")
@@ -285,6 +307,16 @@ def seq_rows(k, dsp, pads, outs, mr, mr10):
         final = {step(new)[g] for g in reach}
         if len(final) != 1:
             raise SystemExit("seq %s %s: the outcome depends on the order the pads change (%s)" % (k, tag, sorted(final)))
+        bmix = set(product(*[{sum((nw if b else ow) & (0xFF << 8 * i) for i, b in enumerate(bits))
+                              for bits in product((0, 1), repeat=4)} for ow, nw in zip(old, new)]))
+        breach = set(possible)
+        while True:
+            more = {t3r6_model.formula(k, x, g)[0] for x in bmix for g in breach} - breach
+            if not more:
+                break
+            breach |= more
+        if {t3r6_model.formula(k, new, g) for g in breach} != final:
+            raise SystemExit("seq %s %s: a half-written pad word (byte mix) can change the outcome" % (k, tag))
         (g, o), = final
         rows.append((tag, dict(zip([p["slot"] for p in pads], ["%08x" % v for v in new])),
                      dict(zip([v["slot"] for _, v in outs], ["%08x" % w for w in o])),
@@ -355,7 +387,7 @@ def main():
         STATEFUL.update(l[0] for l in lines if "stateful" in l[1:])
         if T3DIR == "t3r6":  # SSFR rows: region labels and the MUS attribution order (t3r6_model.check_ssfr_rows)
             import t3r6_model
-            tab = [l.split("\t") for l in (root / "integration/studio_kit/t3r6/rows.tsv").read_text().splitlines()
+            tab = [l.split("\t") for l in T3ROWS().read_text().splitlines()
                    if l.strip() and not l.startswith("#")]
             for mod in ("t6_ssfr", "t6_ssfrv"):
                 t3r6_model.check_ssfr_rows([(t, *(int(v, 16) for v in i.split(",")), lab) for m, t, i, lab in tab if m == mod])
@@ -404,6 +436,9 @@ def main():
                                "dm_words": facts["sections"]["seg_mod"]["words"],
                                "exit_sites": [r["word"] for r in obj["relocs"] if r["symbol"] == "ret_sync"],
                                "title": f"Lab {k}", "pads": [p["slot"] for p in pads], "outputs": [v["slot"] for _, v in outs]}
+    if OVERRIDE_ROWS or OVERRIDE_MODEL:
+        print("test override (LAB_KIT_TEST_*): rows checked, %d rows; no kit written" % sum(len(r) for r in ex["t2"].values()))
+        sys.exit(3)
     (KIT / "expected.json").write_text(json.dumps(ex, indent=1, sort_keys=True) + "\n")
     shutil.copyfile(root / "integration/studio_kit/studio_kit.py", KIT / "studio_kit.py")
     shutil.copyfile(root / ("integration/studio_kit/README_T2B.md" if T2B else ("integration/studio_kit/README_%s.md" % T3DIR.upper()) if T3 else "integration/studio_kit/README.md"), KIT / "README.md")

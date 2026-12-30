@@ -483,6 +483,11 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11prob
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
                    "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r6 --t3 $<TARGET_FILE:integration_v11probe> t3r6)
   set_tests_properties(integration.studio_kit.t3r6.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  add_test(NAME integration.studio_kit.t3r6.guards
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r6_guards.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                   "${_fork_tools}" $<TARGET_FILE:integration_v11probe> ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r6_guards)
+  set_tests_properties(integration.studio_kit.t3r6.guards PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # T3 round 5 run 2026-12-30 (D-045): the conclusions of HARDWARE-VALIDATION.md, checked on the observed table.
   add_test(NAME integration.studio.t3r5run.facts
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r5_facts.py

@@ -890,3 +890,12 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - Owner note (same day): kits may use DSP 3 and DSP 4 when a test needs them. The cross-DSP sync-slot plan
   (module/SYNC-SLOTS.md) is planned as round 7; vos8 driver capacities reported by the developer (28 Pulsar II,
   18/30 SCOPE SP) are third-party OBS until we have the source or our own run.
+- **Review fixes (independent review at 61e98d6, no blocking findings):** S1 the MUS gate is read from
+  `ctl_rnd_dn` (s_in/s_out clear before (c)) and `c_neg_to0` s_out (rows are read after thousands of samples of
+  their own product); S2 BTST sv = (p > 31), ss = 0 (DOMAIN_V10 §4); S3 CTest `integration.studio_kit.t3r6.guards`
+  runs the builder on mutated rows/model copies (test-only overrides; such a build never writes a kit): an
+  order-dependent hold row, `>` for `>=`, a (c) row labelled `in`, a first (c) row changing both pads, and the old
+  hold_hi value, each stops the build; S4 hold_hi `in` = 356, and seq_rows now also runs the formula over
+  half-written pad words (any byte old or new), which the old value 300 failed; S5 reset steps and a T3 duration
+  estimate in the README; N1 ctl_cv is 1.00003 LSB; N2 one 2-sample step per pad mix is exact only for idempotent
+  single-word kernels (t3r6_model.IDEMPOTENT; others are refused).

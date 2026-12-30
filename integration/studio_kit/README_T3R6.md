@@ -70,7 +70,8 @@ Rows, in run order (labels in rows.tsv; regions from `t3r6_model.ssfr_region`):
 
 DOMAIN_V10 §4 gives:
 - sz = 1 iff p > 31 or x[p] = 0;
-- sv = ss = 0.
+- sv = (p > 31) ("Bit ops: sv = (p > 31)");
+- ss = 0.
 
 The rows cover:
 - **x values:** 0, 0xFFFFFFFF, 0x80000000, 1 and 0x9E3779B9;
@@ -104,9 +105,11 @@ These properties are reviewed independently before the kit is released.
 - **STKY words are running totals.** A sticky bit is attributable only to the first row (in run order) that shows
   it. t6_ssfr runs after gate_hyst (no multiplier), t3_fix (float products that set no MUS in rounds 1–5) and
   t6_btst (shifter only).
-- **MUS gate:** the controls come first. The builder checks that no pad mix before the first (c) row (`c_neg_to0`)
-  lies outside the domain, and that this row changes only one pad. So `s_in` of `c_neg_to0` shows whether MUS is
-  still clear, and its `s_out` attributes MUS to its own product.
+- **MUS gate:** every row is read once, after the settle time, that is after thousands of samples of that row's
+  own product. So `s_in` of a row already includes what earlier samples of the same row set. The controls come
+  first, and the builder checks that no pad mix before the first (c) row (`c_neg_to0`) lies outside the domain and
+  that this row changes only one pad. So `s_in`/`s_out` of `ctl_rnd_dn` (the last control) show whether MUS is
+  clear before (c), and `s_out` of `c_neg_to0` attributes MUS to its own product.
 - **MU and MN:** these come from `a_mul` (ASTAT after the product), row by row. They need no attribution.
 - **Masking:** mask the flags the multiplier does not write (ALU, shifter, FLG0–3, BTF, CACC), as in rounds 3–5.
   The two halves of an ASTAT word may differ in CACC only.
@@ -125,14 +128,18 @@ As in the earlier T3 kits:
 
 | step | command | touches the DSP? | confirmation |
 |---|---|---|---|
+| reset | power-cycle the card (resets DSP 3), wait for pulsard and `pulsarctl.py status` | yes (reset) | – |
 | preflight | `sudo python3 studio_kit.py preflight --tools TOOLS --dsp-dir DSPDIR` | no | – |
 | T0 | `sudo python3 studio_kit.py t0 --tools TOOLS --dsp-dir DSPDIR` | no (dry link) | – |
 | T3 | `sudo python3 studio_kit.py t3 --tools TOOLS --dsp-dir DSPDIR` | yes: 5 modules, one at a time | phrase |
 | cleanup | `sudo python3 studio_kit.py cleanup --dsp-dir DSPDIR` | no | phrase |
 | collect | `python3 studio_kit.py collect` | no | – |
+| reset | power-cycle the card again (resets DSP 3), whatever the records show | yes (reset) | – |
 
 The confirmation phrase is `sharc-lab-verification01 DSP3`.
 
+- **Duration (an estimate, not measured):** T3 loads 5 modules and runs 88 rows with a 0.1 s settle each, so
+  expect a few minutes, well under 10.
 - **Run order:** stop at the first `RESULT FAIL` from preflight or T0. Always run T3 to the end, then `cleanup` and
   `collect`.
 - **Expect `RESULT FAIL (n)` from T3:** ASTAT halves that differ only in CACC are not faults. A gate_hyst,

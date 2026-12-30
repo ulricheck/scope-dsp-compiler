@@ -18,6 +18,9 @@ def gate_hyst(ins, g):
 
 FORMULAS = {"gate_hyst": gate_hyst}
 STATES = {"gate_hyst": (0, 1)}  # the state words the kernel can hold (it only ever stores 0 or 1)
+# Kernels whose transition is idempotent (f(x, f(x, g)) = f(x, g)) and whose state is one word not indexed by I7:
+# for them one 2-sample step per pad mix is exact (build_kit.seq_rows, review N2).
+IDEMPOTENT = {"gate_hyst"}
 
 
 def formula(kernel, ins, g):
