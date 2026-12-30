@@ -4,12 +4,15 @@
     link_image.py MODULE.dsp [--pm-base ADDR] [--dm-base ADDR] [--dsp N]
                   [--input inputN=ADDR ...] [--map MAP.json]
                   [--loader reimpl|upstream|both] [--sndpulsar DIR] [--pin NAME] [--work DIR]
-                  [--abi KERNEL.abi]
+                  [--abi KERNEL.abi] [--shared-outputs all|none|J,K,...]
 
 MAP.json is {"input0": "0xC100", ...} (inputN -> DM address of the source sync slot);
---input adds or overrides entries. An unlinked input reads `_null` (DOC-3P). Every
-sync output gets its own slot in the DSP's sync block (alloc_sync_output), in the
-order _out0, _out1, ... Placement defaults to the loader's first fit.
+--input adds or overrides entries. An unlinked input reads `_null` (DOC-3P).
+--shared-outputs names the sync outputs read on another DSP (or by the PC): each gets
+its own slot in the DSP's sync block (alloc_sync_output), in ascending order; every
+other output keeps its own seg_mod word, as in the driver. Default `all` (the worst
+case; DSPs 0-4 hold 12 slots, DSP 5 236, module/SYNC-SLOTS.md). Placement defaults
+to the loader's first fit.
 
 Output (schema lab.module.image.v1): the relocated and linked seg_sync words with
 their PM base, the seg_mod base and initial contents (input words linked, private
@@ -130,9 +133,11 @@ def main(argv=None) -> int:
     ap.add_argument("--pin", default=None, help="require this upstream pin (upstream_harness.PINS)")
     ap.add_argument("--work")
     ap.add_argument("--abi")
+    ap.add_argument("--shared-outputs", default="all", metavar="all|none|J,K,...")
     a = ap.parse_args(argv)
     try:
-        kw = {"pm_base": a.pm_base, "dm_base": a.dm_base, "inputs": parse_map(a), "dsp": a.dsp}
+        kw = {"pm_base": a.pm_base, "dm_base": a.dm_base, "inputs": parse_map(a), "dsp": a.dsp,
+              "shared": reimpl_check.parse_shared(a.shared_outputs)}
     except (ValueError, OSError) as e:
         print(f"link_image: {e}", file=sys.stderr)
         return 2
