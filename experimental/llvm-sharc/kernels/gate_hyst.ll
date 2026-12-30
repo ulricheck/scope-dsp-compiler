@@ -1,16 +1,28 @@
-; ModuleID = 'negative/nsw.c'
-source_filename = "negative/nsw.c"
+; ModuleID = 'kernels/gate_hyst.c'
+source_filename = "kernels/gate_hyst.c"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-unknown-linux-gnu"
 
 ; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: readwrite) uwtable
-define dso_local void @nsw(ptr nocapture noundef readonly %0, ptr nocapture noundef readonly %1, ptr nocapture noundef readonly %2, ptr nocapture noundef writeonly %3) local_unnamed_addr #0 {
-  %5 = load i32, ptr %0, align 4, !tbaa !5
-  %6 = load i32, ptr %1, align 4, !tbaa !5
-  %7 = add nsw i32 %6, %5
-  %8 = load i32, ptr %2, align 4, !tbaa !5
-  %9 = add nsw i32 %7, %8
-  store i32 %9, ptr %3, align 4, !tbaa !5
+define dso_local void @gate_hyst(ptr nocapture noundef readonly %0, ptr nocapture noundef readonly %1, ptr nocapture noundef readonly %2, ptr nocapture noundef %3, ptr nocapture noundef writeonly %4) local_unnamed_addr #0 {
+  %6 = load i32, ptr %0, align 4, !tbaa !5
+  %7 = load i32, ptr %1, align 4, !tbaa !5
+  %8 = icmp slt i32 %6, %7
+  br i1 %8, label %9, label %16
+
+9:                                                ; preds = %5
+  %10 = load i32, ptr %3, align 4, !tbaa !5
+  %11 = icmp ne i32 %10, 0
+  %12 = load i32, ptr %2, align 4, !tbaa !5
+  %13 = icmp sge i32 %6, %12
+  %14 = select i1 %13, i1 %11, i1 false
+  %15 = zext i1 %14 to i32
+  br label %16
+
+16:                                               ; preds = %9, %5
+  %17 = phi i32 [ 1, %5 ], [ %15, %9 ]
+  store i32 %17, ptr %3, align 4, !tbaa !5
+  store i32 %17, ptr %4, align 4, !tbaa !5
   ret void
 }
 

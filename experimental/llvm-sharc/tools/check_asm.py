@@ -10,9 +10,12 @@ DAG1 addressing) the v0.9 listing is compared with expected/<k>.v9.tsv and
 both the v0.7 and the v0.8 listing must be refused. With --v10 (contract
 v0.10 kernels, the shifter) the v0.10 listing is compared with
 expected/<k>.v10.tsv and the v0.7, v0.8 and v0.9 listings must be refused.
+With --v11 (IR-SUBSET-V11.md kernels: compares as values, unsigned compares)
+the v0.10-format listing (--listing10) is compared with expected/<k>.v11.tsv
+and the v0.7 listing must be refused (the kernels use v0.8 integer forms).
 Also checks structural properties independent of the expected text.
 Variants compile an existing kernel with extra sharc-kc options (VARIANTS).
-Usage: check_asm.py <sharc-kc> <llvm-sharc dir> <kernel> [--v7 | --v8 | --v9 | --v10] [--update]"""
+Usage: check_asm.py <sharc-kc> <llvm-sharc dir> <kernel> [--v7 | --v8 | --v9 | --v10 | --v11] [--update]"""
 import os
 import re
 import subprocess
@@ -125,7 +128,8 @@ def main():
         return 1
     kc, root, k = sys.argv[1:4]
     update = "--update" in sys.argv[4:]
-    v10 = "--v10" in sys.argv[4:]
+    v11 = "--v11" in sys.argv[4:]
+    v10 = "--v10" in sys.argv[4:] or v11
     v9 = "--v9" in sys.argv[4:]
     v8 = "--v8" in sys.argv[4:]
     v7 = "--v7" in sys.argv[4:] or v8 or v9 or v10
@@ -138,10 +142,13 @@ def main():
         if v10:
             l9_path, l10_path = (os.path.join(td, k + x) for x in (".v9.tsv", ".v10.tsv"))
             cmd = cmd[:-2] + ["--listing10", l10_path]
-            for flag, path in (("--listing7", l7_path), ("--listing8", l8_path), ("--listing9", l9_path)):
+            refuse = (("--listing7", l7_path, "uses contract v0.8 forms"),) if v11 else (
+                ("--listing7", l7_path, "uses contract v0.10 forms"), ("--listing8", l8_path, "uses contract v0.10 forms"),
+                ("--listing9", l9_path, "uses contract v0.10 forms"))
+            for flag, path, want in refuse:
                 q = subprocess.run(cmd[:-2] + [flag, path], capture_output=True, text=True)
-                if q.returncode != 3 or os.path.exists(path) or "uses contract v0.10 forms" not in q.stderr:
-                    print(f"FAIL: a v0.10 kernel must refuse {flag} (exit {q.returncode})\n{q.stderr}")
+                if q.returncode != 3 or os.path.exists(path) or want not in q.stderr:
+                    print(f"FAIL: a {'V11' if v11 else 'v0.10'} kernel must refuse {flag} (exit {q.returncode})\n{q.stderr}")
                     return 1
         elif v9:
             l9_path = os.path.join(td, k + ".v9.tsv")
@@ -171,7 +178,7 @@ def main():
     if errors:
         print("FAIL structural:\n  " + "\n  ".join(errors))
         return 1
-    targets = [(os.path.join(exp, k + ".s"), asm), (os.path.join(exp, k + (".v10.tsv" if v10 else ".v9.tsv" if v9 else ".v8.tsv" if v8 else ".v7.tsv")), listing7)]
+    targets = [(os.path.join(exp, k + ".s"), asm), (os.path.join(exp, k + (".v11.tsv" if v11 else ".v10.tsv" if v10 else ".v9.tsv" if v9 else ".v8.tsv" if v8 else ".v7.tsv")), listing7)]
     if not v7:
         if listing is not None:
             targets.append((os.path.join(exp, k + ".tsv"), listing))
@@ -189,7 +196,9 @@ def main():
         if want != text:
             print(f"FAIL: {os.path.basename(path)} differs\n--- expected\n{want}--- got\n{text}")
             return 1
-    if v10:
+    if v11:
+        print(f"OK {k}: {n} instructions, IR-SUBSET-V11 kernel, v0.10-format listing")
+    elif v10:
         print(f"OK {k}: {n} instructions, contract v0.10 listing")
     elif v9:
         print(f"OK {k}: {n} instructions, contract v0.9 listing")

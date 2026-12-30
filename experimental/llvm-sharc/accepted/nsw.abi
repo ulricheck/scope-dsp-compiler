@@ -1,3 +1,4 @@
+# ACCEPTED since IR-SUBSET-V11.md (moved from negative/; kept as a positive case).
 # sharc-kc kernel ABI manifest v1 (negative case)
 kernel nsw
 slot 0 a   sync_in  i32 0xC100

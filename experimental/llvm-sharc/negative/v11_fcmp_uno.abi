@@ -1,0 +1,5 @@
+# NEGATIVE case manifest (IR-SUBSET-V11.md).
+kernel v11_fcmp_uno
+slot 0 x   sync_in  f32 0xC100
+slot 1 y   sync_in  f32 0xC102
+slot 2 out sync_out i32 0xC104

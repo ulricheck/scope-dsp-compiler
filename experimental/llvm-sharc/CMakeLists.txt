@@ -69,6 +69,14 @@ foreach(k IN LISTS LS_KERNELS_V10)
   add_test(NAME llvm_sharc.v10.asm.${k}
     COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_asm.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k} --v10)
 endforeach()
+# IR-SUBSET-V11.md kernels (compares as values, i1 logic, i32/i1 phis,
+# nsw/nuw, unsigned compares, umin/umax; no new contract forms): assembly
+# and the v0.10-format listing.
+set(LS_KERNELS_V11 gate_hyst gate_hyst_f gate_edge clock_div)
+foreach(k IN LISTS LS_KERNELS_V11)
+  add_test(NAME llvm_sharc.v11.asm.${k}
+    COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_asm.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k} --v11)
+endforeach()
 # Rejections: every negative case must fail with exit 2 and its diagnostic.
 add_test(NAME llvm_sharc.reject
   COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_reject.py $<TARGET_FILE:sharc-kc> ${LS_DIR})
@@ -165,6 +173,28 @@ if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
 else()
   message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v10.emulator not built")
 endif()
+# (g2) IR-SUBSET-V11.md: golden (IR interpreter == native C == lane-local
+# executor, plus hand-written IR cases and the exhaustive sign-bias check)
+# and, with the lanes' libraries, the asm21k words of the V11 kernels
+# (expected/asm21k_words_v11.tsv) == lab-asm words, decoded by the real
+# lab::v10 decoder and run on the real lab::v10 machine.
+add_library(llvm_sharc_hostkernels11 STATIC tests/host_kernels11.cpp)
+target_include_directories(llvm_sharc_hostkernels11 PRIVATE kernels)
+target_compile_options(llvm_sharc_hostkernels11 PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_features(llvm_sharc_hostkernels11 PRIVATE cxx_std_20)
+add_executable(llvm_sharc_v11_test tests/v11.cpp)
+target_link_libraries(llvm_sharc_v11_test PRIVATE llvm_sharc_core llvm_sharc_hostkernels11)
+target_compile_options(llvm_sharc_v11_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_definitions(llvm_sharc_v11_test PRIVATE LS_DIR="${LS_DIR}")
+add_test(NAME llvm_sharc.v11.golden COMMAND llvm_sharc_v11_test golden 21065 512)
+add_test(NAME llvm_sharc.v11.bias COMMAND llvm_sharc_v11_test bias 0 0)
+if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
+  target_link_libraries(llvm_sharc_v11_test PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_definitions(llvm_sharc_v11_test PRIVATE LS_V11_EMULATOR=1)
+  add_test(NAME llvm_sharc.v11.emulator COMMAND llvm_sharc_v11_test emulator 21065 512)
+else()
+  message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v11.emulator not built")
+endif()
 # Cross-lane: compiled gain_q31 listing == decoded words of integration/kernels/gain.tsv.
 if(TARGET lab_decoder AND EXISTS ${PROJECT_SOURCE_DIR}/integration/kernels/gain.tsv)
   add_executable(llvm_sharc_g3_listing_test tests/g3_listing.cpp)
@@ -193,7 +223,8 @@ set_tests_properties(llvm_sharc.refmodel llvm_sharc.partition PROPERTIES ENVIRON
 # expected/module/<k>.s or <k>.refused), and the relocated images on the real lab::v10 machine.
 set(LS_KERNELS_MODULE gain_f32 attenuverter mixer2 muladd onepole phase_acc phase_u32 gain_q31
     clip_knee clip_knee_abs biquad ms_width pow_n smooth8 decay_nest shaper2 comp_knee
-    q31_pan iclamp phase64 rect_limit quant delayv fir8 comb blockgain xorshift bitcrush field12 flagrot)
+    q31_pan iclamp phase64 rect_limit quant delayv fir8 comb blockgain xorshift bitcrush field12 flagrot
+    gate_hyst gate_hyst_f gate_edge clock_div)
 foreach(k IN LISTS LS_KERNELS_MODULE)
   add_test(NAME llvm_sharc.module.asm.${k}
     COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_module.py $<TARGET_FILE:sharc-kc> ${LS_DIR} ${k})
@@ -202,7 +233,7 @@ if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
   add_executable(llvm_sharc_module_test tests/module.cpp)
   target_include_directories(llvm_sharc_module_test PRIVATE tests)
   target_link_libraries(llvm_sharc_module_test PRIVATE llvm_sharc_core llvm_sharc_hostkernels llvm_sharc_hostkernels9 llvm_sharc_hostkernels10
-                        lab_machine lab_decoder lab_assembler lab_contract)
+                        llvm_sharc_hostkernels11 lab_machine lab_decoder lab_assembler lab_contract)
   target_compile_options(llvm_sharc_module_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
   target_compile_definitions(llvm_sharc_module_test PRIVATE LS_DIR="${LS_DIR}")
   add_test(NAME llvm_sharc.module.emulator COMMAND llvm_sharc_module_test 21065 512)

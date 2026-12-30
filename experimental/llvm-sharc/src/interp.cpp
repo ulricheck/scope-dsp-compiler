@@ -83,6 +83,8 @@ struct Interp {
     const std::int32_t x = static_cast<std::int32_t>(a), y = static_cast<std::int32_t>(b);
     if (id == llvm::Intrinsic::smin) return static_cast<std::uint32_t>(x < y ? x : y);
     if (id == llvm::Intrinsic::smax) return static_cast<std::uint32_t>(x > y ? x : y);
+    if (id == llvm::Intrinsic::umin) return a < b ? a : b;  // IR-SUBSET-V11.md §2
+    if (id == llvm::Intrinsic::umax) return a > b ? a : b;
     out_of_domain(C, "unexpected intrinsic (checker bug)");
     return 0;
   }
@@ -206,6 +208,20 @@ struct Interp {
             const std::uint64_t a = get64(I->getOperand(0)), b = get64(I->getOperand(1));
             const std::uint64_t mask = I->getType()->isIntegerTy(64) ? ~0ull : 0xffffffffull;
             std::uint64_t r = 0;
+            if ((I->getOpcode() == llvm::Instruction::Add || I->getOpcode() == llvm::Instruction::Sub) &&
+                I->getType()->isIntegerTy(32)) {
+              // IR-SUBSET-V11.md §2: nsw/nuw overflow is poison (kernel input
+              // domain); the emitted add/sub wraps.
+              auto* ob = llvm::cast<llvm::OverflowingBinaryOperator>(I);
+              const bool add = I->getOpcode() == llvm::Instruction::Add;
+              const std::int64_t sa = static_cast<std::int32_t>(static_cast<std::uint32_t>(a));
+              const std::int64_t sb = static_cast<std::int32_t>(static_cast<std::uint32_t>(b));
+              const std::int64_t sr = add ? sa + sb : sa - sb;
+              if (ob->hasNoSignedWrap() && (sr < INT32_MIN || sr > INT32_MAX))
+                out_of_domain(I, std::string(add ? "add" : "sub") + " nsw overflows (poison)");
+              if (ob->hasNoUnsignedWrap() && (add ? a + b > 0xffffffffull : a < b))
+                out_of_domain(I, std::string(add ? "add" : "sub") + " nuw wraps (poison)");
+            }
             switch (I->getOpcode()) {
               case llvm::Instruction::Add: r = a + b; break;
               case llvm::Instruction::Sub: r = a - b; break;
