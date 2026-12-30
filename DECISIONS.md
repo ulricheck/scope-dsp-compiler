@@ -795,3 +795,14 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   circular-buffer interrupts are masked (IMASK 0x00020003, OBS), FLTOI latches while masked, and a written
   overflowing product sets MVS. Test `integration.studio.t3r5run.facts`. HV-mvw-s is closed.
 
+
+**D-046 · 2026-12-30 · Contract v0.15: the written overflowing product (owner).**
+- Owner instruction: "then go ahead with v0.15", after the T3 round 5 run (D-045).
+- **Contract:** include/lab/DOMAIN_V15.md, include/lab/contract_v15.hpp. One case lifted (H1): a written overflowing
+  float product (mul_f32, the multiplier part of mf_mul_*), RND32 = 0, gives ±Inf (x = 0), mn = sign, mv = 1,
+  mu = mi = 0, mvs = 1, mos/mus/mis unchanged; v0.14 returned `unsupported_number`. Types and decode stay
+  lab::v13's; v0.15 extends v0.14 (DOMAIN_V15 §5).
+- **Lanes:** machine (lab::v15 step/run/execute) and oracle (lab.v15ops.v1), independently, as v0.14. The decoder
+  and assembler have no v0.15 work.
+- **HYP kept explicit:** x = 0 of the Inf register (HV-h1x), mvs for the sign orders after the first, mf_mul_sub and
+  mf_mul_addsub, and the rounding boundary.
