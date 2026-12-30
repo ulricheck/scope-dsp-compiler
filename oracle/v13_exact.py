@@ -210,10 +210,11 @@ def execute(ins, m, rules=None):
     """One v0.13 instruction (no pc, no stacks) on an explicit state; as
     v12_exact.execute plus `modify` and dm_load_post / dm_store_post with a
     condition. -> {computed, result, status, unknown, dm_out, dag_out} or raise
-    Rejected / Ambiguous. `rules` (v14_exact): an object with shifter_execute and
-    multifunction replacing this module's (None: v0.13)."""
+    Rejected / Ambiguous. `rules` (v14_exact, v15_exact): an object with shifter_execute and
+    multifunction replacing this module's, and optionally float_fn (v15) (None: v0.13)."""
     sh_ex = shifter_execute if rules is None else rules.shifter_execute
     mf_ex = multifunction if rules is None else rules.multifunction
+    float_fn = FLOAT_FN if rules is None else getattr(rules, "float_fn", FLOAT_FN)
     op = ins["op"]
     v11.check_mode1(m["mode1"])
     rnd = v11.rnd32_of(m["mode1"])
@@ -248,8 +249,8 @@ def execute(ins, m, rules=None):
             raise Rejected("register", BAD_REGISTER)
         if not cond_true(ins["cond"], st, unk):
             return none
-        if op in FLOAT_FN:
-            r, so, uw, su = FLOAT_FN[op](*[reg(f) for f in table[op][1]], rnd, st)
+        if op in float_fn:
+            r, so, uw, su = float_fn[op](*[reg(f) for f in table[op][1]], rnd, st)
         else:
             if op in v12.CARRY_OPS and unk & B["ac"]:
                 raise Rejected("carry_unknown", STATE)    # O12-1

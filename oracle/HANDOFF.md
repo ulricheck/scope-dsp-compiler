@@ -1792,3 +1792,61 @@ None.
 
 Coordinator: adapt integration/g3v13.py to lab.v14ops.v1 and run it against lab::v14; in particular G1:le_m32,
 G2 rows, G3 with mus/mis unknown before (they must stay unknown) and mvs unknown before (becomes 1).
+
+# Oracle handoff (contract v0.15: lab.v15ops.v1)
+
+- Base commit: 71e82bc (main fast-forwarded into lab/oracle: D-046, DOMAIN_V15 with the rulings R15-1…R15-4).
+- Paths changed: oracle/ only. New: v15_exact.py, generate_v15.py, v15/ops.json, tests/v15_second.py,
+  tests/common_v15.py, tests/test_v15_{exact,repeat,coverage,diff}.py. Modified: v13_exact.py (optional
+  `rules.float_fn`, default v0.13; v0.13 and v0.14 outputs unchanged), CMakeLists.txt (CTest oracle.v15.*),
+  ORACLE.md ("Contract v0.15"), HANDOFF.md.
+- Dependencies: none beyond the Python 3.10+ stdlib.
+- Independence: nothing under machine/ was read or run (lab::v15 not used); no integration/ file was read.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v15.py --seed 21515 --count 512 | sha256sum
+cmp <(python3 -I -B oracle/generate_v15.py --seed 21515 --count 512) oracle/v15/ops.json
+LAB_JOBS=4 bash scripts/test.sh
+ctest --test-dir build -R '^oracle\.v15\.' --output-on-failure
+~~~
+
+## Results (TEST)
+
+- lab.v15ops.v1: oracle/v15/ops.json, 4012 rows and 768 programs, seed 21515, count 512,
+  sha256 bd649063e61ac80e528da03e1aa7d474cb52cf4d47023926e1b24f27ef035d98 (byte-identical under 3.11 and 3.12).
+- Rows: hand 27; H1 pos 791, neg 789; bound finite 78, overflow 78, tie 16; C 60; nc 404; v14 slice 1257
+  (45 changed, all H1: v14 tags draw 19, nc:overflow_written 18, v13:nc:overflow_written 2, v13:draw 2, hand 1,
+  nc:mul_f32 1, v13:hand 1, v13:v12:L8:notlifted 1; 1212 unchanged sample); draw 512.
+- Programs: v14 666 (none changes), H 102 (H:r15_1 45, b1 36, line 18, rnd32_1 1, loop 1, until 1).
+- Both derivations agree on every row and program; the diff set is exactly the H1 rows (v0.14
+  unsupported_number → ok with ±Inf).
+- CTest: oracle.v15.exact (8 cases), .repeat (7), .coverage (8), .diff (3); all pass. Full suite `LAB_JOBS=4 bash scripts/test.sh`: 100% tests passed, 0 failed out of 613.
+
+## Evidence
+
+- TEST: two methods; §5 against the committed v0.14 output; coverage recomputed from inputs with exact
+  Fraction arithmetic for the boundary.
+- OBS cells of DOMAIN_V15 §1 are hand rows (values from the contract text, not re-read from the tsv).
+- HYP as DOMAIN_V15 lists it: x = 0 (HV-h1x), mvs = 1 for mul_f32 and the other sign orders, mf_mul_sub /
+  mf_mul_addsub, the rounding boundary (IEEE round-to-nearest-even to the F40 significand).
+
+## Uncertainty
+
+- The coordinator rulings R15-1…R15-4 (DOMAIN_V15 §1, main 71e82bc) arrived during the work; nothing in this
+  oracle contradicts them. R15-2/R15-3/R15-4 matched the first reading; R15-1 needed no model change (the
+  Type 9 compute is applied to a copy before the target check), only the added `H:r15_1` programs.
+- Pass-through of pc off the end for a not-taken word at 0xFFFFFF (pc 0x1000000, step_limit) is the existing
+  v0.13 behaviour, unchanged here.
+
+## Blockers
+
+None.
+
+## Next check
+
+Coordinator: wire integration.v15.ops (as integration.v14.ops in integration/g3v13.py) against lab::v15 with
+the generator command above and the pinned sha256; in particular bound:tie (rounds to 2¹²⁸), bound:finite rows
+that round down to the largest finite F40, H1 with mos/mus/mis unknown before (must stay unknown), mvs unknown
+before (becomes 1), nc:alu_outside, and the H:line programs (DM words 0xFF800000 / 0x7F800000).

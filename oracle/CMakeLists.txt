@@ -126,3 +126,11 @@ foreach(t IN ITEMS exact repeat coverage diff)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v14_${t}.py)
   set_tests_properties(oracle.v14.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
 endforeach()
+
+# Contract v0.15 (D-046): H1, the written overflowing product under RND32 = 0 gives +-Inf (mn = sign, mv = 1,
+# mvs = 1) (lab.v15ops.v1, oracle/ORACLE.md "Contract v0.15").
+foreach(t IN ITEMS exact repeat coverage diff)
+  add_test(NAME oracle.v15.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v15_${t}.py)
+  set_tests_properties(oracle.v15.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
+endforeach()
