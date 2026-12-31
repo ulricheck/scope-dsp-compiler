@@ -503,8 +503,9 @@ Details they sent on 2026-12-31 (third party, untrusted metadata):
 - Inputs: ramp and noise, five settings each, 19,992 samples per comparison.
 - Log: only that summary was kept; the raw output of this run was not saved as a file, so a lab-kit rerun is needed for an OBS of our own.
 
-**Reported driver defect (third party, simulation only on their side):** up to 57f785d the daemon's `set` on a sync input
+**Reported driver defect (third party):** up to 57f785d the daemon's `set` on a sync input
 writes the two halves of a value in two messages. In their Pulses run, 28 of 64 changes reached the part as new, old, new
 (one sample each), so edge detectors and stateful parts see an extra edge; a later read-back looks correct. They report a fix
-at f13e583 on their fork's `integration` branch (one message), not yet run on a card. Lab kits must not judge edge or
+at f13e583 on their fork's `integration` branch (one message); on their Pulsar II on 2026-12-31, 64 changes, none doubled
+(their file pulsar2-pulses-repaired.txt, not seen by the lab). Lab kits must not judge edge or
 stateful rows across a `set` on 57f785d without detecting this pattern.

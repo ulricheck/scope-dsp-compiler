@@ -1657,4 +1657,4 @@ Merged through `integration/g2` into main at this commit.
   57f785d, .dsp sha256 018a46b6…, raw log not kept). `--contract 16` on their twelve parts, machine model only: Arp 728 →
   696, Chord Steps 625 → 595, shift register 231 → 194, SEQ 3 182 → 171, Pulses 139 → 110, the other seven unchanged.
   They keep contract 15 for cards until our IF SZ card test passes. Reported driver defect: `set` on a sync input tears
-  across two messages up to 57f785d (fix f13e583 on their fork, simulation only); relevant to round 7 and to a future pin.
+  across two messages up to 57f785d (fix f13e583 on their fork; their card run 2026-12-31: 64 changes, none doubled); relevant to round 7 and to a future pin.
