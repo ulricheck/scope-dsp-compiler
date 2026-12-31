@@ -136,6 +136,32 @@ if(TARGET lab-asm)
                      --exec $<TARGET_FILE:module_kernel_exec_v16> --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin f13e583)
     set_tests_properties(module.loader.local_exec PROPERTIES TIMEOUT 600)
   endif()
+  # async_in pads, phase 1 (module/ASYNC-PADS.md s.6): kernels/kmod/kasync; the fork cases compare the host
+  # value cells and the async wires with the pin's own set_in_pad / Rack.connect (f13e583 and 6a1f116)
+  add_test(NAME module.writer.async
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_async.py build --asm $<TARGET_FILE:lab-asm>
+                   --work ${_mod_out}/t_writer.async)
+  add_test(NAME module.writer.async.negative
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_async.py negative --asm $<TARGET_FILE:lab-asm>
+                   --work ${_mod_out}/t_writer.async.negative)
+  set_tests_properties(module.writer.async module.writer.async.negative PROPERTIES TIMEOUT 300)
+  foreach(_c IN ITEMS value wire)
+    add_test(NAME module.loader.async_${_c}_fork
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_async.py fork_${_c} --asm $<TARGET_FILE:lab-asm>
+                     --work ${_mod_out}/t_loader.async_${_c}_fork --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin f13e583)
+    add_test(NAME module.loader.async_${_c}_fork_old
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_async.py fork_${_c} --asm $<TARGET_FILE:lab-asm>
+                     --work ${_mod_out}/t_loader.async_${_c}_fork_old --sndpulsar "${LAB_SNDPULSAR_FORK_DIR_OLD}"
+                     --pin 6a1f116)
+    set_tests_properties(module.loader.async_${_c}_fork module.loader.async_${_c}_fork_old
+                         PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+  endforeach()
+  if(TARGET lab_machine AND TARGET lab_decoder)
+    add_test(NAME module.loader.async_exec
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_async.py exec --asm $<TARGET_FILE:lab-asm>
+                     --work ${_mod_out}/t_loader.async_exec --exec $<TARGET_FILE:module_kernel_exec_v16>)
+    set_tests_properties(module.loader.async_exec PROPERTIES TIMEOUT 300)
+  endif()
   # IR-SUBSET-V16 (contract v0.17, per-module RND32): the .abi `mode1save` line and the MODE1 save word on the
   # 10 golden kernels; exec runs them at two placements on lab::v17 against their absolute text
   add_test(NAME module.writer.mode1

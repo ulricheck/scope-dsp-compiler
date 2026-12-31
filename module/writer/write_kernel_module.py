@@ -26,6 +26,8 @@ G4-A2 (s.7), G4-A3 (s.8) and G4-A4 (s.9), D-031. Field evidence: module/WRITER.m
   reads; no other form touches it, and a MODE1 access needs the line.
 - seg_desc: nIn, 0, nS, syncCycles, 0, flags 0, then type/min/max per pad:
   0x8001 i32 full range, 0x8002 f32 -1.0f..1.0f (HYP-P3); inputs, then outputs.
+  async_in pads (module/ASYNC-PADS.md phase 1): 0x0001 i32, 0x0002 f32, 0x000E midi (0..0xFFFFFFFF);
+  one plain word read only by Type 14 Rn = DM(input<i>); sync_in and param pads only by Type 15 with I7.
 - seg_name: module short/long name, then short/long name per pad (from the .abi).
 - syncCycles = max(flow_model bound, seg_sync length) (cycles/flow_model.py).
 
@@ -48,13 +50,22 @@ sys.path.insert(0, os.path.join(HERE, "..", "cycles"))
 import coff21k as C  # noqa: E402
 import flow_model  # noqa: E402
 
-PAD_KINDS = ("sync_in", "param")
+PAD_KINDS = ("sync_in", "param", "async_in")
 PRIV_KINDS = ("state", "state_array", "param_array", "circ")
 KINDS = PAD_KINDS + PRIV_KINDS + ("sync_out",)
 PAD_DESC = {  # HYP-P3 (MODULE-PACKAGING.md s.4)
     "i32": (0x00008001, 0x80000000, 0x7FFFFFFF),
     "f32": (0x00008002, 0xBF800000, 0x3F800000),
 }
+# async_in (module/ASYNC-PADS.md s.6.2): one plain DM word, type & 0xC000 == 0 (pulsar_modules.py:57, DOC-3P);
+# low nibble 1 int / 2 float / 0xE MIDI word (the catalogue's 0xE rows: bounds 0..0xFFFFFFFF, OBS-cat)
+ASYNC_DESC = {
+    "i32": (0x00000001, 0x80000000, 0x7FFFFFFF),
+    "f32": (0x00000002, 0xBF800000, 0x3F800000),
+    "midi": (0x0000000E, 0x00000000, 0xFFFFFFFF),
+}
+TOP_T15_I7_LOAD = 0xAE                               # Rn = DM(data32, I7): sync_in / param pads
+TOP_T14_LOAD = 0x10                                  # Rn = DM(addr32): async_in pads (decoder lane OPEN-1)
 OBJ_KEYS = ["schema", "section", "space", "entry", "words", "relocs", "externs"]
 FIELD = {2: (0xFFFFFF, 24), 3: (0xFFFFFFFF, 32)}
 MODULE_FLAGS = 0
@@ -123,8 +134,9 @@ def parse_abi(path: str) -> dict:
                 kind = f[3]
                 if kind not in KINDS:
                     raise KmodError(f"{where}: unknown slot kind {kind!r}")
-                if f[4] not in PAD_DESC:
-                    raise KmodError(f"{where}: unknown slot type {f[4]!r}")
+                if f[4] not in (ASYNC_DESC if kind == "async_in" else PAD_DESC):
+                    raise KmodError(f"{where}: unknown slot type {f[4]!r}" +
+                                    (" (midi is an async_in type only)" if f[4] == "midi" else ""))
                 want = {"state_array": 7, "param_array": 7, "circ": 8}.get(kind, 6)
                 if len(f) != want:
                     raise KmodError(f"{where}: {kind} slot needs {want} fields")
@@ -261,8 +273,17 @@ def check_site(r: dict, w: int, lay: dict, n: int, local: bool = False) -> None:
     elif sym == "sync":
         ok = t == 2 and top == 0x06 and 0 <= k < n
     elif m_in:
-        ok = t == 3 and top == 0xAE and k == 0 and int(m_in.group(1)) < lay["nIn"] \
-            and m_in.group(1) == str(int(m_in.group(1)))
+        ok = t == 3 and k == 0 and int(m_in.group(1)) < lay["nIn"] and m_in.group(1) == str(int(m_in.group(1)))
+        if ok and lay["pads"][int(m_in.group(1))]["kind"] == "async_in":
+            # ASYNC-PADS.md s.6.2: Type 14 Rn/Fn = DM(input<i>) only (top 0x10, UREG column 0: R0-R15; not
+            # the DAG1 loads 0x101x-0x104x nor MODE1 0x107B); never DM(input<i>, I7), never a store
+            if top != TOP_T14_LOAD or ((w >> 32) & 0xFF) >> 4 != 0:
+                raise KmodError(f"{where}: an async_in pad is read only as Rn = DM({sym}) (Type 14, top byte 0x10, "
+                                f"UREG R0-R15), not top byte 0x{top:02x} UREG 0x{(w >> 32) & 0xFF:02x} "
+                                "(module/ASYNC-PADS.md s.6.2)")
+        elif ok and top != TOP_T15_I7_LOAD:
+            raise KmodError(f"{where}: a sync_in or param pad is read only as Rn = DM({sym}, I7) (Type 15), not "
+                            f"top byte 0x{top:02x} (an async_in slot is read with Type 14)")
     elif m_out:
         ok = t == 3 and top in (0xAE, 0xAF) and k == 0 and int(m_out.group(1)) < lay["nS"] \
             and m_out.group(1) == str(int(m_out.group(1)))
@@ -405,7 +426,7 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
     desc = [n_in, 0, n_s, sync_cycles, ASYNC_CYCLES, MODULE_FLAGS]
     names = [f"lab_{abi['kernel']}"[:31], f"SHARC Lab {abi['kernel']} kernel (original, sharc-kc)"]
     for s in lay["pads"] + lay["outs"]:
-        desc += list(PAD_DESC[s["type"]])
+        desc += list((ASYNC_DESC if s["kind"] == "async_in" else PAD_DESC)[s["type"]])
         names += [s["name"], f"{s['name']} ({s['kind']} {s['type']})"]
     sections = [
         C.Section("seg_sync", "PM", words, sync_relocs),
@@ -430,6 +451,7 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
         "sections": {s.name: {"space": s.space, "words": len(s.words), "nreloc": len(s.relocs)} for s in sections},
         "layout": {
             "inputs": {f"input{i}": {"pad": i, "slot": s["name"], "kind": s["kind"], "type": s["type"],
+                                     "pad_type": f"0x{(ASYNC_DESC if s['kind'] == 'async_in' else PAD_DESC)[s['type']][0]:08x}",
                                      "seg_mod_word": 6 + n_s + i} for i, s in enumerate(lay["pads"])},
             "outputs": {f"_out{j}": {"slot": s["name"], "type": s["type"], "seg_mod_word": 5 + j}
                         for j, s in enumerate(lay["outs"])},

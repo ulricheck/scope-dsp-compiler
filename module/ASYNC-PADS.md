@@ -1,6 +1,8 @@
 # Async pads (`async_in`, `async_out`): design study
 
-Status: research and proposal only (2026-12-31, round 7 follow-up). No writer, reader or loader code changes.
+Status: phase 1 (`async_in`) implemented in the writer, reader and loader model (2026-12-31, owner-approved;
+WRITER.md s.8.3, HANDOFF.md). OPEN-1 has been answered by the decoder lane (s.8). Card tests C1-C5 are still to come.
+Phase 2 (`async_out`) remains a sketch. The text below is the original study (round 7 follow-up).
 Asked for by the VCV developer (MIDI control words; "reading an async input from the sync part would do for a
 start"). The source is the snd-pulsar fork at f13e583, which is read-only and treated as untrusted. Paths below are
 relative to that checkout. Lab records are named by their repository path.
@@ -235,9 +237,10 @@ slot <arg#> <name> async_in <f32|i32|midi> <DM word address>
 
 ### 6.4 Loader model (reimpl_check, link_image, upstream_harness)
 
-- `link_image --inputs i=addr` is unchanged: the input word and the seg_sync sites get the address. It gains a check
-  that an `i=addr` for an async_in is not a pair of the lab's own sync slots, unless `--allow-pair-half` is given (a
-  sync pair is legal, but you get half 0 only, §3.1). Value only: the kind is not enforced on a card.
+- `link_image --input inputN=addr` is unchanged: the input word and the seg_sync sites get the address. The image
+  lists `input_kinds`. (Implemented without the proposed `--allow-pair-half` check: linking an async input to a
+  sync pair is legal and reads half 0, §3.1.) `--value inputN=V` models set_in_pad: a 1-word cell and one `set` for
+  an async pad. `reimpl_check.async_wire_ops` models the cross-DSP export plus the lab's value copy.
 - A host value model: an async pad gets a 1-word cell and op `set`; a sync pad gets 2 words and op `both`, as
   `set_in_pad` does. upstream_harness `rack` mode then compares the op shape for an async_in pad (one `set`
   `"… value"`, no `both`) with the pin's `Rack.set_in_pad`. This is the TEST that ties the lab to f13e583.
@@ -287,7 +290,11 @@ and a second sync output `t = wclk & 1`. Both outputs are captured through bridg
 
 ## 8. Open questions (flagged)
 
-- **OPEN-1 (ISA/encoding, stop rule):** the Type 14 load form with a type-3 `input<i>` relocation is the form
+- **OPEN-1, answered (decoder lane 43e76c8, decoder.v17.type14_reloc, DOC + TEST):** `Rn/Fn = DM(input<i>)` is
+  Type 14, G = 0, D = 0, UREG `0000 nnnn` (bits 47-32 `0x100n`, TR p. A-63). The type-3 relocation patches ADDR,
+  bits 31-0 (all 68 Type 14 relocation rows in the asm21k/ld21000 fixtures). Every address decodes to `dm_load_abs`,
+  and sysmsg 6 rewrites bits 15-0. check_site also requires UREG column 0, so DAG1 loads and the MODE1 load are
+  refused. Original question: the Type 14 load form with a type-3 `input<i>` relocation is the form
   `_priv` already uses (top byte 0x10). Whether sharc-kc's absolute `param` emission is exactly that T14 encoding has to
   be confirmed by the decoder lane before the writer accepts it. Nothing is invented here.
 - **OPEN-2:** pad type bits beyond the low nibble for async inputs (bit 13 0x2000, bits 16-31; FORMAT.md §8.2 H4)

@@ -243,9 +243,20 @@ class Reader:
             if sy["scnum"] != mod["index"] or sy["value"] != out_lo + j or j >= n_s:
                 self.err(f"{sy['name']} must mark seg_mod sync-out word {out_lo + j} (j < numSyncOut)")
         # pads (FORMAT.md 8.2; HYP-P3 ranges for f32)
+        # async inputs (module/ASYNC-PADS.md phase 1): 0x0001 int, 0x0002 float, 0x000E MIDI (inputs only)
+        async_in = set()
         for p, pd in enumerate(pads):
-            if pd["type"] not in (0x8001, 0x8002):
-                self.err(f"pad {p}: type 0x{pd['type']:x} is not a sync i32 (0x8001) or f32 (0x8002) pad")
+            if p < n_in and pd["type"] in (0x0001, 0x0002, 0x000E):
+                async_in.add(p)
+                if pd["type"] == 0x0002 and (pd["min"], pd["max"]) != (0xBF800000, 0x3F800000):
+                    self.err(f"pad {p}: f32 range is not -1.0f..1.0f")
+                elif pd["type"] == 0x000E and (pd["min"], pd["max"]) != (0, 0xFFFFFFFF):
+                    self.err(f"pad {p}: MIDI range is not 0..0xFFFFFFFF")
+                elif pd["type"] == 0x0001 and s32(pd["min"]) > s32(pd["max"]):
+                    self.err(f"pad {p}: min > max")
+            elif pd["type"] not in (0x8001, 0x8002):
+                self.err(f"pad {p}: type 0x{pd['type']:x} is not a sync i32 (0x8001) or f32 (0x8002) pad"
+                         " (or an async input 0x0001 / 0x0002 / 0x000E)")
             elif pd["type"] == 0x8002 and (pd["min"], pd["max"]) != (0xBF800000, 0x3F800000):
                 self.err(f"pad {p}: f32 range is not -1.0f..1.0f")
             elif pd["type"] == 0x8001 and s32(pd["min"]) > s32(pd["max"]):
@@ -304,8 +315,13 @@ class Reader:
                 elif rtype == 3:
                     field = w & 0xFFFFFFFF
                     if re.fullmatch(r"input\d+", name):
+                        if int(name[5:]) in async_in:
+                            # async input: Type 14 Rn = DM(input) only (top 0x10, UREG column 0; TR p. A-63)
+                            if top != 0x10 or ((w >> 32) & 0xFF) >> 4 != 0 or field != 0:
+                                self.err(f"{at}: async input site is not Rn = DM(input) (Type 14) with field 0 "
+                                         f"(top 0x{top:02x})")
                         # Type 15 DM read via I7 (0xAE): DOC-3P Q13 / TR p. A-66; import -> field = addend = 0
-                        if top != 0xAE or field != 0:
+                        elif top != 0xAE or field != 0:
                             self.err(f"{at}: input site is not DM(input, I7) read with field 0 (top 0x{top:02x})")
                     elif re.fullmatch(r"_out\d*", name):
                         if top not in (0xAE, 0xAF) or field != sy["value"]:
@@ -371,7 +387,7 @@ class Reader:
                 elif t and t[0] == "mode1save":
                     mode1_line = True
         slots.sort()
-        pads = [s for s in slots if s[2] in ("sync_in", "param")]
+        pads = [s for s in slots if s[2] in ("sync_in", "param", "async_in")]
         outs = [s for s in slots if s[2] == "sync_out"]
         size, ptrs, off = 0, {}, 0
         for s in slots:
@@ -382,7 +398,7 @@ class Reader:
             elif s[2] == "circ":
                 ptrs[str(off + s[4][0])] = off
                 off += s[4][0] + 1
-            elif s[2] not in ("sync_in", "param", "sync_out"):
+            elif s[2] not in ("sync_in", "param", "async_in", "sync_out"):
                 self.err(f"abi: unknown slot kind {s[2]}")
         size = off
         if (f.get("numIn"), f.get("numSyncOut")) != (len(pads), len(outs)):
@@ -433,7 +449,8 @@ class Reader:
         f["private"]["scratch"] = scratch
         if f.get("private", {}).get("pointers", {}) != ptrs:
             self.err(f"abi: circ pointers {ptrs}, module {f.get('private', {}).get('pointers')}")
-        want = [{"i32": "0x00008001", "f32": "0x00008002"}.get(s[3], "?") for s in pads + outs]
+        want = [({"i32": "0x00000001", "f32": "0x00000002", "midi": "0x0000000e"} if s[2] == "async_in" else
+                 {"i32": "0x00008001", "f32": "0x00008002"}).get(s[3], "?") for s in pads + outs]
         if [p["type"] for p in f.get("pads", [])] != want:
             self.err("abi: pad types differ")
         if f.get("names", [])[2::2] != [s[1] for s in pads + outs]:

@@ -315,3 +315,25 @@ Validation (TEST, every listed kernel):
   stress13 save word moved, flow-model forms and refusals, 1 reader refusal), `module.loader.mode1_exec` (two
   placements on lab::v17 from MODE1 0x14FC against the absolute golden text: same error, steps, outputs, state and
   buffers; MODE1 0x14FC and nothing settling after each run; the save word holds 0x14FC).
+
+### 8.3 Async inputs (`async_in`, module/ASYNC-PADS.md phase 1)
+
+- **`.abi` slot:** `slot <n> <name> async_in <f32|i32|midi> <addr>` (6 fields; the syntax agreed with the llvm
+  lane). `midi` is valid for async_in only. An async_in slot is a pad, numbered with sync_in and param in `.abi`
+  order. Its address is a 1-word slot for the overlap checks.
+- **seg_desc pad type:** `0x0001` i32 (0x80000000..0x7FFFFFFF), `0x0002` f32 (-1.0f..1.0f), `0x000E` midi
+  (0..0xFFFFFFFF). `type & 0xC000 == 0` is what makes the pad async: the host gives it a 1-word cell and one `set`
+  (DOC-3P pulsar_modules.py:57, :888-905).
+- **Access form (check_site):** an async_in `input<i>` site must be Type 14 `Rn = DM(input<i>)`: type-3
+  relocation, addend 0, top byte 0x10 and UREG column 0 (R0-R15 / F0-F15). The decoder lane answered OPEN-1
+  (decoder.v17.type14_reloc, DOC/TEST): ADDR is bits 31-0, every address decodes to `dm_load_abs`, and sysmsg 6
+  rewrites bits 15-0. Refused: `DM(input<i>, I7)`, DAG1 loads (0x101x-0x104x), the MODE1 load (0x107B), and stores.
+  A sync_in or param site must stay Type 15 with I7 (0xAE), as before. The refusal now names the async_in form.
+- facts `layout.inputs[*].kind` and `pad_type`. The reader decides by the pad type alone. An async input (0x0001 /
+  0x0002 / 0x000E) needs Type 14 Rn sites; a sync input needs 0xAE sites. With `--abi`, the kinds must also match.
+- numAsyncOut stays 0, with no seg_asyn and fnAsync 0. The seg_mod layout does not change, and modules without
+  async_in keep their bytes.
+- TEST: `module.writer.async` (kernels/kmod/kasync), `module.writer.async.negative` (7 edits: 5 refused, F and
+  R15 loads accepted; 4 refused `.abi` lines; 1 reader refusal), `module.loader.async_exec` (two placements on
+  lab::v16; each cell is a single readable word, so an I7 read faults; I7 0/1), and
+  `module.loader.async_{value,wire}_fork[_old]` (loader model against f13e583 / 6a1f116).

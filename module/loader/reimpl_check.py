@@ -394,6 +394,44 @@ def slot_limit(dsp: int, driver: str | None = None, rate: int = DEFAULT_RATE, pc
     return min(cap, max(0, bus_room(rate, pc_window, used)))
 
 
+# Async inputs (module/ASYNC-PADS.md phase 1; DOC-3P f13e583 pulsar_modules.py). A pad is async when
+# type & 0xC000 == 0 (SYNC_PAD, :57). A host value is 1 word written by one "set" (a sync pad: 2 words, one
+# "both" at f13e583, two "set" at 739a2a6) (set_in_pad :888-905). A wire from an async output k on another DSP
+# gets a 1-word cell on the receiver and an export header on the source (_export_async :870-886); the lab
+# also writes the source's current value into the cell at connect, as Sim2k does (docs/module_loading.md
+# s.4.5 step 3; the fork does not, ASYNC-PADS.md OPEN-4).
+SYNC_PAD = 0xC000
+
+
+def pad_is_sync(pad_type: int) -> bool:
+    return bool(pad_type & SYNC_PAD)
+
+
+def host_value(pad_type: int, driver: str | None = None) -> tuple[int, list[str]]:
+    """(cell words, op kinds) of one host value on an input pad, as set_in_pad (pulsar_modules.py:888-905)."""
+    if not pad_is_sync(pad_type):
+        return 1, ["set"]
+    return 2, (["both"] if _driver(driver) == "f13e583" else ["set", "set"])
+
+
+def async_header(dst_dsp: int, cell: int) -> int:
+    """Export header of a cross-DSP async wire (_export_async pulsar_modules.py:874; module_loading.md s.4.5)."""
+    return 0x20000000 | ((dst_dsp & 0xF) << 21) | ((dst_dsp & 0x10) << 14) | (cell & 0x1FFFF)
+
+
+def async_wire_ops(src_dsp: int, src_seg_mod: int, k: int, dst_dsp: int, cell: int, list_addr: int, value: int,
+                   headers_before: list[int] | None = None) -> list[tuple]:
+    """Ops of a wire from async output k of a module at src_seg_mod on src_dsp to an input on dst_dsp whose
+    receiver cell is `cell`: the new header list at list_addr, the export word (n << 20) | list_addr
+    (:880-885), then the lab's value copy into the cell (Sim2k step 3). The input link itself is
+    link_image(inputs={i: cell}) (link_input :765-776). Same DSP: no ops, the input is src_seg_mod + 5 + 2k."""
+    if src_dsp == dst_dsp:
+        return []
+    lst = list(headers_before or []) + [async_header(dst_dsp, cell)]
+    return [("data", src_dsp, list_addr, lst), ("set", src_dsp, src_seg_mod + 6 + 2 * k, (len(lst) << 20) | list_addr),
+            ("set", dst_dsp, cell, value & 0xFFFFFFFF)]
+
+
 def parse_shared(spec: str | None, num_s: int | None = None) -> list[int] | None:
     """--shared-outputs: `all` (None), `none` ([]) or a comma list of output indices."""
     if spec is None or spec == "all":
@@ -425,7 +463,7 @@ def place(heap: FirstFit, n: int, want: int | None, what: str) -> int:
 def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None,
                inputs: dict[int, int] | None = None, dsp: int = os_stub.DSP_INDEX,
                shared: list[int] | None = None, driver: str | None = None, rate: int = DEFAULT_RATE,
-               pc_window: int = DEFAULT_PC_WINDOW, used: int = 0) -> dict:
+               pc_window: int = DEFAULT_PC_WINDOW, used: int = 0, values: dict[int, int] | None = None) -> dict:
     """Load host-only at a placement, link inputs, allocate sync-out slots; return the image.
 
     Same semantics as check() (pulsar_modules.py _allocate :496-533, relocate :437-485, link_input
@@ -459,7 +497,15 @@ def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None
                       and s["name"] not in os_syms and not INPUT_RE.match(s["name"])})
     if missing:
         raise LoaderReject(f"undefined external symbols {missing} (would need .ol libraries)")
+    nd = d["size"] // 5
+    pad_types = [dm32(d, 6 + 3 * p) if 6 + 3 * p < nd else 0 for p in range(num_in)]
     inputs = dict(inputs or {})
+    values = dict(values or {})
+    if set(values) & set(inputs):
+        raise LoaderReject(f"inputs {sorted(set(values) & set(inputs))} have both a wire and a host value")
+    for i in values:
+        if not 0 <= i < num_in:
+            raise LoaderReject(f"input{i} is an invalid input (numIn {num_in})")
     for i, a in inputs.items():
         if not 0 <= i < num_in:
             raise LoaderReject(f"input{i} is an invalid input (numIn {num_in})")
@@ -470,6 +516,16 @@ def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None
     base = {"seg_mod": place(dm, size["seg_mod"], dm_base, "seg_mod"),
             "seg_sync": place(pm, size["seg_sync"], pm_base, "seg_sync")}
     off_sync_out = 5 + 2 * num_a
+    value_ops = []
+    for i in sorted(values):                                     # set_in_pad after the load: cells first fit
+        n, kinds = host_value(pad_types[i], driver)
+        cell = dm.alloc(n)
+        if cell < 0:
+            raise LoaderReject(f"no DM for the value of input{i}")
+        inputs[i] = cell
+        v = values[i] & 0xFFFFFFFF
+        value_ops += [[kinds[0], f"0x{cell:04x}", f"0x{v:08x}"]] + \
+            ([["set", f"0x{cell + 1:04x}", f"0x{v:08x}"]] if len(kinds) == 2 else [])
     want = list(range(num_s)) if shared is None else sorted(shared)
     if len(set(want)) != len(want) or any(not 0 <= j < num_s for j in want):
         raise LoaderReject(f"shared outputs {want} are not distinct indices below numSyncOut {num_s}")
@@ -529,6 +585,8 @@ def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None
         "seg_mod": {"base": f"0x{base['seg_mod']:04x}",
                     "words": [f"{int.from_bytes(modb[i:i + 4], 'big'):08x}" for i in range(0, len(modb), 5)]},
         "inputs": {f"input{i}": f"0x{inputs.get(i, os_syms['_null']):04x}" for i in range(num_in)},
+        "input_kinds": {f"input{i}": "sync" if pad_is_sync(pad_types[i]) else "async" for i in range(num_in)},
+        "value_ops": value_ops,
         "outputs": {f"_out{j}": f"0x{slots[j]:04x}" for j in range(num_s)},
         "private": {"base": f"0x{base['seg_mod'] + priv['value']:04x}" if priv else None,
                     "words": nmod - priv["value"] if priv else 0},
