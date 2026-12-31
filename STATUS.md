@@ -1673,3 +1673,8 @@ Merged through `integration/g2` into main at this commit.
   the follow-up found no blocking or should-fix items, and its NITs were fixed in daec1c2. Gate 726/726 Debug and Release
   with both checkouts; two builds byte-identical. DSP 3 (T3) and DSP 3 + 4 (xdsp); install f13e583 and restart pulsard
   first (README_T3R7). `scripts/build_studio_kit.sh` no longer removes released kits when it builds a draft.
+- **T3 round 7 kit re-released (D-052):** the first release (187ed907…) refused on the studio PC, correctly: the PC
+  runs two pulsards by design, one per card (/run/pulsard.sock Pulsar II, /run/pulsard-scope.sock SCOPE SP). fef4f8b picks
+  the daemon behind the kit's socket by SO_PEERCRED; dd741d3 also requires board pulsar2. Focused review: no blocking
+  findings. New kit sha256 298d4f43f364d86ddbb3e757fb8082c2c022634d908c38ffa38d1aef6d0c5913, lab_commit dd741d3, gate
+  726/726 Debug and Release, two builds byte-identical. Supersedes 187ed907….
