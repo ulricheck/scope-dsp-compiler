@@ -37,7 +37,8 @@ if [[ $T3 == t3r7 ]]; then OUT=build-studio-kit-draft; TOOLS="$LAB_SNDPULSAR_FOR
 # remove the build tree and only the kits and work files this script makes.
 if [[ -d "$B" ]]; then
   find "$B" -mindepth 1 -maxdepth 1 ! -name kit -exec rm -rf {} +
-  rm -rf "$B"/kit/sharc-lab-studio-kit* "$B"/kit/work
+  # A draft build (OUT outside $B/kit) must not remove a released kit.
+  if [[ $OUT == "$B/kit" ]]; then rm -rf "$B"/kit/sharc-lab-studio-kit* "$B"/kit/work; fi
 fi
 CC=${CC:-gcc-13} CXX=${CXX:-g++-13} cmake -S . -B "$B" -DCMAKE_BUILD_TYPE=Release -DLAB_SNDPULSAR_FORK_DIR="$LAB_SNDPULSAR_FORK_DIR" \
   -DLAB_SNDPULSAR_FORK_DIR_OLD="$LAB_SNDPULSAR_FORK_DIR_OLD" >/dev/null

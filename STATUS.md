@@ -1667,3 +1667,9 @@ Merged through `integration/g2` into main at this commit.
   judged; slots and block recorded). ASTAT halves compared without the inherited bits 0x0D00000D. Gate 725/725 Debug and
   Release with both checkouts. Draft sha256 98375444…, awaiting independent review. The studio PC must install f13e583
   (DKMS) and reboot before the run.
+- **T3 round 7 kit released (D-052):** sharc-lab-studio-kit-t3r7.tar.gz, sha256
+  187ed9073e7b1ade329057f10717238ff577b643c4a1bf17ae1718185babd277, lab_commit daec1c2, driver pin f13e583. Two
+  independent reviews: the first found B1 (preflight could not see the running driver) and S1–S4, all fixed in c50a6f7;
+  the follow-up found no blocking or should-fix items, and its NITs were fixed in daec1c2. Gate 726/726 Debug and Release
+  with both checkouts; two builds byte-identical. DSP 3 (T3) and DSP 3 + 4 (xdsp); install f13e583 and restart pulsard
+  first (README_T3R7). `scripts/build_studio_kit.sh` no longer removes released kits when it builds a draft.
