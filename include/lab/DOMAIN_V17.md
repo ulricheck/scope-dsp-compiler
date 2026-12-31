@@ -20,11 +20,11 @@ changes it.
 
 | op | syntax | encoding | evidence |
 |---|---|---|---|
-| mode1_load_abs | `MODE1 = DM(<addr32>)` | Type 14, G = DM, D = read, UREG 0x7B (the v0.11 MODE1 code) | TR p. A-63 (Type 14), p. A-24 (universal register codes); DOC. Words: asm21k (TEST, g21k lane) |
-| bit_set_mode1 | `BIT SET MODE1 <data32>` | Type 18: bits 47–45 = 000, 44–40 = 10100, BOP = 000 (Set), SREG = MODE1, DATA = mask | TR p. A-71/A-72 (Type 18), p. A-19 (BOP codes), p. A-24 (SREG codes); DOC. Words: asm21k (TEST) |
+| mode1_load_abs | `MODE1 = DM(<addr32>)` | Type 14, G = DM, D = read, UREG 0x7B (the v0.11 MODE1 code) | TR p. A-63 (Type 14), p. A-24 and Table A-9 on p. A-26 (universal register codes); DOC. Words: asm21k (TEST, g21k lane) |
+| bit_set_mode1 | `BIT SET MODE1 <data32>` | Type 18: bits 47–45 = 000, 44–40 = 10100, BOP = 000 (Set), SREG = MODE1, DATA = mask | TR p. A-71/A-72 (Type 18), p. A-19 (BOP codes), p. A-19 (SREG = 0–15, see p. A-24) and Table A-9 on p. A-26: MODE1 is the low nibble of UREG 0x7B (a reading of the TR; asm21k agrees, TEST); DOC. Words: asm21k (TEST) |
 | bit_clr_mode1 | `BIT CLR MODE1 <data32>` | as above, BOP = 001 (Clear) | same |
 
-- **SREG code:** the decoder lane must take MODE1's SREG code from TR p. A-24 and confirm it with asm21k. If the
+- **SREG code:** the decoder lane must take MODE1's SREG code from TR Table A-9 (p. A-26) and confirm it with asm21k. If the
   table and asm21k disagree, stop and report; do not choose.
 - **Instruction fields:** `imm` = the address (load) or the mask (BIT). `cond` = always. Never a cop.
 - **Where they are refused:** in a delay slot, and as the last instruction of a DO loop (`unsupported`).
