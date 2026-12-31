@@ -494,4 +494,17 @@ whose two I7 halves differ, and only in bits 0x0D00000D of ASTAT outputs (AZ, AN
 Reported by the VCV-on-SCOPE developer from their own card and driver; the lab has not seen the logs and did not run it.
 Module: the sharc-kc quantizer kernel (39 words) built at lab 0987713, on DSP 3. 10 runs × 19,992 samples equal the host
 reference bit for bit, including when its output is read by a following module on the same DSP. Driver-counted cycles 40,
-equal to the lab flow model; latency 0 samples. Open: driver version, run logs, and a lab-kit rerun for an OBS of our own.
+equal to the lab flow model; latency 0 samples.
+
+Details they sent on 2026-12-31 (third party, untrusted metadata):
+- Run on 2026-12-30 at 21:56 local, at 44.1 kHz with no audio playing.
+- Driver: their fork at 57f785d, the same commit as the round 6 studio PC (not our pin 739a2a6). Kernel module from the 0.6.1+vos8 package.
+- Part: vos-quantizer.dsp, 1695 bytes, sha256 018a46b6018db0ad2535f3356ae0e83a394d00285d9f1fa1ff75ce0c555a62e2. Built with lab 0987713 and Debian clang 18.1.8; they report 4ca7d80 and 0d4eddc without `--contract 16` give the same bytes.
+- Inputs: ramp and noise, five settings each, 19,992 samples per comparison.
+- Log: only that summary was kept; the raw output of this run was not saved as a file, so a lab-kit rerun is needed for an OBS of our own.
+
+**Reported driver defect (third party, simulation only on their side):** up to 57f785d the daemon's `set` on a sync input
+writes the two halves of a value in two messages. In their Pulses run, 28 of 64 changes reached the part as new, old, new
+(one sample each), so edge detectors and stateful parts see an extra edge; a later read-back looks correct. They report a fix
+at f13e583 on their fork's `integration` branch (one message), not yet run on a card. Lab kits must not judge edge or
+stateful rows across a `set` on 57f785d without detecting this pattern.

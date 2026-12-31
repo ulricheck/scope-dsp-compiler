@@ -1653,3 +1653,8 @@ Merged through `integration/g2` into main at this commit.
   sharc-kc quantizer (39 words, lab 0987713) ran 10 × 19,992 samples bit-exact against the host reference, also when read
   by a following module on the same DSP; driver-reported 40 cycles equals the flow model; latency 0 samples. Driver
   version and run logs not yet received.
+- **VCV developer reply (2026-12-31, third party):** quantizer run details recorded in HARDWARE-VALIDATION.md (driver
+  57f785d, .dsp sha256 018a46b6…, raw log not kept). `--contract 16` on their twelve parts, machine model only: Arp 728 →
+  696, Chord Steps 625 → 595, shift register 231 → 194, SEQ 3 182 → 171, Pulses 139 → 110, the other seven unchanged.
+  They keep contract 15 for cards until our IF SZ card test passes. Reported driver defect: `set` on a sync input tears
+  across two messages up to 57f785d (fix f13e583 on their fork, simulation only); relevant to round 7 and to a future pin.
