@@ -18,7 +18,7 @@ set(LLVM_SHARC_FP $<$<CXX_COMPILER_ID:GNU,Clang>:-ffp-contract=off -fno-fast-mat
 
 llvm_map_components_to_libnames(LLVM_SHARC_LIBS core analysis irreader asmparser support)
 
-add_library(llvm_sharc_core STATIC src/abi.cpp src/subset.cpp src/interp.cpp src/codegen.cpp src/mexec.cpp src/v8num.cpp)
+add_library(llvm_sharc_core STATIC src/abi.cpp src/subset.cpp src/switch.cpp src/interp.cpp src/codegen.cpp src/mexec.cpp src/v8num.cpp)
 target_include_directories(llvm_sharc_core PUBLIC src)
 target_include_directories(llvm_sharc_core SYSTEM PUBLIC ${LLVM_INCLUDE_DIRS})
 target_compile_definitions(llvm_sharc_core PUBLIC ${LLVM_DEFINITIONS})
@@ -373,4 +373,45 @@ if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
   add_test(NAME llvm_sharc.v14.module COMMAND llvm_sharc_v14_test module 21065 128)
 else()
   message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v14.emulator/module not built")
+endif()
+# (g6) IR-SUBSET-V15.md (`switch` as compare chains or balanced compare trees,
+# switch lookup tables and constant arrays rewritten into switches, local
+# arrays in the .abi `local` area with DM(Mm, Ia) for data-dependent indices):
+# the goldens (expected/v15/), the cost of each switch lowering
+# (expected/v15/cycles.tsv), golden (IR interpreter == native C == lane-local
+# executor, every switch lowering, hand-written IR cases), negative (every
+# V15 rejection and the .abi `local` checks), and with the lanes' libraries
+# the asm21k words (expected/asm21k_words_v15.tsv) == lab-asm words on the
+# real lab::v16 decoder and machine, and the --module texts on lab::v16.
+set(LS_KERNELS_V15 modesel drumsw chordtab median5 wavelut)
+if(TARGET lab-asm)
+  foreach(k IN LISTS LS_KERNELS_V15)
+    add_test(NAME llvm_sharc.v15.asm.${k}
+      COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_v15.py $<TARGET_FILE:sharc-kc> $<TARGET_FILE:lab-asm> ${LS_DIR} ${k})
+  endforeach()
+  if(EXISTS ${PROJECT_SOURCE_DIR}/module/cycles/flow_model.py)
+    add_test(NAME llvm_sharc.v15.cycles
+      COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_cycles15.py $<TARGET_FILE:sharc-kc> $<TARGET_FILE:lab-asm>
+              ${PROJECT_SOURCE_DIR}/module/cycles/flow_model.py ${LS_DIR})
+  endif()
+else()
+  message(STATUS "llvm-sharc: lab-asm not present; llvm_sharc.v15.asm/cycles not built")
+endif()
+add_library(llvm_sharc_hostkernels15 STATIC tests/host_kernels15.cpp)
+target_include_directories(llvm_sharc_hostkernels15 PRIVATE kernels)
+target_compile_options(llvm_sharc_hostkernels15 PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_features(llvm_sharc_hostkernels15 PRIVATE cxx_std_20)
+add_executable(llvm_sharc_v15_test tests/v15.cpp)
+target_link_libraries(llvm_sharc_v15_test PRIVATE llvm_sharc_core llvm_sharc_hostkernels15)
+target_compile_options(llvm_sharc_v15_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_definitions(llvm_sharc_v15_test PRIVATE LS_DIR="${LS_DIR}")
+add_test(NAME llvm_sharc.v15.golden COMMAND llvm_sharc_v15_test golden 21065 256)
+add_test(NAME llvm_sharc.v15.negative COMMAND llvm_sharc_v15_test negative 0 0)
+if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
+  target_link_libraries(llvm_sharc_v15_test PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_definitions(llvm_sharc_v15_test PRIVATE LS_V15_EMULATOR=1)
+  add_test(NAME llvm_sharc.v15.emulator COMMAND llvm_sharc_v15_test emulator 21065 128)
+  add_test(NAME llvm_sharc.v15.module COMMAND llvm_sharc_v15_test module 21065 64)
+else()
+  message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v15.emulator/module not built")
 endif()

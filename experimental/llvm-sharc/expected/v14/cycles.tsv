@@ -8,6 +8,7 @@ bitrev	3	67	63	188	169
 blockgain	0	32	32	143	143
 chooser	0	50	50	51	51
 chord4	0	209	209	210	210
+chordtab	0	48	48	42	42
 clip_knee	0	18	18	17	17
 clkdiv2n	5	73	64	74	65
 clock_div	0	77	77	79	79
@@ -15,6 +16,7 @@ comb	0	26	26	28	28
 comp_knee	0	12	12	13	13
 decay_nest	0	12	12	36	36
 delayv	0	22	22	29	29
+drumsw	0	107	107	36	36
 field12	0	20	20	21	21
 fir8	0	22	22	65	65
 flagrot	0	20	20	21	21
@@ -24,7 +26,9 @@ gate_edge	0	32	32	33	33
 gate_hyst	0	19	19	20	20
 gate_hyst_f	0	23	23	25	25
 iclamp	0	28	28	29	29
+median5	0	40	40	212	212
 mixer2	0	7	7	8	8
+modesel	0	62	62	29	29
 ms_width	0	11	11	12	12
 mul_const	0	53	53	54	54
 muladd	0	7	7	8	8
@@ -42,4 +46,5 @@ smooth8	0	10	10	32	32
 step_seq	1	78	77	75	74
 stress13	0	147	147	392	392
 trigmask	8	87	65	83	60
+wavelut	0	75	75	71	71
 xorshift	0	15	15	15	15

@@ -11,6 +11,7 @@
 #include <vector>
 
 namespace llvm {
+class AllocaInst;
 class BasicBlock;
 class BranchInst;
 class Function;
@@ -54,6 +55,12 @@ struct Abi {
   // when the register allocator spills; no slot word may lie in it.
   std::uint32_t spill_addr = 0;
   std::uint32_t spill_len = 0;
+  // IR-SUBSET-V15.md §3: the local area, local_len private DM words at
+  // local_addr.. (directive `local <addr> <N>`, 1 <= N <= kMaxLocal) holding
+  // the kernel's local arrays (allocas) and, when a local is indexed by a
+  // data value, one index transfer word. No slot or spill word may lie in it.
+  std::uint32_t local_addr = 0;
+  std::uint32_t local_len = 0;
   // Flat word layout of the host-side slot vector used by the interpreter,
   // the executors and the tests: slots in argument order; a scalar or sync
   // slot is one word, an array N words, a circular buffer L words followed by
@@ -67,6 +74,8 @@ struct Abi {
 bool parse_abi(const std::string& text, Abi& out, std::string& err);
 // Largest spill area (IR-SUBSET-V13.md §2).
 constexpr std::uint32_t kMaxSpill = 256;
+// Largest local area (IR-SUBSET-V15.md §3).
+constexpr std::uint32_t kMaxLocal = 1024;
 const char* kind_name(SlotKind k);
 const char* scalar_name(Scalar s);
 
@@ -103,7 +112,11 @@ enum class Acc {
   circ,     // circ read(0) / write: DM(Ia, Mm); Mm = 0, or the fused constant step       (Type 3)
   advance,  // standalone circ advance: a dummy read Rn = DM(Ia, Mm)                        (Type 3)
   cursor,   // circ read at offset k: [DM(ptr) = Ia;] Ic = DM(ptr); Rn = DM(Ic, Mk); Rn = DM(0x0, Ic)
-  mload     // an i32 param load used only as a circ offset or step: Mm = DM(addr)       (Type 14)
+  mload,    // an i32 param load used only as a circ offset or step: Mm = DM(addr)       (Type 14)
+  // IR-SUBSET-V15.md §3: a local array element at a data-dependent index:
+  // DM(xfer) = Rx [+ off]; Mm = DM(xfer); Rn = DM(Mm, Ia) with Ia = the array base
+  // (Type 14, Type 14, Type 3 premodify; premodify ignores L, DOMAIN_V9 §2).
+  vidx
 };
 struct MemAccess {
   Acc kind = Acc::abs;
@@ -114,6 +127,8 @@ struct MemAccess {
   std::int32_t step = 0;   // post with mreg < 0: Type 4 modify
   bool sync_ptr = false;   // cursor: store Ia to the pointer word first
   std::string what;        // comment
+  const llvm::Value* index = nullptr;  // vidx: the i32 index value
+  std::int64_t off = 0;                // vidx: constant element offset added to it
 };
 // One DAG1 register setup instruction (prologue, loop entry or epilogue).
 struct DagOp {
@@ -151,6 +166,17 @@ struct CheckedFunction {
   std::map<int, std::vector<DagOp>> loop_setup;
 };
 
+// IR-SUBSET-V15.md §3: a fixed-size local array (an alloca of i32, float or
+// [N x i32|float] in the kernel's entry block) at words off .. off + len - 1
+// of the .abi local area.
+struct LocalArray {
+  const llvm::AllocaInst* alloca = nullptr;
+  std::string name;
+  Scalar type{};
+  std::uint32_t len = 1;
+  std::uint32_t off = 0;
+};
+
 struct CheckedKernel {
   llvm::Function* fn = nullptr;          // the kernel (funcs[0].fn)
   Abi abi;
@@ -158,14 +184,28 @@ struct CheckedKernel {
   bool uses_s2 = false;                  // compare/select extension used
   bool uses_cfg = false;                 // branches, loops or calls (subset S3/S4/S5)
   bool uses_dag = false;                 // contract v0.9 DAG1 addressing (array streams, circ buffers)
+  std::vector<LocalArray> locals;        // IR-SUBSET-V15.md §3
+  std::uint32_t local_words = 0;         // local area words used (arrays, then the transfer word)
+  std::int64_t local_xfer = -1;          // offset of the index transfer word, -1: none
   int func_index(const llvm::Function* f) const;
 };
 
+// IR-SUBSET-V15.md §1: how a `switch` becomes compares and branches.
+// automatic: the chain or the balanced tree, whichever has fewer tests on
+// its longest path (then on its mean path; a tie keeps the chain).
+enum class SwitchMode { automatic, chain, tree };
+// IR-SUBSET-V15.md §1-§2: rewrites Clang's switch lookup tables into a
+// switch (or, inside a loop, a chain of selects) and every `switch i32` into
+// compares and branches marked !sharc.switch. False with diagnostics for a
+// table or switch it cannot rewrite.
+bool lower_switch_ir(llvm::Module& m, SwitchMode mode, std::vector<Diagnostic>& diags);
+
 // Verifies the module with llvm::verifyModule and checks it against the
 // restricted subset and the manifest. Any violation yields diagnostics and
-// nullopt; nothing is approximated.
+// nullopt; nothing is approximated. The module is first rewritten by
+// lower_switch_ir (a module without switch and tables is unchanged).
 std::optional<CheckedKernel> check_kernel(llvm::Module& m, const Abi& abi,
-                                          std::vector<Diagnostic>& diags);
+                                          std::vector<Diagnostic>& diags, SwitchMode sw = SwitchMode::automatic);
 
 // ------------------------------------------------------- IR interpreter (golden)
 // Executes the validated LLVM instructions directly with host binary32 / int32
@@ -255,6 +295,9 @@ enum class MOp {
   dag_imm,        // <dag><ireg> = imm                 Type 17
   dag_load,       // <dag><ireg> = DM(imm)             Type 14
   dag_store,      // DM(imm) = <dag><ireg>             Type 14
+  // IR-SUBSET-V15.md §3: contract v0.9 Type 3 premodify (dm_load_pre / dm_store_pre)
+  load_mpre,      // Rd = DM(Mm, Ii)                   Type 3 premodify (I unchanged)
+  store_mpre,     // DM(Mm, Ii) = Ra                   Type 3
   // contract v0.10 shifter (DOMAIN_V10, IR-SUBSET-V10.md). Register form
   // (Type 2, CU = 10) when b >= 0 (b = the Ry vreg); otherwise the Type 6
   // immediate form, imm = the raw 12-bit {DATAEX, DATA} field: data8 =
@@ -394,12 +437,15 @@ struct ModuleLayout {
   // layout and the G4-A4 scratch words (module_layout: spill_off = priv_size;
   // emit_module_asm adds the scratch words).
   std::uint32_t spill_off = 0;
+  // IR-SUBSET-V15.md §3: local word w is _priv + local_off + w, after the
+  // spill words (emit_module_asm: local_off = spill_off + spill words used).
+  std::uint32_t local_off = 0;
 };
 ModuleLayout module_layout(const Abi& abi);
 // The symbolic DM operand of an absolute slot address (`input3`, `_out0`,
 // `_priv`, `_priv + 5`); nullopt if the address is in no slot. `pair` is true
 // for a sync pad or output (the operand is accessed with I7).
-struct ModuleOperand { std::string text; SlotKind kind{}; unsigned arg = 0; bool pair = false; bool spill = false; };
+struct ModuleOperand { std::string text; SlotKind kind{}; unsigned arg = 0; bool pair = false; bool spill = false; bool local = false; };
 std::optional<ModuleOperand> module_operand(const Abi& abi, const ModuleLayout& lay, std::uint32_t addr);
 // The --module text, or nullopt with `why` when an instruction cannot take a
 // relocatable operand under MODULE-PACKAGING.md §2 (sharc-kc exit status 4).

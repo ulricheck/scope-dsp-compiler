@@ -1,0 +1,14 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V15.md: a local lookup array filled per sample).
+kernel wavelut
+code_base 0x9000
+ret_sync 0x8192
+slot 0  base  param    i32 0xC300
+slot 1  step  param    i32 0xC301
+slot 2  x0    sync_in  f32 0xC100
+slot 3  x1    sync_in  f32 0xC102
+slot 4  phase state    i32 0xC200
+slot 5  lvl   sync_out i32 0xC104
+slot 6  ahead sync_out i32 0xC106
+slot 7  note  sync_out i32 0xC108
+slot 8  sel   sync_out f32 0xC10A
+local 0xC380 16

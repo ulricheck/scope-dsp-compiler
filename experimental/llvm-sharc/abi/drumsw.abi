@@ -1,0 +1,9 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V15.md: sparse switch on note numbers).
+kernel drumsw
+code_base 0x9000
+ret_sync 0x8192
+slot 0  note  sync_in  i32 0xC100
+slot 1  vel   sync_in  f32 0xC102
+slot 2  voice sync_out i32 0xC104
+slot 3  gain  sync_out f32 0xC106
+slot 4  gate  sync_out i32 0xC108

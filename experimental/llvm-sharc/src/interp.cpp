@@ -49,7 +49,17 @@ struct Interp {
   const CheckedKernel& k;
   std::vector<std::uint32_t>& slot;
   ExecResult res;
-  Interp(const CheckedKernel& kk, std::vector<std::uint32_t>& s) : k(kk), slot(s) {}
+  // IR-SUBSET-V15.md §3-§4: local arrays (pseudo argument abi.slots.size() + i),
+  // fresh and unwritten in every sample; reading an unwritten word is out of
+  // the domain (the checker proves it cannot happen).
+  std::vector<std::vector<std::uint32_t>> lmem;
+  std::vector<std::vector<char>> lset;
+  Interp(const CheckedKernel& kk, std::vector<std::uint32_t>& s) : k(kk), slot(s) {
+    for (const LocalArray& l : k.locals) {
+      lmem.push_back(std::vector<std::uint32_t>(l.len, 0));
+      lset.push_back(std::vector<char>(l.len, 0));
+    }
+  }
 
   void out_of_domain(const llvm::Instruction* I, const std::string& why) {
     if (res.in_domain) {
@@ -110,6 +120,15 @@ struct Interp {
     };
     // The flat word of a load/store address (Abi::flat layout). A scalar
     // slot is offset 0; an array element must lie inside the array.
+    const unsigned nslots = static_cast<unsigned>(k.abi.slots.size());
+    // A local array word: (local, element) or ok = false.
+    auto local_of = [&](const llvm::Instruction* I, const llvm::Value* p, bool& ok) -> std::pair<std::size_t, std::size_t> {
+      const auto [a, off] = ptr_of(p);
+      const std::size_t li = a - nslots;
+      ok = off % 4 == 0 && off >= 0 && off / 4 < static_cast<std::int64_t>(lmem.at(li).size());
+      if (!ok) { out_of_domain(I, "local array access out of bounds (undefined behaviour)"); return {li, 0}; }
+      return {li, static_cast<std::size_t>(off / 4)};
+    };
     auto word_of = [&](const llvm::Instruction* I, const llvm::Value* p, bool& ok) -> std::size_t {
       const auto [a, off] = ptr_of(p);
       const Slot& s = k.abi.slots.at(a);
@@ -152,6 +171,15 @@ struct Interp {
           case llvm::Instruction::Load: {
             auto* L = llvm::cast<llvm::LoadInst>(I);
             bool ok = true;
+            if (ptr_of(L->getPointerOperand()).first >= nslots) {
+              const auto [li, e] = local_of(I, L->getPointerOperand(), ok);
+              if (!ok) return 0;
+              if (!lset[li][e]) { out_of_domain(I, "read of an unwritten local array word (checker bug)"); return 0; }
+              const std::uint32_t lw = lmem[li][e];
+              if (L->getType()->isFloatTy() && !f32_value_in_domain(lw)) out_of_domain(I, "operand outside domain");
+              val[I] = lw;
+              break;
+            }
             std::uint32_t w = slot.at(word_of(I, L->getPointerOperand(), ok));
             if (L->getType()->isFloatTy() && !f32_value_in_domain(w)) out_of_domain(I, "operand outside domain");
             val[I] = w;
@@ -160,6 +188,13 @@ struct Interp {
           case llvm::Instruction::Store: {
             auto* S = llvm::cast<llvm::StoreInst>(I);
             bool ok = true;
+            if (ptr_of(S->getPointerOperand()).first >= nslots) {
+              const auto [li, e] = local_of(I, S->getPointerOperand(), ok);
+              if (!ok) return 0;
+              lmem[li][e] = get(S->getValueOperand());
+              lset[li][e] = 1;
+              break;
+            }
             const std::size_t at = word_of(I, S->getPointerOperand(), ok);
             if (ok) slot.at(at) = get(S->getValueOperand());
             break;
@@ -167,12 +202,22 @@ struct Interp {
           case llvm::Instruction::GetElementPtr: {
             // Single index (checked): base + index * alloc size, the index
             // sign-extended as GEP semantics require.
+            // IR-SUBSET-V15.md §3: further indices step into array types.
             auto* G = llvm::cast<llvm::GetElementPtrInst>(I);
-            const std::int64_t size = static_cast<std::int64_t>(
-                G->getModule()->getDataLayout().getTypeAllocSize(G->getSourceElementType()).getFixedValue());
+            const auto& dl = G->getModule()->getDataLayout();
+            llvm::Type* et = G->getSourceElementType();
             auto b = ptr_of(G->getPointerOperand());
-            b.second += sext_of(G->getOperand(1)) * size;
+            for (unsigned ix = 0; ix < G->getNumIndices(); ++ix) {
+              if (ix > 0) et = et->getArrayElementType();
+              b.second += sext_of(G->getOperand(ix + 1)) * static_cast<std::int64_t>(dl.getTypeAllocSize(et).getFixedValue());
+            }
             ptrs[I] = b;
+            break;
+          }
+          case llvm::Instruction::Alloca: {
+            for (std::size_t li = 0; li < k.locals.size(); ++li)
+              if (k.locals[li].alloca == I) ptrs[I] = {nslots + static_cast<unsigned>(li), 0};
+            if (!ptrs.count(I)) { out_of_domain(I, "unknown alloca (checker bug)"); return 0; }
             break;
           }
           case llvm::Instruction::SExt: {
@@ -357,6 +402,13 @@ struct Interp {
           case llvm::Instruction::Call: {
             auto* C = llvm::cast<llvm::CallInst>(I);
             const llvm::Function* callee = C->getCalledFunction();
+            if (callee && (callee->getIntrinsicID() == llvm::Intrinsic::lifetime_start ||
+                           callee->getIntrinsicID() == llvm::Intrinsic::lifetime_end)) {
+              // The local's contents are undefined again (IR-SUBSET-V15.md §4).
+              const unsigned a = ptr_of(C->getArgOperand(1)).first;
+              std::fill(lset.at(a - nslots).begin(), lset.at(a - nslots).end(), 0);
+              break;
+            }
             if (callee && !callee->isDeclaration()) {
               std::vector<std::uint32_t> a;
               for (unsigned i = 0; i < C->arg_size(); ++i) {

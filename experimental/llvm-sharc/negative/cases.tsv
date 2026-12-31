@@ -19,7 +19,6 @@ loop_deep	nesting depth 7 exceeds the six loop stack levels
 loop_two	the exit test must be `icmp eq (add iv, 1), N`
 recursion	recursive call
 helper_int	internal call arguments are passed in F registers
-switch	terminator 'switch' is not supported
 sitofp_wide	is not provably within [-2^24, 2^24]
 uitofp	opcode 'uitofp' is outside the supported IR subset
 fptoui	opcode 'fptoui' is outside the supported IR subset
