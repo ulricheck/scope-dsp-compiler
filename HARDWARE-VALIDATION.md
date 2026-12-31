@@ -510,6 +510,26 @@ at f13e583 on their fork's `integration` branch (one message); on their Pulsar I
 (their file pulsar2-pulses-repaired.txt, not seen by the lab). Lab kits must not judge edge or
 stateful rows across a `set` on 57f785d without detecting this pattern.
 
+**Files received and checked by the lab (2026-12-31; TEST, D-053).** The owner passed on their quantizer.c, quantizer.abi,
+quantizer.dsp and own_check.py. They are GPL-3.0-or-later third-party files and are kept outside this repository, which
+holds only their hashes:
+
+| file | sha256 |
+|---|---|
+| quantizer.c | 8c6f5fe3042f97e26f281fec0f33ce3d53917d6203f6da4b64c1452205aac5f9 |
+| quantizer.abi | 2fe03997949ad8021d7ddc799b43911062a6e57377ad42be7a71d39f2bc545f2 |
+| quantizer.dsp | 018a46b6018db0ad2535f3356ae0e83a394d00285d9f1fa1ff75ce0c555a62e2 |
+| own_check.py | edc509f44bdaf9836a5d9ad4aa6f1fbaa572012535d10ed392444554a18cc4e9 (read only, not run) |
+
+- **Reproduced byte for byte.** Rebuilt from their .c and .abi at lab 0987713 (clang 18.1.3 rather than their 18.1.8,
+  gcc-13 Release, the pipeline of `module.kmod.build`), the .dsp has the same sha256 and `cmp` finds no difference.
+  0d4eddc and 4ca7d80 without `--contract` give the same bytes. The compiler version reaches only `!llvm.ident` and a
+  comment in the .s, never the .dsp.
+- **Machine model.** Both files were run on lab::v16 at two placements (DSP 3 and DSP 4), with I7 0 and 1 and MODE1 0x14FC
+  and 0x10000. Over 400 seeded vectors (seed 20261231) that is 1600 runs per file, and all of them equal a host build of
+  quantizer.c. Every run is 39 steps (syncCycles 40), and nothing but the output word is written.
+- Their card result above remains a third-party OBS; the lab's own OBS of this part would need a kit run.
+
 ## T3 round 7 (D-052), run 2026-12-31 12:40 (OBS)
 
 The owner ran kit sha256 298d4f43…, lab_commit dd741d3, on DSP 3 only, with preflight, T0, T3 and cleanup all PASS. The xdsp step (DSP 3 → DSP 4) was not run.
