@@ -362,6 +362,38 @@ def sync_slot_capacity(dsp: int, driver: str | None = None) -> int:
     return count - TCB_COUNT_BOOT
 
 
+# Bus between the DSPs (f13e583 pulsard.py, not pulsar_modules; module/SYNC-SLOTS.md "Bus full"). A fresh slot
+# needs room in the block (tcb_room) and on the bus: _fresh_slots = max(0, min(tcb_room, bus_words - 1 -
+# pc_window - used)) (pulsard.py:353-356), used = slots on all DSPs past the 3 of boot; bus_words =
+# int(30e6 / rate - 8 * nDSP - 29 - 67) (:358-360); pc_window = last PC playback slot anything may use - 0x180 + 1
+# (:362-366). The refusal (:338-341) only comes while the block still has room; a full block gives "sync block
+# full" (pulsar_modules). 739a2a6 has no bus check.
+RATES = (32000, 44100, 48000, 88200, 96000)     # pulsard --rate takes 32000, 44100, 48000 (pulsard.py:2086)
+DEFAULT_RATE = 44100
+PC_WINDOW = {"stereo": 2, "bridge16": 18, "bridge64": 66, "glide": 74}   # 0x180-0x181, +16/+64 bridge, glide 0x1C9
+DEFAULT_PC_WINDOW = 66                          # start_bridge with 64 channels (pulsard.py:649-670)
+NUM_DSP_PULSAR2 = 6
+
+
+def bus_words(rate: int, num_dsp: int = NUM_DSP_PULSAR2) -> int:
+    """Words the bus carries in one sample (pulsard.py:358-360): Pulsar II 536 / 481 / 168 at 44.1 / 48 / 96 kHz."""
+    return int(30e6 / rate - 8 * num_dsp - 29 - 67)
+
+
+def bus_room(rate: int, pc_window: int, used: int) -> int:
+    """How many more slots the bus allows (the second term of _fresh_slots, pulsard.py:356), may be <= 0."""
+    return bus_words(rate) - 1 - pc_window - used
+
+
+def slot_limit(dsp: int, driver: str | None = None, rate: int = DEFAULT_RATE, pc_window: int = DEFAULT_PC_WINDOW,
+               used: int = 0) -> int:
+    """Fresh slots DSP `dsp` can take for one module: the block capacity, and under f13e583 also the bus."""
+    cap = sync_slot_capacity(dsp, driver)
+    if _driver(driver) != "f13e583":
+        return cap
+    return min(cap, max(0, bus_room(rate, pc_window, used)))
+
+
 def parse_shared(spec: str | None, num_s: int | None = None) -> list[int] | None:
     """--shared-outputs: `all` (None), `none` ([]) or a comma list of output indices."""
     if spec is None or spec == "all":
@@ -392,7 +424,8 @@ def place(heap: FirstFit, n: int, want: int | None, what: str) -> int:
 
 def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None,
                inputs: dict[int, int] | None = None, dsp: int = os_stub.DSP_INDEX,
-               shared: list[int] | None = None, driver: str | None = None) -> dict:
+               shared: list[int] | None = None, driver: str | None = None, rate: int = DEFAULT_RATE,
+               pc_window: int = DEFAULT_PC_WINDOW, used: int = 0) -> dict:
     """Load host-only at a placement, link inputs, allocate sync-out slots; return the image.
 
     Same semantics as check() (pulsar_modules.py _allocate :496-533, relocate :437-485, link_input
@@ -441,7 +474,14 @@ def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None
     if len(set(want)) != len(want) or any(not 0 <= j < num_s for j in want):
         raise LoaderReject(f"shared outputs {want} are not distinct indices below numSyncOut {num_s}")
     driver = _driver(driver)
+    if rate not in RATES or not 2 <= pc_window <= 0x80 or used < 0:
+        raise LoaderReject(f"rate {rate} (one of {RATES}), pc_window {pc_window} (2..128) or used {used} out of range")
     cap = sync_slot_capacity(dsp, driver)
+    bus = max(0, bus_room(rate, pc_window, used))
+    if driver == "f13e583" and len(want) > bus and bus < cap:     # the slot after `bus` fails first on the bus
+        raise LoaderReject(f"DSP{dsp}: the bus between the DSPs is full at {rate} Hz: {len(want)} sync outputs need a "
+                           f"slot, the bus has room for {bus} (bus_words "
+                           f"{bus_words(rate)} - 1 - pc_window {pc_window} - used {used}; module/SYNC-SLOTS.md)")
     if len(want) > cap:
         raise LoaderReject(f"DSP{dsp}: sync block full: {len(want)} of {num_s} sync outputs need a slot, "
                            f"the block holds {cap} (driver {driver}); only outputs read on another DSP "

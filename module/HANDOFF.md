@@ -1,5 +1,35 @@
 # HANDOFF: module lane
 
+## Bus-full refusal (f13e583 daemon check) and the async pad design study
+
+- Branch `lab/module`, fast-forwarded to main `8e5644b` (the requested `cfd9b0e` is not an object in the repository;
+  8e5644b was main's head). Paths changed (only `module/`): `loader/reimpl_check.py`, `loader/link_image.py`,
+  `loader/upstream_harness.py`, `tests/test_sync_slots.py`, `CMakeLists.txt`, `SYNC-SLOTS.md` (section "Bus full",
+  DSP 5 > 31 pairs unproven), new `ASYNC-PADS.md`, this file.
+- **Bus check, verified against f13e583 source** (DOC-3P): `_fresh_slots` pulsard.py:353-356, `bus_words` :358-360,
+  `pc_window` :362-366, `_reuse_sync_slot` :333-351, `_take_slot_back` :378-391. The VCV formula is exact. Correction:
+  Pulsar II bus_words at 32 kHz is 793; pulsard `--rate` only takes 32000/44100/48000 (:2086), so 96 kHz is
+  arithmetic only. TEST also shows the take-back is tried before a block-full refusal, too.
+- Model: `reimpl_check.bus_words/bus_room/slot_limit`; `link_image(..., rate=44100, pc_window=66, used=0)`;
+  CLI `--rate`, `--pc-window N|stereo|bridge16|bridge64|glide`, `--used`. f13e583 only. Defaults never bind, so every
+  earlier image is unchanged (all pinned hashes pass).
+- Fork comparison: `upstream_harness.py bus MODULE WORK` reads pinned pulsard.py / pulsar_loader.py / pulsar_delay.py
+  (sha256 in `SOURCE_PINS`), extracts via ast only the four Graph methods and three slot constants, runs them around
+  the pin's `Rack(board=PULSAR2).alloc_sync_output`. 96 cases (4 rates x 4 PC windows x DSP 3/5 x used 0/100/140):
+  slot counts, refusal reason (17 bus, 79 block) and addresses equal the model.
+- New CTest names (for g4p.sh): `module.syncslots.bus`, `module.syncslots.fork_bus` (skips 77 without
+  LAB_SNDPULSAR_FORK_DIR).
+- **ASYNC-PADS.md** (proposal only, no code): phase 1 `async_in` = one-word pad with async type (0x0001/0x0002/0x000E),
+  read by Type 14 `DM(input<i>)`, never I7; no seg_asyn. Key hazard HYP-A1: today's `param` is a sync pad read with I7,
+  so a daemon wire from an async source (PC MIDI In) gives the export word on odd samples. Catalogue aggregates only.
+- Build/test: `LAB_JOBS=24 LAB_SNDPULSAR_FORK_DIR=<fork-f13e583> LAB_SNDPULSAR_FORK_DIR_OLD=<fork-739a2a6>
+  LAB_SNDPULSAR_DIR=<snd-pulsar ff06f21> bash scripts/test.sh` (clean build/): 771 tests, 0 failed, 3 skipped
+  (research.g21k.*.fixture, LAB_G21K_BUILD unset). Release (g++-13, scratch tree): same, 771 / 0 failed / 3 skipped.
+- Uncertainty: bus model is the daemon's estimate, never driven on a card; pc_delay tap slots enter only as a number;
+  take-back/reuse not modelled for a single link. DSP 5 > 31 pairs: HYP, unproven.
+- Blockers: none. Next check: coordinator rules on ASYNC-PADS.md §8 (OPEN-1 needs the decoder lane for the T14
+  `input<i>` form) before any writer change; card tests C1-C5 in a future round (owner, DSP 3/4).
+
 ## IR-SUBSET-V15 local arrays: the `.abi` line `local <addr> <N>` and the module's local area
 
 - Branch `lab/module`, fast-forwarded to main `ba667fb` (lab/llvm eb57f4d merged; from `66c69b2`). Paths changed

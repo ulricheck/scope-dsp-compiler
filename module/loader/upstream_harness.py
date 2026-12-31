@@ -580,6 +580,136 @@ def mode_rack(root: str, module: str, work: str) -> int:
     return 1 if fails else 0
 
 
+# Daemon sources read (not imported) by `bus`: pinned by sha256 like PINS. Only the four Graph methods and three
+# constants named below are taken from them (ast), and run against the pin's own pulsar_modules.
+SOURCE_PINS = {
+    "f13e583": {
+        "tools/pulsard.py": "d7c234228ada26cf8e56e82cd85ce83668632b46c2ffd9795f8ee148ae9293b2",
+        "tools/pulsar_loader.py": "19130ec6d583d45bb91e3b8cafdc4f2b4da81ab352db75df4b01ff128fbcd9e9",
+        "tools/pulsar_delay.py": "a7cf715eb3a79eefe1c5179c1de0e5f9492ff43487510a687e505b5185f219f8",
+    },
+}
+DAEMON_METHODS = ("_reuse_sync_slot", "_fresh_slots", "bus_words", "pc_window")
+
+
+def _daemon_code(root: str):
+    """The bus check of the pin's pulsard (pulsard.py:333-366) as functions, and PLAY_SLOTS, BRIDGE_PLAY_SLOTS
+    (pulsar_loader.py:904, :918), GLIDE_SLOTS (pulsar_delay.py:30). Nothing else of these files is run."""
+    import ast
+    import types
+    texts = {}
+    for rel, want in SOURCE_PINS[ACTIVE["pin"]].items():
+        if _sha(os.path.join(root, rel)) != want:
+            raise RuntimeError(f"{rel} is not the pinned file of {ACTIVE['pin']}")
+        with open(os.path.join(root, rel), encoding="utf-8") as fh:
+            texts[os.path.basename(rel)] = fh.read()
+    safe = {"__builtins__": {}, "tuple": tuple, "list": list, "range": range}
+
+    def const(text, name):
+        for node in ast.parse(text).body:
+            if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == [name]:
+                return eval(compile(ast.Expression(node.value), name, "eval"), dict(safe))   # literal/range only
+        raise RuntimeError(f"constant {name} not found")
+    pl = types.SimpleNamespace(PLAY_SLOTS=const(texts["pulsar_loader.py"], "PLAY_SLOTS"),
+                               BRIDGE_PLAY_SLOTS=const(texts["pulsar_loader.py"], "BRIDGE_PLAY_SLOTS"))
+    pdl = types.SimpleNamespace(GLIDE_SLOTS=const(texts["pulsar_delay.py"], "GLIDE_SLOTS"))
+    graph = next(n for n in ast.parse(texts["pulsard.py"]).body if isinstance(n, ast.ClassDef) and n.name == "Graph")
+    defs = [n for n in graph.body if isinstance(n, ast.FunctionDef) and n.name in DAEMON_METHODS]
+    if sorted(d.name for d in defs) != sorted(DAEMON_METHODS):
+        raise RuntimeError("pulsard Graph methods not found")
+
+    class GraphError(Exception):
+        pass
+    ns = {"__builtins__": {"max": max, "min": min, "int": int, "sum": sum, "len": len}, "GraphError": GraphError,
+          "pl": pl, "pdl": pdl}
+    exec(compile(ast.Module(body=defs, type_ignores=[]), "pulsard.py(Graph bus methods)", "exec"), ns)
+    return {k: ns[k] for k in DAEMON_METHODS}, GraphError, pl, pdl
+
+
+def mode_bus(root: str, module: str, work: str) -> int:
+    """f13e583 only: the daemon's own bus check (pulsard.py _reuse_sync_slot/_fresh_slots/bus_words/pc_window)
+    wrapped around the pin's Rack(board=PULSAR2) alloc_sync_output, as Graph.__init__ does (pulsard.py:326-328).
+    MODULE (many sync outputs) is loaded on DSP d, other DSPs hold `used` slots; its outputs get slots until the
+    first refusal. The count and the refusal must equal reimpl_check.slot_limit / link_image."""
+    import shutil
+    import types
+    sys.path.insert(0, HERE)
+    import reimpl_check
+    if ACTIVE["pin"] not in SOURCE_PINS:
+        print(f"SKIP: pin {ACTIVE['pin']} has no daemon bus check", file=sys.stderr)
+        return SKIP
+    funcs, GraphError, pl, pdl = _daemon_code(root)
+    _, pm, _ = import_upstream(root)
+    os.makedirs(work, exist_ok=True)
+    stub = os.path.join(work, "os_stub.21k")
+    build_os_stub(stub)
+    rackdir = tempfile.mkdtemp(prefix="rack_", dir=work)
+    for k in range(pm.boards.PULSAR2.num_dsp):
+        shutil.copyfile(stub, pm.boards.PULSAR2.os_image(rackdir, k))
+    cases, fails = [], []
+    windows = [(0, ()), (16, ()), (64, ()), (64, (7,))]
+    for rate in (32000, 44100, 48000, 96000):
+        for nbr, glide in windows:
+            for dsp in (3, 5):
+                for used in (0, 100, 140):
+                    rack = pm.Rack(rackdir, board=pm.boards.PULSAR2)
+                    g = types.SimpleNamespace(rack=rack, rate=rate, bridge_cap=[0] * nbr, delay_lines={k: None for k in glide},
+                                              nodes={}, _slot_pool={x.dspno: [] for x in rack.dsp}, taken=0)
+                    g._take_slot_back = lambda d, g=g: setattr(g, "taken", g.taken + 1) or []   # no idle output here
+                    for name in ("_fresh_slots", "bus_words", "pc_window"):
+                        setattr(g, name, types.MethodType(funcs[name], g))
+                    left = used                                       # slots already in use on the other DSPs
+                    for x in rack.dsp:
+                        if x.dspno != dsp and left:
+                            n = min(left, x.tcb_room())
+                            x.tcb_count += n
+                            left -= n
+                    if left:
+                        fails.append(f"cannot place {used} used slots beside DSP{dsp}")
+                        continue
+                    d = rack.dsp[dsp]
+                    alloc = funcs["_reuse_sync_slot"](g, d, d.alloc_sync_output)
+                    mod, _ = rack.load(module, dsp)
+                    got, why = 0, None
+                    for j in range(mod.cls.numSyncOut):
+                        try:
+                            alloc(mod, j)
+                            got += 1
+                        except GraphError as e:
+                            why = "bus" if "bus between the DSPs is full" in str(e) else str(e)
+                            break
+                        except pm.LinkError as e:
+                            why = "block" if "sync block full" in str(e) else str(e)
+                            break
+                    pcw = g.pc_window()
+                    want = reimpl_check.slot_limit(dsp, "f13e583", rate, pcw, used)
+                    want_why = None if want >= mod.cls.numSyncOut else (
+                        "bus" if want < reimpl_check.sync_slot_capacity(dsp, "f13e583") else "block")
+                    # the same through link_image: `want` outputs fit, one more is refused for the same reason
+                    ok_img = reimpl_check.link_image(module, dsp=dsp, shared=list(range(want)), driver="f13e583",
+                                                     rate=rate, pc_window=pcw, used=used)["outputs"]
+                    try:
+                        reimpl_check.link_image(module, dsp=dsp, shared=list(range(want + 1)), driver="f13e583",
+                                                rate=rate, pc_window=pcw, used=used)
+                        li_why = None
+                    except reimpl_check.LoaderReject as e:
+                        li_why = "bus" if "bus between the DSPs is full" in str(e) else \
+                            "block" if "sync block full" in str(e) else str(e)
+                    row = {"rate": rate, "bridge": nbr, "glide": list(glide), "pc_window": pcw, "dsp": dsp, "used": used,
+                           "bus_words": g.bus_words(), "fork": [got, why], "reimpl": [want, want_why], "link_image": li_why,
+                           "take_back_tried": g.taken}
+                    cases.append(row)
+                    if g.bus_words() != reimpl_check.bus_words(rate) or (got, why) != (want, want_why) \
+                            or li_why != (want_why or "block") or len(ok_img) != mod.cls.numSyncOut \
+                            or [mod.sync_slots[k] for k in range(got)] != [int(ok_img[f"_out{k}"], 16) for k in range(got)]:
+                        fails.append(row)
+    rep = {"schema": "lab.module.upstream_bus.v1", "upstream": upstream_label(), "pin": ACTIVE["pin"],
+           "module": os.path.basename(module), "cases": cases, "agrees_with_reimplementation": not fails, "failures": fails}
+    json.dump(rep, sys.stdout, indent=1)
+    sys.stdout.write("\n")
+    return 1 if fails else 0
+
+
 def mode_sweep(root: str, encode_cli: str, work: str) -> int:
     """External disassembler check of encoder output (sharc_dis = Python port of MAME's tables)."""
     # Generate the kernel listings first: the audit hook (installed later) forbids subprocesses.
@@ -657,6 +787,9 @@ def main(argv=None) -> int:
     if argv[:1] == ["kmod"] and len(argv) >= 3:
         install_guard()
         return mode_kmod(root, argv[1], argv[2], argv[3:])
+    if argv[:1] == ["bus"] and len(argv) == 3:
+        install_guard()
+        return mode_bus(root, argv[1], argv[2])
     if argv[:1] == ["rack"] and len(argv) == 3:
         install_guard()
         return mode_rack(root, argv[1], argv[2])

@@ -160,8 +160,8 @@ f13e583 agree, and the round-6 difference is explained.
   and 168 at 96 kHz (our arithmetic). `pc_window` is at least 2 (two playback slots, pulsar_loader.py:904) and
   at most 74 with 64 bridge channels and 8 glide lines (0x1C9 − 0x180 + 1). At 44.1 and 48 kHz the 296 block
   slots (5·28 + 156) all fit, so the blocks are the limit. At 96 kHz the bus is the limit (CHANGES.md says the
-  same). The lab's re-implementation models `pulsar_modules` only. It does not model this daemon check (HYP:
-  the kits run at 44.1 kHz, where it never binds).
+  same). Since 2026-12-31 the lab models this daemon check (section "Bus full" below; `--rate`, default 44100,
+  where it never binds).
 - **Placement in the daemon** (`_sync_slots_left` and `_place`, pulsard.py:1281-1433): control wires keep modules on one DSP, and a
   split device keeps a slot for each of its outputs (1a714aa). This is daemon placement of SCOPE devices, not
   the lab loader's job. No change here.
@@ -193,3 +193,51 @@ f13e583 agree, and the round-6 difference is explained.
   under 739a2a6 (12 / 236, first DSP 3 slot 0xC0E4). `module.syncslots.fork` (pin f13e583) and
   `module.syncslots.fork_old` (pin 6a1f116) run `--loader both` on DSP 3 for `none`, three outputs and a full
   block. They check that the fork refuses one output more, and that a conflicting `--driver` is refused.
+
+## Bus full (f13e583 daemon check, modelled 2026-12-31)
+
+The VCV developer's description of the daemon's bus check (third party, round 7 reply) agrees with the f13e583
+source (DOC-3P). TEST compares the lab model with the fork's own code.
+
+- **Rule** (pulsard.py:353-356, `_fresh_slots`): a DSP can take `max(0, min(tcb_room, bus_words − 1 − pc_window −
+  used))` more fresh slots. `used` = Σ over all DSPs of `tcb_count − 3`, i.e. every slot ever allocated
+  (pulsar_modules never frees one; pooled slots still count).
+- **bus_words** (:358-360): `int(30e6 / rate − 8·nDSP − 29 − 67)`. Pulsar II (6 DSPs): 793, 536, 481, 168 at
+  32, 44.1, 48, 96 kHz. SCOPE (14 DSPs): 472, 417, 104 at 44.1, 48, 96 kHz. Note that pulsard's `--rate` takes only
+  32000, 44100 and 48000 (pulsard.py:2086, default 48000). The 96 kHz numbers are arithmetic, not a daemon
+  setting.
+- **pc_window** (:362-366): last PC playback slot that anything may use, minus 0x180, plus 1. That is 2 with the
+  stereo pair only (`PLAY_SLOTS`, pulsar_loader.py:904), 18 with 16 bridge channels, 66 with 64 (`BRIDGE_PLAY_SLOTS`
+  0x182-0x1C1, :918; `start_bridge` falls back to 16 on an older driver, pulsard.py:649-670), and 74 with the last
+  gliding delay line (`GLIDE_SLOTS` 0x1C2-0x1C9, pulsar_delay.py:30). `pc_delay` tap slots also count. They are
+  allocated by the kernel at run time, and the lab model takes them only as a `--pc-window` number.
+- **Order** (`_reuse_sync_slot`, :333-351): (1) a pooled slot (from an unloaded module) is reused first. (2) With no
+  pool and no fresh slot, the daemon takes back one idle output (`_take_slot_back` :378-391: an output that only its
+  own DSP or nobody reads; `_idle_slots` :368-377) into the pool. (3) If there is still no pool and the block has
+  room (`tcb_room() > 0`), it refuses "DSP%d: the bus between the DSPs is full at %d Hz". (4) Otherwise
+  `alloc_sync_output` allocates, or raises "sync block full" when the block has no room. TEST shows the take-back is
+  tried before a block-full refusal too, so an idle output can rescue a full block as well.
+- **What binds:** at 44.1 and 48 kHz with 64 bridge channels the bus allows 469 / 414 slots against 296 block slots
+  (5·28 + 156), so the blocks are the limit unless many slots are in use. At 96 kHz the bus allows 101, so DSP 5 is
+  bus-limited (101 instead of 156; 93 with a glide line).
+- **Lab model** (`reimpl_check.bus_words`, `bus_room`, `slot_limit`; `link_image.py --rate HZ` (default 44100),
+  `--pc-window N|stereo|bridge16|bridge64|glide` (default 66), `--used N` (default 0)). A module gets at most
+  `min(capacity, bus room)` slots. One more is refused with the daemon's reason: the bus if its room is below the
+  block's, else the block. The model applies to driver f13e583 only (739a2a6 has no bus check). It does not model
+  take-back or reuse, since a single module link has no idle or pooled slot. The defaults never bind, so every
+  earlier image is unchanged.
+- **TEST:** `module.syncslots.bus` (arithmetic, link_image and CLI refusals); `module.syncslots.fork_bus`. The
+  second reads the pin's pulsard.py, pulsar_loader.py and pulsar_delay.py (pinned by sha256, `SOURCE_PINS`) and takes
+  only the four Graph methods `_reuse_sync_slot`, `_fresh_slots`, `bus_words`, `pc_window` and three slot constants
+  (ast). It runs them around the pin's own `Rack(board=PULSAR2).alloc_sync_output`, as `Graph.__init__` does
+  (pulsard.py:326-328), over 96 cases: 4 rates × 4 PC windows × DSP 3/5 × 0/100/140 used slots. The slot count, the
+  refusal reason (17 bus, 79 block) and the slot addresses equal the model's.
+
+### DSP 5 blocks longer than 31 pairs: unproven
+
+The driver does not split a block. Every new slot sends one sysmsg 0xB (`sys_syncmsghead`) with the new count and
+the same base (pulsar_modules.py:745-746, DOC-3P; confirmed by the VCV developer). Its only limit is the PC window at
+0xC300, which gives 156 on DSP 5. The fork's own test exempts the last DSP from "the length in a bus header has five
+bits" (tests/test_boards.py:446). Neither the fork nor the VCV developer has measured a DSP 5 block beyond 31 pairs.
+**HYP:** such a block works. Until a card shows it, treat more than 31 cross-DSP outputs from DSP 5 as unproven.
+Falsify: a card run with 32 or more slots on DSP 5 that reads every one back on another DSP.
