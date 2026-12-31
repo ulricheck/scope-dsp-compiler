@@ -5,14 +5,22 @@
                   [--input inputN=ADDR ...] [--map MAP.json]
                   [--loader reimpl|upstream|both] [--sndpulsar DIR] [--pin NAME] [--work DIR]
                   [--abi KERNEL.abi] [--shared-outputs all|none|J,K,...]
+                  [--driver f13e583|739a2a6]
 
 MAP.json is {"input0": "0xC100", ...} (inputN -> DM address of the source sync slot);
 --input adds or overrides entries. An unlinked input reads `_null` (DOC-3P).
 --shared-outputs names the sync outputs read on another DSP (or by the PC): each gets
 its own slot in the DSP's sync block (alloc_sync_output), in ascending order; every
 other output keeps its own seg_mod word, as in the driver. Default `all` (the worst
-case; DSPs 0-4 hold 12 slots, DSP 5 236, module/SYNC-SLOTS.md). Placement defaults
-to the loader's first fit.
+case). Placement defaults to the loader's first fit.
+
+--driver selects the sync-block model of the studio path Rack(board=PULSAR2), by the
+snd-pulsar fork commit (module/SYNC-SLOTS.md): f13e583 (default, the module lane pin
+from round 7) puts DSP d's block at 0xC080 + 0x40 d, 28 slots on DSPs 0-4 and 156 on
+DSP 5; 739a2a6 (also 6a1f116 and ff06f21) at 0xC080 + 0x20 d, 12 and 236. It changes
+the slot addresses and the capacity only. With an upstream loader the model follows
+the checkout's pin (ff06f21, 6a1f116 -> 739a2a6; f13e583 -> f13e583); an explicit
+--driver that differs from it is an error (exit 2).
 
 Output (schema lab.module.image.v1): the relocated and linked seg_sync words with
 their PM base, the seg_mod base and initial contents (input words linked, private
@@ -22,7 +30,7 @@ allocated slot per _out<j>, the private-region base, the entry and the exit site
 --loader reimpl (default) uses loader/reimpl_check.py (no upstream code). upstream
 runs the pinned snd-pulsar host-only loader through loader/upstream_harness.py
 (LAB_SNDPULSAR_DIR or --sndpulsar; exit 77 if absent; the pin, ff06f21 or the
-fork 6a1f116, is detected from the file hashes, --pin requires one). both runs the two and
+fork 6a1f116 or f13e583, is detected from the file hashes, --pin requires one). both runs the two and
 exits 1 unless the images are identical.
 
 --abi (G4-A4, MODULE-PACKAGING.md s.9): the kernel .abi is re-read here (slot layout
@@ -134,6 +142,8 @@ def main(argv=None) -> int:
     ap.add_argument("--work")
     ap.add_argument("--abi")
     ap.add_argument("--shared-outputs", default="all", metavar="all|none|J,K,...")
+    ap.add_argument("--driver", choices=reimpl_check.DRIVERS, default=None,
+                    help=f"sync-block model (default {reimpl_check.DEFAULT_DRIVER}, or the upstream pin's)")
     a = ap.parse_args(argv)
     try:
         kw = {"pm_base": a.pm_base, "dm_base": a.dm_base, "inputs": parse_map(a), "dsp": a.dsp,
@@ -141,10 +151,23 @@ def main(argv=None) -> int:
     except (ValueError, OSError) as e:
         print(f"link_image: {e}", file=sys.stderr)
         return 2
+    driver = a.driver
+    if a.loader in ("upstream", "both"):
+        import upstream_harness as H
+        why = H.verify_checkout(a.sndpulsar, a.pin)
+        if why:
+            print(f"SKIP: {why}", file=sys.stderr)
+            return 77
+        pinned = reimpl_check.PIN_DRIVER[H.ACTIVE["pin"]]
+        if driver is not None and driver != pinned:
+            print(f"link_image: --driver {driver} differs from the upstream pin {H.ACTIVE['pin']} "
+                  f"(sync-block model {pinned})", file=sys.stderr)
+            return 2
+        driver = pinned
     try:
         images = {}
         if a.loader in ("reimpl", "both"):
-            images["reimpl"] = reimpl_check.link_image(a.module, **kw)
+            images["reimpl"] = reimpl_check.link_image(a.module, **kw, driver=driver)
         if a.loader in ("upstream", "both"):
             images["upstream"] = run_upstream(a.sndpulsar, a.module, kw, a.work, a.pin)
     except FileNotFoundError as e:

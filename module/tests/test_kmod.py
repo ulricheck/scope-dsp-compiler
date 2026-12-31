@@ -8,7 +8,7 @@ cases can run in parallel. Offline only. Exit 0 pass, 1 fail, 77 skip.
 usage: test_kmod.py CASE --asm LAB_ASM --root REPO --work DIR [--sndpulsar DIR] [--pin NAME] [--require-upstream]
        [--exec MODULE_KERNEL_EXEC_V11]
 CASE: build reader inspector reimpl upstream link rack negative cycles mode1_decode mode1_exec mode1_link3
---pin requires that upstream pin (ff06f21, or the fork 6a1f116; empty: detect). --require-upstream:
+--pin requires that upstream pin (ff06f21, or the fork 6a1f116 or f13e583; empty: detect). --require-upstream:
 link skips (77) instead of falling back to the reimplementation when the checkout is absent.
 upstream and rack write one report per kernel to WORK/reports/NAME.json.
 """
@@ -237,6 +237,14 @@ def t_reimpl(a):
         check(cycle_model.check_placement(pm, dm) == [], f"{k['name']}: placement outside internal blocks")
 
 
+def pin_driver(a) -> str:
+    """Sync-block model of the checkout's pin (sha256 of its files only; no upstream code is run)."""
+    import upstream_harness as H
+    if H.verify_checkout(a.sndpulsar, a.pin or None):
+        return reimpl_check.DEFAULT_DRIVER
+    return reimpl_check.PIN_DRIVER[H.ACTIVE["pin"]]
+
+
 def _harness(a, args):
     return run([sys.executable, "-I", os.path.join(MOD, "loader", "upstream_harness.py"),
                 f"--sndpulsar={a.sndpulsar}", f"--pin={a.pin}"] + args)
@@ -271,14 +279,17 @@ def t_upstream(a):
         if r.returncode == 0:
             rep = json.loads(r.stdout)
             pins.add(rep["pin"])
-            check(set(rep["op_shapes"]) <= set(OP_SHAPES), f"{k['name']}: op shapes {rep['op_shapes']}")
+            allowed = set(OP_SHAPES) | (set(OP_SHAPES_F13E583) if rep["pin"] == "f13e583" else set())
+            check(set(rep["op_shapes"]) <= allowed, f"{k['name']}: op shapes {rep['op_shapes']}")
             for which in ("default", "placed"):
                 h = rep["heap"][which]
                 check(h["unloaded"] == BASE_HEAP, f"{k['name']}: {which} heap after unload {h['unloaded']}")
     print(f"upstream pins: {sorted(pins)}")
 
 
-# pulsar_modules.py:14-19 (both pins); the harness checks every op against the same list.
+# pulsar_modules.py:14-19 (ff06f21, 6a1f116); f13e583 adds "both" (:18). The harness checks every op against its
+# pin's list (upstream_harness.op_shapes).
+OP_SHAPES_F13E583 = ("both(dsp:int,addr:int,value:int,label:str)",)
 OP_SHAPES = ("code(dsp:int,addr:int,data:bytes,label:str)", "data(dsp:int,addr:int,words:list[int],label:str)",
              "patch(dsp:int,addrs:list[int],value:int,label:str)", "set(dsp:int,addr:int,value:int,label:str)",
              "sysmsg(dsp:int,type:int,a:int,b:int,label:str)")
@@ -316,6 +327,8 @@ def t_link(a):
         print("SKIP: upstream checkout absent or not the pinned files")
         return 77
     loader = "both" if have_up else "reimpl"
+    driver = pin_driver(a) if have_up else reimpl_check.DEFAULT_DRIVER
+    print(f"sync-block model: {driver}")
     for k, dsp, facts, obj in build_all(a):
         for dsp_no, pmb, dmb in ((1, 0x8400, 0xC600), (0, None, None), (5, 0x9000, 0xD000)):
             inputs = link_map(facts)
@@ -339,7 +352,7 @@ def t_link(a):
                 check((pm_b, dm_b) == (pmb, dmb), f"{k['name']}: placement {img['seg_sync']['base']}")
             else:
                 check((pm_b, dm_b) == (0x8200, 0xC520), f"{k['name']}: default first fit")
-            tcb = 0xC080 + 0x20 * dsp_no              # DOC-3P pulsar_modules.py:45-46, :697-698
+            tcb = reimpl_check.tcb_base(dsp_no, driver)   # DOC-3P: 0xC080 + span d (module/SYNC-SLOTS.md)
             slots = [tcb + 4 + 2 * j for j in range(facts["numSyncOut"])]
             code, mod = expect_image(obj, facts, pm_b, dm_b, inputs, slots)
             check(img["seg_sync"]["words"] == code, f"{k['name']} dsp{dsp_no}: linked seg_sync")
@@ -607,7 +620,8 @@ def t_negative(a):
         fh.write("Y = 2\n")
     harness = os.path.join(MOD, "loader", "upstream_harness.py")
     for extra, what in (([], "matches no pin"), (["--pin=ff06f21"], "is not ff06f21"),
-                        (["--pin=6a1f116"], "is not 6a1f116"), (["--pin=bogus"], "unknown pin")):
+                        (["--pin=6a1f116"], "is not 6a1f116"), (["--pin=f13e583"], "is not f13e583"),
+                        (["--pin=bogus"], "unknown pin")):
         r = run([sys.executable, "-I", harness, f"--sndpulsar={fake}"] + extra + ["disasm", "0"])
         check(r.returncode == 77 and "SKIP" in r.stderr, f"harness: checkout that {what} must skip (77)")
     r = run([sys.executable, "-I", tool, good, "--loader", "both", "--sndpulsar", fake, "--pin", "6a1f116"])
@@ -699,7 +713,13 @@ def t_cycles(a):
 MODE1_FACTS = {"numIn": 0, "numSyncOut": 1, "syncCycles": 5, "syncCycles_model": 5, "size": 823}
 
 
-MODE1_WORDS = ["af7b0000c0e4", "063e04008192", "000000000000", "000000000000"]   # DSP 3 first fit 0x8200/0xC520
+# DSP 3 first fit 0x8200/0xC520; word 0 stores to the first slot of DSP 3's sync block: 0xC0E4 under 739a2a6
+# (the T2b kit), 0xC144 under f13e583 (module/SYNC-SLOTS.md)
+MODE1_SLOT = {"739a2a6": 0xC0E4, "f13e583": 0xC144}
+
+
+def mode1_words(slot: int) -> list[str]:
+    return [f"af7b0000{slot:04x}", "063e04008192", "000000000000", "000000000000"]
 
 
 def _mode1_image(a, loader="reimpl"):
@@ -716,6 +736,10 @@ def _mode1_image(a, loader="reimpl"):
            "--work", a.work, "--abi", os.path.join(a.root, k["abi"]), "--sndpulsar", a.sndpulsar]
     if a.pin:
         cmd += ["--pin", a.pin]
+    driver = pin_driver(a) if loader == "both" else reimpl_check.DEFAULT_DRIVER
+    if loader != "both" and a.driver:
+        cmd += ["--driver", a.driver]
+        driver = a.driver
     r = run(cmd)
     if r.returncode == 77:
         print(r.stderr.strip())
@@ -724,11 +748,12 @@ def _mode1_image(a, loader="reimpl"):
     img = json.loads(r.stdout)
     check(img["loaders"] == (["reimpl", "upstream"] if loader == "both" else ["reimpl"]), f"loaders {img['loaders']}")
     check((img["seg_sync"]["base"], img["seg_mod"]["base"]) == ("0x8200", "0xc520"), "labmode1 DSP 3 placement")
-    check(img["seg_sync"]["words"] == MODE1_WORDS, f"labmode1 linked words {img['seg_sync']['words']}")
+    slot = MODE1_SLOT[driver]
+    check(slot == reimpl_check.tcb_base(3, driver) + 4, "MODE1_SLOT")
+    check(img["seg_sync"]["words"] == mode1_words(slot), f"labmode1 linked words {img['seg_sync']['words']}")
     check(img["seg_mod"]["words"] == ["00000000", "00000000", "00008200"] + ["00000000"] * 4, "labmode1 seg_mod")
     check(img["inputs"] == {} and img["exit_sites"] == ["0x8201"], "labmode1 inputs / exit")
-    slot = 0xC080 + 0x20 * 3 + 4                  # DOC-3P pulsar_modules.py:45-46 (first slot on DSP 3)
-    check(img["outputs"] == {"_out0": f"0x{slot:04x}"}, f"labmode1 slot {img['outputs']}")
+    check(img["outputs"] == {"_out0": f"0x{slot:04x}"}, f"labmode1 slot {img['outputs']} ({driver})")
     return img, slot
 
 
@@ -782,6 +807,8 @@ def main() -> int:
     ap.add_argument("--pin", default="")
     ap.add_argument("--require-upstream", action="store_true")
     ap.add_argument("--exec", default="", help="module_kernel_exec_v11 (mode1_* cases)")
+    ap.add_argument("--driver", default="", choices=("",) + reimpl_check.DRIVERS,
+                    help="mode1_decode/mode1_exec: link with this sync-block model (default: link_image's)")
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
     rc = CASES[a.case](a)

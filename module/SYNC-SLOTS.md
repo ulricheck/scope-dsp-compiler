@@ -1,5 +1,10 @@
 # Cross-DSP sync-output slots (D-048)
 
+> **Update 2026-12-31 (round 7, module lane pin f13e583):** the sections below describe the fork at 739a2a6
+> (also 6a1f116 and ff06f21 for this code) and stay as recorded. From f13e583 on the blocks lie 0x40 apart on a
+> Pulsar II: **28** cross-DSP slots on DSPs 0-4 and **156** on DSP 5. See "Pin f13e583" at the end. The lab's
+> default model is now f13e583; `--driver 739a2a6` gives the old one.
+
 Module lane, 2026-12-30. Question: our loader re-implementation refused a module with 17 sync outputs
 ("sync block full"), while the private catalogue lists 73 modules with more than 12 sync outputs. Which
 part is wrong?
@@ -107,3 +112,84 @@ Plan, owner approval needed, no audio path, outputs never reach a converter:
 5. Wire one output to a reader on DSP 3. Expect it to read the own word `seg_mod + 5 + j` (no slot) and
    get j+1.
 Unload everything and check `_firstsync` → `ret_sync` and the block count.
+
+## Pin f13e583 (2026-12-31, round 7)
+
+The owner moved the driver pin to the fork's integration commit f13e583 for round 7. Between 739a2a6 and
+f13e583 there are 31 commits (20 without merges). Only feature/wider-sync-blocks (fda113a, merged 2437edb) changes what this file
+models. Evidence class DOC-3P (fork at f13e583, `sharc-lab-external/studio/fork-f13e583`, read only) unless
+marked. `pulsar_modules.py` sha256 `cc1a725e…`, `pulsar_boards.py` `7e6381ef…`. `sc_decode.py` and
+`sharc_dis.py` are unchanged.
+
+### What changed
+
+| | 739a2a6 | f13e583 | Evidence |
+|---|---|---|---|
+| block base of DSP d | 0xC080 + 0x20·d (pulsar_modules.py:46-47, :404) | 0xC080 + `sync_span`·d (:405), `sync_span` = 0x40 for PULSAR2 (pulsar_boards.py:30), 0x2C for SCOPE (:31-32) | DOC-3P |
+| who sets the span | constant `TCB_SPAN` | `Rack` passes `board.sync_span` to each `PlutoDsp` (pulsar_modules.py:786); a bare `PlutoDsp` keeps 0x20 (:388) | DOC-3P |
+| limit | next block's base, 0xC300 on the last DSP (:752-757) | `tcb_base + tcb_span`, 0xC300 on the last DSP (:757-762) | DOC-3P |
+| refusal | `base + 2·(count+1) + 1 >= limit` (:739-740) | `tcb_room() <= 0` (:740), `tcb_room = (limit − base − 2) // 2 − count` (:753-755) | DOC-3P |
+| slot k | `base + 4 + 2k` (:741-742) | the same (:742-743) | DOC-3P |
+| boot | sysmsg 0xB, count 3, base 0xC080 + 0x20·d | the same with `sync_span`, sent from the last DSP down so no block lands on one not yet moved (pulsar_loader.py:264-268, :326) | DOC-3P |
+| capacity, Pulsar II | 12 on DSPs 0-4, 236 on DSP 5 | **28** on DSPs 0-4, **156** on DSP 5 | DOC-3P + TEST |
+| first slot on DSP 3 | 0xC0E4 | **0xC144** | DOC-3P + TEST, OBS (round 6) |
+
+Arithmetic for f13e583: DSPs 0-4, (0x40 − 2) // 2 − 3 = 28. DSP 5: base 0xC080 + 5·0x40 = 0xC1C0,
+(0xC300 − 0xC1C0 − 2) // 2 − 3 = 156. The two refusal tests give the same capacity for the same span. The
+fork's own test asserts 28 and 156 (tests/test_boards.py:437-447, `test_sync_blocks_fill_the_area_and_never_meet`; boot order :449-458).
+`docs/device_format.md:586` now says "28 per DSP on a Pulsar II, 18 on a Scope card". `docs/module_loading.md:545`
+("≈13 slots per DSP") and the comment at pulsard.py:1329 ("past 11") were not updated in the fork. The code
+gives 28.
+
+**OBS, round 6** (HARDWARE-VALIDATION.md, T3 round 6): the installed tools were at 57f785d, which already
+contains fda113a. The card's loader put the sync-out slots at 0xC144…0xC154. That is base + 4 + 2k for
+DSP 3 at 0xC140, as f13e583 computes. The lab rehearsal used 0xC0E4 (the 739a2a6 model). So the card and
+f13e583 agree, and the round-6 difference is explained.
+
+### Other changes between the pins that touch this lane
+
+- **`set` on a sync input** (fix/both-halves-at-once, 67eb9c7): `Rack.set_in_pad` now emits one op
+  `("both", dsp, addr, value, label)` for a sync pad instead of two `set` ops (pulsar_modules.py:888-903, op
+  documented at :18). `execute` sends it as `Board.set_both`: the two `set_value` messages go to the card in
+  one FIFO write (:942-943; pulsar_loader.py:507-517). It does not change any image or slot. The harness now
+  accepts the op shape `both(...)` for pin f13e583 only. `module.*.rack_fork` checks one `both` per sync pad
+  (f13e583) and one `(2nd half)` set per sync pad (6a1f116).
+- **The daemon also counts the bus** (pulsard.py:353-366, not in `pulsar_modules`): a fresh slot is given only
+  while `bus_words − 1 − pc_window − used` stays above 0, where `bus_words = int(30e6 / rate − 8·num_dsp − 29 − 67)`
+  and `used` = slots in use on all DSPs. For a Pulsar II (6 DSPs) that is 536 words at 44.1 kHz, 481 at 48 kHz
+  and 168 at 96 kHz (our arithmetic). `pc_window` is at least 2 (two playback slots, pulsar_loader.py:904) and
+  at most 74 with 64 bridge channels and 8 glide lines (0x1C9 − 0x180 + 1). At 44.1 and 48 kHz the 296 block
+  slots (5·28 + 156) all fit, so the blocks are the limit. At 96 kHz the bus is the limit (CHANGES.md says the
+  same). The lab's re-implementation models `pulsar_modules` only. It does not model this daemon check (HYP:
+  the kits run at 44.1 kHz, where it never binds).
+- **Placement in the daemon** (`_sync_slots_left` and `_place`, pulsard.py:1281-1433): control wires keep modules on one DSP, and a
+  split device keeps a slot for each of its outputs (1a714aa). This is daemon placement of SCOPE devices, not
+  the lab loader's job. No change here.
+- pulsar_boards.py: only `sync_span` changed. pulsar_loader.py: `tcb_init` order, `set_both`, the bridge
+  ioctl (64 channels). Neither is imported by the harness except `pulsar_boards`.
+
+### Uncertain (not stopped on)
+
+- The fork's test exempts the last DSP from "the length in a bus header has five bits" (count − 3 < 32,
+  tests/test_boards.py:446). DSP 5's block may hold 156. How the OS sends a block longer than 31 pairs is not
+  explained in the fork [L]. It only matters for more than 31 cross-DSP outputs from DSP 5. No kit uses that.
+- The fork reports a card test of all outputs of all DSPs (CHANGES.md, feature/wider-sync-blocks). That is the
+  fork's claim (DOC-3P), not a lab measurement.
+
+### Code change (TEST)
+
+- `reimpl_check`: `SYNC_SPAN = {"739a2a6": 0x20, "f13e583": 0x40}`, `DEFAULT_DRIVER = "f13e583"`, and
+  `PIN_DRIVER` (ff06f21, 6a1f116 → 739a2a6; f13e583 → f13e583). `tcb_base`, `tcb_limit`,
+  `sync_slot_capacity` and `link_image` take `driver=`. Each model keeps its own refusal test. `check()`
+  (the bare `PlutoDsp(stub, 1)` of ff06f21, `--connect`) is unchanged: a bare `PlutoDsp` keeps 0x20 in
+  f13e583 too.
+- `link_image.py --driver f13e583|739a2a6`. The default is f13e583. With `--loader upstream|both` the model
+  follows the checkout's pin, and a conflicting `--driver` is exit 2.
+- `upstream_harness`: pin `f13e583` (4 file hashes). `upstream_image` builds `PlutoDsp(..., sync_span=
+  PULSAR2.sync_span)` for that pin, as `Rack` does, and checks that the value is 0x40. `rack` checks the six
+  block bases, the DSP 3 limit and `tcb_room()` after boot against `reimpl_check`.
+- Tests: `module.syncslots.{capacity,full,local,shared,dsp5,cli}` now use the f13e583 model (28 / 156;
+  `full` uses 33 outputs, `dsp5` 156 fit and 157 do not). `module.syncslots.driver739` runs the same cases
+  under 739a2a6 (12 / 236, first DSP 3 slot 0xC0E4). `module.syncslots.fork` (pin f13e583) and
+  `module.syncslots.fork_old` (pin 6a1f116) run `--loader both` on DSP 3 for `none`, three outputs and a full
+  block. They check that the fork refuses one output more, and that a conflicting `--driver` is refused.

@@ -42,7 +42,9 @@ set_tests_properties(module.encoder.g21k PROPERTIES SKIP_RETURN_CODE 77)
 set(LAB_SNDPULSAR_DIR "$ENV{LAB_SNDPULSAR_DIR}" CACHE PATH
     "Optional read-only snd-pulsar checkout pinned at ff06f21 (outside all checkouts) for module.loader.upstream")
 set(LAB_SNDPULSAR_FORK_DIR "$ENV{LAB_SNDPULSAR_FORK_DIR}" CACHE PATH
-    "Optional read-only checkout of the owner's snd-pulsar fork, integration 6a1f116 (D-032), for *.upstream_fork")
+    "Optional read-only checkout of the owner's snd-pulsar fork, integration f13e583 (module pin from round 7), for *_fork")
+set(LAB_SNDPULSAR_FORK_DIR_OLD "$ENV{LAB_SNDPULSAR_FORK_DIR_OLD}" CACHE PATH
+    "Optional read-only checkout of the fork at 739a2a6 (loader files = 6a1f116, D-032), for *_fork_old")
 foreach(_c IN ITEMS writer.build writer.deterministic writer.inspector writer.reader writer.negative
                     writer.no_scrambled cycles.model cycles.clock cycles.reject
                     loader.reimpl loader.reimpl_negative
@@ -60,13 +62,23 @@ foreach(_c IN ITEMS loader.upstream encoder.sharc_dis noop.upstream)
                    --root ${PROJECT_SOURCE_DIR} --sndpulsar "${LAB_SNDPULSAR_DIR}" --pin ff06f21)
   set_tests_properties(module.${_c} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 endforeach()
-# The same against the fork (pin 6a1f116), plus the studio path Rack(board=PULSAR2) on DSP 3 (*.rack_fork).
+# The same against the fork, plus the studio path Rack(board=PULSAR2) on DSP 3 (*.rack_fork): *_fork at the
+# pin f13e583 (LAB_SNDPULSAR_FORK_DIR), *_fork_old at 6a1f116 = the 739a2a6 loader files (LAB_SNDPULSAR_FORK_DIR_OLD).
 foreach(_c IN ITEMS loader.upstream noop.upstream loader.rack noop.rack)
-  add_test(NAME module.${_c}_fork
-           COMMAND ${_mod_py} ${_mod_dir}/tests/test_pipeline.py ${_c}
-                   --encode $<TARGET_FILE:lab_module_encode> --work ${_mod_out}/t_${_c}_fork
-                   --root ${PROJECT_SOURCE_DIR} --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin 6a1f116)
-  set_tests_properties(module.${_c}_fork PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+  foreach(_v IN ITEMS fork fork_old)
+    if(_v STREQUAL "fork")
+      set(_fdir "${LAB_SNDPULSAR_FORK_DIR}")
+      set(_fpin f13e583)
+    else()
+      set(_fdir "${LAB_SNDPULSAR_FORK_DIR_OLD}")
+      set(_fpin 6a1f116)
+    endif()
+    add_test(NAME module.${_c}_${_v}
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_pipeline.py ${_c}
+                     --encode $<TARGET_FILE:lab_module_encode> --work ${_mod_out}/t_${_c}_${_v}
+                     --root ${PROJECT_SOURCE_DIR} --sndpulsar "${_fdir}" --pin ${_fpin})
+    set_tests_properties(module.${_c}_${_v} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+  endforeach()
 endforeach()
 
 # Executes relocated kernel words in the lab machine (contract v0.2 emulator).
@@ -116,8 +128,12 @@ if(TARGET lab-asm)
     add_test(NAME module.kmod.${_c}_fork
              COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py ${_c} --asm $<TARGET_FILE:lab-asm>
                      --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.${_c}_fork
-                     --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin 6a1f116 --require-upstream)
-    set_tests_properties(module.kmod.${_c}_fork PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+                     --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin f13e583 --require-upstream)
+    add_test(NAME module.kmod.${_c}_fork_old
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py ${_c} --asm $<TARGET_FILE:lab-asm>
+                     --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.${_c}_fork_old
+                     --sndpulsar "${LAB_SNDPULSAR_FORK_DIR_OLD}" --pin 6a1f116 --require-upstream)
+    set_tests_properties(module.kmod.${_c}_fork module.kmod.${_c}_fork_old PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
   endforeach()
 endif()
 
@@ -145,6 +161,12 @@ if(TARGET lab-asm AND TARGET lab_decoder)
                      --exec $<TARGET_FILE:module_kernel_exec_v11>)
     set_tests_properties(module.kmod.mode1_${_c} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   endforeach()
+  # the T2b kit's link (sync slot 0xC0E4 on DSP 3) under the 739a2a6 sync-block model (SYNC-SLOTS.md)
+  add_test(NAME module.kmod.mode1_decode.driver739
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py mode1_decode --asm $<TARGET_FILE:lab-asm>
+                   --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.mode1_decode.driver739
+                   --exec $<TARGET_FILE:module_kernel_exec_v11> --driver 739a2a6)
+  set_tests_properties(module.kmod.mode1_decode.driver739 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   # labmode1 on DSP 3 with --loader both, against each pin (skip 77 without that checkout)
   add_test(NAME module.kmod.mode1_link3
            COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py mode1_link3 --asm $<TARGET_FILE:lab-asm>
@@ -153,16 +175,25 @@ if(TARGET lab-asm AND TARGET lab_decoder)
   add_test(NAME module.kmod.mode1_link3_fork
            COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py mode1_link3 --asm $<TARGET_FILE:lab-asm>
                    --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.mode1_link3_fork
-                   --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin 6a1f116)
-  set_tests_properties(module.kmod.mode1_link3 module.kmod.mode1_link3_fork PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+                   --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin f13e583)
+  add_test(NAME module.kmod.mode1_link3_fork_old
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_kmod.py mode1_link3 --asm $<TARGET_FILE:lab-asm>
+                   --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_kmod.mode1_link3_fork_old
+                   --sndpulsar "${LAB_SNDPULSAR_FORK_DIR_OLD}" --pin 6a1f116)
+  set_tests_properties(module.kmod.mode1_link3 module.kmod.mode1_link3_fork module.kmod.mode1_link3_fork_old
+                       PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 endif()
 
 # ---- cross-DSP sync-output slots (SYNC-SLOTS.md, D-048): synthetic modules with N sync outputs -------------
-foreach(_c IN ITEMS capacity full local shared dsp5 cli)
+# Default model f13e583 (28 / 156 slots); driver739 = every case under the 739a2a6 model (12 / 236).
+foreach(_c IN ITEMS capacity full local shared dsp5 cli driver739)
   add_test(NAME module.syncslots.${_c}
            COMMAND ${_mod_py} ${_mod_dir}/tests/test_sync_slots.py ${_c} --work ${_mod_out}/t_syncslots.${_c})
 endforeach()
 add_test(NAME module.syncslots.fork
          COMMAND ${_mod_py} ${_mod_dir}/tests/test_sync_slots.py fork --work ${_mod_out}/t_syncslots.fork
-                 --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}")
-set_tests_properties(module.syncslots.fork PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+                 --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin f13e583)
+add_test(NAME module.syncslots.fork_old
+         COMMAND ${_mod_py} ${_mod_dir}/tests/test_sync_slots.py fork --work ${_mod_out}/t_syncslots.fork_old
+                 --sndpulsar "${LAB_SNDPULSAR_FORK_DIR_OLD}" --pin 6a1f116)
+set_tests_properties(module.syncslots.fork module.syncslots.fork_old PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)

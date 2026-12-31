@@ -2,7 +2,8 @@
 """Run the upstream snd-pulsar loader's host-only link logic against our module.
 
 The upstream code (faghy snd-pulsar @ ff06f21, or the owner's fork, branch
-integration @ 6a1f116 = ff06f21 + 63 commits, the driver on the studio PC (D-032);
+integration @ 6a1f116 = ff06f21 + 63 commits (D-032; its loader files are those of 739a2a6),
+or integration @ f13e583, the module lane pin from round 7 (module/SYNC-SLOTS.md);
 GPL-2.0-or-later; sharc_dis.py BSD-3-Clause) is NOT copied into SHARC Lab. This
 harness imports it at run time from a separate, read-only checkout outside every
 lab checkout (D-010), pinned by the sha256 of each file used. The pin is detected
@@ -60,9 +61,16 @@ PINS = {
         "tools/sc_decode.py": "de105941b2ee5105d59c0b99fa7ba250ad62691e06d500e8c4d99cee70f76102",
         "tools/sharc_dis.py": "777bffa4854e70799eb4b1c4dc1d27499ec9341d78bba7df5e2768d60df27d33",
     },
+    "f13e583": {   # owner's fork, branch integration (739a2a6 + 31 commits): sync_span, "both" op; sc_decode/sharc_dis unchanged
+        "tools/pulsar_modules.py": "cc1a725e5e1f6d8b1f86a0c138c7f1e86a23ebb1964bdf93d6dc76407f036459",
+        "tools/pulsar_boards.py": "7e6381eff8801a56dc1276ca011e4a09bcca9fd02845b19513d28028d97aece7",
+        "tools/sc_decode.py": "de105941b2ee5105d59c0b99fa7ba250ad62691e06d500e8c4d99cee70f76102",
+        "tools/sharc_dis.py": "777bffa4854e70799eb4b1c4dc1d27499ec9341d78bba7df5e2768d60df27d33",
+    },
 }
 PIN_LABEL = {"ff06f21": "faghy snd-pulsar ff06f21",
-             "6a1f116": "fork ulricheck/SONIC_CORE_SCOPE_PCI_x64-Linux-driver integration 6a1f116"}
+             "6a1f116": "fork ulricheck/SONIC_CORE_SCOPE_PCI_x64-Linux-driver integration 6a1f116",
+             "f13e583": "fork ulricheck/SONIC_CORE_SCOPE_PCI_x64-Linux-driver integration f13e583"}
 ACTIVE = {"pin": None}          # set by verify_checkout
 SKIP = 77
 FORBIDDEN_PREFIXES = ("/dev", "/sys", "/proc", "/run")
@@ -276,6 +284,26 @@ def _reserve_below(heap, want):
     return fillers
 
 
+def pin_driver() -> str:
+    """The sync-block model of the active pin (reimpl_check.PIN_DRIVER)."""
+    sys.path.insert(0, HERE)
+    import reimpl_check
+    return reimpl_check.PIN_DRIVER[ACTIVE["pin"]]
+
+
+def studio_span(pm) -> dict:
+    """PlutoDsp keyword for the studio path's sync blocks. f13e583: Rack(board=PULSAR2) passes
+    board.sync_span (pulsar_modules.py:786), a bare PlutoDsp keeps 0x20 (:388); the span is read from the
+    pin's pulsar_boards (:30) and must equal the reimplementation's. Older pins: no keyword (0x20)."""
+    if pin_driver() != "f13e583":
+        return {}
+    import reimpl_check
+    span = pm.boards.PULSAR2.sync_span
+    if span != reimpl_check.SYNC_SPAN["f13e583"]:
+        raise RuntimeError(f"PULSAR2.sync_span 0x{span:x} differs from the reimplementation's model")
+    return {"sync_span": span}
+
+
 def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=None, inputs=None,
                    dsp: int = 1, shared=None) -> tuple[dict, dict]:
     """Upstream host-only load at a placement + link_input + alloc_sync_output; the same image
@@ -283,7 +311,7 @@ def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=
     shared: outputs that get a slot (None = all, ascending); the others keep their own word."""
     inputs = dict(inputs or {})
     empty = tempfile.mkdtemp(prefix="nolib_", dir=work)       # no .ol libraries on this DSP
-    d = pm.PlutoDsp(stub, dsp, dsp_dir=empty)
+    d = pm.PlutoDsp(stub, dsp, dsp_dir=empty, **studio_span(pm))
     pm_before, dm_before = d.pm.blocks(), d.dm.blocks()
     fill = [(d.dm, a) for a in _reserve_below(d.dm, dm_base)] + [(d.pm, a) for a in _reserve_below(d.pm, pm_base)]
     mod, ops = d.load(module)
@@ -392,13 +420,13 @@ def mode_kmod(root: str, module: str, work: str, rest: list[str]) -> int:
     if ex0["sysmsg"]:
         fails.append("unexpected sysmsg (no init/async code expected)")
     img, ex = upstream_image(pm, module, stub, work, **kw)
-    want = reimpl_check.link_image(module, **kw)
+    want = reimpl_check.link_image(module, **kw, driver=pin_driver())
     if img != want:
         diff = sorted(k for k in set(img) | set(want) if img.get(k) != want.get(k))
         fails.append(f"linked image differs from reimplementation in {diff}")
     for e in (ex0, ex):
         for o in e["ops"] + e["connect_ops"] + e["unload_ops"]:
-            if op_shape(o) not in OP_SHAPES:
+            if op_shape(o) not in op_shapes():
                 fails.append(f"op of an unrecorded shape {op_shape(o)}: {o[0]} {o[-1]!r}")
         if e["bad_targets"]:
             fails.append(f"check_code: branch targets outside uploaded code {e['bad_targets']}")
@@ -420,7 +448,8 @@ def mode_kmod(root: str, module: str, work: str, rest: list[str]) -> int:
     return 1 if fails else 0
 
 
-# Op tuples as documented in pulsar_modules.py:14-19 (unchanged in the fork) and as produced here.
+# Op tuples as documented in pulsar_modules.py:14-19 (ff06f21, 6a1f116) and as produced here; f13e583 adds
+# "both" (pulsar_modules.py:18: SetValue for addr and addr + 1 in one message).
 OP_SHAPES = {
     "code(dsp:int,addr:int,data:bytes,label:str)",      # 6 bytes per 48-bit word, big endian
     "data(dsp:int,addr:int,words:list[int],label:str)",  # top 32 bits of each 40-bit DM word
@@ -428,6 +457,11 @@ OP_SHAPES = {
     "patch(dsp:int,addrs:list[int],value:int,label:str)",  # sysmsg 6: low 16 bits of each PM word := value
     "sysmsg(dsp:int,type:int,a:int,b:int,label:str)",
 }
+OP_SHAPES_F13E583 = OP_SHAPES | {"both(dsp:int,addr:int,value:int,label:str)"}
+
+
+def op_shapes() -> set[str]:
+    return OP_SHAPES_F13E583 if ACTIVE["pin"] == "f13e583" else OP_SHAPES
 
 
 def op_shape(o) -> str:
@@ -436,7 +470,8 @@ def op_shape(o) -> str:
             return "list[int]" if all(isinstance(x, int) for x in v) else "list[?]"
         return type(v).__name__
     names = {"code": ("dsp", "addr", "data", "label"), "data": ("dsp", "addr", "words", "label"),
-             "set": ("dsp", "addr", "value", "label"), "patch": ("dsp", "addrs", "value", "label"),
+             "set": ("dsp", "addr", "value", "label"), "both": ("dsp", "addr", "value", "label"),
+             "patch": ("dsp", "addrs", "value", "label"),
              "sysmsg": ("dsp", "type", "a", "b", "label")}.get(o[0])
     if names is None or len(names) != len(o) - 1:
         return f"{o[0]}({','.join(t(v) for v in o[1:])})"
@@ -466,8 +501,13 @@ def mode_rack(root: str, module: str, work: str) -> int:
     dsp = 3
     d = rack.dsp[dsp]
     fails = []
-    if d.last != 5 or rack.dsp[5].last != 5 or d.tcb_base_limit() != pm.COMM_BASE + pm.TCB_SPAN * 4:
-        fails.append("PULSAR2 rack: last DSP or DSP3 sync block limit unexpected")
+    driver = pin_driver()
+    if d.last != 5 or rack.dsp[5].last != 5 or d.tcb_base_limit() != reimpl_check.tcb_limit(dsp, driver) \
+            or [x.tcb_base for x in rack.dsp] != [reimpl_check.tcb_base(k, driver) for k in range(6)]:
+        fails.append("PULSAR2 rack: last DSP or sync block bases / DSP3 limit unexpected")
+    if hasattr(d, "tcb_room") and [x.tcb_room() for x in rack.dsp] != \
+            [reimpl_check.sync_slot_capacity(k, driver) for k in range(6)]:
+        fails.append("PULSAR2 rack: tcb_room after boot differs from sync_slot_capacity")
     before = {"pm": d.pm.blocks(), "dm": d.dm.blocks()}
     mod, ops = rack.load(module, dsp)
     loaded = {"pm": d.pm.blocks(), "dm": d.dm.blocks()}
@@ -499,7 +539,7 @@ def mode_rack(root: str, module: str, work: str) -> int:
         cops += o
     if len(code) == 1 and len(data) == 1:
         # the image after set + share, against the reimplementation linked to the same value slots
-        want = reimpl_check.link_image(module, dsp=dsp, inputs=dict(mod.inputs))
+        want = reimpl_check.link_image(module, dsp=dsp, inputs=dict(mod.inputs), driver=driver)
         sa = code[0][2]
         cb = code[0][3]
         words = apply_patches(sa, [int.from_bytes(cb[i:i + 6], "big") for i in range(0, len(cb), 6)], ops + cops)
@@ -508,8 +548,17 @@ def mode_rack(root: str, module: str, work: str) -> int:
         slots = [mod.sync_slots[j] for j in range(mod.cls.numSyncOut)]
         if {f"_out{j}": f"0x{v:04x}" for j, v in enumerate(slots)} != want["outputs"]:
             fails.append("sync output slots differ from the reimplementation")
+    # set on a sync pad: f13e583 sends both halves as one "both" op (pulsar_modules.py:888-903), 739a2a6 as
+    # two "set" ops, the second labelled "(2nd half)" (the set tear, HARDWARE-VALIDATION.md round 7)
+    sync_pads = [i for i in range(mod.cls.numIn) if mod.cls.pads[i].sync]
+    values = [o for o in cops if o[0] in ("set", "both") and re.search(r" value( \(2nd half\))?$", o[4])]
+    if driver == "f13e583":
+        if [o[0] for o in values] != ["both" if i in sync_pads else "set" for i in range(mod.cls.numIn)]:
+            fails.append(f"set_in_pad ops {[o[0] for o in values]}: not one 'both' per sync pad")
+    elif sum(o[0] == "set" and "(2nd half)" in o[4] for o in values) != len(sync_pads):
+        fails.append("set_in_pad: not one '(2nd half)' set per sync pad")
     for o in ops + cops:
-        if op_shape(o) not in OP_SHAPES:
+        if op_shape(o) not in op_shapes():
             fails.append(f"op of an unrecorded shape {op_shape(o)}")
     uops = rack.unload(mod)                                       # frees the value slots (mod.value_slots)
     if not any(o[0] == "set" and o[2] == d.sym("_firstsync") and o[3] == d.sym("ret_sync") for o in uops):
@@ -522,7 +571,7 @@ def mode_rack(root: str, module: str, work: str) -> int:
     rep = {"schema": "lab.module.upstream_rack.v1", "upstream": upstream_label(), "pin": ACTIVE["pin"],
            "module": os.path.basename(module), "dsp": dsp, "board": pm.boards.PULSAR2.name,
            "ops": pm.format_ops(ops).splitlines(), "set_and_share_ops": pm.format_ops(cops).splitlines(),
-           "unload_ops": pm.format_ops(uops).splitlines(),
+           "unload_ops": pm.format_ops(uops).splitlines(), "driver": driver,
            "op_shapes": sorted({op_shape(o) for o in ops + cops + uops}),
            "heap": {"before": before, "loaded": loaded, "after_unload": after},
            "agrees_with_reimplementation": not fails, "failures": fails}
@@ -619,7 +668,7 @@ def main(argv=None) -> int:
         for w in argv[1:]:
             print(f"{w}  {dis.decode(0, int(w, 16)).text.strip()}")
         return 0
-    print("usage: upstream_harness.py [--sndpulsar=DIR] [--pin=ff06f21|6a1f116] link MODULE WORK | kmod MODULE WORK [opts] | "
+    print("usage: upstream_harness.py [--sndpulsar=DIR] [--pin=ff06f21|6a1f116|f13e583] link MODULE WORK | kmod MODULE WORK [opts] | "
           "sweep ENCODE_CLI WORK | disasm W...",
           file=sys.stderr)
     return 2

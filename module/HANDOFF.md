@@ -1,5 +1,107 @@
 # HANDOFF: module lane
 
+## Round 7: driver pin moved from snd-pulsar fork 739a2a6 to f13e583
+
+- Branch `lab/module`, fast-forwarded to main `53b056d` (from `5ca50be`). Paths changed (only `module/`):
+  `loader/reimpl_check.py`, `loader/link_image.py`, `loader/upstream_harness.py`, `loader/os_stub.py` (comment),
+  `tests/test_sync_slots.py`, `tests/test_kmod.py`, `tests/test_pipeline.py` (help text), `CMakeLists.txt`,
+  `SYNC-SLOTS.md` (new section "Pin f13e583", earlier sections kept as recorded), `WRITER.md` s.7, this file.
+- Source read (DOC-3P, read only, Python with `-I`): the fork at f13e583 and at 739a2a6, and
+  `git diff 739a2a6 f13e583` (31 commits, 20 without merges). Numbers re-derived from f13e583 with file:line
+  in SYNC-SLOTS.md "Pin f13e583".
+
+### What changed in the driver, and in the lab model
+
+| | 739a2a6 (also 6a1f116, ff06f21) | f13e583 | f13e583 source |
+|---|---|---|---|
+| DSP d block base | 0xC080 + 0x20·d | 0xC080 + 0x40·d | pulsar_modules.py:405, Rack :786, pulsar_boards.py:30 |
+| block limit | next base / 0xC300 on DSP 5 | base + 0x40 / 0xC300 on DSP 5 | pulsar_modules.py:757-762 |
+| refusal | base + 2(count+1) + 1 >= limit | tcb_room() <= 0, room = (limit − base − 2)//2 − count | :740, :753-755 |
+| slot k | base + 4 + 2k | the same | :742-743 |
+| capacity DSPs 0-4 / DSP 5 | 12 / 236 | **28 / 156** | arithmetic + fork tests/test_boards.py:437-447 |
+| DSP 3 first slot | 0xC0E4 | **0xC144** | also OBS round 6 (0xC144…0xC154 on 57f785d) |
+| set on a sync pad | two `set` ops | one `both` op | pulsar_modules.py:18, :888-903, :942-943 |
+
+The daemon now also refuses a slot when the bus between the DSPs is full (pulsard.py:353-366). For a Pulsar
+II that binds only at 96 kHz (536 words at 44.1 kHz, 481 at 48 kHz, 168 at 96 kHz against 296 block slots).
+The lab models `pulsar_modules` only, not this daemon check (SYNC-SLOTS.md).
+
+- `reimpl_check`: `SYNC_SPAN`, `DEFAULT_DRIVER = "f13e583"`, `PIN_DRIVER`. `tcb_base`, `tcb_limit`,
+  `sync_slot_capacity` and `link_image` take `driver=`. Each model has its own refusal test, cited.
+- `link_image.py --driver f13e583|739a2a6`. **The default is now f13e583**: a module linked with the default
+  `--shared-outputs all` gets its slots at 0xC080 + 0x40·d + 4 + 2k. With `--loader upstream|both` the model
+  follows the checkout's pin. A conflicting `--driver` is exit 2. The old model: `--driver 739a2a6`.
+- `upstream_harness`: new pin `f13e583` (pulsar_modules.py `cc1a725e…`, pulsar_boards.py `7e6381ef…`,
+  sc_decode/sharc_dis unchanged). `upstream_image` builds the bare `PlutoDsp` with `sync_span=PULSAR2.sync_span`
+  for that pin (as `Rack` does) and checks that the value is 0x40. `rack` checks the six bases, the DSP 3 limit,
+  `tcb_room()` after boot and the `set` ops on sync pads (one `both` at f13e583, one `(2nd half)` set at 6a1f116).
+  The op shape `both(...)` is accepted for pin f13e583 only. `link` mode (`check --connect`, bare PlutoDsp on
+  DSP 1) is unchanged: a bare PlutoDsp keeps 0x20 in f13e583 too (pulsar_modules.py:388).
+
+### Tests
+
+- `*_fork` tests now require pin **f13e583** at `LAB_SNDPULSAR_FORK_DIR`. Same names: `module.loader.upstream_fork`,
+  `module.noop.upstream_fork`, `module.loader.rack_fork`, `module.noop.rack_fork`, `module.kmod.upstream_fork`,
+  `module.kmod.link_fork`, `module.kmod.rack_fork`, `module.kmod.mode1_link3_fork`, `module.syncslots.fork`.
+- `module.syncslots.{capacity,full,local,shared,dsp5,cli}` now test the f13e583 model (28 / 156).
+  `module.kmod.mode1_decode` / `mode1_exec` link labmode1 with the default model (slot 0xC144).
+- **New tests (for scripts/g4p.sh):**
+  - `module.syncslots.driver739`: every syncslots case under the 739a2a6 model (12 / 236, 0xC0E4).
+  - `module.kmod.mode1_decode.driver739`: labmode1 as in the T2b kit (slot 0xC0E4).
+  - Against 739a2a6 (pin 6a1f116, `LAB_SNDPULSAR_FORK_DIR_OLD`, skip 77 without it):
+    `module.loader.upstream_fork_old`, `module.noop.upstream_fork_old`, `module.loader.rack_fork_old`,
+    `module.noop.rack_fork_old`, `module.kmod.upstream_fork_old`, `module.kmod.link_fork_old`,
+    `module.kmod.rack_fork_old`, `module.kmod.mode1_link3_fork_old`, `module.syncslots.fork_old`.
+- No test renamed or removed.
+
+### Build and test
+
+```
+LAB_JOBS=24 LAB_SNDPULSAR_FORK_DIR=<fork at f13e583> LAB_SNDPULSAR_FORK_DIR_OLD=<fork at 739a2a6> \
+  LAB_SNDPULSAR_DIR=<snd-pulsar at ff06f21> bash scripts/test.sh          # clean build/
+# Release, gcc-13, scratch tree outside the worktree: the same three -D values, -DCMAKE_BUILD_TYPE=Release
+```
+
+Results (2026-12-31, both trees, all three checkouts set):
+- Debug (`scripts/test.sh`, clean `build/`) and Release (gcc-13, scratch tree): 725 tests, 708 pass, 3 skip
+  (`research.g21k.*.fixture`, `LAB_G21K_BUILD` unset, as before), **14 fail: every `integration.studio_kit.*`
+  rehearsal/guards test**, all with "fork checkout … is not at the kit pin 739a2a6" from build_kit.py. That is
+  root item 3 below, not this lane. With `LAB_SNDPULSAR_FORK_DIR` at 739a2a6 the same 14 pass on this commit.
+- All 26 module fork / syncslots / driver739 tests pass, none skipped. `*_fork` ran at pin f13e583 with the
+  0x40 model, and `*_fork_old` at 6a1f116 with the 0x20 model (checked in the reports: `"pin"`, `"driver"`,
+  "sync-block model").
+- Before this change, every module `*_fork` test skipped (77) at f13e583: it required pin 6a1f116.
+
+### Root changes the coordinator must make (not done here)
+
+1. **scripts/g4p.sh**: `LAB_SNDPULSAR_FORK_DIR` default to the f13e583 checkout; export
+   `LAB_SNDPULSAR_FORK_DIR_OLD` (default `$EXT/studio/fork-739a2a6`, checked like the others) and add the 11
+   new tests above to the required list. The gate fails on a skipped required test, so without
+   `LAB_SNDPULSAR_FORK_DIR_OLD` the `*_fork_old` tests must stay off the list.
+2. **CMake cache**: `LAB_SNDPULSAR_FORK_DIR` and `LAB_SNDPULSAR_FORK_DIR_OLD` are read from the environment
+   only at the first configure (`CACHE PATH`). An existing build tree keeps its old value. Use clean trees, as
+   g4p does.
+3. **integration/** shares `LAB_SNDPULSAR_FORK_DIR` (integration/CMakeLists.txt:357). With it at f13e583, all
+   14 `integration.studio_kit.*` rehearsal/guards tests **fail** (not skip). `build_kit.py` refuses the checkout:
+   "fork checkout … is not at the kit pin 739a2a6" (`FORK_COMMIT`, build_kit.py:80). This does not depend on this
+   commit. With the 739a2a6 checkout the same 14 pass on this commit (checked). Options: move `FORK_COMMIT` to
+   f13e583 for round 7, and feed the rounds ≤ 6 kits from `LAB_SNDPULSAR_FORK_DIR_OLD`.
+4. **Kit link calls** (`integration/studio_kit/v11run.py`, `mock_pulsard.py`, `integration/g4_exec.py`) call
+   `link_image.py` without `--driver`. From this commit they get the f13e583 slots (DSP 3: 0xC144 + 2k), which is
+   what the card's loader did in round 6 and does at f13e583. To rebuild a kit of rounds ≤ 6 exactly as
+   recorded, pass `--driver 739a2a6`. `README_T3R7.md` "the 32 words of DSP 3's sync block at 0xC080 + 0x20·3"
+   becomes 0xC140, 64 words (block span 0x40) under f13e583.
+5. Docs outside module/ that cite "12 per DSP" or 739a2a6 as the module pin (STATUS.md, DECISIONS.md D-048,
+   HARDWARE-VALIDATION.md) are history; add a note that the round 7 pin gives 28 / 156.
+
+### Uncertainty, next check
+
+- DSP 5's block may hold 156 pairs, but the fork's own test exempts the last DSP from the five-bit length of a
+  bus header (tests/test_boards.py:446) [L]. Matters only above 31 cross-DSP outputs from DSP 5.
+- The fork's prose is still loose (docs/module_loading.md:545 "≈13", pulsard.py:1329 "past 11"). The code wins.
+- Next check (owner, card): in round 7's xdsp step, the recorded slot addresses of t7_cnt should be 0xC144 and
+  0xC146, and the loader's sysmsg 0xB for DSP 3 should carry base 0xC140 and count 5 (two slots).
+
 ## D-050: the `.abi` line `spill <addr> <N>` (IR-SUBSET-V13 register spilling)
 
 - Branch `lab/module`, fast-forwarded to main `2872d21` (from `87df506`). Paths changed (only

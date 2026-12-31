@@ -546,7 +546,7 @@ def main() -> int:
     ap.add_argument("--work", required=True)
     ap.add_argument("--root", default=os.path.dirname(MOD))
     ap.add_argument("--sndpulsar", default="")
-    ap.add_argument("--pin", default="", help="upstream pin to require (ff06f21, 6a1f116); empty: detect")
+    ap.add_argument("--pin", default="", help="upstream pin to require (ff06f21, 6a1f116, f13e583); empty: detect")
     ap.add_argument("--exec", default="")
     a = ap.parse_args()
     shutil.rmtree(a.work, ignore_errors=True)
