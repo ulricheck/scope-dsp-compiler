@@ -488,3 +488,10 @@ whose two I7 halves differ, and only in bits 0x0D00000D of ASTAT outputs (AZ, AN
   set by earlier modules), so MOS cannot be attributed to this row.
 - **BTST:** all 151 in-domain outputs (17 rows × 9 forms, count 0…127) give SZ = (p > 31 or bit clear), SV = (p > 31), SS = 0, as
   DOMAIN_V10 §4 states. Negative counts (HV-bitneg): −1 and −128 give SV = 1, SZ = 1, SS = 0.
+
+## Third-party run: sharc-kc quantizer on a Pulsar II (VCV developer, 2026-12-30; OBS, third party)
+
+Reported by the VCV-on-SCOPE developer from their own card and driver; the lab has not seen the logs and did not run it.
+Module: the sharc-kc quantizer kernel (39 words) built at lab 0987713, on DSP 3. 10 runs × 19,992 samples equal the host
+reference bit for bit, including when its output is read by a following module on the same DSP. Driver-counted cycles 40,
+equal to the lab flow model; latency 0 samples. Open: driver version, run logs, and a lab-kit rerun for an OBS of our own.

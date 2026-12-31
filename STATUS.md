@@ -1642,3 +1642,14 @@ Merged through `integration/g2` into main at this commit.
 - **Contract v0.16 integrated (D-051):** decoder 35c6f5a, assembler 0ffca4c (`lab-asm --contract 16`), g21k 1117f75
   (asm21k = lab-asm on 26/26 SZ words), machine bad9914, oracle 47182b2 (lab.v16ops.v1). integration.v16.ops PASS
   (3265 rows, 1748 programs, 95 words); rounds 3-6 replayed on lab::v16 (flags_v16); round 6 facts hold.
+- **Contract v0.16 pushed (32f2718):** gate 702/702 Debug and Release after assembler 5a31084 fixed a Release-only
+  `-Werror=maybe-uninitialized` in `lab-asm --encode` (no behaviour change).
+- **IR-SUBSET-V14 integrated (llvm 7a30f73, pushed 0d4eddc):** `sharc-kc --contract 16` lowers single-bit tests
+  (`x & (1<<p)`, `x & (1<<n)`, `(x >> k) & 1`) to BTST + IF SZ / IF NOT SZ in selects, branches and values. Contract 15
+  output byte-identical for all 44 kernels. syncCycles: bitgate 59 → 46, trigmask 83 → 60, bitrev 188 → 169, clkdiv2n
+  74 → 65, step_seq 75 → 74. asm21k = lab-asm on 314 words (50 BTST/SZ, TEST); lab::v16 = host C bit-exact; SZ rule
+  checked on every compile (10/10 bad sequences refused). Gate 712/712 Debug and Release. Not yet on the card.
+- **Third-party card result (VCV developer, their Pulsar II, DSP 3; OBS, third party, not reproduced by the lab):** the
+  sharc-kc quantizer (39 words, lab 0987713) ran 10 × 19,992 samples bit-exact against the host reference, also when read
+  by a following module on the same DSP; driver-reported 40 cycles equals the flow model; latency 0 samples. Driver
+  version and run logs not yet received.
