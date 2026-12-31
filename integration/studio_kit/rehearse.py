@@ -14,6 +14,9 @@ as the operator would (confirmation phrase supplied by SHARC_KIT_REHEARSAL). FOR
 clone of the owner's fork (D-032), used host-only by t0 as the "installed" loader. Expected: every step
 passes; with --corrupt the mock flips one bit of every peeked output word and t2 must fail every kernel;
 with --nomove outputs stay at their local word after connect and t2 must refuse to judge every kernel.
+A kit with a cross-DSP plan (t3r7, D-052) also runs xdsp (phrase "sharc-lab-verification01 DSP3 DSP4"): the mock
+transfers sync-block slots once per sample, so xdsp must pass and report the mock's lag of 2 samples. For t3r7
+V11PROBE is the v16 probe, run with sz unknown at entry (MOCK_EXTRA=UNK=100000).
 """
 import os
 import re
@@ -53,11 +56,15 @@ import tempfile  # noqa: E402
 sockdir = tempfile.mkdtemp(prefix="labkit")  # AF_UNIX paths are limited to 108 bytes
 sock = os.path.join(sockdir, "pulsard.sock")
 env = dict(os.environ, PULSARD_SOCKET=sock, SHARC_KIT_REHEARSAL="1", SHARC_KIT_CONFIRM="sharc-lab-verification01 DSP3",
+           SHARC_KIT_CONFIRM_X="sharc-lab-verification01 DSP3 DSP4",
            MOCK_CORRUPT="1" if corrupt else "0", MOCK_NOMOVE="1" if nomove else "0")
 if t2b:
     env["MOCK_MODE1"] = "00010000" if wrongmode else "00000000"
 if t3:
     env["MOCK_MODE1"], env["MOCK_TOLERANT"] = "000014fc", "1"
+xdsp = t3 and t3dir == "t3r7"
+if xdsp:
+    env["MOCK_EXTRA"] = "UNK=100000"
 mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.py"), root, t2b or t3 or probe, sock, dspdir,
                          os.path.join(work, "mock")], env=env, stdout=subprocess.PIPE, text=True)
 try:
@@ -69,9 +76,12 @@ try:
         steps = (("preflight", []), ("t0", []), ("mode1", ["--settle", "0"]), ("t2", ["--settle", "0"]), ("cleanup", []), ("collect", []))
     if t3:
         steps = (("preflight", []), ("t0", []), ("t3", ["--settle", "0"]), ("cleanup", []), ("collect", []))
+    if xdsp:
+        steps = (("preflight", []), ("t0", []), ("t3", ["--settle", "0"]), ("xdsp", ["--settle", "0", "--window", "0"]),
+                 ("cleanup", []), ("collect", []))
     for step, extra in steps:
         a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir]
-        if step in ("preflight", "t0", "t1", "t2", "t3", "mode1"):
+        if step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp"):
             a += ["--tools", fork]
         if step == "collect":
             a = a[:4]
@@ -126,6 +136,12 @@ if t3:
     print("t3: %d judged rows equal of %d, %d recorded of %d" % (eq, nj, seen, nrec))
     if seen != nrec or eq != nj:
         sys.exit(1)
+    if xdsp:
+        m = re.search(r"^xdsp: (\d+) samples traced, .* latency (\d+) samples", outs["xdsp"], re.M)
+        if not m or m.group(2) != "2" or "RESULT PASS" not in outs["xdsp"]:
+            print("FAIL xdsp rehearsal: expected PASS with the mock's lag of 2 samples")
+            sys.exit(1)
+        print("xdsp: %s samples, latency %s (mock)" % m.groups())
     print("PASS rehearsal: preflight, t0, t3 (%d probe modules), cleanup, collect" % len(ex["t2"]))
     sys.exit(0)
 print("PASS rehearsal: %s (17 kernels), cleanup, collect" % ("preflight, t0, mode1, t2" if t2b else "preflight, t0, t1, t2"))

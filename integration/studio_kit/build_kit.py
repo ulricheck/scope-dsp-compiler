@@ -40,20 +40,32 @@ T2B = len(sys.argv) > 8 and sys.argv[7] == "--t2b"
 T3 = len(sys.argv) > 8 and sys.argv[7] == "--t3"
 PROBE_EXT = set()  # T3 modules assembled with lab-asm --probe-ext (D-040)
 STATEFUL = set()  # T3 modules whose rows form one stateful sequence (D-049, seq_rows)
-# Test hooks for integration.studio_kit.t3r6.guards only: another rows table and another directory for
-# t3r6_model.py. With either set, the builder checks the rows and stops with status 3 before writing any kit.
+CONTRACT16 = set()  # T3 modules assembled with lab-asm --contract 16 (D-052: BTST + IF SZ / IF NOT SZ)
+STEADY = set()  # T3 modules judged on steady-state outputs, the same from every start state (D-052, steady_rows)
+XDSP = {}  # T3 cross-DSP modules (D-052): name -> DSP; run by the kit's xdsp step, not by t3
+ASTAT = {}  # T3 modules: indices of outputs that store ASTAT (studio_kit.halves_differ masks the inherited bits)
+# Test hooks for integration.studio_kit.t3r6.guards and t3r7.guards only: another rows table, another directory for
+# t3r6_model.py / t3r7_model.py, another modules.txt (its src= paths may be absolute). With any of them set, the
+# builder checks the rows and stops with status 3 before writing any kit.
 OVERRIDE_ROWS, OVERRIDE_MODEL = os.environ.get("LAB_KIT_TEST_ROWS"), os.environ.get("LAB_KIT_TEST_MODEL_DIR")
-if OVERRIDE_MODEL:  # load it now under its module name, so every later `import t3r6_model` gets this copy
+OVERRIDE_MODULES = os.environ.get("LAB_KIT_TEST_MODULES")
+if OVERRIDE_MODEL:  # load them now under their module names, so every later `import t3r6_model` gets this copy
     import importlib.util
-    _spec = importlib.util.spec_from_file_location("t3r6_model", os.path.join(OVERRIDE_MODEL, "t3r6_model.py"))
-    sys.modules["t3r6_model"] = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(sys.modules["t3r6_model"])
+    for _m in ("t3r6_model", "t3r7_model"):
+        if os.path.exists(os.path.join(OVERRIDE_MODEL, _m + ".py")):
+            _spec = importlib.util.spec_from_file_location(_m, os.path.join(OVERRIDE_MODEL, _m + ".py"))
+            sys.modules[_m] = importlib.util.module_from_spec(_spec)
+            _spec.loader.exec_module(sys.modules[_m])
 
 
 def T3ROWS():
     return Path(OVERRIDE_ROWS) if OVERRIDE_ROWS else root / "integration/studio_kit" / T3DIR / "rows.tsv"
 T3DIR = (sys.argv[9] if len(sys.argv) > 9 else "t3") if T3 else None  # integration/studio_kit/<T3DIR>: t3 (round 1), t3r2
 V11PROBE = Path(sys.argv[8]) if (T2B or T3) else None
+# Round 7 (D-052) judges on lab::v16: argv[8] is then integration_v16probe, run with sz unknown at entry (UNK bit 20),
+# so a module that reads SZ before its own BTST stops (unsupported_state) instead of reading a guessed flag.
+V16 = T3 and T3DIR == "t3r7"
+JUDGE = "lab::v16" if V16 else "lab::v11"
 MODE1_CARD = 0x000014FC  # lab::v11::mode1_pulsar2 (D-034, OBS T2b)
 sys.path.insert(0, str(root / "integration"))
 from g3v10 import Probe  # noqa: E402
@@ -226,18 +238,103 @@ def t3_rows(k, dsp, pads, outs, mr):
         if len(ins) != len(pads):
             raise SystemExit("t3 %s %s: %d inputs, module has %d pads" % (k, tag, len(ins), len(pads)))
         st, o = mr.run(str(dsp), ins, MODE1_CARD)
-        judged = st == "ok" and all(h[0] == h[1] for h in o)
+        judged = st == "ok" and all(h[0] == h[1] for h in o) and not hv.startswith("record")
+        if V16 and k in CONTRACT16:
+            import t3r7_model
+            if st != "ok":
+                raise SystemExit("t3 %s %s: a contract-16 module must run on %s, got %s" % (k, tag, JUDGE, st))
+            if judged != t3r7_model.judged_count_ok(k, ins):
+                raise SystemExit("t3 %s %s: judged %s, but the round 7 scope says %s" % (k, tag, judged, not judged))
+            if st == "ok" and tuple(h[0] for h in o) != t3r7_model.steady(k, ins):
+                raise SystemExit("t3 %s %s: %s %s, formula (t3r7_model) %s" % (k, tag, JUDGE, ["%08x" % h[0] for h in o],
+                                 ["%08x" % w for w in t3r7_model.steady(k, ins)]))
         if judged and k in PROBE_EXT:
             raise SystemExit("t3 %s %s: a --probe-ext module must never be judged (D-040)" % (k, tag))
         if hv == "control" and k in PROBE_EXT:
             raise SystemExit("t3 %s %s: control rows belong in modules without probe-ext forms (D-040)" % (k, tag))
         if hv == "control" and not judged:
-            raise SystemExit("t3 %s %s: control row not predicted by lab::v11 (%s)" % (k, tag, st))
-        src = ("lab::v11 at MODE1 %08x" % MODE1_CARD) if judged else ("record only: lab::v11 %s" % st)
+            raise SystemExit("t3 %s %s: control row not predicted by %s (%s)" % (k, tag, JUDGE, st))
+        src = ("%s at MODE1 %08x" % (JUDGE, MODE1_CARD)) if judged else ("record only: %s %s%s" % (
+            JUDGE, st, (" " + ",".join("%08x" % h[0] for h in o)) if st == "ok" else ""))
         rows.append((tag, dict(zip([p["slot"] for p in pads], ["%08x" % v for v in ins])),
                      dict(zip([v["slot"] for _, v in outs], ["%08x" % h[0] for h in o])) if judged else None,
                      "%s; %s" % (hv, src)))
     return rows
+
+
+def steady_rows(k, dsp, pads, outs, mr):
+    """Steady-state rows (D-052). The kit reads an output after the settle time, thousands of samples after the last
+    pad change, so the outputs of a module with private words are judged only where they are the same from every
+    start state once the pads are constant. For each row: from the image's own private words and from 64 seeded
+    random private states, run three 2-sample steps with the row's pads on lab::v16 (sz unknown at entry) at the
+    card's MODE1. The last step's outputs must be identical from every start, equal in both halves, and equal to the
+    formula t3r7_model.steady (written from the C source). Any difference stops the build."""
+    import t3r7_model
+    n = len(pads)
+    priv = mr.priv(str(dsp), n)
+    nwords = int(mr.image(str(dsp), n).get("private", {}).get("words", 0)) if priv is not None else 0
+    rows = []
+    for line in T3ROWS().read_text().splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        m, tag, ins, hv = line.split("\t")
+        if m != k:
+            continue
+        ins = [int(x, 16) for x in ins.split(",")]
+        if len(ins) != n:
+            raise SystemExit("steady %s %s: %d inputs, module has %d pads" % (k, tag, len(ins), n))
+        rng = random.Random("t3r7:%s:%s" % (k, tag))
+        starts = [None] + [{priv + j: rng.getrandbits(32) for j in range(nwords)} for _ in range(64 if nwords else 0)]
+        seen = set()
+        for mem in starts:
+            for _ in range(3):
+                st, o, mem = mr.step(str(dsp), ins, MODE1_CARD, mem)
+                if st != "ok":
+                    raise SystemExit("steady %s %s: %s %s" % (k, tag, JUDGE, st))
+            if any(h[0] != h[1] for h in o):
+                raise SystemExit("steady %s %s: the two halves differ %s" % (k, tag, o))
+            seen.add(tuple(h[0] for h in o))
+        if len(seen) != 1:
+            raise SystemExit("steady %s %s: the outputs depend on the start state (%d outcomes)" % (k, tag, len(seen)))
+        got = seen.pop()
+        want = t3r7_model.steady(k, ins)
+        if got != want:
+            raise SystemExit("steady %s %s: %s %s, formula (t3r7_model) %s" % (k, tag, JUDGE, ["%08x" % w for w in got],
+                             ["%08x" % w for w in want]))
+        rows.append((tag, dict(zip([p["slot"] for p in pads], ["%08x" % v for v in ins])),
+                     dict(zip([v["slot"] for _, v in outs], ["%08x" % w for w in got])),
+                     "%s; steady state: %s at MODE1 %08x (65 start states) = formula" % (hv, JUDGE, MODE1_CARD)))
+    return rows
+
+
+XDSP_CONST = 0x5A0F3C96  # the word the kit sets on t7_cnt's pad; it must arrive unchanged on DSP 4
+
+
+def xdsp_plan(ex, mr, work):
+    """The cross-DSP step (D-052, module/SYNC-SLOTS.md): t7_cnt on DSP 3 (a sample counter and a constant), t7_rd on
+    DSP 4 (copies both). Checked here on lab::v16 at the card's MODE1: the counter adds 1 per sample in its own half
+    (I7) and wraps; the constant passes in both halves; the reader copies any two words in both halves."""
+    src = next(n for n, m in ex["modules"].items() if m.get("dsp") == 3 and m["kernel"] in XDSP)
+    dst = next(n for n, m in ex["modules"].items() if m.get("dsp") == 4 and m["kernel"] in XDSP)
+    ps, pd = KIT / "modules" / src, KIT / "modules" / dst
+    if ex["modules"][src]["numSyncOut"] != 2 or ex["modules"][dst]["numIn"] != 2 or ex["modules"][dst]["numSyncOut"] != 2:
+        raise SystemExit("xdsp: t7_cnt must have 2 outputs, t7_rd 2 inputs and 2 outputs")
+    priv = mr.priv(str(ps), 1)
+    for c0 in (0, 0x7FFFFFFE, 0xFFFFFFFE):
+        st, o, mem = mr.step(str(ps), [XDSP_CONST], MODE1_CARD, {priv: c0})
+        want = [[(c0 + 1) & 0xFFFFFFFF, (c0 + 2) & 0xFFFFFFFF], [XDSP_CONST, XDSP_CONST]]
+        if st != "ok" or o != want or mem[priv] != (c0 + 2) & 0xFFFFFFFF:
+            raise SystemExit("xdsp: t7_cnt from %08x on %s: %s %s, want %s" % (c0, JUDGE, st, o, want))
+    rng = random.Random("t3r7:xdsp")
+    for _ in range(16):
+        ins = [rng.getrandbits(32), rng.getrandbits(32)]
+        st, o = mr.run(str(pd), ins, MODE1_CARD)
+        if st != "ok" or o != [[ins[0]] * 2, [ins[1]] * 2]:
+            raise SystemExit("xdsp: t7_rd %s on %s: %s %s" % (ins, JUDGE, st, o))
+    return {"src": src, "dst": dst, "src_dsp": 3, "dst_dsp": 4, "const_pad": 0, "const": XDSP_CONST,
+            "wires": [[0, 0], [1, 1]], "trace": {"dst_out0": 0, "dst_out1": 1, "src_out0": 2}, "max_lag": 16,
+            "checked": "%s at MODE1 %08x: counter +1 per sample with wrap, constant both halves, reader copies" % (
+                JUDGE, MODE1_CARD)}
 
 
 def seq_rows(k, dsp, pads, outs, mr, mr10):
@@ -333,7 +430,7 @@ def main():
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
     mt = modules_tsv()
-    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
+    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049", "t3r7": "D-052"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
           "fork_pin": ({"commit": "unpinned (offline replay only)", "files": {}} if str(fork_tools) == "-" else
                        {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}})}
@@ -377,14 +474,20 @@ def main():
     if T3:
         sys.path.insert(0, str(root / "integration/studio_kit"))
         from v11run import ModuleRunner
-        mr = ModuleRunner(str(root), str(V11PROBE), str(work / "v11"))
-        lst = root / "integration/studio_kit" / T3DIR / "modules.txt"
+        mr = ModuleRunner(str(root), str(V11PROBE), str(work / "v11"), extra="UNK=100000" if V16 else "")
+        lst = Path(OVERRIDE_MODULES) if OVERRIDE_MODULES else root / "integration/studio_kit" / T3DIR / "modules.txt"
         # modules.txt: one module per line, optionally followed by "probe-ext" (assembled with lab-asm --probe-ext,
         # include/lab/PROBE-EXT.md, D-040; lab::v11 cannot run such a module, so its rows are record-only)
         lines = [l.split() for l in lst.read_text().splitlines() if l.strip()] if lst.exists() else \
             [[k] for k in ("t3_shift", "t3_bit", "t3_fd", "t3_fix")]
         PROBE_EXT.update(l[0] for l in lines if "probe-ext" in l[1:])
         STATEFUL.update(l[0] for l in lines if "stateful" in l[1:])
+        CONTRACT16.update(l[0] for l in lines if "contract16" in l[1:])
+        STEADY.update(l[0] for l in lines if "steady" in l[1:])
+        XDSP.update({l[0]: int(t[5:]) for l in lines for t in l[1:] if t.startswith("xdsp=")})
+        ASTAT.update({l[0]: [int(j) for j in t[6:].split(",")] for l in lines for t in l[1:] if t.startswith("astat=")})
+        if (CONTRACT16 or XDSP) and not V16:
+            raise SystemExit("contract16 / xdsp modules belong in a lab::v16 round (t3r7)")
         if T3DIR == "t3r6":  # SSFR rows: region labels and the MUS attribution order (t3r6_model.check_ssfr_rows)
             import t3r6_model
             tab = [l.split("\t") for l in T3ROWS().read_text().splitlines()
@@ -404,7 +507,8 @@ def main():
     else:
         kernels = [(k, mt[k][1], mt[k][2], mt[k][3]) for k in T2]
     for k, src, abip, trips in kernels:
-        (work / f"{k}.json").write_text(sh(labasm, *(["--probe-ext"] if k in PROBE_EXT else []), "--format", "obj", root / src))
+        (work / f"{k}.json").write_text(sh(labasm, *(["--probe-ext"] if k in PROBE_EXT else []),
+                                           *(["--contract", "16"] if k in CONTRACT16 else []), "--format", "obj", root / src))
         targs = [] if trips == "-" else sum((["--trip", t] for t in trips.split(",")), [])
         name = f"{k}.dsp" if T3 else f"lab_{k}.dsp"
         sh(py, "-B", root / "module/writer/write_kernel_module.py", work / f"{k}.json", root / abip, KIT / "modules" / name,
@@ -414,7 +518,11 @@ def main():
         slots = abi(root / abip)
         pads = sorted(facts["layout"]["inputs"].values(), key=lambda v: v["pad"])
         outs = sorted(facts["layout"]["outputs"].items(), key=lambda x: int(x[0][4:]))
-        if T3 and k in STATEFUL:
+        if T3 and k in XDSP:
+            rows = None
+        elif T3 and k in STEADY:
+            rows = steady_rows(k, KIT / "modules" / name, pads, outs, mr)
+        elif T3 and k in STATEFUL:
             rows = seq_rows(k, KIT / "modules" / name, pads, outs, mr, mr10)
         elif T3:
             rows = t3_rows(k, KIT / "modules" / name, pads, outs, mr)
@@ -428,15 +536,22 @@ def main():
         else:
             rows = oracle_rows(k, slots) or predicted_rows(k, slots, pr, rng)
             rows = rows[:4] + rows[4:][:: max(1, (len(rows) - 4) // (ROWS_PER - 4))][: ROWS_PER - 4]
-        ex["t2"][name] = [{"tag": t, "in": [int(ins[p["slot"]], 16) for p in pads],
-                           "out": None if o is None else [int(o[v["slot"]], 16) for _, v in outs], "source": srcn}
-                          for t, ins, o, srcn in rows]
+        if rows is not None:
+            ex["t2"][name] = [{"tag": t, "in": [int(ins[p["slot"]], 16) for p in pads],
+                               "out": None if o is None else [int(o[v["slot"]], 16) for _, v in outs], "source": srcn}
+                              for t, ins, o, srcn in rows]
         ex["modules"][name] = {"sha256": sha(KIT / "modules" / name), "kernel": k, "numIn": len(pads), "numSyncOut": len(outs),
                                "syncCycles": facts["syncCycles"], "pm_words": len(obj["words"]),
                                "dm_words": facts["sections"]["seg_mod"]["words"],
                                "exit_sites": [r["word"] for r in obj["relocs"] if r["symbol"] == "ret_sync"],
                                "title": f"Lab {k}", "pads": [p["slot"] for p in pads], "outputs": [v["slot"] for _, v in outs]}
-    if OVERRIDE_ROWS or OVERRIDE_MODEL:
+        if T3 and k in ASTAT:
+            ex["modules"][name]["astat_outputs"] = ASTAT[k]
+        if T3 and k in XDSP:
+            ex["modules"][name]["dsp"] = XDSP[k]
+    if T3 and XDSP:
+        ex["xdsp"] = xdsp_plan(ex, mr, work)
+    if OVERRIDE_ROWS or OVERRIDE_MODEL or OVERRIDE_MODULES:
         print("test override (LAB_KIT_TEST_*): rows checked, %d rows; no kit written" % sum(len(r) for r in ex["t2"].values()))
         sys.exit(3)
     (KIT / "expected.json").write_text(json.dumps(ex, indent=1, sort_keys=True) + "\n")

@@ -8,6 +8,8 @@ and then 1. It returns (status, [[half0, half1] per sync output in _out<j> order
 step(path, ins, mode1, mem) runs the same two samples starting from mem, the data memory a previous step left
 (None: the fresh image), and returns (status, outputs, mem). It carries a module's private words across calls,
 as a module that stays loaded keeps them (D-049, stateful sequences). mode1 None omits the MODE1 key (lab::v10).
+ModuleRunner(..., extra="UNK=100000") adds state keys to every run (D-052: with the v16 probe, sz unknown at entry,
+so a module that reads SZ before its own BTST stops with unsupported_state).
 """
 import json
 import os
@@ -18,10 +20,10 @@ RET, VAL = 0x8192, 0xD800
 
 
 class ModuleRunner:
-    def __init__(self, root, probe, work):
+    def __init__(self, root, probe, work, extra=""):
         sys.path.insert(0, os.path.join(root, "integration"))
         from g3v10 import Probe
-        self.root, self.work, self.pr, self.images = root, work, Probe(probe), {}
+        self.root, self.work, self.pr, self.images, self.extra = root, work, Probe(probe), {}, extra
 
     def image(self, path, nin):
         if path not in self.images:
@@ -47,8 +49,8 @@ class ModuleRunner:
         for i, v in enumerate(ins):
             dm[VAL + 2 * i] = dm[VAL + 2 * i + 1] = v
         for i7 in (0, 1):
-            t = ["pc=%x stop=%x max=200000%s I7=%x L7=0 pm:%x=000000000000 region:c000:dfff:rw"
-                 % (pm, RET, "" if mode1 is None else " MODE1=%08x" % mode1, i7, RET)]
+            t = ["pc=%x stop=%x max=200000%s I7=%x L7=0 pm:%x=000000000000 region:c000:dfff:rw%s"
+                 % (pm, RET, "" if mode1 is None else " MODE1=%08x" % mode1, i7, RET, " " + self.extra if self.extra else "")]
             t += ["pm:%x=%s" % (pm + a, w) for a, w in enumerate(img["seg_sync"]["words"])]
             t += ["dm:%x=%x" % (a, v) for a, v in dm.items()]
             head, kv = self.pr.state("run " + " ".join(t))

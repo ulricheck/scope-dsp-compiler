@@ -917,3 +917,25 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   (v15: 1249), t3r4 717 + 87 (v15: 804), t3r5 67, and the new round t3r6 (t6_ssfr, t6_ssfrv, t6_btst) 543 flags and
   42 values equal, both I7 halves agreeing on every compared flag; only (a) −1 × −1 does not run (expected).
   t3r6_facts.py asserts the HARDWARE-VALIDATION round 6 facts (mutation-checked); observed/t3r6-20261230-205816.tsv.
+
+**D-052 · 2026-12-31 · T3 round 7 kit (DRAFT): BTST + IF SZ on the card, DSP 3 → DSP 4 sync slot.**
+- Owner instruction: "yes, push main and continue" (after IR-SUBSET-V14); DSP 3 and DSP 4 authority (2026-12-30).
+  Draft only: built outside build-studio-kit/kit, not released until an independent review passes.
+- T3 step (DSP 3): sharc-kc `--contract 16` modules bitgate (13 rows) and trigmask (8), judged on steady-state
+  outputs: lab::v16 at MODE1 0x000014FC from 65 start states (image + 64 random private states, three 2-sample
+  steps) must give one outcome, equal halves, and equal t3r7_model.steady (written from the C sources). t7_sz
+  (hand-written; BTST R0 BY R1, IF SZ / IF NOT SZ, BTST BY 31 / BY 0): 12 rows with counts 0..31 judged, 7 with
+  counts 32, 63, 127, 128, −1, −128 and a 32 on another x recorded (R16-1 predicts sz = 1; written into the source).
+  t3_fix control, 2 rows. 35 judged, 7 recorded. lab::v16 runs with sz unknown at entry (UNK bit 20), so a module
+  reading SZ before its BTST stops the build.
+- xdsp step (DSP 3 and DSP 4, phrase "sharc-lab-verification01 DSP3 DSP4"): t7_cnt (sample counter + constant pad)
+  on DSP 3, t7_rd (copies 2 inputs) on DSP 4, wired 0→0, 1→1, then t7_rd's outputs and the counter to trace. Judged:
+  counter +1 per traced sample, the constant 0x5A0F3C96 in every sample and by peek in both halves of the DSP 3 slot
+  and DSP 4 output, one constant lag 0..16 (the latency; not predicted, HYP-X1 1–2 samples from the fork's notes).
+  Recorded: local words, slot addresses and the 32 words of DSP 3's sync block.
+- Kit rules: recorded rows of ASTAT outputs (modules.txt `astat=`) exclude 0x0D00000D from "halves agree" (round 6
+  defect); preflight prints the installed driver tools commit against the pin (round 6: 57f785d vs 739a2a6), and
+  DSP 4's state when the kit has an xdsp plan.
+- Tests: `integration.studio_kit.t3r7.rehearsal` (mock: lab::v16, sz unknown at entry, cross-DSP transfer once per
+  sample, lag 2) and `integration.studio_kit.t3r7.guards` (halves mask, driver line, 7 trace-rule cases, and 6
+  builder mutations: formula, sz rule, mask bit, a count-32 row judged, SZ read before BTST, SZ swapped in bitgate).

@@ -9,6 +9,11 @@ TRIAL-NOOP expectations. MOCK_MODE1=HEX8 (v11 probe only) sets the MODE1 modules
 outputs at their local word after connect (negative controls).
 A loaded module keeps the data memory it wrote (its private words) from one run to the next, and every `set`
 runs it for two samples, as the DSP keeps running while the kit sets pads one by one (D-049, stateful rows).
+Cross-DSP wiring (D-052): `connect` from a module output to a module input on another DSP points the input at the
+output's sync-block slot. `trace` then runs every loaded module sample by sample (DSPs in ascending order) and
+records each traced output word as written in that sample. A reader on another DSP sees the slot words as they were
+at the end of the previous sample (one transfer per word clock), so with I7 pairs the mock's lag is 2 samples. This
+is the mock's own choice, not a prediction of the card. MOCK_EXTRA adds probe state keys (e.g. UNK=100000).
 Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
 """
 import json
@@ -27,11 +32,13 @@ T0 = time.monotonic()
 CORRUPT = os.environ.get("MOCK_CORRUPT") == "1"
 TOLERANT = os.environ.get("MOCK_TOLERANT") == "1"  # T3: rows lab::v11 does not run leave outputs unchanged
 MODE1 = os.environ.get("MOCK_MODE1")  # with the v11 probe: the MODE1 every module runs with (T2b rehearsal)
+EXTRA = os.environ.get("MOCK_EXTRA", "")
+BLOCK = (0xC080, 0xC300)  # the sync blocks of all DSPs (module/SYNC-SLOTS.md)
 NULL, RET, FIRSTSYNC = 0xC514, 0x8192, 0xC406
 state = {"dsps": [{"dsp": d, "modules": 0, "cycles": 0, "budget": 1020, "pm_free": 5600, "dm_free": 6900}
                   for d in range(6)],
          "nodes": {"trace": {"id": "trace", "kind": "trace"}}, "next": 1, "pm": 0x8200, "dm": 0xC520,
-         "firstsync": RET, "valslot": 0xD800}
+         "firstsync": RET, "valslot": 0xD800, "clock": 0, "xb": {}, "trace": {}}
 
 
 def facts(path):
@@ -55,7 +62,7 @@ def image(n):
     return img
 
 
-def run_samples(n):
+def run_samples(n, i7s=(0, 1), xb=None):
     img = image(n)
     dm = {}
     pm = int(img["seg_sync"]["base"], 16)
@@ -63,12 +70,17 @@ def run_samples(n):
         dm[int(img["seg_mod"]["base"], 16) + j] = int(w, 16)
     dm.update(n.setdefault("mem", {}))  # what the module wrote in earlier runs (it stays loaded)
     for i, (slot, v) in n["values"].items():
-        dm[slot], dm[slot + 1] = v, v
+        if v is None:  # a cross-DSP input: the slot words as the last transfer brought them
+            dm[slot], dm[slot + 1] = (xb or state["xb"]).get(slot, 0), (xb or state["xb"]).get(slot + 1, 0)
+        else:
+            dm[slot], dm[slot + 1] = v, v
     dm[NULL], dm[NULL + 1] = 0, 0
-    for i7 in (0, 1):
+    for i7 in i7s:
         t = ["pc=%x stop=%x max=200000 I7=%x L7=0 pm:%x=000000000000 region:c000:dfff:rw" % (pm, RET, i7, RET)]
         if MODE1:
             t.append("MODE1=" + MODE1)
+        if EXTRA:
+            t.append(EXTRA)
         t += ["pm:%x=%s" % (pm + a, w) for a, w in enumerate(img["seg_sync"]["words"])]
         t += ["dm:%x=%x" % (a, v) for a, v in dm.items()]
         head, kv = PR.state("run " + " ".join(t))
@@ -80,6 +92,33 @@ def run_samples(n):
         n["mem"].update({a: v for a, v in w.items() if dm.get(a) != v})  # only words the module changed
         dm.update(w)
     return dm
+
+
+def modules():
+    return sorted((n for n in state["nodes"].values() if n["kind"] == "module"), key=lambda n: (n["dsp"], n["id"]))
+
+
+def simulate(count):
+    """Run every loaded module `count` samples (D-052 cross-DSP). Returns {trace input: [word per sample]}."""
+    rec = {ch: [] for ch in state["trace"]}
+    last = {}
+    for _ in range(count):
+        i7 = state["clock"] & 1
+        xb, nxt = dict(state["xb"]), dict(state["xb"])
+        for n in modules():
+            dm = run_samples(n, (i7,), xb)
+            last[n["id"]] = dm
+            img = image(n)
+            for j in range(len(img["outputs"])):
+                a = int(img["outputs"]["_out%d" % j], 16)
+                if BLOCK[0] <= a < BLOCK[1]:
+                    nxt[a], nxt[a + 1] = dm.get(a, 0), dm.get(a + 1, 0)
+        for ch, (nid, out) in state["trace"].items():
+            a = int(image(state["nodes"][nid])["outputs"]["_out%d" % out], 16)
+            rec[ch].append(last[nid].get(a + i7, 0) & 0xFFFFFFFF)
+        state["xb"] = nxt
+        state["clock"] += 1
+    return rec, last
 
 
 def handle(req):
@@ -118,11 +157,35 @@ def handle(req):
         state["firstsync"] = RET
         return {}
     if c in ("connect", "disconnect"):
-        if req.get("dst") != "trace":
-            raise RuntimeError("mock: only trace wiring")
-        if c == "connect" and os.environ.get("MOCK_NOMOVE") != "1":
+        dst, i = req.get("dst"), int(req["in"])
+        if dst != "trace":
+            dn = state["nodes"][dst]
+            if c == "disconnect":
+                dn["values"].pop(str(i), None)
+                return {}
+            sn, out = state["nodes"][req["src"]], int(req["out"])
+            if sn["dsp"] == dn["dsp"]:
+                raise RuntimeError("mock: only cross-DSP module wiring")
+            sn.setdefault("wired", set()).add(out)
+            dn["values"][str(i)] = (int(image(sn)["outputs"]["_out%d" % out], 16), None)
+            return {}
+        if c == "disconnect":
+            state["trace"].pop(i, None)
+            return {}
+        if os.environ.get("MOCK_NOMOVE") != "1":
             state["nodes"][req["src"]].setdefault("wired", set()).add(int(req["out"]))
+            state["trace"][i] = (req["src"], int(req["out"]))
         return {}
+    if c == "trace":
+        chans = [int(x) for x in req["in"]]
+        if req.get("since") is None:
+            return {"from": state["clock"], "to": state["clock"], "data": [None] * len(chans)}
+        start = state["clock"]
+        rec, _ = simulate(int(os.environ.get("MOCK_TRACE_SAMPLES", "96")))
+        import base64
+        import struct
+        return {"from": start, "to": state["clock"], "data": [
+            base64.b64encode(struct.pack("<%dI" % len(rec[ch]), *rec[ch])).decode() if ch in rec else None for ch in chans]}
     if c == "set":
         n = state["nodes"][req["id"]]
         i = int(req["in"])
@@ -151,7 +214,10 @@ def handle(req):
             return {"words": [{"dsp": n["dsp"], "addr": slot, "value": 0}]}
         addr, cnt = int(req["addr"]), int(req.get("count", 1))
         mods = [n for n in state["nodes"].values() if n["kind"] == "module" and n["dsp"] == int(req["dsp"])]
-        dm = run_samples(mods[-1]) if mods else {}
+        if any(v is None for n in modules() for _, v in n["values"].values()):  # cross-DSP wiring: run them all
+            dm = simulate(2)[1].get(mods[-1]["id"], {}) if mods else {}
+        else:
+            dm = run_samples(mods[-1]) if mods else {}
         return {"words": [{"dsp": int(req["dsp"]), "addr": addr + k,
                            "value": (dm.get(addr + k, 0) ^ (1 if CORRUPT else 0))} for k in range(cnt)]}
     raise RuntimeError("mock: unsupported command %s" % c)

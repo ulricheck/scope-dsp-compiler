@@ -1,0 +1,6 @@
+bitgate contract16 steady src=experimental/llvm-sharc/expected/v14/module/bitgate.s abi=experimental/llvm-sharc/abi/bitgate.abi
+t3_fix src=integration/studio_kit/t3r6/t3_fix.s abi=integration/studio_kit/t3r6/t3_fix.abi
+t7_cnt xdsp=3
+t7_rd xdsp=4
+t7_sz contract16
+trigmask contract16 steady src=experimental/llvm-sharc/expected/v14/module/trigmask.s abi=experimental/llvm-sharc/abi/trigmask.abi

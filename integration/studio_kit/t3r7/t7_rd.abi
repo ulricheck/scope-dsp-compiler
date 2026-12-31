@@ -1,0 +1,8 @@
+# SHARC Lab T3 round 7 cross-DSP reader (original, D-052): copies two inputs, on DSP 4.
+kernel t7_rd
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x0 sync_in  i32 0xC100
+slot 1 x1 sync_in  i32 0xC102
+slot 2 y0 sync_out i32 0xC104
+slot 3 y1 sync_out i32 0xC106

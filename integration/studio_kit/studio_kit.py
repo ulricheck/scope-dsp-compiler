@@ -10,12 +10,14 @@ process and, for the word comparison, imports it from the tools directory the op
   python3 studio_kit.py t1        --tools DIR [--dsp-dir DIR]     labnoop load/unload x3 on DSP 3
   python3 studio_kit.py t2        --tools DIR [--dsp-dir DIR]     kernel modules on DSP 3, outputs to trace only
   python3 studio_kit.py mode1     --tools DIR [--dsp-dir DIR]     T2b kits only: MODE1 read-back module on DSP 3
+  python3 studio_kit.py xdsp      --tools DIR [--dsp-dir DIR]     kits with a cross-DSP plan only (D-052): DSP 3 -> DSP 4
   python3 studio_kit.py cleanup   [--dsp-dir DIR]                 remove the kit's .dsp copies from the DSP dir
   python3 studio_kit.py restore                                   load_project of the saved baseline
   python3 studio_kit.py collect                                   results/ -> one tarball to bring back
 
 Every step writes into results/<step>-<time>/ (log.jsonl of every request and reply, summary.txt).
-t1, t2, mode1, cleanup and restore ask for the confirmation phrase "sharc-lab-verification01 DSP3".
+t1, t2, mode1, cleanup and restore ask for the confirmation phrase "sharc-lab-verification01 DSP3"; xdsp asks for
+"sharc-lab-verification01 DSP3 DSP4".
 See README.md for the procedure, the abort criteria and the restore procedure.
 """
 import argparse
@@ -34,6 +36,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 DSP = 3
 PHRASE = "sharc-lab-verification01 DSP3"
+PHRASE_X = "sharc-lab-verification01 DSP3 DSP4"  # the cross-DSP step (D-052): DSP 3 and DSP 4
+ASTAT_INHERITED = 0x0D00000D  # AZ, AN, AC and CACC bits (round 6): left by code before the module, may differ by half
 SOCK = os.environ.get("PULSARD_SOCKET", "/run/pulsard.sock")
 PM_HEAP = (0x8000, 0x9800)
 DM_HEAP = (0xC000, 0x10000)
@@ -88,11 +92,12 @@ def sha(path):
     return hashlib.sha256(open(path, "rb").read()).hexdigest()
 
 
-def confirm(run, what):
+def confirm(run, what, phrase=PHRASE):
     print("\nAbout to: %s\nType the confirmation phrase to continue (anything else aborts):" % what)
-    got = os.environ.get("SHARC_KIT_CONFIRM") if os.environ.get("SHARC_KIT_REHEARSAL") == "1" else input("> ")
-    run.event("confirm", what=what, ok=got == PHRASE)
-    if got != PHRASE:
+    env = "SHARC_KIT_CONFIRM" if phrase == PHRASE else "SHARC_KIT_CONFIRM_X"
+    got = os.environ.get(env) if os.environ.get("SHARC_KIT_REHEARSAL") == "1" else input("> ")
+    run.event("confirm", what=what, ok=got == phrase)
+    if got != phrase:
         run.say("aborted at confirmation: " + what)
         sys.exit(run.close() or 2)
 
@@ -120,9 +125,9 @@ class Daemon:
             raise DaemonError("%s: %s" % (r.get("cmd"), rep.get("error")))
         return rep
 
-    def dsp(self, st=None):
+    def dsp(self, st=None, n=DSP):
         st = st or self.req(cmd="status")
-        return next(d for d in st["dsps"] if d["dsp"] == DSP)
+        return next(d for d in st["dsps"] if d["dsp"] == n)
 
     def word(self, dsp, sym=None, addr=None):
         r = self.req(cmd="peek", dsp=dsp, **({"sym": sym} if sym else {"addr": addr}))
@@ -189,6 +194,50 @@ def relocate(coff, bases, ext):
     return out
 
 
+# ---------------------------------------------------------------- judging rules (pure, tested by t3r7_guards.py)
+def halves_differ(got, astat=()):
+    """Recorded rows: the two I7 halves of every output must agree. For an output that stores ASTAT (indices in
+    `astat`) the bits ASTAT_INHERITED are excluded: BTST and SSFR do not write them, so they keep what code before the
+    module left, which differs between the even and the odd sample (round 6). Every other bit stays strict."""
+    return any((g[0] ^ g[1]) & (~ASTAT_INHERITED if j in astat else 0xFFFFFFFF) for j, g in enumerate(got))
+
+
+def driver_line(git_head, pin):
+    """Preflight: the installed snd-pulsar tools commit against the kit's fork pin (round 6 ran on 57f785d while the
+    kit was pinned to 739a2a6; the results must say which driver produced them)."""
+    head = (git_head or "").split()[0] if git_head else ""
+    if not head or not all(c in "0123456789abcdef" for c in head):
+        return "installed driver tools commit: unknown (%s); kit pin %s" % ((git_head or "no git")[:80], pin[:7])
+    return "installed driver tools commit: %s; kit pin %s: %s" % (head[:12], pin[:7],
+                                                                  "same" if head.startswith(pin[:7]) else "DIFFERENT")
+
+
+def xdsp_judge(dst0, dst1, src0, const, max_lag):
+    """Cross-DSP traces (D-052), lists of 32-bit words of the same moments: dst0/dst1 = t7_rd's outputs on DSP 4,
+    src0 = t7_cnt's counter on DSP 3. Returns (failures, facts):
+    - the counter must add 1 per traced sample (mod 2^32): the trace sees every sample once;
+    - dst1 must equal `const` in every sample (the value crosses unchanged);
+    - one lag L in 0..max_lag must give dst0[t] == src0[t] - L for every t: the latency in samples, constant."""
+    fails, facts = [], {"samples": len(src0)}
+    if len(src0) < 64 or len(dst0) != len(src0) or len(dst1) != len(src0):
+        return ["trace too short or channels of different length (%d, %d, %d)" % (len(dst0), len(dst1), len(src0))], facts
+    steps = sorted({(b - a) & 0xFFFFFFFF for a, b in zip(src0, src0[1:])})
+    facts["counter_steps"] = steps[:8]
+    if steps != [1]:
+        fails.append("the DSP 3 counter does not add 1 per traced sample (steps %s)" % steps[:8])
+    bad = sum(w != const for w in dst1)
+    facts["const_bad"] = bad
+    if bad:
+        fails.append("DSP 4 copy of the constant differs in %d of %d samples" % (bad, len(dst1)))
+    lags = sorted({(s - d) & 0xFFFFFFFF for s, d in zip(src0, dst0)})
+    facts["lags"] = lags[:8]
+    if len(lags) != 1 or lags[0] > max_lag:
+        fails.append("no single latency in 0..%d samples (seen %s)" % (max_lag, lags[:8]))
+    else:
+        facts["latency"] = lags[0]
+    return fails, facts
+
+
 # ---------------------------------------------------------------- steps
 def expected():
     return json.load(open(os.path.join(HERE, "expected.json")))
@@ -238,6 +287,7 @@ def cmd_preflight(a):
     run.save("preflight.json", info)
     run.say("snd-pulsar tools: %s" % info["git_head"])
     pin = expected()["fork_pin"]
+    run.say(driver_line(info["git_head"], pin["commit"]))
     if not pin["files"]:
         run.say("this kit has no fork pin (built for offline replay only): do not run it on the card", fail=True)
     for f, h in pin["files"].items():
@@ -253,6 +303,12 @@ def cmd_preflight(a):
             d3["modules"], d3["cycles"], d3["budget"], d3["pm_free"], d3["dm_free"]))
         if d3["modules"]:
             run.say("DSP3 is not empty: t1/t2 refuse", fail=True)
+        if "xdsp" in expected():
+            d4 = d.dsp(st, 4)
+            run.say("DSP4: %d modules, cycles %d of %d, PM free %d, DM free %d" % (
+                d4["modules"], d4["cycles"], d4["budget"], d4["pm_free"], d4["dm_free"]))
+            if d4["modules"]:
+                run.say("DSP4 is not empty: xdsp refuses", fail=True)
         w1 = d.word(0, sym="wclk")
         time.sleep(0.3)
         w2 = d.word(0, sym="wclk")
@@ -470,7 +526,8 @@ def cmd_t2(a):
                     rec += 1
                     run.event("row", module=name, tag=r["tag"], inputs=r["in"], want=None, got=got, ok=None, source=r["source"])
                     run.say("%s %s: RECORD in %s got %s (%s)" % (name, r["tag"], ["%08x" % x for x in r["in"]],
-                            [["%08x" % y for y in g] for g in got], r["source"]), fail=any(g[0] != g[1] for g in got))
+                            [["%08x" % y for y in g] for g in got], r["source"]),
+                            fail=halves_differ(got, m.get("astat_outputs", ())))
                     continue
                 ok = all(g == [e, e] for g, e in zip(got, r["out"]))
                 good += ok
@@ -578,6 +635,112 @@ def cmd_mode1(a):
     return run.close()
 
 
+def cmd_xdsp(a):
+    """D-052: a DSP 3 output read by a module on DSP 4 through DSP 3's sync block (module/SYNC-SLOTS.md)."""
+    run = Run("xdsp")
+    if not check_kit(run):
+        return run.close()
+    ex = expected()
+    if "xdsp" not in ex:
+        run.say("this kit has no cross-DSP plan", fail=True)
+        return run.close()
+    x = ex["xdsp"]
+    s3, s4 = x["src_dsp"], x["dst_dsp"]
+    ms, md = ex["modules"][x["src"]], ex["modules"][x["dst"]]
+    d = Daemon(run)
+    st = d.req(cmd="status")
+    run.save("baseline-status.json", st)
+    proj = d.req(cmd="save_project")
+    run.save("baseline-project.json", proj)
+    shutil.copyfile(os.path.join(run.dir, "baseline-project.json"), os.path.join(HERE, "results", "baseline-project.json"))
+    base = {n: d.dsp(st, n) for n in (s3, s4)}
+    if any(b["modules"] for b in base.values()):
+        run.say("DSP%d or DSP%d is not empty: xdsp refuses" % (s3, s4), fail=True)
+        return run.close()
+    if not any(n["id"] == "trace" for n in st["nodes"]):
+        run.say("no trace node (driver without signal traces): the latency cannot be measured; not run", fail=True)
+        return run.close()
+    confirm(run, "copy %s and %s into %s, load %s on DSP %d and %s on DSP %d, wire DSP %d -> DSP %d and to trace" % (
+        x["src"], x["dst"], a.dsp_dir, x["src"], s3, x["dst"], s4, s3, s4), PHRASE_X)
+    install(run, a, [x["src"], x["dst"]])
+    ns = nd = None
+    traced, wired = [], []
+    try:
+        ns = d.req(cmd="load", file=x["src"], dsp=s3, name=ms["title"])["id"]
+        nd = d.req(cmd="load", file=x["dst"], dsp=s4, name=md["title"])["id"]
+        for n, m in ((s3, ms), (s4, md)):
+            got = d.dsp(None, n)["cycles"] - base[n]["cycles"]
+            run.say("DSP%d cycles +%d, expected +%d" % (n, got, m["syncCycles"]), fail=got != m["syncCycles"])
+        d.req(cmd="set", id=ns, value=x["const"], **{"in": x["const_pad"]})
+        local = [d.req(cmd="peek", id=ns, pad="so", index=o)["words"][0]["addr"] for o, _ in x["wires"]]
+        for o, i in x["wires"]:
+            d.req(cmd="connect", src=ns, out=o, dst=nd, **{"in": i})
+            wired.append(i)
+        slots = [d.req(cmd="peek", id=ns, pad="so", index=o)["words"][0]["addr"] for o, _ in x["wires"]]
+        run.event("xslots", local=local, slots=slots)
+        run.say("DSP%d outputs %s: local words %s, sync-block slots after connect %s" % (
+            s3, [o for o, _ in x["wires"]], ["0x%04x" % v for v in local], ["0x%04x" % v for v in slots]))
+        if any(sl == lo or sl % 2 for sl, lo in zip(slots, local)) or len(set(slots)) != len(slots):
+            run.say("outputs not moved to distinct even sync-block slots: not judged", fail=True)
+            raise DaemonError("no slots")
+        blk = [w["value"] & 0xFFFFFFFF for w in d.req(cmd="peek", dsp=s3, addr=0xC080 + 0x20 * s3, count=0x20)["words"]]
+        run.event("xblock", dsp=s3, base=0xC080 + 0x20 * s3, words=blk)
+        run.say("DSP%d sync block 0x%04x: %s (recorded)" % (s3, 0xC080 + 0x20 * s3, " ".join("%08x" % w for w in blk[:8])))
+        tr = x["trace"]
+        for src, out, ch in ((nd, 0, tr["dst_out0"]), (nd, 1, tr["dst_out1"]), (ns, 0, tr["src_out0"])):
+            d.req(cmd="connect", src=src, out=out, dst="trace", **{"in": ch})
+            traced.append(ch)
+        time.sleep(a.settle)
+        chans = [tr["dst_out0"], tr["dst_out1"], tr["src_out0"]]
+        pos = d.req(cmd="trace", **{"in": chans})["to"]
+        time.sleep(max(a.window, 0.0))
+        rep = d.req(cmd="trace", since=pos, **{"in": chans})
+        import base64
+        data = []
+        for raw in rep["data"]:
+            b = base64.b64decode(raw) if raw else b""
+            data.append(list(struct.unpack("<%dI" % (len(b) // 4), b)))
+        run.save("xdsp-trace.json", {"from": rep["from"], "to": rep["to"], "channels": chans, "data": data})
+        fails, facts = xdsp_judge(data[0], data[1], data[2], x["const"], x["max_lag"])
+        for f in fails:
+            run.say("xdsp: " + f, fail=True)
+        pk = [[w["value"] & 0xFFFFFFFF for w in d.req(cmd="peek", dsp=s3, addr=slots[1], count=2)["words"]]]
+        out1 = d.req(cmd="peek", id=nd, pad="so", index=1)["words"][0]["addr"]
+        pk.append([w["value"] & 0xFFFFFFFF for w in d.req(cmd="peek", dsp=s4, addr=out1, count=2)["words"]])
+        run.event("xpeek", words=pk, dst_out1=out1)
+        okc = all(p == [x["const"]] * 2 for p in pk)
+        run.say("constant 0x%08x: DSP%d slot %s, DSP%d output %s: %s" % (x["const"], s3, ["%08x" % v for v in pk[0]], s4,
+                ["%08x" % v for v in pk[1]], "equal" if okc else "DIFFERENT"), fail=not okc)
+        run.save("xdsp.json", {"slots": slots, "local": local, "facts": facts, "fails": fails, "peek": pk})
+        if not fails:
+            run.say("xdsp: %d samples traced, counter +1 per sample, constant equal in every sample, latency %d samples "
+                    "(DSP%d output -> DSP%d reader -> its output, both traced)" % (facts["samples"], facts["latency"], s3, s4))
+        if not alive(d):
+            run.say("wclk stopped: abort", fail=True)
+    except DaemonError as e:
+        run.say("xdsp: %s" % e, fail=True)
+    finally:
+        for ch in traced:
+            try:
+                d.req(cmd="disconnect", dst="trace", **{"in": ch})
+            except DaemonError as e:
+                run.say("disconnect trace %d: %s" % (ch, e), fail=True)
+        for i in wired:
+            try:
+                d.req(cmd="disconnect", dst=nd, **{"in": i})
+            except DaemonError as e:
+                run.say("disconnect DSP%d input %d: %s" % (s4, i, e), fail=True)
+        for nid in (nd, ns):
+            if nid:
+                d.req(cmd="unload", id=nid)
+    for n in (s3, s4):
+        s2 = d.dsp(None, n)
+        if any(s2[k] != base[n][k] for k in ("modules", "cycles")):
+            run.say("DSP%d not back to baseline after unload: run `restore`" % n, fail=True)
+    run.save("final-status.json", d.req(cmd="status"))
+    return run.close()
+
+
 def cmd_cleanup(a):
     run = Run("cleanup")
     confirm(run, "remove the kit's .dsp copies from %s" % a.dsp_dir)
@@ -612,18 +775,19 @@ def cmd_collect(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "t3", "mode1", "cleanup", "restore", "collect"))
+    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "cleanup", "restore", "collect"))
     ap.add_argument("--tools", help="snd-pulsar tools directory (pulsar_modules.py, pulsard.py)")
     ap.add_argument("--dsp-dir", default=os.environ.get("PULSAR_DSP_DIR"), help="pulsard's DSP directory (puls2os*.21k)")
     ap.add_argument("--wait", type=float, default=10.0, help="t1: seconds after load/unload")
     ap.add_argument("--settle", type=float, default=0.1, help="t2: seconds after setting inputs")
+    ap.add_argument("--window", type=float, default=0.2, help="xdsp: seconds of trace to judge")
     a = ap.parse_args()
-    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1") and not a.tools:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp") and not a.tools:
         ap.error("--tools is required")
-    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "cleanup") and not a.dsp_dir:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "cleanup") and not a.dsp_dir:
         ap.error("--dsp-dir (or PULSAR_DSP_DIR) is required")
     return {"preflight": cmd_preflight, "t0": cmd_t0, "t1": cmd_t1, "t2": cmd_t2, "t3": cmd_t2, "cleanup": cmd_cleanup,
-            "restore": cmd_restore, "collect": cmd_collect, "mode1": cmd_mode1}[a.step](a)
+            "restore": cmd_restore, "collect": cmd_collect, "mode1": cmd_mode1, "xdsp": cmd_xdsp}[a.step](a)
 
 
 if __name__ == "__main__":
