@@ -10,7 +10,7 @@ j=${LAB_JOBS:-4}
 EXT="${LAB_EXTERNAL:-$PWD/../sharc-lab-external}"
 export LAB_SNDPULSAR_DIR="${LAB_SNDPULSAR_DIR:-$EXT/module/snd-pulsar}"
 [[ -f $LAB_SNDPULSAR_DIR/tools/pulsar_modules.py ]] || { echo "LAB_SNDPULSAR_DIR not a snd-pulsar checkout"; exit 1; }
-export LAB_SNDPULSAR_FORK_DIR="${LAB_SNDPULSAR_FORK_DIR:-$EXT/studio/fork-739a2a6}"
+export LAB_SNDPULSAR_FORK_DIR="${LAB_SNDPULSAR_FORK_DIR:-$EXT/studio/fork-f13e583}"
 [[ -f $LAB_SNDPULSAR_FORK_DIR/tools/pulsar_modules.py ]] || { echo "LAB_SNDPULSAR_FORK_DIR not the fork checkout (D-032)"; exit 1; }
 # g21k route-2 build for research.g21k.probeext.fixture (D-040; runs asm21k in a --network none container).
 export LAB_G21K_BUILD="${LAB_G21K_BUILD:-$EXT/g21k/runall/build-m32}"

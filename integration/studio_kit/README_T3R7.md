@@ -30,9 +30,12 @@ The VCV developer reports (third party, 2026-12-31) that up to driver 57f785d th
 halves of a sync input in two messages. In their Pulses run 28 of 64 changes reached the part as new, old, new, one
 sample each, so parts that look for edges or keep a state saw an extra edge, while a later read-back looked right.
 They report a fix at f13e583 on their fork's `integration` branch (one message for both halves), and a run of it
-on their Pulsar II on 31 Dec: 64 changes, none doubled (third-party data, not seen by the lab). The kit pin 739a2a6
-issues two writes as well (`pulsar_modules.py`, `set_in_pad`, DOC-3P). Round 6 ran on 57f785d, and the studio PC
-still does. The kit pin is not moved; that is the owner's decision.
+on their Pulsar II on 31 Dec: 64 changes, none doubled (third-party data, not seen by the lab). The earlier pin
+739a2a6 issues two writes as well (`pulsar_modules.py`, `set_in_pad`, DOC-3P). Round 6 ran on 57f785d.
+
+**The kit pin is f13e583 (owner decision, 2026-12-31).** There a sync pad gets one "both" op (fork
+`tools/pulsar_modules.py:900`, `:902`), which `Board.set_both` sends in one transfer (`tools/pulsar_loader.py:507`).
+The studio PC still runs 57f785d, so the owner installs f13e583 first (see "Before the run").
 
 What this kit does about it:
 - **No judged row depends on how a `set` arrives.** bitgate and trigmask are judged on steady-state outputs only,
@@ -43,8 +46,8 @@ What this kit does about it:
   values with 50 ms between them, and reads the module's own change counter before and after. `excess` = changes −
   32: 0 if every set arrived whole, 2 for each set seen as new, old, new. Recorded only, never a failure.
 - **Preflight names the issue.** It prints the installed driver tools commit next to the pin. It adds "known issue:
-  set on a sync input writes the two halves in two messages" only for 57f785d and 739a2a6. For f13e583 it says the
-  tear is reported fixed, and for any other commit it warns about nothing.
+  set on a sync input writes the two halves in two messages" only for 57f785d and 739a2a6. For f13e583 it says that
+  set writes both halves at once, and for any other commit it warns about nothing.
 - **The same kit is right for a fixed driver.** No judged row depends on the tear, and t7_tear is recorded either
   way: excess 0 on a driver with the fix would be the lab's own observation of it.
 - **Offline check:** the guards rehearse the whole kit with a mock that tears every set (MOCK_TEAR=1). Every judged
@@ -78,9 +81,12 @@ What this kit does about it:
 - **t7_rd on DSP 4:** copies its two inputs to its two outputs.
 - **Wiring:** t7_cnt outputs 0 and 1 → t7_rd inputs 0 and 1. The driver gives each output a slot in DSP 3's sync
   block. Then t7_rd's outputs and t7_cnt's counter go to `trace` inputs 0, 1 and 2.
-- **Recorded:** the local words and the slot addresses of t7_cnt's outputs, and the 32 words of DSP 3's sync block
-  at 0xC080 + 0x20·3. Round 6 found its slots at 0xC144, not where the fork's code puts them, so these are facts
-  to record, not to judge.
+- **Recorded:** the local words and the slot addresses of t7_cnt's outputs, and the words of DSP 3's sync block.
+  At the pin a DSP's block starts at 0xC080 + sync_span·d (`tools/pulsar_modules.py:47`, `:405`), with sync_span
+  0x40 on a Pulsar II (`tools/pulsar_boards.py:30`; 28 cross-DSP outputs per DSP), and a slot is base − 4 + 2·count
+  with count 3 after boot (`:743`, `:406`). A fresh DSP 3 block therefore gives 0xC144 and 0xC146, which is where
+  round 6 found its slots on 57f785d. The kit reads sync_span from the installed tools, prints the slots it expects
+  next to the ones the driver gave, and records both. They are not judged.
 - **Judged, over 0.2 s of trace (about 8800 samples):**
   - the counter adds 1 per traced sample, so the trace sees every sample once;
   - DSP 4's copy of the constant equals 0x5A0F3C96 in every sample;
@@ -101,7 +107,24 @@ These properties are reviewed independently before the kit is released.
 - **Control flow:** trigmask has forward branches only. No module has a loop.
 - **No audio:** nothing is wired to an audio output. Outputs go to the `trace` node and to t7_rd only.
 
-Operator **sharc-lab-verification01**. The kit contains no snd-pulsar code, and nothing is compiled on the host.
+Operator **sharc-lab-verification01**. The kit contains no snd-pulsar code, and nothing is compiled on the host by
+the kit.
+
+## Before the run: install driver f13e583 on the studio PC (owner)
+
+The pin moves from 739a2a6 to f13e583, and the studio PC runs 57f785d. Between them the kernel module changed too
+(`pulsar_pcm.c`, `pulsar.h`, `pulsar_uapi.h`: 64 bridge channels instead of 16), so the tools alone are not enough.
+In the owner's snd-pulsar checkout on the studio PC:
+1. `git fetch` and `git checkout f13e583` (branch `integration`); `git log -1` must show f13e583.
+2. `sudo ./install.sh` (as before, with `--dsp-from PATH` if the DSP files are not in the default place). It
+   rebuilds and installs the kernel module through DKMS and copies the tools to `/usr/lib/snd-pulsar/tools`.
+3. Reboot, as `install.sh` asks, so the new kernel module and pulsard run. That also resets all DSPs.
+4. Check: `dkms status snd-pulsar` lists the new version as installed, and `pulsarctl.py status` answers.
+5. Run preflight with `--tools` pointing at the checkout's `tools/` (or `/usr/lib/snd-pulsar/tools`). It must say
+   `kit pin f13e583: same` (or, from the installed copy without git, "matches the fork pin" for every pinned file).
+
+If the PC cannot be moved to f13e583, do not run this kit: tell the lab, which will rebuild it for the installed
+driver.
 
 ## Steps
 

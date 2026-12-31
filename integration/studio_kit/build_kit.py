@@ -77,7 +77,8 @@ NOOP_SHA = "62fa515901b1f130625b2f0fdfd29d13a79d46840c388eb360fe9dc47bd85b38"
 T2 = ["gain_q31", "gain_f32", "attenuverter", "mixer2", "muladd", "clip_knee", "clip_knee_abs", "comp_knee",
       "decay_nest", "shaper2", "ms_width", "q31_pan", "iclamp", "quant", "bitcrush", "field12", "flagrot"]
 ROWS_PER = 8
-FORK_COMMIT = "739a2a6"  # studio PC tools (T2b preflight, 2026-12-28); was 6a1f116 under D-032
+FORK_COMMIT = "f13e583"  # owner decision 2026-12-31 (D-052, round 7): set writes both halves at once; was 739a2a6 (T2b
+# preflight, 2026-12-28) and 6a1f116 under D-032
 PIN_FILES = ("pulsar_modules.py", "sc_decode.py", "pulsar_boards.py", "pulsard.py", "pulsarctl.py", "sharc_dis.py")
 py = sys.executable
 
@@ -308,6 +309,7 @@ def steady_rows(k, dsp, pads, outs, mr):
     return rows
 
 
+SYNC_SPAN_PIN = 0x40  # fork f13e583 tools/pulsar_boards.py:30 (PULSAR2 sync_span); t3r7_guards checks the text
 XDSP_CONST = 0x5A0F3C96  # the word the kit sets on t7_cnt's pad; it must arrive unchanged on DSP 4
 
 
@@ -332,7 +334,13 @@ def xdsp_plan(ex, mr, work):
         st, o = mr.run(str(pd), ins, MODE1_CARD)
         if st != "ok" or o != [[ins[0]] * 2, [ins[1]] * 2]:
             raise SystemExit("xdsp: t7_rd %s on %s: %s %s" % (ins, JUDGE, st, o))
+    # Where the driver at the pin puts the slots (DOC-3P, fork f13e583): block of DSP d at COMM_BASE + sync_span * d
+    # (pulsar_modules.py:47, :405), sync_span 0x40 on a Pulsar II (pulsar_boards.py:30), slot = base - 4 + 2 * count
+    # with count 3 after boot (pulsar_modules.py:743, :406), so a fresh DSP 3 block gives 0xC144, 0xC146. Round 6 saw
+    # 0xC144 on 57f785d. Recorded against this, never judged (the kit's xdsp step reads the span from the tools).
+    span, base = SYNC_SPAN_PIN, 0xC080 + SYNC_SPAN_PIN * 3
     return {"src": src, "dst": dst, "src_dsp": 3, "dst_dsp": 4, "const_pad": 0, "const": XDSP_CONST,
+            "sync_span_pin": span, "block_base_pin": base, "expect_slots_pin": [base + 4, base + 6],
             "wires": [[0, 0], [1, 1]], "trace": {"dst_out0": 0, "dst_out1": 1, "src_out0": 2}, "max_lag": 16,
             "checked": "%s at MODE1 %08x: counter +1 per sample with wrap, constant both halves, reader copies" % (
                 JUDGE, MODE1_CARD)}
@@ -340,8 +348,9 @@ def xdsp_plan(ex, mr, work):
 
 def tear_plan(ex, mr):
     """The set-tear probe (D-052; third-party report: up to driver 57f785d `set` writes the two halves of a sync
-    input in two messages, and the fork's own code at the pin 739a2a6 issues two writes too, pulsar_modules.py
-    set_in_pad). t7_tear counts the samples whose input differs from the sample before. Checked on lab::v16: no
+    input in two messages, as the code at 739a2a6 does too, pulsar_modules.py set_in_pad). At the pin f13e583 a sync
+    pad gets one "both" op (pulsar_modules.py:900, :902) that set_both sends in one transfer (pulsar_loader.py:507),
+    so excess 0 is expected there; the row stays recorded. t7_tear counts the samples whose input differs from the sample before. Checked on lab::v16: no
     change keeps the count, a whole change adds exactly 1 (both halves), the count wraps. The kit sets 32 new values
     and records changes - 32: 0 if every set arrived whole, 2 for each set seen as new, old, new."""
     name = next(n for n, m in ex["modules"].items() if m.get("kernel") in TEAR)

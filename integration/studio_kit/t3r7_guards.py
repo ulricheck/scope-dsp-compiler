@@ -6,9 +6,11 @@ Part 1, the kit's pure judging functions (studio_kit.py, imported from the sourc
 - halves_differ: recorded rows; an ASTAT output may differ between halves in 0x0D00000D only, everything else is strict;
 - driver_line: preflight names the installed driver tools commit against the pin;
 - xdsp_judge: the cross-DSP trace rules (counter +1 per sample, constant, one constant lag).
-Part 2, build_kit.py --t3 ... t3r7 with mutated copies (test hooks LAB_KIT_TEST_ROWS / _MODEL_DIR / _MODULES; with
+Part 2, the fork text at the pin f13e583 that the kit's slot addresses and the tear fix rely on (read as text only).
+Part 3, build_kit.py --t3 ... t3r7 with mutated copies (test hooks LAB_KIT_TEST_ROWS / _MODEL_DIR / _MODULES; with
 them the builder never writes a kit). The unmutated copy must pass the row checks (status 3, "no kit written"); each
 mutation must stop with its own message.
+Part 4, a whole rehearsal with a mock that tears every set (MOCK_TEAR=1, as drivers 57f785d and 739a2a6 do).
 """
 import os
 import shutil
@@ -43,8 +45,11 @@ check("driver.different", "kit pin 739a2a6: DIFFERENT" in K.driver_line("57f785d
 check("driver.known_57f785d", "known issue: set on a sync input" in K.driver_line("57f785d1234 msg", "739a2a6"))
 check("driver.known_pin", "known issue" in K.driver_line("739a2a6f6a0c msg", "739a2a6"))
 check("driver.fixed", "known issue" not in K.driver_line("f13e5831234 msg", "739a2a6")
-      and "reported fixed" in K.driver_line("f13e5831234 msg", "739a2a6"))
+      and "both halves at once" in K.driver_line("f13e5831234 msg", "739a2a6"))
 check("driver.other_no_warning", "known issue" not in K.driver_line("0123456789ab msg", "739a2a6"))
+check("driver.pin_f13e583", K.driver_line("f13e5831234 msg", "f13e583").startswith(
+    "installed driver tools commit: f13e5831234; kit pin f13e583: same; set writes both halves at once"))
+check("driver.57f785d_vs_new_pin", "DIFFERENT; known issue" in K.driver_line("57f785d1234 msg", "f13e583"))
 check("tear.whole", K.tear_count(0xFFFFFFF0, 0x10, 32) == (32, 0))
 check("tear.torn", K.tear_count(100, 100 + 96, 32) == (96, 64))
 check("driver.unknown", "unknown" in K.driver_line("fatal: not a git repository", "739a2a6"))
@@ -64,10 +69,29 @@ check("xdsp.lag_too_big", any("single latency" in f for f in K.xdsp_judge([(s - 
                                                                            [C] * 400, src, C, 16)[0]))
 check("xdsp.short", bool(K.xdsp_judge(src[:10], [C] * 10, src[:10], C, 16)[0]))
 
-# ---------------------------------------------------------------- part 2: builder guards
+# ---------------------------------------------------------------- part 2: what the kit takes from the pin (fork text)
 if not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
     print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set (part 1: %d failures)" % fails)
     sys.exit(1 if fails else 77)
+import re  # noqa: E402
+
+PIN_TEXT = [  # (file, pattern, count): read as text only; the line numbers are cited in build_kit.py and studio_kit.py
+    ("pulsar_boards.py", r"^PULSAR2 = BoardType\(.*sync_span=0x40\)$", 1),
+    ("pulsar_modules.py", r"^COMM_BASE = 0xC080 ", 1),
+    ("pulsar_modules.py", r"self\.tcb_base = COMM_BASE \+ sync_span \* dspno$", 1),
+    ("pulsar_modules.py", r"self\.tcb_count = 3$", 1),
+    ("pulsar_modules.py", r"slot = self\.tcb_base - 4 \+ 2 \* self\.tcb_count$", 1),
+    ("pulsar_modules.py", r"def __init__\(self, os_path, dspno, dsp_dir=None, last=5, sync_span=0x20\):", 1),
+    ("pulsar_modules.py", r'ops\.append\(\("both" if pad\.sync else "set"', 2),
+    ("pulsar_loader.py", r"def set_both\(self, dsp, addr, val\):", 1),
+]
+for f, pat, n in PIN_TEXT:
+    got = len(re.findall(pat, open(os.path.join(fork, f), encoding="utf-8").read(), re.M))
+    check("pin.%s:%s" % (f, pat[:28]), got == n, "%d of %d" % (got, n))
+bk = open(os.path.join(here, "build_kit.py")).read()
+check("pin.build_kit_constants", 'FORK_COMMIT = "f13e583"' in bk and "SYNC_SPAN_PIN = 0x40" in bk)
+
+# ---------------------------------------------------------------- part 3: builder guards
 shutil.rmtree(work, ignore_errors=True)
 os.makedirs(work)
 rows = open(os.path.join(here, "t3r7/rows.tsv")).read()
@@ -119,7 +143,7 @@ for name, r, m, src_mut, want in CASES:
     ok = (p.returncode == 3) if name == "control" else (p.returncode not in (0, 3))
     ok = ok and want in last and not os.path.exists(os.path.join(d, "out", "sharc-lab-studio-kit-t3r7.tar.gz"))
     check("build." + name, ok, "rc %d: %s" % (p.returncode, last[:200]))
-# ---------------------------------------------------------------- part 3: a rehearsal where every set is torn (MOCK_TEAR=1)
+# ---------------------------------------------------------------- part 4: a rehearsal where every set is torn (MOCK_TEAR=1)
 p = subprocess.run([sys.executable, "-B", os.path.join(here, "rehearse.py"), root, labasm, encode, v10, fork,
                     os.path.join(work, "torn"), "--t3", v16, "t3r7"], env=dict(os.environ, MOCK_TEAR="1"),
                    capture_output=True, text=True)

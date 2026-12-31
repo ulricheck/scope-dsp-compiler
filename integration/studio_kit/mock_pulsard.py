@@ -15,7 +15,8 @@ records each traced output word as written in that sample. A reader on another D
 at the end of the previous sample (one transfer per word clock), so with I7 pairs the mock's lag is 2 samples. This
 is the mock's own choice, not a prediction of the card. MOCK_EXTRA adds probe state keys (e.g. UNK=100000).
 MOCK_TEAR=1 (D-052 guard): a `set` that changes a value first runs two samples with only the first half new, so a
-module reads new, old, new, as reported for driver 57f785d.
+module reads new, old, new, as reported for driver 57f785d. Without it a set arrives whole, as at the kit pin
+f13e583 (pulsar_modules.py:900, pulsar_loader.py:507). Slot addresses come from module/loader/link_image.py.
 Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
 """
 import json

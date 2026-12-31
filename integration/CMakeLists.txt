@@ -354,7 +354,7 @@ endif()
 
 # Studio kit (D-032): offline rehearsal of T0/T1/T2 against a mock pulsard; T0 uses the read-only clone of the
 # owner's snd-pulsar fork (LAB_SNDPULSAR_FORK_DIR = the checkout, as in module/) host-only. Skips (77) without it.
-set(LAB_SNDPULSAR_FORK_DIR "$ENV{LAB_SNDPULSAR_FORK_DIR}" CACHE PATH "snd-pulsar fork checkout (kit pin 739a2a6; loader files identical to 6a1f116)")
+set(LAB_SNDPULSAR_FORK_DIR "$ENV{LAB_SNDPULSAR_FORK_DIR}" CACHE PATH "snd-pulsar fork checkout (kit pin f13e583, D-052; earlier pins 739a2a6, 6a1f116)")
 set(_fork_tools "")
 if(LAB_SNDPULSAR_FORK_DIR)
   set(_fork_tools "${LAB_SNDPULSAR_FORK_DIR}/tools")

@@ -211,8 +211,9 @@ KNOWN_DRIVER_ISSUES = {
     "57f785d": "set on a sync input writes the two halves in two messages (reported: new, old, new)",
     "739a2a6": "set on a sync input writes the two halves in two messages (same set_in_pad code as 57f785d)",
 }
-KNOWN_DRIVER_FIXES = {
-    "f13e583": "set tear reported fixed (third party); the t7_tear row should show excess 0",
+KNOWN_DRIVER_FIXES = {  # fork f13e583: set_in_pad emits one "both" op for a sync pad (pulsar_modules.py:900, :902),
+    # sent by Board.set_both in one transfer (pulsar_loader.py:507)
+    "f13e583": "set writes both halves at once (the kit pin); the t7_tear row should show excess 0",
 }
 
 
@@ -343,6 +344,28 @@ def cmd_preflight(a):
     return run.close()
 
 
+def tools_sync_span(tools):
+    """Words between two DSPs' sync blocks in the installed tools: pulsar_boards.PULSAR2.sync_span (0x40 from fork
+    f13e583, pulsar_boards.py:30), or the older fixed 0x20 (TCB_SPAN) when the tools predate it."""
+    sys.dont_write_bytecode = True
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    try:
+        import pulsar_boards
+        return int(getattr(pulsar_boards.PULSAR2, "sync_span", 0x20))
+    except Exception:  # noqa: BLE001 (older tools: no board table)
+        return 0x20
+
+
+def span_kw(pm):
+    """PlutoDsp takes sync_span from f13e583 on (pulsar_modules.py:388); older tools do not."""
+    import inspect
+    if "sync_span" not in inspect.signature(pm.PlutoDsp.__init__).parameters:
+        return {}
+    import pulsar_boards
+    return {"last": pulsar_boards.PULSAR2.num_dsp - 1, "sync_span": pulsar_boards.PULSAR2.sync_span}
+
+
 def import_loader(tools):
     sys.dont_write_bytecode = True  # never write into the operator's snd-pulsar checkout
     sys.path.insert(0, tools)
@@ -367,7 +390,7 @@ def cmd_t0(a):
         if "outside allocated PM: 0" not in p.stdout:
             run.say("%s: branch-target check reports targets outside allocated PM" % name, fail=True)
         try:
-            d = pm.PlutoDsp(os.path.join(a.dsp_dir, "puls2os%d.21k" % DSP), DSP, a.dsp_dir)
+            d = pm.PlutoDsp(os.path.join(a.dsp_dir, "puls2os%d.21k" % DSP), DSP, a.dsp_dir, **span_kw(pm))
             mod, ops = d.load(path, allow_unresolved=True)
         except Exception as e:  # noqa: BLE001 (record whatever the installed loader says)
             run.say("%s: installed loader refused: %r" % (name, e), fail=True)
@@ -760,9 +783,15 @@ def cmd_xdsp(a):
         if any(sl == lo or sl % 2 for sl, lo in zip(slots, local)) or len(set(slots)) != len(slots):
             run.say("outputs not moved to distinct even sync-block slots: not judged", fail=True)
             raise DaemonError("no slots")
-        blk = [w["value"] & 0xFFFFFFFF for w in d.req(cmd="peek", dsp=s3, addr=0xC080 + 0x20 * s3, count=0x20)["words"]]
-        run.event("xblock", dsp=s3, base=0xC080 + 0x20 * s3, words=blk)
-        run.say("DSP%d sync block 0x%04x: %s (recorded)" % (s3, 0xC080 + 0x20 * s3, " ".join("%08x" % w for w in blk[:8])))
+        span = tools_sync_span(a.tools)
+        bbase = 0xC080 + span * s3
+        want = [bbase + 4 + 2 * k for k in range(len(slots))]
+        run.say("DSP%d slots %s, expected from the installed tools (sync_span 0x%x) %s, from the kit pin %s: %s (recorded)" % (
+            s3, ["0x%04x" % v for v in slots], span, ["0x%04x" % v for v in want],
+            ["0x%04x" % v for v in x.get("expect_slots_pin", [])], "as expected" if slots == want else "DIFFERENT"))
+        blk = [w["value"] & 0xFFFFFFFF for w in d.req(cmd="peek", dsp=s3, addr=bbase, count=min(span, 64))["words"]]
+        run.event("xblock", dsp=s3, base=bbase, span=span, words=blk)
+        run.say("DSP%d sync block 0x%04x: %s (recorded)" % (s3, bbase, " ".join("%08x" % w for w in blk[:8])))
         tr = x["trace"]
         for src, out, ch in ((nd, 0, tr["dst_out0"]), (nd, 1, tr["dst_out1"]), (ns, 0, tr["src_out0"])):
             d.req(cmd="connect", src=src, out=out, dst="trace", **{"in": ch})

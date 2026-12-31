@@ -946,5 +946,16 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   module's own change counter, excess = changes − 32 (0 whole, 2 per torn set). Preflight names the known issue for
   57f785d and 739a2a6. Mock MOCK_TEAR=1 tears every set; the guards rehearse with it: all 35 judged rows still
   equal, excess 64. Later the same day the VCV developer reported f13e583 on their Pulsar II: 64 changes, none
-  doubled (third party). The kit pin stays 739a2a6 (moving it is the owner's decision); preflight warns only for
-  57f785d and 739a2a6, notes f13e583 as reported fixed, and t7_tear stays recorded so it would show the fix.
+  doubled (third party). Preflight warns only for 57f785d and 739a2a6, and t7_tear stays recorded so it shows the
+  fix.
+- **Driver pin f13e583 (owner decision, same day; replaces 739a2a6).** build_kit FORK_COMMIT, g4p.sh and
+  build_studio_kit.sh defaults (studio/fork-f13e583), CMake cache comment. From the pin's text (DOC-3P, checked by
+  t3r7.guards): one "both" op per sync pad set (tools/pulsar_modules.py:900, :902) sent at once by Board.set_both
+  (tools/pulsar_loader.py:507), so the tear is gone at the pin; sync blocks 0x40 apart on a Pulsar II
+  (tools/pulsar_boards.py:30; block COMM_BASE + span·d, pulsar_modules.py:47, :405; slot base − 4 + 2·count,
+  :743), so DSP 3's first slots are 0xC144/0xC146 (round 6 saw 0xC144 on 57f785d). The kit reads the span from the
+  installed tools; t0 passes sync_span to PlutoDsp when the tools take it (pulsar_modules.py:388). The daemon
+  protocol the kit uses is unchanged (peek pulsard.py:1523, max 64 words :1546, an output read in its slot :1545;
+  trace :712). The kernel module changed (pulsar_pcm.c, 64 bridge channels), so README_T3R7 asks the owner to
+  install f13e583 with install.sh (DKMS) and reboot before the run. Earlier rounds' rehearsals pass with the
+  f13e583 checkout (t2, t3, t3r6, t3r7 run offline).
