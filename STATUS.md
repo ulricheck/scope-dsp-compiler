@@ -1678,3 +1678,8 @@ Merged through `integration/g2` into main at this commit.
   the daemon behind the kit's socket by SO_PEERCRED; dd741d3 also requires board pulsar2. Focused review: no blocking
   findings. New kit sha256 298d4f43f364d86ddbb3e757fb8082c2c022634d908c38ffa38d1aef6d0c5913, lab_commit dd741d3, gate
   726/726 Debug and Release, two builds byte-identical. Supersedes 187ed907….
+- **T3 round 7 run (2026-12-31 12:40, OBS):** preflight, T0, T3 and cleanup PASS on DSP 3, driver f13e583 verified on the
+  running Pulsar II pulsard (socket peer pid 931; the SCOPE SP daemon was noted, not checked). First card run of sharc-kc
+  `--contract 16` code: bitgate 13/13, trigmask 8/8 equal; t7_sz 12/12 judged; counts ≥ 32 and negative take SZ = 1 as
+  lab::v16 predicts (recorded); t3_fix 2/2; set tear excess 0 over 32 sets (fix confirmed by our own OBS). xdsp
+  (DSP 3 → DSP 4) not run yet. Details: HARDWARE-VALIDATION.md.

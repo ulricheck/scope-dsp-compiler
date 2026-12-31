@@ -509,3 +509,32 @@ writes the two halves of a value in two messages. In their Pulses run, 28 of 64 
 at f13e583 on their fork's `integration` branch (one message); on their Pulsar II on 2026-12-31, 64 changes, none doubled
 (their file pulsar2-pulses-repaired.txt, not seen by the lab). Lab kits must not judge edge or
 stateful rows across a `set` on 57f785d without detecting this pattern.
+
+## T3 round 7 (D-052), run 2026-12-31 12:40 (OBS)
+
+The owner ran kit sha256 298d4f43…, lab_commit dd741d3, on DSP 3 only, with preflight, T0, T3 and cleanup all PASS. The xdsp step (DSP 3 → DSP 4) was not run.
+
+**Driver**
+- pulsard pid 931 sits behind /run/pulsard.sock on board pulsar2 at 44.1 kHz. Its tools in /usr/local/lib/vos-cards/tools equal the pin f13e583 in all 8 files, the set fix is present, and it started after the install.
+- The checkout is at 99ea928, which changes only CHANGES.md after f13e583.
+- A second pulsard (pid 924) serves the SCOPE SP and was not checked.
+
+**T0:** all 8 modules dry-link and equal the kit's relocation, t7_rd on DSP 4's image included.
+
+**First card run of sharc-kc `--contract 16` code**
+- bitgate: 13/13 rows equal.
+- trigmask: 8/8 rows equal.
+- Both are judged on steady state against lab::v16 and the C formula. These are the first BTST + IF SZ / IF NOT SZ words on the card.
+
+**BTST with a register count (t7_sz)**
+- 12/12 judged rows (counts 0..31) are equal.
+- Counts 32, 63, 127, 128, −1 and −128 are recorded only. All give the SZ = 1 branch in every output and both halves, as lab::v16 predicts, which agrees with DOMAIN_V16 R16-1.
+
+**Control:** t3_fix 2/2 equal.
+
+**Set tear (t7_tear, recorded only)**
+- 32 sets reached the module as 32 changes, so the excess is 0 and no set was torn.
+- The counter ran from 1 to 0x21 in both halves.
+- This is the lab's own observation of the f13e583 fix. Round 6 drivers 57f785d and 739a2a6 are known to tear.
+
+**Slots:** DSP 3 outputs used slots 0xC144…0xC170, inside the f13e583 block (0xC144 + 2k, k < 28), reused in FIFO order across modules.
