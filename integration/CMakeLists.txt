@@ -293,6 +293,9 @@ if(TARGET lab_assembler AND TARGET lab_machine AND EXISTS "${PROJECT_SOURCE_DIR}
     add_executable(integration_v16probe v16probe.cpp)  # D-051 (lab::v16: machine, decoder, assembler lanes; real decoder)
     target_link_libraries(integration_v16probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
     target_compile_options(integration_v16probe PRIVATE -Wall -Wextra -Werror)
+    add_executable(integration_v17probe v17probe.cpp)  # D-053 (lab::v17: machine, decoder, assembler lanes; real decoder)
+    target_link_libraries(integration_v17probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+    target_compile_options(integration_v17probe PRIVATE -Wall -Wextra -Werror)
   endif()
   add_executable(integration_v10probe v10probe.cpp)
   target_link_libraries(integration_v10probe PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
@@ -630,6 +633,15 @@ if(TARGET integration_v16probe AND TARGET lab-asm)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r6_facts.py ${_obs}/t3r6-20261230-205816.tsv)
   set_tests_properties(integration.v16.ops integration.studio.t3r3.flags_v16 integration.studio.t3r4run.flags_v16
                        integration.studio.t3r5run.flags_v16 integration.studio.t3r6run.flags_v16 PROPERTIES TIMEOUT 900)
+endif()
+
+# Contract v0.17 (D-053): lab.v17ops.v1 through lab::v17 (MODE1 load, BIT SET / CLR MODE1, settling), the corpus words
+# through lab::v17::decode and encode, and the RND32 sequence guard through lab-asm --contract 17.
+if(TARGET integration_v17probe AND TARGET lab-asm)
+  add_test(NAME integration.v17.ops
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/g3v13.py ops --contract 17
+                   --root ${PROJECT_SOURCE_DIR} --probe $<TARGET_FILE:integration_v17probe> --lab-asm $<TARGET_FILE:lab-asm>)
+  set_tests_properties(integration.v17.ops PROPERTIES TIMEOUT 900)
 endif()
 
 # T3 round 7 (D-052): the facts of the card run, with a mutation check. No flags replay: no round 7 module stores ASTAT,

@@ -13,7 +13,7 @@ lab::v13::decode.
   asm   Every asm21k corpus row (g3v10 corpus_rows) and every probe_ext fixture word through `asmdec`: rows lab-asm
         accepts must give the asm21k word and decode under lab::v13 to an equal Instruction; rows it rejects must not
         decode, except words that are another valid encoding (the decoder reads bits; listed and counted).
-Usage: g3v13.py {ops|asm} --root ROOT --probe V13PROBE [--contract 14|15|16]
+Usage: g3v13.py {ops|asm} --root ROOT --probe V13PROBE [--contract 14|15|16|17] [--lab-asm LAB_ASM]
 
 --contract 14 (D-044, ops only): lab.v14ops.v1 (oracle/generate_v14.py, pinned hash) through lab::v14
 (integration/v14probe). Types and decode are v0.13's, so the row and program checks are unchanged.
@@ -23,6 +23,13 @@ Usage: g3v13.py {ops|asm} --root ROOT --probe V13PROBE [--contract 14|15|16]
 (integration/v16probe; decode is lab::v16::decode). Cond adds sz and not_sz, so a loop term outside Cond ("invalid")
 is sent as 9. The corpus `words` array is checked too (DOMAIN_V16 section 2): lab::v16::decode(word) must give the
 oracle's result and Instruction, and encode(that Instruction) must give the word back.
+--contract 17 (D-053, ops only): lab.v17ops.v1 (oracle/generate_v17.py, pinned hash) through lab::v17
+(integration/v17probe; decode is lab::v17::decode). Rows add `settling` in and `mode1_out` / `settling_out` out
+(null when the instruction fails: then the whole state must be unchanged); states add `mode1_settling` (probe token
+SET). The words array is checked as for v16. DOMAIN_V17 R17-5 (Q17-1 / Q17-2) cases are not in the corpus. With
+--lab-asm, the RND32 sequence guard also runs: a save / set / settle / body / restore / settle source assembled by
+`lab-asm --contract 17` must give the oracle's float probe (3fc00001 -> 3fc00002 -> 3fc00001) and save the entry
+MODE1; the same source without BIT SET, and with a float op in the settling slot, must be detected.
 """
 import argparse
 import hashlib
@@ -38,7 +45,9 @@ from g3v10 import LABELLED, corpus_rows  # noqa: E402
 OPS = {"13": ("generate_v13.py", 21065, 1024, "f4d9add1486376b5e89a9499ce9547e5a767063afd5ff522964b3cc5a0c3e302"),
        "14": ("generate_v14.py", 21414, 512, "d15957f8719e33dfbfa9b45f599aa165b7db8f1e0d0a4ed2ea68cc0c6736c2ff"),
        "15": ("generate_v15.py", 21515, 512, "be2d27d13209f6da4537cc846c96d8446664d0a13767a1b557f13789bc9a6d4c"),
-       "16": ("generate_v16.py", 21616, 512, "9269029f3e0c5ee92c1b0fce69dd1da03687153d3abf88bcf2bc0f88b43ad37d")}
+       "16": ("generate_v16.py", 21616, 512, "9269029f3e0c5ee92c1b0fce69dd1da03687153d3abf88bcf2bc0f88b43ad37d"),
+       "17": ("generate_v17.py", 21717, 512, "38e6dc3123f195b1c46d0cc8f97134187d8c1295a01bf1f563a525fe6babdeab")}
+V17 = False  # set by cmd_ops for --contract 17: the SET (mode1_settling) token in and out
 NAMES = "az av an ac as ai af mn mv mu mi aus avs aos ais mos mvs mus mis sv sz ss".split()
 CONDS = ["always", "eq", "ne", "lt", "ge", "le", "gt", "invalid"]  # "invalid": a term outside Cond (A13-5), sent as 7
 CONDS16 = ["always", "eq", "ne", "lt", "ge", "le", "gt", "sz", "not_sz", "invalid"]  # v0.16: "invalid" sent as 9
@@ -88,6 +97,8 @@ def ins_tokens(row):
 
 def row_state_tokens(row):
     t = ["MODE1=" + row["mode1"], "st=" + row["status_in"]]
+    if V17:
+        t.append("SET=%d" % int(bool(row["settling"])))
     t += [f"{k}={v}" for k, v in row["in"].items() if k != "unknown"]
     u = mask(row["in"].get("unknown"))
     if u:
@@ -115,6 +126,13 @@ def check_row(pr, row):
             want["dm:%x" % int(a, 16)] = int(v, 16)
         want["st"] = int(row["status_out"], 16)
         want["UNK"] = mask((row.get("result") or {}).get("unknown"))
+    if V17:
+        want["SET"] = int(bool(row["settling"]))  # the "before" dump ran a nop, which clears the flag
+    if V17 and row["status"] == "ok":
+        if row.get("mode1_out") is not None:
+            want["MODE1"] = int(row["mode1_out"], 16)
+        if row.get("settling_out") is not None:
+            want["SET"] = int(bool(row["settling_out"]))
     norm = lambda d: {k: v for k, v in d.items() if not ((k.startswith("X") or k == "UNK") and v == 0)}  # noqa: E731
     want, after = norm(want), norm(after)
     if after != want:
@@ -124,6 +142,8 @@ def check_row(pr, row):
 
 def machine_tokens(s):
     t = ["MODE1=" + s["mode1"], "st=" + s["status"], "pc=" + s["pc"], "SL=%x" % s["slots"], "TG=" + s["target"]]
+    if V17:
+        t.append("SET=%d" % int(bool(s["mode1_settling"])))
     t += [f"R{k}={v}" for k, v in enumerate(s["r"])] + [f"X{k}={v}" for k, v in enumerate(s["x"])]
     u = mask(s.get("unknown"))
     if u:
@@ -143,6 +163,8 @@ def expect_machine(s):
     """The oracle state_out in the probe's dump form."""
     w = {"st": int(s["status"], 16), "MODE1": int(s["mode1"], 16), "UNK": mask(s.get("unknown")),
          "SL": s["slots"], "TG": int(s["target"], 16)}
+    if V17:
+        w["SET"] = int(bool(s["mode1_settling"]))
     for k, v in s["dag"].items():
         w[k] = int(v, 16)
     for k, v in enumerate(s["r"]):
@@ -206,10 +228,52 @@ def check_words(pr, words):
     return bad
 
 
+RND32_SEQ = """F8 = F2 * F3;
+DM(0xC100) = MODE1;
+BIT SET MODE1 0x00010000;
+NOP;
+F9 = F2 * F3;
+MODE1 = DM(0xC100);
+NOP;
+F10 = F2 * F3;
+"""
+
+
+def rnd32_guard(pr, lab_asm):
+    """DOMAIN_V17 section 4 through lab-asm --contract 17, the real decoder and lab::v17::run (D-053)."""
+    def words(src):
+        p = subprocess.run([lab_asm, "--contract", "17", "--format", "words", "-"], input=src, capture_output=True,
+                           text=True, timeout=60)
+        if p.returncode:
+            fail(f"rnd32 guard: lab-asm --contract 17 refused the source: {p.stderr.strip()}")
+        return p.stdout.split()
+
+    def run(src):
+        w = words(src)
+        toks = ["MODE1=000014fc", "SET=0", "st=0", "pc=9000", "SL=0", "TG=0", "R2=3f800001", "R3=3fc00000",
+                "region:c000:cfff:rw"] + [f"pm:{0x9000 + k:x}={x}" for k, x in enumerate(w)]
+        head, after = pr.state(f"run stop={0x9000 + len(w):x} max=64 " + " ".join(toks))
+        return head, after
+    head, m = run(RND32_SEQ)
+    got = (head["S"], m["R8"], m["R9"], m["R10"], m.get("dm:c100"), m["MODE1"], m["SET"])
+    want = ("ok", 0x3fc00001, 0x3fc00002, 0x3fc00001, 0x14fc, 0x14fc, 0)
+    if got != want:
+        fail(f"rnd32 guard: {got} != {want}")
+    head, m = run(RND32_SEQ.replace("BIT SET MODE1 0x00010000;\n", "NOP;\n"))
+    if head["S"] != "ok" or m["R9"] != 0x3fc00001:
+        fail("rnd32 guard: the body without BIT SET was not distinguished (R9 %x)" % m["R9"])
+    head, m = run(RND32_SEQ.replace("BIT SET MODE1 0x00010000;\nNOP;\n", "BIT SET MODE1 0x00010000;\n"))
+    if head["S"] != "unsupported_state":
+        fail(f"rnd32 guard: a float op in the settling slot gave {head['S']}, not unsupported_state")
+    print("rnd32 guard: 3fc00001 -> 3fc00002 -> 3fc00001, save word 000014fc, MODE1 000014fc after; "
+          "no-switch and settling-slot controls detected PASS")
+
+
 def cmd_ops(a):
-    global CONDS
-    if a.contract == "16":
+    global CONDS, V17
+    if a.contract in ("16", "17"):
         CONDS = CONDS16
+    V17 = a.contract == "17"
     gen, seed, count, pin = OPS[a.contract]
     raw = subprocess.run([sys.executable, "-I", "-B", str(Path(a.root) / "oracle" / gen), "--seed", str(seed),
                           "--count", str(count)], capture_output=True, check=True).stdout
@@ -257,6 +321,10 @@ def cmd_ops(a):
         if run_program(pr, lp, override_out=c) is None:
             fail("negative control: a flipped loop `ending` was not detected")
     wbad = check_words(pr, d["words"]) if "words" in d else 0
+    if V17 and a.lab_asm:
+        rnd32_guard(pr, a.lab_asm)
+    elif V17:
+        fail("--contract 17 needs --lab-asm for the RND32 sequence guard")
     if "words" in d:
         print(f"words: {len(d['words'])} checked ({sum(w['decode'] == 'ok' for w in d['words'])} ok), {wbad} differ")
     if unenc:
@@ -264,8 +332,15 @@ def cmd_ops(a):
               + ", ".join(sorted(set(unenc))[:12]))
     if bad or pbad or wbad:
         fail(f"ops: {bad} rows, {pbad} programs and {wbad} words differ")
-    if len(unenc) > 30:
-        fail(f"too many unencodable programs ({len(unenc)})")
+    # v0.16: 24 carried from v15 plus 2 Z:do_until. v0.17 adds the K programs whose instruction has a field or
+    # register error by design (K:order:*, K:safe_err: R17-1 error order), which no encoder can write.
+    bound = 40 if V17 else 30
+    if len(unenc) > bound:
+        fail(f"too many unencodable programs ({len(unenc)} > {bound})")
+    if V17:
+        odd = sorted({t for t in unenc if t.startswith("K:") and not t.startswith(("K:order:", "K:safe_err"))})
+        if odd:
+            fail("unencodable v0.17 programs outside K:order / K:safe_err: " + ", ".join(odd))
     print("ops:", len(d["rows"]), "rows", json.dumps(counts), "|", len(d["programs"]) - len(unenc), "programs run",
           json.dumps(pcounts), f"unencodable {len(unenc)}", "PASS")
 
@@ -317,7 +392,8 @@ def main():
     ap.add_argument("cmd", choices=("ops", "asm"))
     ap.add_argument("--root", required=True)
     ap.add_argument("--probe", required=True)
-    ap.add_argument("--contract", choices=("13", "14", "15", "16"), default="13")
+    ap.add_argument("--contract", choices=("13", "14", "15", "16", "17"), default="13")
+    ap.add_argument("--lab-asm", help="lab-asm executable (--contract 17: the RND32 sequence guard)")
     a = ap.parse_args()
     (cmd_ops if a.cmd == "ops" else cmd_asm)(a)
     return 0
