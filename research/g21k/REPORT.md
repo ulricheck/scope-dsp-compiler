@@ -813,6 +813,33 @@ no link); table `fixtures/v16_sz_words.tsv`.
 - Controls: each IF EQ/NE/NOT SV word differs from its SZ twin in bits 37:33 only (EQ 0x00, NE 0x10, NOT SV 0x17).
 - Not shown: when sz is set or cleared at run time (DOMAIN_V16 s.2: known only after BTST); that is hardware.
 
+## Contract v0.17 MODE1 load and BIT SET/CLR MODE1 (D-053, DOMAIN_V17 s.1): asm21k OBS words (OBS/TEST/DOC, 2026-12-31)
+
+Sources: 33 original one-line probes `fixtures/v17mode1/*.s` written by `build/gen_v17mode1.py` (10 pos contract
+forms, 12 enc other masks, 3 ref v0.11 stores, 8 neg out-of-scope forms). Repro `build/assemble_v17mode1.sh`
+(route 2, `--network none`, no link); table `fixtures/v17_mode1_words.tsv`.
+
+- **All 33 assembled verbatim, 0 warnings, 0 relocations; 33/33 equal the lane's TR-only encoder** (`tr_check.py`).
+- `MODE1 = DM(<addr32>);` is Type 14 with G 0, D 0 (read), UREG 0x7B: `107b` followed by the 32-bit address
+  (`MODE1 = DM(0xC106);` `107b0000c106`, `0x0` `107b00000000`, `0xFFFFFFFF` `107bffffffff`).
+- `BIT SET MODE1 <m>;` = `140b` followed by m, `BIT CLR MODE1 <m>;` = `142b` followed by m, for every mask tried
+  (0, 1, 0x1000, 0x14FC, 0x10000, 0x80000000, 0xA5A5A5A5, 0x5A5A5A5A, 0xFFFFFFFF; the spelling `0x10000` gives the
+  same word as `0x00010000`). The encoding does not depend on the mask.
+- **Type 18 fields (TR pp. A-71/A-72, rendered page):** 47:45 000, 44:40 10100, BOP 39:37, bit 36 an unlabelled
+  blank field, SREG 35:32, DATA 31:0. asm21k writes `bop << 5 | sreg & 0xF` into bits 39:32
+  (`asm/assemble.c` `instr_type20`), so bit 36 is always 0, as the TR figure has it.
+- **BOP (TR p. A-19):** Set 000, Clear 001, Toggle 010, Test 100, XOR 101. asm21k uses the same codes
+  (`140b`, `142b`, `144b`, `148b`, `14ab` for MODE1).
+- **SREG for MODE1 = 0xB** (MODE2 = 0xA). TR p. A-19 gives SREG as "0–15 (see Universal Register Codes on page
+  A-24)"; the system registers are column 0111 of Table A-9 (p. A-26), where MODE1 is row 1011, so SREG is the
+  low nibble of the MODE1 UREG 0x7B. The TR does not state this nibble rule in words: it is the reading the 4-bit
+  field and the A-24 reference allow, and asm21k agrees with it (also for ASTAT 0xC and STKY 0xE, R1 fixtures).
+- Neg fixtures (the decoder must answer `unsupported`): `BIT TGL MODE1 0x00010000;` `144b00010000`,
+  `BIT TST …` `148b00010000`, `BIT XOR …` `14ab00010000`, `BIT SET MODE2 …` `140a00010000`, `BIT CLR MODE2 …`
+  `142a00010000`, `MODE1 = DM(0xC106, I7);` `ae7b0000c106` (Type 15), `MODE1 = 0x00010000;` `0f7b00010000`
+  (Type 17), `MODE1 = PM(0xC106);` `127b0000c106` (Type 14, G 1).
+- Not shown: the effect latency of a MODE1 write and the rounding it selects (DOMAIN_V17 s.3, HV-rnd32-*).
+
 ## Remaining uncertainty
 
 - Everything rests on A-1 and A-4 (ISA-COMPATIBILITY, last section).
