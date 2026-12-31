@@ -1071,4 +1071,5 @@ order:
    today.
 2. Table lookup with a computed position. This needs initialised constant data in the module writer, beyond
    V15's switch-back.
-3. A numbered release for their build pipeline. Owner decision pending.
+3. A numbered release for their build pipeline. The owner decided (2026-12-31): tag `v0.1.0` on main after round 8
+   confirms the RND32 switch on the card.
