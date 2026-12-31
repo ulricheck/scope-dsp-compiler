@@ -64,9 +64,12 @@ What this kit does about it:
     because btime is whole seconds). On this failure it prints the process start time and the newest file's mtime,
     so clock skew can be told from a missing restart.
 
-  If the socket does not answer or its process is not such a pulsard, it says "driver not verified" and why. It
-  says "is not the kit pin f13e583" only when it compared the files and they differ. T3 and xdsp run the same check
-  and refuse if it fails.
+  If the socket does not answer or its process is not such a pulsard, it says "driver not verified" and why (a
+  pinned file that is missing: "pinned file missing: <name>"). It says "is not the kit pin f13e583" only when it
+  compared the files and they differ. Preflight also prints the board and the socket, and fails unless the board
+  is `pulsar2`: a `PULSARD_SOCKET` pointing at another card's daemon (for example `/run/pulsard-scope.sock` kept by
+  `sudo -E`) would reach that card's DSP 3 and DSP 4. T3 and xdsp run both checks and refuse before the
+  confirmation phrase if either fails.
 - **The same kit is right for a fixed driver.** No judged row depends on the tear, and t7_tear is recorded either
   way: excess 0 on a driver with the fix would be the lab's own observation of it. The fork's own CHANGES.md at
   f13e583 still lists the fix as "Not yet on a card" (simulated in `tests/test_both_halves.py`); the VCV

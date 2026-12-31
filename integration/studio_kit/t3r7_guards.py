@@ -95,6 +95,16 @@ check("slots.odd_or_same", not K.slots_in_block([0xC145], 0xC140, 28) and not K.
 check("slots.end", K.slots_in_block([0xC17A], 0xC140, 28) and not K.slots_in_block([0xC17C], 0xC140, 28))
 check("slots.header", not K.slots_in_block([0xC142], 0xC140, 28))
 
+# the card check (D-052 review of fef4f8b): Pulsar II only; mock only in a rehearsal
+check("board.pulsar2", K.board_check("pulsar2") is None)
+check("board.scope_fails", "reports board 'scope', not 'pulsar2'" in (K.board_check("scope") or ""))
+check("board.none_fails", K.board_check(None) is not None)
+os.environ.pop("SHARC_KIT_REHEARSAL", None)
+check("board.mock_outside_rehearsal_fails", K.board_check("mock") is not None)
+os.environ["SHARC_KIT_REHEARSAL"] = "1"
+check("board.mock_in_rehearsal", K.board_check("mock") is None and K.board_check("scope") is not None)
+os.environ.pop("SHARC_KIT_REHEARSAL")
+
 # the rehearsal hooks: only against the mock daemon
 os.environ["SHARC_KIT_REHEARSAL"] = "1"
 check("rehearsal.mock_only", K.rehearsal("mock") and not K.rehearsal("Pulsar II") and not K.rehearsal(None))
@@ -191,7 +201,7 @@ ts = tools_tree("scope", edit=("pulsar_loader.py", b"def set_both(", b"def set_t
 two = [(924, ["/usr/bin/python3", "-I", os.path.join(ts, "pulsard.py"), "--socket", "/run/pulsard-scope.sock"], None, 0),
        (931, ["python3", "-I", os.path.join(tt, "pulsard.py"), "--resource", "r"], None, 0)]
 f, x = dc("two_peer_right", two, 931)
-check("b1.two_pulsards_peer_right", not f and x["others"] == [{"pid": 924, "script": os.path.join(ts, "pulsard.py")}],
+check("b1.two_pulsards_peer_right", not f and x["pid"] == 931 and x["others"] == [{"pid": 924, "script": os.path.join(ts, "pulsard.py")}],
       str(f))
 f, x = dc("two_peer_scope", two, 924)
 check("b1.peer_scope_wrong_hash", any("pid 924" in m and "differ from the kit pin in pulsar_loader.py" in m for m in f)
@@ -245,8 +255,10 @@ t3 = tools_tree("old_modules", edit=("pulsar_modules.py", b'"both" if pad.sync',
 f, _ = dc("old_modules", [(9, ["python3", os.path.join(t3, "pulsard.py")], None, 0)], 9)
 check("b1.no_both_op", any("both_op" in m for m in f) and any("pulsar_modules.py" in m for m in f), str(f))
 t4 = tools_tree("missing_delay", drop="pulsar_delay.py")
-f, _ = dc("missing_delay", [(9, ["python3", os.path.join(t4, "pulsard.py")], None, 0)], 9)
-check("b1.missing_file", any("pulsar_delay.py" in m for m in f), str(f))
+f, x = dc("missing_delay", [(9, ["python3", os.path.join(t4, "pulsard.py")], None, 0)], 9)
+check("b1.missing_file", any(m.startswith("pinned file missing: pulsar_delay.py") for m in f) and x["differ"] == []
+      and K.driver_verdict(f, x, "f13e583").startswith("driver not verified: pinned file missing: pulsar_delay.py"),
+      str(f))
 f, _ = dc("stale", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)], 9, btime=now - 3600)
 check("b1.started_before_install", any("started before its tools were installed" in m for m in f), str(f))
 newest = max(os.path.getmtime(os.path.join(tt, n)) for n in PINF)

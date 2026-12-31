@@ -363,10 +363,14 @@ def driver_check(procs, pin_files, peer, peer_err=None, sock=None):
     if not p["script"]:
         return ["pulsard (pid %d) runs a relative pulsard.py whose directory cannot be read" % p["pid"]], facts
     tools = os.path.dirname(p["script"])
-    facts["tools"] = tools
+    facts["tools"], facts["pid"] = tools, p["pid"]
     got = {f: file_sha(os.path.join(tools, f)) for f in pin_files}
     facts["files"] = got
-    diff = sorted(f for f, h in pin_files.items() if got[f] != h)
+    missing = sorted(f for f in pin_files if got[f] is None)
+    facts["missing"] = missing
+    if missing:
+        fails.append("pinned file missing: %s (in %s, pulsard pid %d)" % (", ".join(missing), tools, p["pid"]))
+    diff = sorted(f for f, h in pin_files.items() if got[f] is not None and got[f] != h)
     facts["differ"] = diff
     if diff:
         fails.append("the tools of pulsard pid %d (%s) differ from the kit pin in %s" % (p["pid"], tools, ", ".join(diff)))
@@ -396,6 +400,18 @@ def driver_check(procs, pin_files, peer, peer_err=None, sock=None):
     return fails, facts
 
 
+CARD_BOARD = "pulsar2"  # pulsard status "board" = BoardType.name (fork f13e583 pulsard.py:441, pulsar_boards.py:30)
+
+
+def board_check(board):
+    """The kit targets the Pulsar II only: a second card's pulsard (e.g. the SCOPE SP's, board "scope", reached by a
+    PULSARD_SOCKET pointing at /run/pulsard-scope.sock) has its own DSP 3 and DSP 4. Returns None if the board is
+    "pulsar2", or "mock" in a rehearsal against the mock; otherwise the reason to refuse."""
+    if board == CARD_BOARD or (board == "mock" and rehearsal(board)):
+        return None
+    return "the daemon on %s reports board %r, not %r: this kit runs on the Pulsar II only" % (SOCK, board, CARD_BOARD)
+
+
 def driver_verdict(fails, facts, pin):
     """The follow-up line of preflight, t3 and xdsp. "is not the kit pin" only when pinned files were compared and
     differ; otherwise why the driver could not be verified."""
@@ -422,7 +438,7 @@ def running_driver(run, a, board):
         run.say("running driver: " + f, fail=True)
     if not fails:
         run.say("running driver: pulsard pid %d behind %s, tools %s equal the kit pin %s (%d files), set fix present, "
-                "started after the install" % (peer, SOCK, facts["tools"], ex["fork_pin"]["commit"][:7],
+                "started after the install" % (facts["pid"], SOCK, facts["tools"], ex["fork_pin"]["commit"][:7],
                                                len(facts["files"])))
     return driver_verdict(fails, facts, ex["fork_pin"]["commit"])
 
@@ -552,7 +568,9 @@ def cmd_preflight(a):
         st = d.req(cmd="status")
         board = st.get("board")
         run.save("status.json", st)
-        run.say("pulsard: board %s, rate %s" % (st.get("board"), st.get("rate")))
+        run.say("pulsard: board %s, rate %s, socket %s" % (st.get("board"), st.get("rate"), SOCK))
+        if expected().get("driver_check") == "running" and board_check(board):
+            run.say(board_check(board) + ": t3 and xdsp refuse", fail=True)
         d3 = d.dsp(st)
         run.say("DSP3: %d modules, cycles %d of %d, PM free %d, DM free %d" % (
             d3["modules"], d3["cycles"], d3["budget"], d3["pm_free"], d3["dm_free"]))
@@ -769,7 +787,8 @@ def cmd_t2(a):
         run.say("no trace node (driver without signal traces): outputs cannot be moved to sync slots; T2 not run",
                 fail=True)
         return run.close()
-    why = running_driver(run, a, st.get("board")) if ex.get("driver_check") == "running" else None
+    why = board_check(st.get("board")) if ex.get("driver_check") == "running" else None
+    why = why or (running_driver(run, a, st.get("board")) if ex.get("driver_check") == "running" else None)
     if why:
         run.say("%s; t3 not run (see README, install)" % why, fail=True)
         return run.close()
@@ -998,7 +1017,8 @@ def cmd_xdsp(a):
     if not any(n["id"] == "trace" for n in st["nodes"]):
         run.say("no trace node (driver without signal traces): the latency cannot be measured; not run", fail=True)
         return run.close()
-    why = running_driver(run, a, st.get("board")) if ex.get("driver_check") == "running" else None
+    why = board_check(st.get("board")) if ex.get("driver_check") == "running" else None
+    why = why or (running_driver(run, a, st.get("board")) if ex.get("driver_check") == "running" else None)
     if why:
         run.say("%s; xdsp not run (see README, install)" % why, fail=True)
         return run.close()

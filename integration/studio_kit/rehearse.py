@@ -65,17 +65,26 @@ fproc = os.path.join(work, "proc")  # filled in once the mock runs (fake_proc be
 def fake_proc(mock_pid):
     """A fake /proc for the running-driver check (D-052, B1). The kit takes the PID behind its socket (SO_PEERCRED),
     which here is the mock's own PID, so the mock's entry claims `python3 -I FORK/pulsard.py` started now (btime now,
-    starttime 0: after the checkout's files). A second pulsard (another card's, as on STUDIOPC) is listed as
-    information only. studio_kit.py honours SHARC_KIT_PROC only against the mock daemon."""
+    starttime 0: after the checkout's files). A second pulsard (another card's, as on STUDIOPC) has the lower PID and
+    tools that differ from the pin (WORK/scope-tools, pulsar_loader.py without set_both), so a check that took the
+    first pulsard instead of the socket's would fail the rehearsal. It is listed as information only.
+    studio_kit.py honours SHARC_KIT_PROC only against the mock daemon."""
     os.makedirs(fproc)
     with open(os.path.join(fproc, "stat"), "w") as f:
         f.write("cpu  0 0 0 0\nbtime %d\n" % int(time.time() + 1))
-    other = mock_pid + 1 if mock_pid + 1 != os.getpid() else mock_pid + 2
-    for pid, extra in ((mock_pid, [b"--resource", b"mock"]), (other, [b"--socket", b"/run/pulsard-scope.sock"])):
+    scope = os.path.join(work, "scope-tools")
+    shutil.copytree(fork, scope, ignore=shutil.ignore_patterns("__pycache__"))
+    pl = os.path.join(scope, "pulsar_loader.py")
+    with open(pl) as f:
+        text = f.read()
+    with open(pl, "w") as f:
+        f.write(text.replace("def set_both(", "def set_two("))
+    other = max(1, mock_pid - 1)
+    for pid, tools, extra in ((other, scope, [b"--socket", b"/run/pulsard-scope.sock"]),
+                              (mock_pid, os.path.abspath(fork), [b"--resource", b"mock"])):
         os.makedirs(os.path.join(fproc, str(pid)))
         with open(os.path.join(fproc, str(pid), "cmdline"), "wb") as f:
-            f.write(b"\0".join([b"python3", b"-I", os.path.join(os.path.abspath(fork), "pulsard.py").encode()] + extra
-                               + [b""]))
+            f.write(b"\0".join([b"python3", b"-I", os.path.join(tools, "pulsard.py").encode()] + extra + [b""]))
         with open(os.path.join(fproc, str(pid), "stat"), "w") as f:
             f.write("%d (python3) S 1 %d %d 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0\n" % (pid, pid, pid))
 

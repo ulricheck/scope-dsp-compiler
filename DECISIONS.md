@@ -1019,3 +1019,11 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   plus a second listed pulsard. Guards: two pulsards with the right peer PASS, the peer is the scope pulsard with
   a wrong hash FAIL, the peer is not a pulsard FAIL (pulsarctl, editor, no /proc entry), connect refused FAIL,
   a real listener gives this process's PID, and the follow-up wording.
+- **Focused review of fef4f8b (no blocking; one should-fix, same day).** The kit now checks which card it talks to:
+  preflight prints board and socket, and preflight, t3 and xdsp require status board "pulsar2" (pulsard.py:441,
+  BoardType.name, pulsar_boards.py:30), or "mock" only in a rehearsal, refusing before the confirmation phrase
+  (a PULSARD_SOCKET at /run/pulsard-scope.sock would otherwise reach the SCOPE SP's DSP 3 and DSP 4). NITs: the
+  rehearsal's second fake pulsard has the lower PID and tools without set_both, so a first-pulsard regression fails
+  the rehearsal (checked by mutation); the success line prints the checked process's PID; a missing pinned file is
+  "pinned file missing: <name>" (driver not verified), not "is not the kit pin". Guards: board pulsar2 PASS, scope
+  FAIL, mock outside a rehearsal FAIL.
