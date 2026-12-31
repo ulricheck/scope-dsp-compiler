@@ -86,6 +86,14 @@ bool parse_abi(const std::string& text, Abi& out, std::string& err) {
       if (n < 1 || n > kMaxSpill) return bad("the spill area must be 1.." + std::to_string(kMaxSpill) + " words");
       abi.spill_addr = a;
       abi.spill_len = n;
+    } else if (f[0] == "local") {
+      // local <addr> <N> (IR-SUBSET-V15.md §3): the words of the local arrays
+      std::uint32_t a, n;
+      if (f.size() != 3 || !parse_u32(f[1], a) || !parse_u32(f[2], n)) return bad("expected: local <DM address> <N>");
+      if (abi.local_len) return bad("duplicate local line");
+      if (n < 1 || n > kMaxLocal) return bad("the local area must be 1.." + std::to_string(kMaxLocal) + " words");
+      abi.local_addr = a;
+      abi.local_len = n;
     } else if (f[0] == "slot") {
       // slot <arg> <name> <kind> <type> <addr>
       // slot <arg> <name> param_array|state_array <type> <addr> <N>        (contract v0.9)
@@ -174,6 +182,20 @@ bool parse_abi(const std::string& text, Abi& out, std::string& err) {
     }
     for (auto& r : ranges)
       if (lo < r.second && r.first < hi) { err = "abi: the spill area overlaps a slot word"; return false; }
+  }
+  if (abi.local_len) {
+    const std::uint64_t lo = abi.local_addr, hi = lo + abi.local_len;
+    if (hi - 1 > 0xffffffffull) { err = "abi: the local area exceeds the 32-bit DM space"; return false; }
+    if (lo < 0x20000ull && hi > 0x10000ull) {
+      err = "abi: the local area intersects the short-word space 0x10000-0x1FFFF (IR-SUBSET-V15.md §3)";
+      return false;
+    }
+    for (auto& r : ranges)
+      if (lo < r.second && r.first < hi) { err = "abi: the local area overlaps a slot word"; return false; }
+    if (abi.spill_len && lo < std::uint64_t{abi.spill_addr} + abi.spill_len && abi.spill_addr < hi) {
+      err = "abi: the local area overlaps the spill area";
+      return false;
+    }
   }
   out = abi;
   return true;

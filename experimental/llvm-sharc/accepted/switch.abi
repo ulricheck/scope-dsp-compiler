@@ -1,4 +1,4 @@
-# sharc-kc kernel ABI manifest v1 (negative case, contract v0.4-v0.7 rejection)
+# sharc-kc kernel ABI manifest v1 (former negative case, accepted by IR-SUBSET-V15.md §1)
 kernel switch_k
 slot 0 s0 param i32 0xC300
 slot 1 s1 sync_in f32 0xC100

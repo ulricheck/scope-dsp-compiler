@@ -83,7 +83,8 @@ bool is_v8_op(MOp op) {
 bool is_v9_op(MOp op) {
   switch (op) {
     case MOp::load_pre: case MOp::store_pre: case MOp::load_post: case MOp::store_post: case MOp::load_post6:
-    case MOp::store_post6: case MOp::dag_imm: case MOp::dag_load: case MOp::dag_store:
+    case MOp::store_post6: case MOp::dag_imm: case MOp::dag_load: case MOp::dag_store: case MOp::load_mpre:
+    case MOp::store_mpre:
       return true;
     default:
       return false;
@@ -1209,6 +1210,29 @@ struct Lowering {
       case Acc::mload:
         code.push_back(dag_inst({'M', a.mreg, DagOp::load, a.addr, a.what}));
         return;
+      case Acc::vidx: {
+        // IR-SUBSET-V15.md §3: the index reaches M through the transfer word.
+        int x = operand(a.index);
+        if (a.off != 0) {
+          MInst add;
+          add.op = MOp::iadd;
+          add.a = x;
+          add.b = imm_vreg(static_cast<std::uint32_t>(a.off), "constant " + std::to_string(a.off));
+          add.d = fresh();
+          add.comment = "local index + " + std::to_string(a.off);
+          code.push_back(add);
+          x = add.d;
+        }
+        MInst st;
+        st.op = MOp::store_abs;
+        st.a = x;
+        st.imm = a.addr;
+        st.comment = "local index to the transfer word";
+        code.push_back(st);
+        code.push_back(dag_inst({'M', a.mreg, DagOp::load, a.addr, "local index into M"}));
+        code.push_back(mov(write ? MOp::store_mpre : MOp::load_mpre));
+        return;
+      }
     }
   }
 
@@ -3032,6 +3056,8 @@ static std::string inst_text_impl(const MInst& m, const MachineKernel& mk, const
     // contract v0.9 (DOMAIN_V9 §6 spellings)
     case MOp::load_pre: return R(m.d) + " = DM(" + hexaddr(m.imm) + ", I" + std::to_string(m.ireg) + ");";
     case MOp::store_pre: return "DM(" + hexaddr(m.imm) + ", I" + std::to_string(m.ireg) + ") = " + R(m.a) + ";";
+    case MOp::load_mpre: return R(m.d) + " = DM(M" + std::to_string(m.mreg) + ", I" + std::to_string(m.ireg) + ");";
+    case MOp::store_mpre: return "DM(M" + std::to_string(m.mreg) + ", I" + std::to_string(m.ireg) + ") = " + R(m.a) + ";";
     case MOp::load_post: return R(m.d) + " = DM(I" + std::to_string(m.ireg) + ", M" + std::to_string(m.mreg) + ");";
     case MOp::store_post: return "DM(I" + std::to_string(m.ireg) + ", M" + std::to_string(m.mreg) + ") = " + R(m.a) + ";";
     case MOp::load_post6:
@@ -3064,7 +3090,7 @@ static const char* type_of(const MInst& m, bool pcrel, const ModCtx* mc = nullpt
     case MOp::do_loop: return "T12";
     case MOp::nop: return "T21";
     case MOp::load_pre: case MOp::store_pre: return "T15";
-    case MOp::load_post: case MOp::store_post: return "T3";
+    case MOp::load_post: case MOp::store_post: case MOp::load_mpre: case MOp::store_mpre: return "T3";
     case MOp::load_post6: case MOp::store_post6: return "T4";
     case MOp::dag_imm: return "T17";
     case MOp::dag_load: case MOp::dag_store: return "T14";
@@ -3174,6 +3200,17 @@ std::string emit_asm(const CheckedKernel& k, const MachineKernel& mk) {
       << " used.\n";
     spill_note(o, mk);
   }
+  if (k.local_words) {
+    o << " * Local area (experimental/llvm-sharc/IR-SUBSET-V15.md section 3): DM " << hexaddr(k.abi.local_addr) << ".."
+      << hexaddr(k.abi.local_addr + k.abi.local_len - 1) << " (" << k.abi.local_len << " words), " << k.local_words
+      << " used; every local word is written before it is read in each sample (not state):\n";
+    for (const LocalArray& l : k.locals)
+      o << " *   local " << l.name << "  DM " << hexaddr(k.abi.local_addr + l.off) << ".."
+        << hexaddr(k.abi.local_addr + l.off + l.len - 1) << "  " << scalar_name(l.type) << "\n";
+    if (k.local_xfer >= 0)
+      o << " *   index transfer word DM " << hexaddr(k.abi.local_addr + static_cast<std::uint32_t>(k.local_xfer))
+        << " (DM(xfer) = Rx; Mm = DM(xfer); DM(Mm, Ia) with Ia = the array base)\n";
+  }
   header_trailer(o, k, mk);
   o << ".SEGMENT /PM seg_sync;\n.EXTERN ret_sync;\n.GLOBAL " << name << "_sync;\n" << name << "_sync:\n";
   emit_body(o, mk, nullptr);
@@ -3211,6 +3248,13 @@ ModuleLayout module_layout(const Abi& abi) {
 }
 
 std::optional<ModuleOperand> module_operand(const Abi& abi, const ModuleLayout& lay, std::uint32_t a) {
+  if (abi.local_len && a >= abi.local_addr && std::uint64_t{a} < std::uint64_t{abi.local_addr} + abi.local_len) {
+    ModuleOperand o;  // IR-SUBSET-V15.md §3: a local word is a private word after the spill words
+    o.kind = SlotKind::state;
+    o.local = true;
+    o.text = priv_text(std::int64_t{lay.local_off} + (a - abi.local_addr));
+    return o;
+  }
   if (abi.spill_len && a >= abi.spill_addr && std::uint64_t{a} < std::uint64_t{abi.spill_addr} + abi.spill_len) {
     ModuleOperand o;  // IR-SUBSET-V13.md §4: a spill word is a private word after the layout and the scratch words
     o.kind = SlotKind::state;
@@ -3299,6 +3343,7 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
   for (const Slot& s : abi.slots)
     if (routed_args.count(s.arg)) scratch_of[s.arg] = mc.lay.priv_size + static_cast<std::uint32_t>(scratch_of.size());
   mc.lay.spill_off = mc.lay.priv_size + static_cast<std::uint32_t>(scratch_of.size());  // IR-SUBSET-V13.md §4
+  mc.lay.local_off = mc.lay.spill_off + mk.spill_words;                                 // IR-SUBSET-V15.md §3
   if (!mc.routes.empty()) {
     // Straight-line code only: the routing adds two words per site, which moves
     // branch targets, loop ends and the short (Type 9, +-32) branch range.
@@ -3401,7 +3446,7 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
   }
   // private words: the whole private region, the scratch words included (G4-A4 coordinator note).
   o << " * Module: pads " << lay.pads.size() << ", outputs " << lay.outs.size() << ", private words "
-    << lay.priv_size + scratch_of.size() + mk.spill_words << "\n";
+    << lay.priv_size + scratch_of.size() + mk.spill_words + k.local_words << "\n";
   if (!scratch_of.empty()) {
     o << " * Scratch words (G4-A4, MODULE-PACKAGING.md section 9: _priv + off right after the slot layout, .abi order),\n"
       << " * one per param that is loaded into a DAG register (Rk = DM(input<i>, I7); DM(_priv + off) = Rk;\n"
@@ -3412,6 +3457,13 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
     o << " * Spill words (IR-SUBSET-V13.md section 4: _priv + off after the slot layout and the scratch words,\n"
       << " * Type 14 only, each written before it is read in every sample; not state):\n"
       << " *   spill " << lay.spill_off << " " << mk.spill_words << "\n";
+  if (k.local_words) {
+    o << " * Local words (IR-SUBSET-V15.md section 3: _priv + off after the spill words; local arrays are\n"
+      << " * written before they are read in every sample, not state):\n";
+    for (const LocalArray& l : k.locals)
+      o << " *   local " << l.name << " " << lay.local_off + l.off << " " << l.len << " " << scalar_name(l.type) << "\n";
+    if (k.local_xfer >= 0) o << " *   index transfer word " << lay.local_off + static_cast<std::uint32_t>(k.local_xfer) << "\n";
+  }
   if (mk.spills || mk.reloads || mk.remats) spill_note(o, mk);
   header_trailer(o, k, mk, 2u * static_cast<unsigned>(mc.routes.size()));
   o << ".SEGMENT /PM seg_sync;\n.EXTERN ret_sync";
@@ -3691,6 +3743,8 @@ std::vector<LogicalInst7> logical_listing7(const CheckedKernel& k, const Machine
       case MOp::store_pre: l.op = "dm_store"; l.rn = u(m.a); l.ireg = u(m.ireg); l.imm = m.imm; break;
       case MOp::load_post: l.op = "dm_load_post"; l.rn = u(m.d); l.ireg = u(m.ireg); l.mreg = u(m.mreg); break;
       case MOp::store_post: l.op = "dm_store_post"; l.rn = u(m.a); l.ireg = u(m.ireg); l.mreg = u(m.mreg); break;
+      case MOp::load_mpre: l.op = "dm_load_pre"; l.rn = u(m.d); l.ireg = u(m.ireg); l.mreg = u(m.mreg); break;
+      case MOp::store_mpre: l.op = "dm_store_pre"; l.rn = u(m.a); l.ireg = u(m.ireg); l.mreg = u(m.mreg); break;
       case MOp::load_post6: l.op = "dm_load_post6"; l.rn = u(m.d); l.ireg = u(m.ireg); l.imm = m.imm & 0x3fu; break;
       case MOp::store_post6: l.op = "dm_store_post6"; l.rn = u(m.a); l.ireg = u(m.ireg); l.imm = m.imm & 0x3fu; break;
       case MOp::dag_imm: case MOp::dag_load: case MOp::dag_store:

@@ -255,6 +255,22 @@ struct Pending {
   std::int64_t k = 0;
   const llvm::LoadInst* kload = nullptr;  // circ read/advance: i32 param load
   const llvm::BasicBlock* bb = nullptr;
+  // IR-SUBSET-V15.md §3: a local array element at a data-dependent index.
+  bool vidx = false;
+  const llvm::Value* index = nullptr;
+  std::int64_t voff = 0;
+};
+
+// IR-SUBSET-V15.md §4: one access to a local array, for the
+// written-before-read check.
+struct LocalAcc {
+  unsigned li = 0;
+  bool store = false;
+  enum { konst, stream, vidx } kind = konst;
+  Aff a;                       // konst: element a.o; stream: s * iv + o
+  int loop = -1;               // stream: the loop
+  const llvm::Value* index = nullptr;  // vidx
+  std::int64_t off = 0;
 };
 
 struct FunctionChecker {
@@ -265,6 +281,15 @@ struct FunctionChecker {
   bool is_kernel_fn = false;
   const CheckedFunction* curf = nullptr;
   std::vector<Pending> pending;
+  // IR-SUBSET-V15.md §3: the kernel's local arrays as pseudo array slots
+  // (arg = abi.slots.size() + index, addr in the .abi local area).
+  std::vector<Slot> lslots;
+  std::vector<LocalArray> locals;
+  std::map<const llvm::AllocaInst*, unsigned> lindex;
+  std::map<const llvm::Instruction*, LocalAcc> lacc;
+  std::map<const llvm::CallInst*, unsigned> lifetimes;  // lifetime.start/end -> local
+  std::uint32_t local_words = 0;
+  std::int64_t local_xfer = -1;
   FunctionChecker(const Abi& a, std::vector<Diagnostic>& d, bool& s2, bool& cfg)
       : abi(a), diags(d), uses_s2(s2), uses_cfg(cfg) {}
 
@@ -278,12 +303,24 @@ struct FunctionChecker {
     if (!is_kernel_fn || !a || a->getArgNo() >= abi.slots.size()) return nullptr;
     return &abi.slots[a->getArgNo()];
   }
-  // The array slot a pointer is derived from through GEPs, or nullptr.
+  // A slot argument or a local array (IR-SUBSET-V15.md §3).
+  const Slot* mem_slot(const llvm::Value* p) const {
+    if (auto* al = llvm::dyn_cast<llvm::AllocaInst>(p)) {
+      auto f = lindex.find(al);
+      return f == lindex.end() ? nullptr : &lslots[f->second];
+    }
+    return arg_slot(p);
+  }
+  bool is_local(const Slot* s) const { return s && s->arg >= abi.slots.size(); }
+  // The array slot (or local array) a pointer is derived from through GEPs, or nullptr.
   const Slot* array_base(const llvm::Value* p) const {
     while (auto* g = llvm::dyn_cast<llvm::GetElementPtrInst>(p)) p = g->getPointerOperand();
-    const Slot* s = arg_slot(p);
+    const Slot* s = mem_slot(p);
     return s && is_array(s->kind) ? s : nullptr;
   }
+  bool local_index(const llvm::Value* p, const llvm::Value*& index, std::int64_t& off, std::string& why) const;
+  void scan_locals(llvm::Function* fn, bool is_kernel, const std::string& fname);
+  void check_local_init(const CheckedFunction& cf, const std::string& fname);
   bool iv_index_only(const llvm::PHINode* iv, const llvm::Instruction* next, const llvm::ICmpInst* ic,
                      std::vector<const llvm::Instruction*>& absorbed);
   bool value_affine(const llvm::Value* v, int loop, Aff& r, std::string& why, int depth);
@@ -432,14 +469,24 @@ bool FunctionChecker::value_affine(const llvm::Value* v, int loop, Aff& r, std::
 
 // p as array element (in words) relative to its array slot.
 bool FunctionChecker::ptr_affine(const llvm::Value* p, int loop, Aff& r, std::string& why, int depth) {
-  if (arg_slot(p)) { r = {0, 0}; return true; }
+  if (mem_slot(p)) { r = {0, 0}; return true; }
   auto* g = llvm::dyn_cast<llvm::GetElementPtrInst>(p);
   if (!g || depth > 8) { why = "the address is not an element of an array slot"; return false; }
-  if (g->getNumIndices() != 1) { why = "only single-index getelementptr is supported for array slots"; return false; }
-  const std::uint64_t size = g->getModule()->getDataLayout().getTypeAllocSize(g->getSourceElementType()).getFixedValue();
+  // IR-SUBSET-V15.md §3: also getelementptr [N x T], p, 0, i (local arrays).
+  const llvm::Value* ix = g->getOperand(1);
+  llvm::Type* et = g->getSourceElementType();
+  if (g->getNumIndices() == 2 && llvm::isa<llvm::ArrayType>(et) && as_cint(g->getOperand(1)) &&
+      as_cint(g->getOperand(1))->isZero()) {
+    ix = g->getOperand(2);
+    et = et->getArrayElementType();
+  } else if (g->getNumIndices() != 1) {
+    why = "only single-index getelementptr (or [N x T], p, 0, i) is supported for array slots";
+    return false;
+  }
+  const std::uint64_t size = g->getModule()->getDataLayout().getTypeAllocSize(et).getFixedValue();
   if (size != 4 && size != 1) { why = "getelementptr over a " + std::to_string(size) + "-byte element type (only 4-byte words or i8 byte offsets)"; return false; }
   Aff idx, base;
-  if (!value_affine(g->getOperand(1), loop, idx, why, 0)) return false;
+  if (!value_affine(ix, loop, idx, why, 0)) return false;
   if (size == 1) {
     if (idx.s % 4 != 0 || idx.o % 4 != 0) {
       why = "byte offset " + std::to_string(idx.o) + (idx.s ? " + " + std::to_string(idx.s) + " * iv" : std::string()) +
@@ -459,7 +506,7 @@ bool FunctionChecker::v9_access(const llvm::Instruction& I, const llvm::Value* p
                                 const std::string& it, int loop) {
   const llvm::Value* base = ptr;
   while (auto* g = llvm::dyn_cast<llvm::GetElementPtrInst>(base)) base = g->getPointerOperand();
-  const Slot* s = arg_slot(base);
+  const Slot* s = mem_slot(base);
   if (!s) return false;
   if (s->kind == SlotKind::circ) {
     fail(fname + ": " + it + ": slot '" + s->name + "' is a circular buffer; access it only through the __sharc_circ_* "
@@ -483,7 +530,32 @@ bool FunctionChecker::v9_access(const llvm::Instruction& I, const llvm::Value* p
   Aff a;
   std::string why;
   if (!ptr_affine(ptr, loop, a, why, 0)) {
-    fail(fname + ": " + it + ": array slot '" + s->name + "': " + why + " (IR-SUBSET-V9.md §2)");
+    // IR-SUBSET-V15.md §3: a local array element at a data-dependent index.
+    const llvm::Value* index = nullptr;
+    std::int64_t off = 0;
+    std::string why2;
+    if (is_local(s) && local_index(ptr, index, off, why2)) {
+      Pending p;
+      p.I = &I;
+      p.what = Pending::arr;
+      p.arg = s->arg;
+      p.is_store = is_store;
+      p.bb = I.getParent();
+      p.vidx = true;
+      p.index = index;
+      p.voff = off;
+      pending.push_back(p);
+      LocalAcc la;
+      la.li = s->arg - static_cast<unsigned>(abi.slots.size());
+      la.store = is_store;
+      la.kind = LocalAcc::vidx;
+      la.index = index;
+      la.off = off;
+      lacc[&I] = la;
+      return true;
+    }
+    fail(fname + ": " + it + (is_local(s) ? ": local array '" : ": array slot '") + s->name + "': " + why +
+         (is_local(s) ? "; nor a data-dependent index: " + why2 + " (IR-SUBSET-V15.md §3)" : " (IR-SUBSET-V9.md §2)"));
     return true;
   }
   const CountedLoop* L = loop >= 0 && a.s != 0 ? &curf->loops[static_cast<std::size_t>(loop)] : nullptr;
@@ -506,7 +578,246 @@ bool FunctionChecker::v9_access(const llvm::Instruction& I, const llvm::Value* p
   p.is_store = is_store;
   p.bb = I.getParent();
   pending.push_back(p);
+  if (is_local(s)) {
+    LocalAcc la;
+    la.li = s->arg - static_cast<unsigned>(abi.slots.size());
+    la.store = is_store;
+    la.kind = a.s != 0 ? LocalAcc::stream : LocalAcc::konst;
+    la.a = a;
+    la.loop = p.loop;
+    lacc[&I] = la;
+  }
   return true;
+}
+
+// IR-SUBSET-V15.md §3: p = &local[x + off] with x an i32 value (or its
+// zext/sext to i64) in exactly one getelementptr index over 4-byte elements,
+// every other index constant.
+bool FunctionChecker::local_index(const llvm::Value* p, const llvm::Value*& index, std::int64_t& off,
+                                  std::string& why) const {
+  std::int64_t bytes = 0;
+  index = nullptr;
+  int depth = 0;
+  while (auto* g = llvm::dyn_cast<llvm::GetElementPtrInst>(p)) {
+    if (++depth > 8) { why = "address chain too deep"; return false; }
+    llvm::Type* t = g->getSourceElementType();
+    const auto& dl = g->getModule()->getDataLayout();
+    for (unsigned i = 0; i < g->getNumIndices(); ++i) {
+      if (i > 0) {
+        if (!llvm::isa<llvm::ArrayType>(t)) { why = "a getelementptr into a non-array type"; return false; }
+        t = t->getArrayElementType();
+      }
+      const std::int64_t size = static_cast<std::int64_t>(dl.getTypeAllocSize(t).getFixedValue());
+      const llvm::Value* ix = g->getOperand(i + 1);
+      if (auto* c = as_cint(ix)) { bytes += c->getSExtValue() * size; continue; }
+      if (index) { why = "two variable index terms"; return false; }
+      if (size != 4) { why = "a variable index over a " + std::to_string(size) + "-byte element type (only 4-byte words)"; return false; }
+      const llvm::Value* x = ix;
+      if (auto* ce = llvm::dyn_cast<llvm::CastInst>(ix);
+          ce && (ce->getOpcode() == llvm::Instruction::ZExt || ce->getOpcode() == llvm::Instruction::SExt) &&
+          ce->getType()->isIntegerTy(64) && ce->getOperand(0)->getType()->isIntegerTy(32))
+        x = ce->getOperand(0);
+      if (!x->getType()->isIntegerTy(32) || llvm::isa<llvm::Constant>(x)) {
+        why = "the variable index `" + text_of(ix) + "` is not an i32 value or its zext/sext to i64";
+        return false;
+      }
+      index = x;
+    }
+    p = g->getPointerOperand();
+  }
+  if (!llvm::isa<llvm::AllocaInst>(p) || !index) { why = "not a local array element with one variable index"; return false; }
+  if (bytes % 4 != 0) { why = "byte offset " + std::to_string(bytes) + " is not a multiple of 4"; return false; }
+  off = bytes / 4;
+  return true;
+}
+
+// IR-SUBSET-V15.md §3: every alloca of the kernel becomes a local array.
+void FunctionChecker::scan_locals(llvm::Function* fn, bool is_kernel, const std::string& fname) {
+  lslots.clear();
+  locals.clear();
+  lindex.clear();
+  lacc.clear();
+  lifetimes.clear();
+  local_words = 0;
+  local_xfer = -1;
+  for (llvm::BasicBlock& bb : *fn) {
+    for (llvm::Instruction& I : bb) {
+      auto* A = llvm::dyn_cast<llvm::AllocaInst>(&I);
+      if (!A) continue;
+      const std::string it = "`" + text_of(A) + "`";
+      if (!is_kernel) {
+        fail(fname + ": " + it + ": a local array in an internal function; helpers take and return float registers "
+             "only (IR-SUBSET-V7.md §4), local arrays live in the kernel (IR-SUBSET-V15.md §3)");
+        continue;
+      }
+      if (!A->isStaticAlloca() || &bb != &fn->getEntryBlock()) {
+        fail(fname + ": " + it + ": a dynamic-size alloca (a variable length or an alloca outside the entry block); "
+             "local arrays must have a fixed size (IR-SUBSET-V15.md §3)");
+        continue;
+      }
+      llvm::Type* t = A->getAllocatedType();
+      std::uint64_t n = 1;
+      if (auto* at = llvm::dyn_cast<llvm::ArrayType>(t)) {
+        n = at->getNumElements();
+        t = at->getElementType();
+      }
+      const std::uint64_t cnt = llvm::cast<llvm::ConstantInt>(A->getArraySize())->getZExtValue();
+      n *= cnt;
+      if (!(t->isIntegerTy(32) || t->isFloatTy())) {
+        std::string ts;
+        llvm::raw_string_ostream os(ts);
+        A->getAllocatedType()->print(os);
+        fail(fname + ": " + it + ": local of type " + os.str() + "; only i32, float and one-dimensional arrays of them "
+             "are local arrays (a bool or char array is i8: use int, IR-SUBSET-V15.md §3)");
+        continue;
+      }
+      if (n < 1 || n > kMaxLocal) { fail(fname + ": " + it + ": local array of " + std::to_string(n) + " words"); continue; }
+      // Escape: only getelementptr, load and store addresses and lifetime markers.
+      std::string esc;
+      std::function<void(const llvm::Value*, int)> users = [&](const llvm::Value* v, int depth) {
+        for (const llvm::User* u : v->users()) {
+          if (!esc.empty()) return;
+          if (auto* g = llvm::dyn_cast<llvm::GetElementPtrInst>(u); g && g->getPointerOperand() == v && depth < 8) {
+            users(g, depth + 1);
+            continue;
+          }
+          if (auto* ld = llvm::dyn_cast<llvm::LoadInst>(u); ld && ld->getPointerOperand() == v && !ld->isVolatile()) continue;
+          if (auto* st = llvm::dyn_cast<llvm::StoreInst>(u);
+              st && st->getPointerOperand() == v && st->getValueOperand() != v && !st->isVolatile())
+            continue;
+          if (auto* c = llvm::dyn_cast<llvm::CallInst>(u)) {
+            const auto id = c->getCalledFunction() ? c->getCalledFunction()->getIntrinsicID() : llvm::Intrinsic::not_intrinsic;
+            if ((id == llvm::Intrinsic::lifetime_start || id == llvm::Intrinsic::lifetime_end) && v == A) continue;
+            esc = "is passed to a call (`" + text_of(c) + "`)";
+            if (id == llvm::Intrinsic::memset || id == llvm::Intrinsic::memcpy || id == llvm::Intrinsic::memmove)
+              esc += "; a memset/memcpy that the IR rewrite could not turn into stores (constant size and value or a "
+                     "constant source are needed)";
+            return;
+          }
+          esc = "is used by `" + text_of(u) + "` (stored, compared, converted or selected)";
+          return;
+        }
+      };
+      users(A, 0);
+      if (!esc.empty()) {
+        fail(fname + ": " + it + ": the address of the local array escapes: it " + esc +
+             "; only loads, stores and getelementptr may use it (IR-SUBSET-V15.md §3)");
+        continue;
+      }
+      LocalArray la;
+      la.alloca = A;
+      la.name = A->hasName() ? A->getName().str() : "local" + std::to_string(locals.size());
+      la.type = t->isFloatTy() ? Scalar::f32 : Scalar::i32;
+      la.len = static_cast<std::uint32_t>(n);
+      la.off = local_words;
+      local_words += la.len;
+      Slot s;
+      s.arg = static_cast<unsigned>(abi.slots.size() + locals.size());
+      s.name = la.name;
+      s.kind = SlotKind::state_array;
+      s.type = la.type;
+      s.addr = abi.local_addr + la.off;
+      s.len = la.len;
+      lindex[A] = static_cast<unsigned>(locals.size());
+      locals.push_back(la);
+      lslots.push_back(s);
+    }
+  }
+  if (!locals.empty() && abi.local_len == 0)
+    fail(fname + ": the kernel has local arrays (" + std::to_string(local_words) + " words); the .abi must declare a "
+         "local area `local <addr> <N>` (IR-SUBSET-V15.md §3)");
+  else if (local_words > abi.local_len)
+    fail(fname + ": the local arrays need " + std::to_string(local_words) + " words, but the .abi local area has " +
+         std::to_string(abi.local_len) + " (IR-SUBSET-V15.md §3)");
+}
+
+// IR-SUBSET-V15.md §4: every local element read is written earlier in the
+// same sample on every path. Forward over the layout (reverse post-order);
+// back edges are ignored, which is sound because writes only add elements
+// and the first pass of a loop sees the fewest. A constant-count loop adds,
+// at its exit, the elements its address-stream stores wrote (every pass,
+// one block that dominates the latch: the stream rule). lifetime.start and
+// lifetime.end make the local unwritten again.
+void FunctionChecker::check_local_init(const CheckedFunction& cf, const std::string& fname) {
+  if (locals.empty()) return;
+  using State = std::vector<std::vector<char>>;
+  State empty;
+  for (const LocalArray& l : locals) empty.push_back(std::vector<char>(l.len, 0));
+  std::map<const llvm::BasicBlock*, State> out;
+  auto range_of = [&](const CountedLoop& L, const Aff& a, std::int64_t& lo, std::int64_t& hi) {
+    const std::int64_t x0 = L.init, x1 = std::int64_t{L.init} + L.max_count - 1;
+    lo = std::min(a.s * x0, a.s * x1) + a.o;
+    hi = std::max(a.s * x0, a.s * x1) + a.o;
+  };
+  for (const llvm::BasicBlock* bb : cf.layout) {
+    State in;
+    bool first = true;
+    for (const llvm::BasicBlock* p : llvm::predecessors(bb)) {
+      auto it = out.find(p);
+      if (it == out.end()) continue;  // back edge
+      State s = it->second;
+      for (std::size_t l = 0; l < cf.loops.size(); ++l) {
+        const CountedLoop& L = cf.loops[l];
+        if (L.latch != p || L.exit != bb || !L.const_count) continue;
+        for (auto& [I, a] : lacc) {
+          if (!a.store || a.kind != LocalAcc::stream || a.loop != static_cast<int>(l)) continue;
+          for (std::int64_t x = L.init; x < std::int64_t{L.init} + L.const_count; ++x) {
+            const std::int64_t e = a.a.s * x + a.a.o;
+            if (e >= 0 && e < static_cast<std::int64_t>(locals[a.li].len)) s[a.li][static_cast<std::size_t>(e)] = 1;
+          }
+        }
+      }
+      if (first) {
+        in = s;
+        first = false;
+      } else {
+        for (std::size_t l = 0; l < in.size(); ++l)
+          for (std::size_t e = 0; e < in[l].size(); ++e) in[l][e] = in[l][e] && s[l][e];
+      }
+    }
+    if (first) in = empty;
+    std::set<std::tuple<unsigned, std::int64_t, std::int64_t>> pass;  // streams stored earlier in this block
+    for (const llvm::Instruction& I : *bb) {
+      if (auto* c = llvm::dyn_cast<llvm::CallInst>(&I); c && lifetimes.count(c)) {
+        std::fill(in[lifetimes.at(c)].begin(), in[lifetimes.at(c)].end(), 0);
+        continue;
+      }
+      auto f = lacc.find(&I);
+      if (f == lacc.end()) continue;
+      const LocalAcc& a = f->second;
+      std::vector<char>& w = in[a.li];
+      const std::int64_t n = static_cast<std::int64_t>(w.size());
+      if (a.store) {
+        if (a.kind == LocalAcc::konst) w[static_cast<std::size_t>(a.a.o)] = 1;
+        if (a.kind == LocalAcc::stream) pass.insert({a.li, a.a.s, a.a.o});
+        continue;
+      }
+      std::int64_t lo = 0, hi = n - 1;
+      if (a.kind == LocalAcc::konst) {
+        lo = hi = a.a.o;
+      } else if (a.kind == LocalAcc::stream) {
+        if (pass.count({a.li, a.a.s, a.a.o})) continue;
+        range_of(cf.loops[static_cast<std::size_t>(a.loop)], a.a, lo, hi);
+      } else {
+        const auto r = i32_range(a.index, 0);
+        lo = std::max<std::int64_t>(0, r.first + a.off);
+        hi = std::min<std::int64_t>(n - 1, r.second + a.off);
+      }
+      std::vector<std::int64_t> miss;
+      for (std::int64_t e = std::max<std::int64_t>(lo, 0); e <= std::min(hi, n - 1); ++e)
+        if (!w[static_cast<std::size_t>(e)]) miss.push_back(e);
+      if (!miss.empty()) {
+        std::string els = std::to_string(miss.front());
+        if (miss.size() > 1) els += (miss.size() == 2 ? ", " : " .. ") + std::to_string(miss.back());
+        fail(fname + ": `" + text_of(&I) + "`: local array '" + locals[a.li].name + "' may be read before it is written "
+             "in this sample (element" + (miss.size() > 1 ? "s " : " ") + els + " not written on every path to this "
+             "load). A local array is not state: write every element the load can read first (constant indices, a "
+             "memset, or a counted loop with a constant trip count), IR-SUBSET-V15.md §4");
+        return;
+      }
+    }
+    out[bb] = in;
+  }
 }
 
 void FunctionChecker::v9_circ_call(const llvm::CallInst& C, Circ co, const std::string& fname, const std::string& it,
@@ -565,7 +876,9 @@ void FunctionChecker::v9_circ_call(const llvm::CallInst& C, Circ co, const std::
 // select) and the lowering form of every v0.9 memory operation.
 void FunctionChecker::plan_dag(CheckedFunction& cf, const std::string& fname) {
   const std::size_t diag0 = diags.size();
-  auto slot = [&](unsigned a) -> const Slot& { return abi.slots[a]; };
+  auto slot = [&](unsigned a) -> const Slot& {
+    return a < abi.slots.size() ? abi.slots[a] : lslots[a - abi.slots.size()];
+  };
   // ---- I registers: circular buffers (and their cursors) first.
   std::map<unsigned, int> ireg, creg;
   std::map<unsigned, bool> cursor, advances;
@@ -588,6 +901,11 @@ void FunctionChecker::plan_dag(CheckedFunction& cf, const std::string& fname) {
     r = take_i("circular buffer '" + slot(a).name + "'");
     if (cursor.count(a)) creg[a] = take_i("the read cursor of circular buffer '" + slot(a).name + "'");
   }
+  // IR-SUBSET-V15.md §3: one I register per local array with a data-dependent
+  // index (B = I = its base for the whole sample; premodify leaves I unchanged).
+  std::map<unsigned, int> vreg_i;
+  for (const Pending& p : pending)
+    if (p.vidx && !vreg_i.count(p.arg)) vreg_i[p.arg] = take_i("the data-dependent index of local array '" + slot(p.arg).name + "'");
   // ---- M registers: constants (deduplicated) and param loads, in scan order.
   std::map<std::int64_t, int> mconst;
   std::vector<std::pair<int, std::int64_t>> mval;  // (M index, constant)
@@ -615,6 +933,27 @@ void FunctionChecker::plan_dag(CheckedFunction& cf, const std::string& fname) {
     mload[L] = m;
     return m;
   };
+  // ---- local arrays at a data-dependent index (IR-SUBSET-V15.md §3): one shared
+  // M register, loaded from the transfer word right before each access.
+  if (!vreg_i.empty()) {
+    const int mv = take_m("the data-dependent index of a local array");
+    if (local_xfer < 0) local_xfer = local_words++;
+    for (const Pending& p : pending) {
+      if (!p.vidx) continue;
+      MemAccess m;
+      m.kind = Acc::vidx;
+      m.ireg = vreg_i[p.arg];
+      m.mreg = mv;
+      m.addr = abi.local_addr + static_cast<std::uint32_t>(local_xfer);
+      m.index = p.index;
+      m.off = p.voff;
+      m.what = slot(p.arg).name + "[x" + (p.voff ? (p.voff > 0 ? " + " : " - ") + std::to_string(p.voff < 0 ? -p.voff : p.voff) : std::string()) + "]";
+      cf.mem[p.I] = m;
+    }
+    if (local_words > abi.local_len)
+      fail(fname + ": the local arrays and the index transfer word need " + std::to_string(local_words) +
+           " words, but the .abi local area has " + std::to_string(abi.local_len) + " (IR-SUBSET-V15.md §3)");
+  }
   // ---- circular operations
   std::set<std::size_t> fused;
   for (std::size_t i = 0; i < pending.size(); ++i) {
@@ -687,7 +1026,7 @@ void FunctionChecker::plan_dag(CheckedFunction& cf, const std::string& fname) {
   std::map<Key, std::vector<std::size_t>> acc;
   for (std::size_t i = 0; i < pending.size(); ++i) {
     const Pending& p = pending[i];
-    if (p.what != Pending::arr) continue;
+    if (p.what != Pending::arr || p.vidx) continue;
     const Slot& s = slot(p.arg);
     if (p.a.s == 0) {
       MemAccess m;
@@ -777,6 +1116,8 @@ void FunctionChecker::plan_dag(CheckedFunction& cf, const std::string& fname) {
       cf.prologue.push_back({'L', creg[a], DagOp::imm, s.len, "read cursor of " + s.name + ": length"});
     }
   }
+  for (auto& [a, r] : vreg_i)
+    cf.prologue.push_back({'B', r, DagOp::imm, slot(a).addr, "local array " + slot(a).name + ": base (also sets I; premodify ignores L)"});
   for (int r : linear) cf.prologue.push_back({'L', r, DagOp::imm, 0u, "linear address stream (L = 0)"});
   for (auto& [m, v] : mval)
     cf.prologue.push_back({'M', m, DagOp::imm, static_cast<std::uint32_t>(v), "modify " + std::to_string(v)});
@@ -830,6 +1171,8 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
   }
   if (diags.size() != diag0) return std::nullopt;
   if (fn->size() > 1) uses_cfg = true;
+  scan_locals(fn, is_kernel, fname);  // IR-SUBSET-V15.md §3
+  if (diags.size() != diag0) return std::nullopt;
 
   llvm::DominatorTree dt(*fn);
   llvm::LoopInfo li(dt);
@@ -851,6 +1194,8 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
   for (auto& bb : *fn) {
     auto* br = llvm::dyn_cast<llvm::BranchInst>(bb.getTerminator());
     if (!br || !br->isConditional() || !llvm::isa<llvm::ICmpInst>(br->getCondition())) continue;
+    // IR-SUBSET-V15.md §1: a switch compare is a COMP(Rx, Ry) branch, never a range guard.
+    if (br->getMetadata("sharc.switch")) continue;
     RangeGuard g;
     std::vector<const llvm::Instruction*> parts;
     std::string why;
@@ -1176,7 +1521,7 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
         auto* br = llvm::dyn_cast<llvm::BranchInst>(&I);
         if (!br) {
           fail(fname + ": " + it + ": terminator '" + std::string(I.getOpcodeName()) +
-               "' is not supported (only br and ret, IR-SUBSET.md §3)");
+               "' is not supported (only br and ret, IR-SUBSET.md §3; switch: IR-SUBSET-V15.md §1)");
           continue;
         }
         if (!br->isConditional() || latch_branches.count(br) || guards.count(br)) continue;
@@ -1401,6 +1746,21 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
         case llvm::Instruction::SExt:
         case llvm::Instruction::Trunc: {
           const bool z = I.getOpcode() == llvm::Instruction::ZExt;
+          if (I.getOpcode() != llvm::Instruction::Trunc && I.getType()->isIntegerTy(64) &&
+              I.getOperand(0)->getType()->isIntegerTy(32) && !I.use_empty()) {
+            // IR-SUBSET-V15.md §3: the widened index of a local array element; no code.
+            bool idx_only = true;
+            for (const llvm::User* u : I.users()) {
+              auto* g = llvm::dyn_cast<llvm::GetElementPtrInst>(u);
+              const Slot* s = g ? array_base(g) : nullptr;
+              if (!g || g->getPointerOperand() == &I || !is_local(s)) idx_only = false;
+            }
+            if (idx_only) {
+              check_operand(I, I.getOperand(0));
+              cf.absorbed_list.push_back(&I);
+              break;
+            }
+          }
           llvm::Type* from = I.getOperand(0)->getType();
           // Contract v0.10 bit fields (IR-SUBSET-V10.md §3): trunc i32 to iN
           // (1 <= N <= 31) feeding only sext/zext back to i32. The trunc
@@ -1480,9 +1840,25 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
           check_operand(I, I.getOperand(0));
           break;
         }
+        case llvm::Instruction::Alloca:
+          // IR-SUBSET-V15.md §3: checked by scan_locals; no code.
+          cf.absorbed_list.push_back(&I);
+          break;
         case llvm::Instruction::Call: {
           auto& C = llvm::cast<llvm::CallInst>(I);
           llvm::Function* callee = C.getCalledFunction();
+          if (callee && (callee->getIntrinsicID() == llvm::Intrinsic::lifetime_start ||
+                         callee->getIntrinsicID() == llvm::Intrinsic::lifetime_end)) {
+            // IR-SUBSET-V15.md §4: no code; the local is unwritten again after it.
+            auto* al = llvm::dyn_cast<llvm::AllocaInst>(C.getArgOperand(1));
+            if (!al || !lindex.count(al)) {
+              fail(fname + ": " + it + ": a lifetime marker of something other than a local array");
+              break;
+            }
+            lifetimes[&C] = lindex.at(al);
+            cf.absorbed_list.push_back(&I);
+            break;
+          }
           if (callee && !callee->isDeclaration() && callee->hasLocalLinkage()) {
             if (in_loop) {
               fail(fname + ": " + it + ": a call inside a counted loop body; CALL is a branch, and branches while a loop "
@@ -1700,17 +2076,31 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
     plan_dag(cf, fname);
     if (diags.size() != diag0) return std::nullopt;
   }
+  if (is_kernel) {
+    check_local_init(cf, fname);  // IR-SUBSET-V15.md §4
+    if (diags.size() != diag0) return std::nullopt;
+  }
   cf.guards = guards;
   return cf;
 }
 
-std::optional<CheckedKernel> check_kernel(llvm::Module& m, const Abi& abi, std::vector<Diagnostic>& diags) {
+std::optional<CheckedKernel> check_kernel(llvm::Module& m, const Abi& abi, std::vector<Diagnostic>& diags, SwitchMode sw) {
   auto fail = [&](const std::string& msg) { diags.push_back({"error: " + msg}); };
   {
     std::string vs;
     llvm::raw_string_ostream os(vs);
     if (llvm::verifyModule(m, &os)) {
       fail("module fails llvm::verifyModule: " + os.str());
+      return std::nullopt;
+    }
+  }
+  // IR-SUBSET-V15.md §1-§2: switch and switch lookup tables.
+  if (!lower_switch_ir(m, sw, diags)) return std::nullopt;
+  {
+    std::string vs;
+    llvm::raw_string_ostream os(vs);
+    if (llvm::verifyModule(m, &os)) {
+      fail("internal error: the switch rewrite fails llvm::verifyModule: " + os.str());
       return std::nullopt;
     }
   }
@@ -1758,7 +2148,12 @@ std::optional<CheckedKernel> check_kernel(llvm::Module& m, const Abi& abi, std::
     std::vector<llvm::Function*> callees;
     auto cf = fc.run(work[i], i == 0, callees);
     if (!cf) return std::nullopt;
-    if (i == 0) k.uses_dag = !cf->prologue.empty();
+    if (i == 0) {
+      k.uses_dag = !cf->prologue.empty();
+      k.locals = fc.locals;  // IR-SUBSET-V15.md §3
+      k.local_words = fc.local_words;
+      k.local_xfer = fc.local_xfer;
+    }
     k.funcs.push_back(*cf);
     calls[work[i]] = callees;
     for (llvm::Function* c : callees)

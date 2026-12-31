@@ -2,7 +2,8 @@
 // Usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv]
 //                 [--listing7 out.tsv] [--listing8 out.tsv] [--listing9 out.tsv] [--listing10 out.tsv] [--stats]
 //                 [--abs-branches] [--no-multifunction] [--module] [--contract 15|16] [--listing16 out.tsv]
-//                 [--no-short-branches] [--interpret --set name=value ... --samples N]
+//                 [--no-short-branches] [--switch auto|chain|tree]
+//                 [--interpret --set name=value ... --samples N]
 // Exit status: 0 ok, 1 usage or I/O error, 2 rejected by the subset checker or
 // register allocator, 3 logical listing requested but not expressible in v0.2
 // or v0.7 (the other listings, if requested, are still written), 4 --module
@@ -22,6 +23,8 @@
 // (15) is byte-identical to the earlier subsets. --listing16 writes the
 // v0.10-format listing with the lab::v16::Cond names sz / not_sz; the older
 // listings are refused (exit 3) for a kernel that reads SZ.
+// --switch (IR-SUBSET-V15.md §1) forces the compare chain or the balanced
+// compare tree for every switch; the default (auto) picks by test count.
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -40,7 +43,7 @@ static int usage() {
   std::cerr << "usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv] [--listing7 out.tsv]\n"
                "                [--listing8 out.tsv] [--listing9 out.tsv] [--listing10 out.tsv]\n"
                "                [--stats] [--abs-branches] [--no-multifunction] [--no-short-branches] [--module]\n"
-               "                [--contract 15|16] [--listing16 out.tsv]\n"
+               "                [--contract 15|16] [--listing16 out.tsv] [--switch auto|chain|tree]\n"
                "                [--interpret [--set name=value]... [--samples N]]\n";
   return 1;
 }
@@ -56,6 +59,7 @@ int main(int argc, char** argv) {
   std::string in, abi_path, out_path, listing_path, listing7_path, listing8_path, listing9_path, listing10_path, listing16_path;
   bool stats = false, interp = false, module = false;
   CompileOptions opt;
+  SwitchMode swmode = SwitchMode::automatic;
   unsigned samples = 1;
   std::vector<std::pair<std::string, std::string>> sets;
   for (int i = 1; i < argc; ++i) {
@@ -73,6 +77,13 @@ int main(int argc, char** argv) {
       const std::string c = next();
       if (c != "15" && c != "16") return usage();
       opt.contract = static_cast<unsigned>(std::stoul(c));
+    }
+    else if (a == "--switch") {
+      const std::string v = next();
+      if (v == "auto") swmode = SwitchMode::automatic;
+      else if (v == "chain") swmode = SwitchMode::chain;
+      else if (v == "tree") swmode = SwitchMode::tree;
+      else return usage();
     }
     else if (a == "--abs-branches") opt.pcrel = false;
     else if (a == "--no-multifunction") opt.multifunction = false;
@@ -102,7 +113,7 @@ int main(int argc, char** argv) {
   auto mod = load_ir_file(in, ctx, err);
   if (!mod) { std::cerr << err; return 1; }
   std::vector<Diagnostic> diags;
-  auto ck = check_kernel(*mod, abi, diags);
+  auto ck = check_kernel(*mod, abi, diags, swmode);
   if (!ck) {
     for (auto& d : diags) std::cerr << in << ": " << d.message << "\n";
     return 2;

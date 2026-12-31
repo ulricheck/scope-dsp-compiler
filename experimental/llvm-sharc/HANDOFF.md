@@ -1,3 +1,149 @@
+# A8 LLVM lane: IR-SUBSET-V15 (`switch`, switch lookup tables, local arrays)
+
+- **Branch:** lab/llvm. **Base commit:** 6b7b461 (main; fast-forwarded). The final commit
+  is in the coordinator report.
+- **Written paths:** only `experimental/llvm-sharc/`:
+  - `IR-SUBSET-V15.md` (new): rules, lowering, exactness, the uninitialised-read rule,
+    the indirect-jump and table proposals (TR/UM pages), kernels, cycle table, tests;
+  - `src/switch.cpp` (new): IR rewrites before the check: memset/memcpy into local arrays
+    -> constant stores; `@switch.table.*` and other private constant i32/float arrays ->
+    `switch` (select chain inside loops); `switch i32` -> compare chain or balanced
+    compare tree (`--switch auto|chain|tree`), branches tagged `!sharc.switch`;
+  - `src/sharc_kc.hpp`, `src/abi.cpp`: `SwitchMode`, `lower_switch_ir`; `.abi`
+    `local <addr> <N>` (checks as for spill); `LocalArray`, `Acc::vidx`, `MOp::load_mpre`
+    / `store_mpre` (Type 3 premodify `DM(Mm, Ia)`), `ModuleLayout::local_off`;
+  - `src/subset.cpp`: runs the rewrite, re-verifies; local arrays (scan, layout, escape
+    check, must-written analysis, data-dependent index through the transfer word, streams
+    over locals); `!sharc.switch` branches skip range-guard matching; the `indirectbr` /
+    terminator diagnostic names §1;
+  - `src/interp.cpp` (per-sample local memory, unwritten / out-of-bounds reads flagged),
+    `src/codegen.cpp` (vidx lowering, Type 3 text/listing, local-area header, module
+    `_priv + off` local words), `src/mexec.cpp` (Type 3 premodify), `src/main.cpp`
+    (`--switch`);
+  - `kernels/{modesel,drumsw,chordtab,median5,wavelut}.{c,ll}`, `abi/<same>.abi` (new);
+  - `expected/v15/<k>.s`, `<k>.v10.tsv`, `module/<k>.s`, `cycles.tsv`,
+    `expected/asm21k_words_v15.tsv` (new);
+  - `expected/v14/cycles.tsv`: **5 rows added** (the new kernels; check_cycles14 lists
+    every kernel; no BTST, contract 15 == 16 text). No existing row changed.
+  - `negative/switch.*` -> `accepted/switch.*` (a switch is no longer rejected; row
+    removed from `negative/cases.tsv`; `.ll` regenerated for the new path, the IR is
+    unchanged); checked by `llvm_sharc.v15.golden`;
+  - `tests/v15.cpp`, `tests/v15_inputs.hpp`, `tests/host_kernels15.cpp` (new);
+  - `tools/check_v15.py`, `tools/check_cycles15.py` (new); `tools/asm21k_words.sh`
+    (SRC_DIR `expected/v15` writes `asm21k_words_v15.tsv`); `CMakeLists.txt`.
+- **Toolchain:** unchanged (LLVM/Clang 18.1.3, GCC 13). No new dependency.
+- **Contract:** v0.15 forms only (COMP + IF cond JUMP of v0.8, Types 3/4/14/15/17 of v0.9).
+  No indirect jump. No ISA ambiguity met, no STOP.
+- **Existing goldens:** none changed except the 5 added rows above. Every earlier kernel
+  gives the same text in all three switch modes (`llvm_sharc.v15.cycles`), and every
+  earlier `llvm_sharc.*` golden test passes.
+
+## Design summary
+
+- switch: clusters of consecutive values; chain (fewest instructions) or balanced
+  `slt`-pivot tree with range leaves (fewest tests on the longest path); auto picks the
+  fewer worst-path tests, then mean. Signed i32 compares: negatives and extremes exact.
+- Lookup tables: the module writer has no initialised data (private words start 0,
+  HYP-P2), so tables are turned back into switches in the IR. Refused tables name
+  `-fno-jump-tables` / `-mllvm -switch-to-lookup=false` (both verified on Clang 18.1.3).
+- Local arrays: `.abi local` area; constant index Type 14, loop-affine index Type 4
+  streams, data-dependent index `DM(xfer)=Ri; Mm=DM(xfer); DM(Mm, Ia)` (Type 3 premodify,
+  no register-to-M move in the contract). Reads must be provably written in the same
+  sample (must-analysis), else rejected; values carried between samples are rejected.
+
+## Cycle table (instructions / syncCycles, flow model on the lab-asm object)
+
+| kernel | auto | chain | tree | lab::v16 steps |
+|---|---|---|---|---|
+| modesel (8-way mode selector) | 62 / 29 | 61 / 39 | 62 / 29 | 17..22 |
+| drumsw (sparse drum map, -1, INT32_MIN/MAX) | 107 / 36 | 79 / 53 | 107 / 36 | 21..27 |
+| chordtab (Clang lookup tables -> switch) | 48 / 42 | 42 / 45 | 52 / 42 | 13..35 |
+| median5 (local float[5] sort + rank pick) | 40 / 212 | 40 / 212 | 40 / 212 | 211 |
+| wavelut (local table filled per sample) | 75 / 71 | 71 / 80 | 75 / 71 | 60..65 |
+
+## Commands and results
+
+- `git merge --ff-only main` (-> 6b7b461).
+- `LAB_JOBS=24 bash scripts/test.sh` (Debug, GCC 13): **100% passed, 0 failed of 739** (41 skipped: environment-gated module/integration
+  tests, as on main).
+- Scratch Release build (`CC=gcc-13 CXX=g++-13 cmake -DCMAKE_BUILD_TYPE=Release`, all
+  targets, `--parallel 24`, outside the checkout), `ctest -R llvm_sharc`: **136/136 passed**,
+  no warning in the build log.
+- asm21k fixture: `tools/asm21k_words.sh <route-2 build-m32> <fresh dir outside checkout>
+  expected/v15` (one `--network none` container, image sharc-lab-g21k-multilib:1): all 5
+  kernels assembled and linked with no warning, 332 words including 4 Type 3
+  `Rn = DM(Mm, Ia)` words; two runs identical ("same").
+- Mutation checks: tree pivot `slt` -> `sle`, and leaf bound `sgt` -> `sge`, each make
+  `llvm_sharc.v15.golden` fail (40 reported failures); restored.
+
+## Evidence (SPEC.md)
+
+- DOC: Type 9 / Type 10 indirect jumps TR p. A-48 / p. A-52, DAG2 supplies the indirect
+  branch address UM p. 3-17 (proposal only, not used); DAG write stall UM p. 13-4.
+- OBS (through DOMAIN_V9 A9-1): Type 3 premodify `DM(Mm, Ia)` does not update I and
+  ignores L.
+- TEST: the CTests below; asm21k words == lab-asm words decoded by the real
+  lab::v16::decode and run on lab::v16::run bit-exact against the IR interpreter and GCC
+  native C (6144 runs per kernel, junk registers and junk local words); module texts at
+  two placements; every rejection.
+- HYP: none used for the lowering. Indirect-jump cost (proposal) not measured.
+
+## Uncertainty
+
+- syncCycles is the flow-model bound, not a hardware measurement. No hardware run.
+- K-1 (RND32 = 1) is assumed by every sharc-kc text. The lab::v16 default MODE1 is the
+  observed Pulsar II word 0x14FC (RND32 = 0, D-034); with it the emulator gives 1-ulp
+  different float products for `modesel` (developer run). The V15 emulator tests set
+  RND32 as K-1 says. Earlier emulator tests used lab::v10 or float-free kernels, so this
+  had not shown. It concerns every sharc-kc kernel with float arithmetic run under the
+  Pulsar II MODE1; not a V15 issue, but the coordinator should know (a kernel prologue
+  that sets RND32, or a DOMAIN note).
+
+## Requests for the module lane (via coordinator)
+
+The writer must accept local arrays before median5 / wavelut (or any kernel with a
+`local` line) can become a .dsp. modesel, drumsw and chordtab already write.
+
+1. Accept the `.abi` line `local <addr> <N>` with the spill-line checks (N 1..1024, one
+   line, no wrap, no short-word space, no slot or spill overlap), then ignore the address
+   as for spill (module 5ca50be). Minimal failing example:
+   `lab-asm --format obj expected/v15/module/median5.s > m.json;
+   write_kernel_module.py m.json abi/median5.abi m.dsp` ->
+   `median5.abi:13: unrecognised line 'local 0xC380 8'`.
+2. Allow local words past the s.2 layout and the scratch/spill words: they are `_priv + k`
+   referenced by Type 17 (`B a = _priv + k`, the array base) and accessed through DAG
+   registers (Types 3, 4, 15), not only Type 14; their initial value does not matter (each
+   is written before it is read in every sample). With the `local` line removed:
+   `seg_sync[0] _priv: scratch word _priv + 1 (past the s.2 layout of 1 words) is
+   referenced by Type 17; scratch words are only Type 14 DM(_priv + k) (G4-A4)`
+   (wavelut). The --module header block "Local words" gives the offsets and sizes
+   (`_priv + local_off`, local_off = slot words + scratch words + spill words).
+3. Optional (not needed now): initialised private words (e.g. a `table` line) would
+   let constant tables stay tables; sharc-kc converts them to switches instead.
+
+## Blockers / requests for the coordinator
+
+- None blocking. Please add the tests below to `scripts/g4p.sh`.
+
+## Next check
+
+- Module lane: items 1-2 above, then a median5 .dsp on the owner-run DSP 3/4 kit to see
+  Type 3 premodify and the local area in situ.
+- Decide K-1 vs the Pulsar II MODE1 (above).
+
+## New tests (all `llvm_sharc.v15.*`)
+
+- `llvm_sharc.v15.asm.modesel`, `llvm_sharc.v15.asm.drumsw`, `llvm_sharc.v15.asm.chordtab`,
+  `llvm_sharc.v15.asm.median5`, `llvm_sharc.v15.asm.wavelut`
+- `llvm_sharc.v15.cycles`
+- `llvm_sharc.v15.golden`
+- `llvm_sharc.v15.negative`
+- `llvm_sharc.v15.emulator` (needs lab_machine, lab_decoder, lab_assembler)
+- `llvm_sharc.v15.module` (same)
+- Removed: the `switch` row of `llvm_sharc.reject` (now accepted).
+
+---
+
 # A8 LLVM lane: D-051, IR-SUBSET-V14 (single-bit tests: BTST + IF SZ / IF NOT SZ)
 
 - **Branch:** lab/llvm. **Base commit:** 32f2718 (main, contract v0.16; fast-forwarded from

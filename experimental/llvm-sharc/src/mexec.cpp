@@ -404,14 +404,18 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
         break;
       }
       case MOp::load_pre: case MOp::store_pre: case MOp::load_post: case MOp::store_post:
-      case MOp::load_post6: case MOp::store_post6: {
+      case MOp::load_post6: case MOp::store_post6: case MOp::load_mpre: case MOp::store_mpre: {
         const int a = m.ireg;
         if (a < 0 || a > 7 || !vI[a]) { bad("undefined I register"); break; }
-        const bool pre = m.op == MOp::load_pre || m.op == MOp::store_pre;
+        const bool mpre = m.op == MOp::load_mpre || m.op == MOp::store_mpre;  // Type 3 premodify (IR-SUBSET-V15.md §3)
+        const bool pre = m.op == MOp::load_pre || m.op == MOp::store_pre || mpre;
         const bool six = m.op == MOp::load_post6 || m.op == MOp::store_post6;
-        const bool store = m.op == MOp::store_pre || m.op == MOp::store_post || m.op == MOp::store_post6;
+        const bool store = m.op == MOp::store_pre || m.op == MOp::store_post || m.op == MOp::store_post6 || m.op == MOp::store_mpre;
         std::int64_t mod = 0;
-        if (pre) mod = static_cast<std::int32_t>(m.imm);
+        if (mpre) {
+          if (m.mreg < 0 || m.mreg > 7 || !vM[m.mreg]) { bad("undefined M register"); break; }
+          mod = static_cast<std::int32_t>(M[m.mreg]);
+        } else if (pre) mod = static_cast<std::int32_t>(m.imm);
         else if (six) {
           const std::uint32_t f6 = m.imm & 0x3fu;
           mod = f6 >= 32 ? static_cast<std::int64_t>(f6) - 64 : f6;
