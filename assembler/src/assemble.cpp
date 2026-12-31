@@ -766,6 +766,9 @@ struct Parsed {
   // Contract v0.16 (Options::contract = 16): the statement's condition is SZ / NOT SZ. The parse used the
   // stand-in EQ (same acceptance rules, DOMAIN_V16 s.2); finish() puts COND 8 / 24 into the word.
   std::optional<lab::v16::Cond> cond16;
+  // Contract v0.17 (Options::contract = 17): MODE1 = DM(<addr32>) or BIT SET|CLR MODE1 <mask>; `ins` is then
+  // unused. A fixup (symbolic DM address) resolves into v17->imm (Item::ins17.imm in finish()).
+  std::optional<lab::v17::Instruction> v17;
 };
 
 Cond parse_cond(Cursor& c) {
@@ -1517,10 +1520,88 @@ Parsed parse_instruction_v15(const std::vector<Tok>& toks, bool probe) {
   return parse_move_or_compute(clauses, cond, explicit_if, probe);
 }
 
+// System registers (TR Table A-7 p. A-25; the SREG codes of Type 18 are their rows in column 0111 of Table A-9).
+const std::set<std::string>& system_registers() {
+  static const std::set<std::string> s = {"MODE1", "MODE2", "IRPTL", "IMASK", "IMASKP", "ASTAT", "STKY", "USTAT1", "USTAT2"};
+  return s;
+}
+
+// Contract v0.17 (DOMAIN_V17 s.1, D-053): `MODE1 = DM(<addr32>)` (Type 14 load) and `BIT SET|CLR MODE1 <data32>`
+// (Type 18). Returns nullopt if the statement is neither a BIT statement nor a MODE1 = ... statement (then the v0.16
+// parse applies); every other MODE1 load and every other BIT form is refused here with a v0.17 diagnostic.
+std::optional<Parsed> parse_v17(const std::vector<Tok>& toks) {
+  std::size_t h = 0;
+  bool explicit_if = false;
+  if (!toks.empty() && toks[0].up == "IF") {
+    explicit_if = true;
+    h = (toks.size() > 1 && toks[1].up == "NOT") ? 3 : 2;
+  }
+  if (h >= toks.size()) return std::nullopt;
+  const bool bit = toks[h].up == "BIT";
+  const bool load = toks[h].up == "MODE1" && h + 1 < toks.size() && toks[h + 1].up == "=";
+  if (!bit && !load) return std::nullopt;
+  const auto clauses = split_clauses(toks, h);
+  Parsed r;
+  lab::v17::Instruction i{};
+  if (bit) {
+    if (explicit_if) fail("BIT (Type 18) has no condition field; IF is not allowed (TR p. A-72)");
+    if (clauses.size() != 1) fail("BIT (Type 18) has no compute field or parallel operation (TR p. A-72)");
+    Cursor c(clauses[0]);
+    c.next();
+    if (c.end()) fail("missing bit operation after BIT (contract v0.17: SET or CLR)");
+    const Tok& o = c.next();
+    if (o.up == "TGL" || o.up == "TST" || o.up == "XOR")
+      fail("BIT " + o.up + " is outside contract v0.17 (DOMAIN_V17 s.1: BIT SET MODE1 and BIT CLR MODE1 only)");
+    if (o.up != "SET" && o.up != "CLR") fail("expected SET or CLR after BIT, got '" + o.raw + "' (TR p. A-71)");
+    if (c.end()) fail("missing system register after BIT " + o.up);
+    const Tok& sr = c.next();
+    if (sr.up != "MODE1") {
+      if (system_registers().count(sr.up))
+        fail("BIT " + o.up + " " + sr.raw + " is outside contract v0.17 (DOMAIN_V17 s.1: BIT SET / CLR on MODE1 only)");
+      fail("BIT " + o.up + ": expected a system register, got '" + sr.raw + "' (contract v0.17: MODE1 only)");
+    }
+    if (c.end()) fail("missing <data32> mask after BIT " + o.up + " MODE1");
+    if (is_symbol(c.peek()))
+      fail("symbol " + c.peek().raw + " as a BIT mask: the Type 18 DATA field is not relocatable (MODULE-PACKAGING.md "
+           "s.3); write the mask as a number");
+    const auto v = int_literal(c);
+    if (!v) fail("expected a <data32> mask after BIT " + o.up + " MODE1, got '" + c.peek().raw + "'");
+    c.expect_end("after the BIT mask");
+    if (*v < 0 || *v > 0xFFFFFFFFLL) fail("BIT mask " + hexs(*v) + " outside 0..0xFFFFFFFF (32-bit DATA, TR p. A-72)");
+    if (*v != static_cast<std::int64_t>(lab::v17::mode1_rnd32))
+      fail("BIT " + o.up + " MODE1 " + hexs(*v) + ": contract v0.17 lets a MODE1 write change only RND32, so the mask "
+           "must be 0x10000 (DOMAIN_V17 s.2); the word is encodable (lab-asm --contract 17 --encode) but not accepted "
+           "as text");
+    i.op = o.up == "SET" ? lab::v17::Op::bit_set_mode1 : lab::v17::Op::bit_clr_mode1;
+    i.imm = static_cast<std::uint32_t>(*v);
+    r.v17 = i;
+    return r;
+  }
+  const char* const only = " is outside contract v0.17: MODE1 is loaded only with MODE1 = DM(<addr32>) (Type 14, DOMAIN_V17 s.1)";
+  if (explicit_if) fail(std::string("conditional MODE1 load") + only + "; Type 14 has no condition field");
+  if (clauses.size() != 1) fail(std::string("MODE1 load with a parallel operation") + only);
+  Cursor c(clauses[0]);
+  c.p = 2;
+  if (c.end()) fail("missing source after MODE1 =");
+  if (c.is("PM")) fail(std::string("MODE1 = PM(...)") + only);
+  if (!c.is("DM")) fail("MODE1 = " + c.peek().raw + " ..." + only);
+  c.next();
+  const DmAddr a = parse_dm(c);
+  c.expect_end("after MODE1 = DM(<addr32>)");
+  if (a.kind != DmKind::abs) fail(std::string(dm_type_name(a.kind)) + " load of MODE1" + only);
+  i.op = lab::v17::Op::mode1_load_abs;
+  i.imm = a.value;
+  if (a.sym) r.fix = Fixup{RelocKind::abs32, a.sym->symbol, a.sym->addend, true};
+  r.v17 = i;
+  return r;
+}
+
 // Contract v0.16 (DOMAIN_V16 s.2): with v16, `IF SZ` / `IF NOT SZ` parse as the stand-in `IF EQ` and set
 // Parsed::cond16; a DO UNTIL termination SZ / NOT SZ is refused. Without v16 the v0.15 parse (and its
-// diagnostics) is unchanged.
-Parsed parse_instruction(const std::vector<Tok>& toks, bool probe = false, bool v16 = false) {
+// diagnostics) is unchanged. With v17 (which implies v16) the v0.17 forms come first (parse_v17).
+Parsed parse_instruction(const std::vector<Tok>& toks, bool probe = false, bool v16 = false, bool v17 = false) {
+  if (v17)
+    if (auto r = parse_v17(toks)) return *r;
   if (!v16) return parse_instruction_v15(toks, probe);
   for (std::size_t k = 0; k + 1 < toks.size(); ++k)
     if (toks[k].up == "UNTIL" &&
@@ -1622,6 +1703,7 @@ struct Pending {
   Item item;
   std::optional<Fixup> fix;
   std::optional<lab::v16::Cond> cond16;
+  std::optional<lab::v17::Instruction> v17;
 };
 
 // Item::ins10: the v0.10 view of a v0.11 instruction. The MODE1 stores become op 127, which names no
@@ -1756,8 +1838,41 @@ void set_v16(Item& it, const std::optional<lab::v16::Cond>& cond16) {
   it.ins = v9_projection(it.ins11);
 }
 
+// Item::ins17 of an encoded v0.16 item: ins16 with the same values (lab::v17::Op extends lab::v13::Op); a probe-only
+// item (ins16 op 255) gets op 255.
+void set_v17(Item& it) {
+  const lab::v16::Instruction& i = it.ins16;
+  lab::v17::Instruction r{};
+  r.op = static_cast<lab::v17::Op>(static_cast<int>(i.op));
+  r.cond = i.cond;
+  r.rn = i.rn; r.rx = i.rx; r.ry = i.ry; r.ireg = i.ireg; r.imm = i.imm; r.delayed = i.delayed;
+  r.ra = i.ra; r.rs = i.rs; r.rxa = i.rxa; r.rya = i.rya;
+  r.cop = static_cast<lab::v17::Op>(static_cast<int>(i.cop));
+  r.else_compute = i.else_compute; r.count = i.count; r.mreg = i.mreg;
+  r.dag = i.dag;
+  it.ins17 = r;
+}
+
+// A v0.17 form (Item::ins17 holds it, imm resolved): encode(lab::v17::Instruction) gives the word; the older views get
+// op values that name no enumerator.
+void finish_v17(Item& it) {
+  const Encoded e = encode(it.ins17);
+  if (e.error != EncodeError::ok) fail(std::string("internal encoder rejection (") + to_string(e.error) + "): " + e.reason);
+  it.word = *e.word;
+  it.ok = true;
+  it.ins16 = lab::v16::Instruction{};
+  it.ins16.op = static_cast<lab::v16::Op>(255);
+  it.ins13 = lab::v13::Instruction{};
+  it.ins13.op = static_cast<lab::v13::Op>(255);
+  it.ins11 = Instruction{};
+  it.ins11.op = static_cast<Op>(255);
+  it.ins10 = v10_projection(it.ins11);
+  it.ins = v9_projection(it.ins11);
+}
+
 void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, const Frame& frame, std::vector<Reloc>* relocs,
-            std::size_t index, bool probe_ext, const std::optional<lab::v16::Cond>& cond16 = std::nullopt) {
+            std::size_t index, bool probe_ext, const std::optional<lab::v16::Cond>& cond16 = std::nullopt,
+            bool v17form = false) {
   std::int64_t fix_rel = 0;  // symbol - P of the fixup (DO UNTIL body-length rule)
   if (fix) {
     auto v = lookup(fix->symbol);
@@ -1772,7 +1887,7 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
     const std::int64_t k = fix->addend;
     const std::string expr = fix->symbol + (k > 0 ? " + " + hexs(k) : k < 0 ? " - " + hexs(-k) : std::string());
     // The resolved field: Instruction::imm, or ProbeInstruction::imm for a probe-only form.
-    std::uint32_t& field = it.probe ? it.probe->imm : it.ins11.imm;
+    std::uint32_t& field = it.probe ? it.probe->imm : v17form ? it.ins17.imm : it.ins11.imm;
     switch (fix->kind) {
       case RelocKind::abs24:
         // Type 2 relocation, bits 23:0 (MODULE-PACKAGING.md s.1/s.3).
@@ -1827,6 +1942,11 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
     }
     if (relocs) relocs->push_back(Reloc{it.addr, index, fix->symbol, fix->kind, external, value, k});
   }
+  if (v17form) {
+    if (it.probe || cond16) fail("internal: v0.17 form with a probe form or SZ");
+    finish_v17(it);
+    return;
+  }
   if (it.probe && it.probe->form != ProbeForm::ureg_store_abs && it.probe->form != ProbeForm::ureg_store) {
     // P2-P5: contract v0.13 forms (DOMAIN_V13 B1-B4), encoded by encode(lab::v13::Instruction). B4 needs a
     // loop body of at least three instructions (end >= DO address + 3; the machine reports bad_sequence
@@ -1853,6 +1973,7 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
       it.ins10 = v10_projection(it.ins11);
       it.ins = v9_projection(it.ins11);
       set_v16(it, cond16);
+      set_v17(it);
       return;
     }
   }
@@ -1868,6 +1989,8 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
     it.ins13.op = static_cast<lab::v13::Op>(255);
     it.ins16 = lab::v16::Instruction{};
     it.ins16.op = static_cast<lab::v16::Op>(255);
+    it.ins17 = lab::v17::Instruction{};
+    it.ins17.op = static_cast<lab::v17::Op>(255);
     it.ins10 = v10_projection(it.ins11);
     it.ins = v9_projection(it.ins11);
     if (cond16) fail("internal: probe-only form with SZ");
@@ -1881,6 +2004,65 @@ void finish(Item& it, const std::optional<Fixup>& fix, const Lookup& lookup, con
   it.ins10 = v10_projection(it.ins11);
   it.ins = v9_projection(it.ins11);
   set_v16(it, cond16);
+  set_v17(it);
+}
+
+bool is_v17_form(const Item& it) {
+  const int o = static_cast<int>(it.ins17.op);
+  return it.ok && o >= static_cast<int>(lab::v17::Op::mode1_load_abs) && o <= static_cast<int>(lab::v17::Op::bit_clr_mode1);
+}
+
+// Contract v0.17 placement (DOMAIN_V17 s.1, "never in a delay slot or as the last instruction of a DO loop"): a v0.17
+// form in one of the two delay slots of a (DB) jump / call / return, or at the end address of a DO loop of this
+// program, is refused. Only what the program text shows is checked: a slot reached by a branch from outside the
+// source, or a loop end set up elsewhere, is the machine's check (unsupported). Items keep their PM slot.
+void check_v17_placement(Program& prog, std::uint32_t base) {
+  bool any = false;
+  for (const auto& it : prog.items) any = any || is_v17_form(it);
+  if (!any) return;
+  std::map<std::size_t, std::uint32_t> target;  // item index -> resolved symbol of its PC-relative 24-bit field
+  for (const auto& r : prog.relocs)
+    if (r.kind == RelocKind::pcrel24) target[r.index] = r.value;
+  std::vector<std::string> why(prog.items.size());
+  const std::size_t n_items = prog.items.size();
+  for (std::size_t n = 0; n < n_items; ++n) {
+    const Item& b = prog.items[n];
+    if (!b.ok) continue;
+    using O17 = lab::v17::Op;
+    const O17 op = b.ins17.op;
+    if (b.ins17.delayed) {
+      for (std::size_t k = 1; k <= 2 && n + k < n_items; ++k)
+        if (is_v17_form(prog.items[n + k]) && why[n + k].empty())
+          why[n + k] = "a MODE1 write is not allowed in a delay slot (DOMAIN_V17 s.1): this is delay slot " + std::to_string(k) +
+                       " of the (DB) branch at " + hexs(b.addr) + " [" + b.text + "]";
+    }
+    const bool is_do = op == O17::do_lce || op == O17::do_lce_r || op == O17::do_until ||
+                       (b.probe && b.probe->form == ProbeForm::do_until);
+    if (!is_do) continue;
+    std::int64_t end = 0;
+    if (auto f = target.find(n); f != target.end()) {
+      end = f->second;
+    } else {
+      // (PC, n) loop end: the 24-bit field is end - DO address.
+      const std::uint32_t raw = b.ins17.imm & 0xFFFFFFu;
+      const std::int64_t rel = (raw & 0x800000u) ? static_cast<std::int64_t>(raw) - 0x1000000 : static_cast<std::int64_t>(raw);
+      end = static_cast<std::int64_t>(b.addr) + rel;
+    }
+    const std::int64_t idx = end - static_cast<std::int64_t>(base);
+    if (idx < 0 || idx >= static_cast<std::int64_t>(n_items)) continue;
+    const auto e = static_cast<std::size_t>(idx);
+    if (is_v17_form(prog.items[e]) && why[e].empty())
+      why[e] = "a MODE1 write is not allowed as the last instruction of a DO loop (DOMAIN_V17 s.1): this is the end of the "
+               "loop started at " + hexs(b.addr) + " [" + b.text + "]";
+  }
+  for (std::size_t n = 0; n < n_items; ++n) {
+    if (why[n].empty()) continue;
+    Item& it = prog.items[n];
+    it.ok = false;
+    it.word = 0;
+    it.error = why[n];
+    prog.errors.push_back({it.line, it.text, why[n]});
+  }
 }
 
 }  // namespace
@@ -1900,10 +2082,11 @@ Item assemble_statement(std::string_view statement, std::uint32_t addr, const st
   it.text = normalise(s) + ";";
   try {
     const auto toks = lex(s, 1);
-    if (contract < 13 || contract > 16) fail("contract " + std::to_string(contract) + " is not one of 13, 14, 15, 16");
-    Parsed p = parse_instruction(toks, probe_ext, contract == 16);
+    if (contract < 13 || contract > 17) fail("contract " + std::to_string(contract) + " is not one of 13, 14, 15, 16, 17");
+    Parsed p = parse_instruction(toks, probe_ext, contract >= 16, contract == 17);
     it.ins11 = p.ins;
     it.probe = p.probe;
+    if (p.v17) it.ins17 = *p.v17;
     Lookup lookup = [&](const std::string& sym) -> std::optional<std::pair<std::uint32_t, bool>> {
       for (const auto& [k, v] : labels)
         if (upper(k) == upper(sym)) return std::make_pair(v, false);
@@ -1911,7 +2094,7 @@ Item assemble_statement(std::string_view statement, std::uint32_t addr, const st
         if (upper(k) == upper(sym)) return std::make_pair(frame.object_style ? 0u : v, true);
       return std::nullopt;
     };
-    finish(it, p.fix, lookup, frame, nullptr, 0, probe_ext, p.cond16);
+    finish(it, p.fix, lookup, frame, nullptr, 0, probe_ext, p.cond16, p.v17.has_value());
   } catch (const AsmError& e) {
     it.ok = false;
     it.word = 0;
@@ -1932,8 +2115,8 @@ Program assemble(std::string_view source, const Options& opt) {
   std::vector<std::pair<std::string, int>> globals;                     // (spelling, line), first per name
   int segments = 0;
   auto error = [&](int line, const std::string& text, const std::string& msg) { prog.errors.push_back({line, text, msg}); };
-  if (opt.contract < 13 || opt.contract > 16) {
-    error(0, "", "contract " + std::to_string(opt.contract) + " is not one of 13, 14, 15, 16");
+  if (opt.contract < 13 || opt.contract > 17) {
+    error(0, "", "contract " + std::to_string(opt.contract) + " is not one of 13, 14, 15, 16, 17");
     return prog;
   }
 
@@ -2044,11 +2227,13 @@ Program assemble(std::string_view source, const Options& opt) {
     p.item.line = line;
     p.item.text = text;
     try {
-      Parsed parsed = parse_instruction(body, opt.probe_ext, opt.contract == 16);
+      Parsed parsed = parse_instruction(body, opt.probe_ext, opt.contract >= 16, opt.contract == 17);
       p.item.ins11 = parsed.ins;
       p.item.probe = parsed.probe;
       p.fix = parsed.fix;
       p.cond16 = parsed.cond16;
+      p.v17 = parsed.v17;
+      if (parsed.v17) p.item.ins17 = *parsed.v17;
     } catch (const AsmError& e) {
       p.item.error = e.what();
       error(line, text, e.what());
@@ -2097,7 +2282,7 @@ Program assemble(std::string_view source, const Options& opt) {
     Pending& p = pend[n];
     if (p.item.error.empty()) {
       try {
-        finish(p.item, p.fix, lookup, frame, &prog.relocs, n, opt.probe_ext, p.cond16);
+        finish(p.item, p.fix, lookup, frame, &prog.relocs, n, opt.probe_ext, p.cond16, p.v17.has_value());
       } catch (const AsmError& e) {
         p.item.error = e.what();
         p.item.ok = false;
@@ -2106,6 +2291,7 @@ Program assemble(std::string_view source, const Options& opt) {
     }
     prog.items.push_back(p.item);
   }
+  if (opt.contract == 17) check_v17_placement(prog, base);
   for (const auto& [u, v] : labels) prog.labels[v.first] = v.second;
   if (reloc) {
     // Externs are named as first declared; at most one relocation per word (one fixup per

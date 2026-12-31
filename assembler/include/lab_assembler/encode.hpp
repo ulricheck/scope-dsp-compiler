@@ -12,6 +12,7 @@
 #include "lab/contract_v11.hpp"
 #include "lab/contract_v13.hpp"
 #include "lab/contract_v16.hpp"
+#include "lab/contract_v17.hpp"
 
 namespace lab::assembler {
 
@@ -77,6 +78,18 @@ std::optional<lab::v13::Op> op_from_name_v13(const std::string& name);
 Encoded encode(const lab::v16::Instruction& ins);
 const char* cond_name(lab::v16::Cond c);                                // v0.11 names, "sz", "not_sz"
 std::optional<lab::v16::Cond> cond_from_name_v16(const std::string& name);
+
+// Contract v0.17 (DOMAIN_V17 s.1, D-053): every v0.16 form unchanged (the v0.13 op values and lab::v16::Cond), plus
+//   mode1_load_abs  MODE1 = DM(<addr32>)    Type 14 (TR p. A-63): 000 100, G = 0 (DM), D = 0 (read), UREG 0x7B, ADDR = imm
+//   bit_set_mode1   BIT SET MODE1 <data32>  Type 18 (TR p. A-72): 000 10100, BOP 39-37 = 000, bit 36 = 0, SREG 35-32
+//   bit_clr_mode1   BIT CLR MODE1 <data32>    = 1011 (MODE1, TR Table A-9 p. A-26 row 1011 of column 0111), DATA = imm;
+//                                            BIT CLR: BOP = 001 (TR p. A-19)
+// Fields: imm only; cond != always is bad_cond, cop != nop bad_cop, any other non-default field bad_field; a v0.17 op
+// as a cop is bad_cop. Every 32-bit mask is encodable: the DOMAIN_V17 s.2 rule (mask == 0x00010000) is checked by
+// the machine (unsupported_state) and, for text, by lab-asm --contract 17 (refused there, ENCODING.md).
+Encoded encode(const lab::v17::Instruction& ins);
+const char* op_name(lab::v17::Op op);                                   // v0.13 names, "mode1_load_abs", "bit_set_mode1", "bit_clr_mode1"
+std::optional<lab::v17::Op> op_from_name_v17(const std::string& name);
 
 // v0.9 compatibility (integration/v9probe.cpp and older callers): the v0.9 Instruction is copied
 // field for field into a v10 one. An op value outside lab::v9::Op is bad_op, and a cop value outside

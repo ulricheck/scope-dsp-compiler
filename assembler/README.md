@@ -13,11 +13,16 @@ Owned by lab/assembler. See DECISIONS.md D-028 and roles/assembler.md.
     conditional `dm_load_post` / `dm_store_post`.
     `encode(const lab::v16::Instruction&)` adds the contract v0.16 conditions `sz` / `not_sz` (COND 8 / 24,
     D-051) wherever eq..gt are accepted, except `do_until`.
+    `encode(const lab::v17::Instruction&)` adds the contract v0.17 MODE1 writes (D-053): `mode1_load_abs`
+    (Type 14 `MODE1 = DM(<addr32>)`), `bit_set_mode1` / `bit_clr_mode1` (Type 18, any 32-bit mask).
   - `assemble(text)` runs the text assembler: labels, PC-relative fixups, a relocation list and a
     listing.
-- `lab-asm` CLI: `lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going] [--probe-ext] [--contract 13|14|15|16] [--format listing|words|tsv|relocs] FILE|-`.
+- `lab-asm` CLI: `lab-asm [--base ADDR] [--extern SYM=ADDR] [--object] [--keep-going] [--probe-ext] [--contract 13|14|15|16|17] [--format listing|words|tsv|relocs] FILE|-`.
   `--contract 16` (D-051) accepts `IF SZ` / `IF NOT SZ` (not DO UNTIL SZ); the default (15) refuses them as before
   (ENCODING.md "Contract v0.16").
+  `--contract 17` (D-053) also accepts `MODE1 = DM(<addr32>)`, `BIT SET MODE1 0x00010000` and `BIT CLR MODE1
+  0x00010000`; other masks, BIT TGL/TST/XOR, other system registers and other MODE1 loads are refused, as are the
+  new forms in a (DB) delay slot or at a DO loop end of the source (ENCODING.md "Contract v0.17").
   PROBE-EXT P2-P5 are contract v0.13 forms and need no option (ENCODING.md "Contract v0.13").
   `--probe-ext` adds only the probe-only forms: P1 (stores of ASTAT, STKY, CURLCNTR, LCNTR, and since D-045
   of IRPTL, IMASK, IMASKP; loads and writes of those stay rejected) and DO UNTIL

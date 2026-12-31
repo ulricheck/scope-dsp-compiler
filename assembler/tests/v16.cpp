@@ -371,7 +371,7 @@ static void refuse_mode(const std::vector<Row>& rows) {
     }
   }
   // Contract values.
-  for (int c : {0, 12, 17, 160}) {
+  for (int c : {0, 12, 18, 160}) {
     la::Options o;
     o.contract = c;
     const la::Program p = la::assemble("R5 = PASS R6;\n", o);

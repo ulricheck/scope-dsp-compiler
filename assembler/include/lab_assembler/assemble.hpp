@@ -1,5 +1,5 @@
 #pragma once
-// SHARC Lab assembler lane (D-028): text assembler for the contract v0.3-v0.13 spellings used by
+// SHARC Lab assembler lane (D-028): text assembler for the contract v0.3-v0.17 spellings used by
 // integration/kernels/V3..V10-KERNELS.md, sharc-kc .s output and the research/g21k corpora.
 // One statement (terminated by ';') is one 48-bit PM word. See assembler/ENCODING.md for the
 // accepted syntax and every rejection decision.
@@ -15,6 +15,7 @@
 #include "lab/contract_v11.hpp"
 #include "lab/contract_v13.hpp"
 #include "lab/contract_v16.hpp"
+#include "lab/contract_v17.hpp"
 #include "lab_assembler/probe_ext.hpp"
 
 namespace lab::assembler {
@@ -49,6 +50,10 @@ struct Options {
   // (lab::v14 / v15 reuse the lab::v13 Instruction). 16 (DOMAIN_V16 s.2, D-051) also accepts the
   // conditions SZ and NOT SZ wherever EQ..GT are accepted, except the DO UNTIL termination. Every
   // statement accepted at 15 gives the same word, Item and diagnostic-free result at 16.
+  // 17 (DOMAIN_V17 s.1, D-053) accepts everything 16 does (same words and Items, Item::ins17 added) plus
+  // MODE1 = DM(<addr32>), BIT SET MODE1 0x00010000 and BIT CLR MODE1 0x00010000. Other BIT masks are refused
+  // (DOMAIN_V17 s.2), as are the new forms in the two delay slots of a (DB) branch and as the last instruction of
+  // a DO loop, where assemble() can see them (ENCODING.md "Contract v0.17").
   int contract = 15;
 };
 
@@ -92,6 +97,11 @@ struct Item {
   // IF SZ / IF NOT SZ statement (Options::contract = 16) the only view that holds the instruction (cond
   // sz / not_sz); ins13 / ins11 / ins10 / ins then hold op 255 / 255 / 127 / 63. A probe-only item holds op 255.
   lab::v16::Instruction ins16{};
+  // The contract v0.17 instruction (D-053): ins16 with the same values for every v0.16 form (lab::v17::Op extends
+  // lab::v13::Op). For MODE1 = DM(<addr32>) / BIT SET|CLR MODE1 (Options::contract = 17) the only view that holds
+  // the instruction; ins16 / ins13 / ins11 / ins10 / ins then hold op 255 / 255 / 255 / 127 / 63. A probe-only
+  // item holds op 255.
+  lab::v17::Instruction ins17{};
   // The v0.11 view (D-033). For a v0.13-only form (P2-P5) or a probe-only form it holds op 255, which
   // names no lab::v11::Op enumerator.
   lab::v11::Instruction ins11{};
