@@ -1,0 +1,28 @@
+# lab.studio.xdsp.v1 OBS: studio T3 round 7 (D-052) xdsp step 2026-12-31 13:09, DSP 3 -> DSP 4 (reset before the run),
+# Pulsar II 44.1 kHz, operator sharc-lab-verification01, kit sharc-lab-studio-kit-t3r7 sha256 298d4f43..., lab_commit dd741d3,
+# results tarball sha256 ba3b43c7...; t7_cnt on DSP 3, t7_rd on DSP 4. Trace channels: 0 = t7_rd out0 (DSP 4 copy of
+# the counter), 1 = t7_rd out1 (constant), 2 = t7_cnt out0 (counter), 3 = t7_cnt out2 (t7_rd out0 read back on DSP 3).
+# Per-sample histograms are derived from xdsp-trace.json by the lab: forward = ch2 - ch0, round_trip = ch2 - ch3.
+# key	value
+driver	pulsard pid 931 behind /run/pulsard.sock, board pulsar2; pin f13e583, 8 pinned files equal, differ none, missing none, features both_op,set_both
+cycles_dsp3	0->10
+cycles_dsp4	0->6
+slots_dsp3	c15a,c154
+slots_dsp4	c184,c186
+block_dsp3	c140/64
+block_dsp3_words	00000000,00000000,ee00c144,ee00c145,4effffff,4effffff,7fffffff,7fffffff,a5a50002,a5a50002,5a5a0001,5a5a0001,7fffffff,7fffffff,00000000,00000000,0000001f,0000001f,00000000,00000000,5a0f3c96,5a0f3c96,fffffffd,fffffffd,4effffff,4effffff,0000060c,00000613,00000000,00000000,7fffffff,7fffffff,5a5a0001,5a5a0001,85858585,85858585,00000000,00000000,40a00000,40a00000,a5a50002,a5a50002,00000000,00000000,00000021,00000021,00000000,00000000,00000000,00000000,0008c3f0,0008c3f0,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000
+const_set	5a0f3c96
+const_dsp3_slot	5a0f3c96/5a0f3c96
+const_dsp4_out	5a0f3c96/5a0f3c96
+trace_samples	8896
+trace_span	676943232-676952128
+trace_ch1_values	5a0f3c96
+trace_ch0_deltas	1:8895
+trace_ch1_deltas	0:8895
+trace_ch2_deltas	1:8895
+trace_ch3_deltas	1:8895
+trace_ch2_first_last	6500,15395
+forward_hist	2:8896
+round_trip_hist	4:8896
+kit_forward	2/one
+kit_round_trip	4/one
