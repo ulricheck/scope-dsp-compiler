@@ -2221,3 +2221,150 @@ Seed 21616, count 512 (recorded here, in HANDOFF.md and in tests/common_v16.py).
   all 4012 v0.15 rows with the second method; the v0.15 btst_r rows with p outside 0…127 are in the slice unchanged.
 - oracle.v16.words: words equal the encoder; every field re-read with positions typed again from the TR; the expected
   decode outcome by the DOMAIN_V16 §2 rule; the Type 6 example; distinct words, SZ and NOT SZ for every form.
+
+## Contract v0.17 (D-053): per-module RND32, MODE1 load, BIT SET / CLR MODE1, settling (`lab.v17ops.v1`)
+
+Binding semantics: include/lab/DOMAIN_V17.md (with the section 3.1 rulings R17-1…R17-4) and include/lab/contract_v17.hpp (main 78f6865). Independence: no file
+under machine/, decoder/, assembler/ or research/g21k was read and no lab binary was run. The word layouts come from
+the TR opcode figures (Type 14 p. A-63, Type 18 p. A-72, read from the rendered PDF pages), Table A-5 (BOP p. A-19,
+DMD p. A-20, G p. A-21, SREG p. A-22) and the universal register codes (section p. A-24, Table A-9 p. A-26).
+
+### Files
+
+| Path | Purpose |
+|---|---|
+| v17_exact.py | Primary. The three forms (`mode1_write`: mask == 0x00010000; loaded word: readable address, then XOR with MODE1 ⊆ {bit 16}); `execute` (rows: MODE1 / canonical checks, the settling refusal ordered by R17-1, then the v0.16 execute or the form; returns `mode1` and `settling`); programs: `step` = v13_exact.step with the v0.16 hooks plus `extra_ops` for the three forms, wrapped by the v0.17 refusals (settling, delay slot, the end of any active loop) and the flag update |
+| v17_encode.py | The oracle's own 48-bit encoder for Type 14 and Type 18 and the `words` list with the expected decode outcome |
+| generate_v17.py | `python3 -I -B oracle/generate_v17.py --seed 21717 --count 512` -> lab.v17ops.v1 on stdout |
+| v17/ops.json | The committed seed-21717 count-512 output (byte-identical check in oracle.v17.repeat) |
+| tests/v17_second.py | Second method: the forms from the DOMAIN_V17 table; the safe set built by name; in programs each form runs as a NOP through the v0.16 second-method interpreter (pc, slots, loops, B4, R15-5) with the MODE1 effect applied on top; refusals checked against the outcome without them |
+| tests/test_v17_{exact,repeat,coverage,diff,words}.py | CTest `oracle.v17.*` |
+
+v13_exact.step gained an optional `hooks.extra_ops` / `hooks.extra_execute` (default absent: the v0.13–v0.16
+outputs are unchanged, checked by oracle.v17.repeat and the earlier repeat tests).
+
+### Canonical output (TEST, Python 3.11 and 3.12, byte-identical)
+
+~~~bash
+python3 -I -B oracle/generate_v17.py --seed 21717 --count 512 | sha256sum
+# 38e6dc3123f195b1c46d0cc8f97134187d8c1295a01bf1f563a525fe6babdeab  (2128 rows, 2363 programs, 44 words)
+~~~
+
+### Format
+
+`{"schema": "lab.v17ops.v1", "mode": "v17-ops", "rows": [...], "programs": [...], "words": [...]}`. As
+lab.v16ops.v1, plus:
+- ops `mode1_load_abs` (imm = the DM address), `bit_set_mode1`, `bit_clr_mode1` (imm = the mask); cond always, no
+  cop, `in` = `{"unknown": [...]}` (no register read);
+- rows: input key `settling` (bool, Machine::mode1_settling before the instruction) after `status_in`; outcome keys
+  `mode1_out` (MODE1 after, 8 hex digits) and `settling_out` (the flag after: true exactly after one of the three
+  forms) after `status_out`, both null on an error;
+- program states: `mode1_settling` (bool) after `mode1`;
+- `words`: as lab.v16ops.v1 (`form`, `text`, `word`, `decode`, `ins`); `ins` in the program-word encoding.
+
+### Sections and seed
+
+Rows (tag): `hand` (44, asserted: each form, the four mask classes, loads differing in RND32 only / required-zero
+bit / another bit / everything, bad_address before the value, a read-only region, a bad MODE1; settling: add_i32,
+load_imm, a shifter op, dm_load_abs, modify safe and clearing the flag; mul_f32, IF EQ mul_f32 (false), mul_ssfr,
+fix_f32, DM(save) = MODE1, BIT SET, MODE1 = DM unsupported_state; the mul_f32 probe 1 + 2⁻²³ times 1.5 under 0x14FC
+(3fc00001, x 80) and 0x154FC (3fc00002); R17-1: settling with a bad register (bad_register), before
+unsupported_number, before bad_address, before an unknown condition; R17-2: a safe form with a false condition
+clears the flag); `M:bit` (seven MODE1 values × SET / CLR × nine masks, settling on every
+fifth); `M:load` (seven MODE1 values × 18 words: the same, RND32 flipped, 0, ~0, seven other bits with and without
+RND32); `M:address` (readable / read-only / write-only regions, outside, not in DM, 0, 0xFFFFFFFF); `M:mode1_bad`,
+`M:noncanonical` (before everything, settling or not); `T:<op>` (a v0.16 row with settling = true, for the first
+row of each op of oracle/v16/ops.json and one in 4 of the slice rows, SplitMix64(seed ^ 0x5631375400000000));
+`v16:<tag>` (932: every v0.16 row whose outcome changes (none), the first of each tag and one in 8,
+SplitMix64(seed ^ 0x5631375300000000)); `draw` (count rows, SplitMix64(seed ^ 0x5631370000000000), round robin over
+a drawn form (MODE1, mask or loaded word, address class, settling one in 4), a v0.16 draw with settling = true and a
+v0.16 draw).
+
+Programs: `v16:<tag>` (all 1774 lab.v16ops.v1 programs, mode1_settling = false; unchanged) and `K:*` (589):
+- `K:seq` (43): before (R8 = R2 × R3), `DM(0xC100) = MODE1`, BIT SET or a MODE1 load, a settle form, the body
+  (R9 = R2 × R3, R10 = R9 + R7, a multifunction), `MODE1 = DM(0xC100)` or BIT CLR, a settle form, after (R12); nine
+  settle forms in both positions; entry MODE1 0x14FC, 0 and 0x154FC; `K:seq_broken` (3): a settle missing;
+- `K:call:*` (4): the sequence as a subroutine, exits `NOP; RTS`, `NOP; RTS (DB); NOP; NOP` (ok, the caller's
+  probe sees RND32 = 0), `RTS` directly after the restore (unsupported_state), the restore in the RTS (DB) slot
+  (unsupported);
+- `K:safe:<writer>` (256 = 4 writers × 64: every safe op of the contract, plus IF NE / IF EQ add and IF NE Type 3
+  load) and `K:unsafe:<writer>` (152 = 4 × 38: every other op of the contract, plus IF EQ mul_f32 (false) and a
+  jump_pc6 with a compute) after BIT SET, BIT CLR, MODE1 = DM (to 0x154FC and to 0x14FC); `K:safe_err` (10: the
+  safe follower fails on its own; the flag stays set);
+- `K:entry` (11: mode1_settling = true at entry); `K:domain` (20: bad masks, a loaded word with another bit, two
+  unreadable addresses, the save word);
+- `K:slot` (37: each form in slot 1 and slot 2 of JUMP / CALL / RTS / JUMP (PC, 6) / CALL (PC, 6) (DB) and IF NE
+  JUMP (DB); a not-taken IF EQ JUMP (DB): no slots, allowed); `K:loop:*` (16: DO LCE / DO UNTIL EQ with the form as
+  the last instruction (unsupported), at e − 1 with a safe / float / MODE1-store word at e, at e − 2 (the B4 test),
+  first in the body; nested loops; `K:loop:outer_end_entry` (3, R17-3: the form at the end of the outer loop of
+  two, entered there); `K:order:*` (30, R17-1: after each writer a follower with a bad register, bad fields,
+  a short DO UNTIL body (bad_sequence), a bad DO count field: their own error; FIX of a NaN, RTS with an empty
+  stack, a jump out of range, a store outside the region, DO with count 0, IF EQ CALL with az unknown: the
+  refusal; the flag at entry with a pending delay slot (branch / DO: bad_sequence; float: refused) or inside a loop
+  (a branch: unsupported_state)); `K:r15_5` (4).
+
+Words (44, `v17_encode.words()`): `MODE1 = DM(a)` for five addresses and `DM(a) = MODE1` (0xC106, 0xC000) ok; PM
+forms and five other system registers in Type 14 unsupported; BIT SET / CLR MODE1 with seven masks ok (the mask is
+checked at execution, DOMAIN_V17 §2); BIT TGL / TST / XOR MODE1, BIT SET / CLR on five other system registers, the
+undefined BOP codes 011, 110, 111: unsupported.
+
+- `MODE1 = DM(0x0000C000)` = `107b0000c000`; `BIT SET MODE1 0x00010000` = `140b00010000`;
+  `BIT CLR MODE1 0x00010000` = `142b00010000`; `DM(0x0000C106) = MODE1` = `117b0000c106` (equal to the asm21k
+  word in STATUS.md, g21k f179cf8, OBS).
+
+Seed 21717, count 512 (recorded here, in HANDOFF.md and in tests/common_v17.py).
+
+### Readings
+
+- R17-1 (SREG): the SREG field is defined in TR Table A-5 (p. A-22: "System Register code 0–15, see Universal
+  Register Codes on page A-24"); the 16-row column of system registers in Table A-9 (p. A-26) is bits 7654 = 0111,
+  so SREG MODE1 = the row code 1011 = 0xB, the low nibble of UREG 0x7B. DOMAIN_V17 §1 (main 78f6865) records the same
+  reading and that asm21k agrees. Bit 36 is blank in the p. A-72 figure and is 0 in every word here.
+- R17-2 (D bit): Type 14 D is read as DMD (TR p. A-20: 0 read, 1 write), as DOMAIN_V11 does for the store; the
+  store word matches asm21k (117b0000c106).
+- R17-3 (decode of masks): BIT SET / CLR MODE1 decode as ok with any mask; the mask is a domain check at execution
+  (DOMAIN_V17 §2: unsupported_state).
+- R17-4 (safe set): "the integer ALU forms (add_i32 … clip_i32)" is read as add_i32 and sub_i32 … clip_i32 of the
+  Op list (the integer ALU ops), not as the enum range, which would include jump, nop, the multifunction ops and
+  call that §3 lists as unsafe. abs_f32, neg_f32, min_f32, max_f32 and comp_f32 are float computes (unsafe).
+- R17-5 (execute and the flag): `execute` checks and updates `mode1_settling` as `step` does (DOMAIN_V17 §3 names
+  both); a refused instruction leaves the flag (the Machine is unchanged); a safe instruction that fails on its own
+  error also leaves it set.
+- Coordinator rulings (DOMAIN_V17 §3.1), implemented as written: R17-1 (error order: the MODE1 and canonical checks
+  first; field (unsupported) and register (bad_register) errors, and for branches / DO bad_sequence (slot, short DO
+  UNTIL body) and the loop-active check, before the settling refusal; the refusal before the condition and every
+  later error (unsupported_number, bad_address, target / stack / count errors); bad_address of mode1_load_abs before
+  the domain check); R17-2 (a safe form with a false condition clears the flag; an unsafe form is refused whatever
+  its condition); R17-3 (the loop-end refusal at the end of any loop on the stack); R17-4 (an unchanged write sets
+  the flag).
+
+### Questions (not settled by §3.1; the oracle holds these back: Ambiguous, never emitted)
+
+- Q17-1: the settling refusal against the R15-5 bound (bad_address before execute). Minimal example:
+  `BIT SET MODE1 0x00010000` at 0xFFFFFE, then `R9 = R2 * R3` at 0xFFFFFF.
+- Q17-2: the delay-slot / loop-end refusal (unsupported) against the form's own error of another class (mask or
+  loaded word: unsupported_state; bad_address) or the R15-5 bound, and a loop-end refusal meeting the settling
+  refusal. Minimal examples: `JUMP 0x9008 (DB)` then `BIT SET MODE1 0x00000000` in slot 1; `LCNTR = 2, DO (PC, 3)`
+  with `BIT SET MODE1 0x00010000` at e − 1 and `BIT CLR MODE1 0x00010000` at e.
+
+### Tests
+
+- oracle.v17.exact: format (the new keys, ops and state key), hand rows, every row and program equals the second
+  method, programs re-run, mutations of the second method caught (no settling rule, the flag not cleared, no DM
+  forms in the safe set, any mask accepted, no slot refusal, no loop-end refusal, the loop-end refusal only at the
+  innermost loop, the settling refusal before field / register / bad_sequence errors).
+- oracle.v17.repeat: pinned hash and counts, committed file, python3.10 / 3.11 / 3.12 when installed, Python 3.10
+  grammar, seeds, prefix, the v0.13 / v0.14 / v0.15 / v0.16 hashes and committed files unchanged, bad arguments.
+- oracle.v17.coverage: the Op enum of contract_v17.hpp split into safe / unsafe, the safe set equal to a typed list
+  and to the second method's; every form row recomputed (MODE1 after, flag, status kept) with every case seen; MODE1
+  changes only in RND32 in every row and program; each safe and each unsafe op after each writer; the slot and loop
+  refusals; the full sequence (before = RND32 0, body = RND32 1, after = entry, save word = entry MODE1); the call
+  kernels; entry flag and domain programs; the §3.1 rulings (K:order, the outer loop end, the false condition); the
+  Ambiguous guards on the Q17-1 / Q17-2 examples (and Open in the second
+  method).
+- oracle.v17.diff: against oracle/v16/ops.json: slice rows unchanged (MODE1 kept, flag clear); every v0.16 row keeps
+  its outcome under the second method with settling = false; T rows = the v0.16 outcome for safe ops, else
+  unsupported_state (unless the v0.16 error is unsupported / bad_register, R17-1); every v0.16 op has T rows; every v0.16 program unchanged
+  except the added mode1_settling = false.
+- oracle.v17.words: words equal the encoder; the requested words; the fields re-read with positions typed again from
+  the figures and checked against the text; the decode rule; distinct words, every BOP code named.

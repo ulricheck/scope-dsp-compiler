@@ -464,7 +464,7 @@ def step(M, exe=None, bound=True, hooks=None):
     propagates). bound: ruling R15-5 (DOMAIN_V15, valid since v0.4: sequential_bound before
     the instruction); the v0.13 and v0.14 outputs are the same with and without it.
     hooks (v16_exact): an object with branch_ops, branch_execute and sequential_bound replacing
-    this module's (None: v0.13-v0.15)."""
+    this module's (None: v0.13-v0.15); optionally extra_ops / extra_execute(ins, N) (v17_exact)."""
     b_ops = BRANCH_OPS if hooks is None else hooks.branch_ops
     b_exe = branch_execute if hooks is None else hooks.branch_execute
     s_bound = sequential_bound if hooks is None else hooks.sequential_bound
@@ -498,6 +498,8 @@ def step(M, exe=None, bound=True, hooks=None):
             do_execute(ins, N)
         elif op in b_ops:
             set_pc = b_exe(ins, N, st, unk, exe)
+        elif hooks is not None and op in getattr(hooks, "extra_ops", ()):
+            hooks.extra_execute(ins, N)                    # v17_exact: the MODE1 writes
         elif op in v11.OP_NAMES or op == "modify":
             if ins["cop"] != "nop" or ins["else"] or ins["delayed"] or ins["count"]:
                 raise Rejected("field", UNSUPPORTED)

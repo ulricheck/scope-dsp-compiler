@@ -1944,3 +1944,82 @@ None.
 
 Coordinator: add the OPS entry above, run integration.v16.ops against lab::v16 (rows, programs, and a words check),
 (Q16-1 is ruled: R16-1).
+
+# Oracle handoff (contract v0.17: lab.v17ops.v1)
+
+- Base commit: 282465d (main, fast-forwarded into lab/oracle; includes af5c506 D-053 / DOMAIN_V17 and the §3.1
+  rulings R17-1…R17-4).
+- Paths changed: oracle/ only. New: v17_exact.py, v17_encode.py, generate_v17.py, v17/ops.json, tests/v17_second.py,
+  tests/common_v17.py, tests/test_v17_{exact,repeat,coverage,diff,words}.py. Modified: v13_exact.py (optional
+  `hooks.extra_ops` / `hooks.extra_execute` in step; default absent, the v0.13…v0.16 outputs are byte-identical),
+  CMakeLists.txt (CTest oracle.v17.*), ORACLE.md ("Contract v0.17"), HANDOFF.md.
+- Dependencies: none beyond the Python 3.10+ stdlib.
+- Independence: nothing under machine/, decoder/, assembler/ or research/g21k was read or run; lab::v17 was not
+  used. Layouts from the TR opcode figures (Type 14 p. A-63, Type 18 p. A-72, read from the rendered PDF pages),
+  Table A-5 (pp. A-19…A-22) and Table A-9 (p. A-26). Only the asm21k store word 117b0000c106 was taken from STATUS.md
+  as a consistency check.
+
+## Commands
+
+~~~bash
+python3 -I -B oracle/generate_v17.py --seed 21717 --count 512 | sha256sum
+cmp <(python3 -I -B oracle/generate_v17.py --seed 21717 --count 512) oracle/v17/ops.json
+LAB_JOBS=24 bash scripts/test.sh
+ctest --test-dir build -R '^oracle\.v17\.' --output-on-failure
+~~~
+
+## Results (TEST)
+
+- lab.v17ops.v1: oracle/v17/ops.json, 2128 rows, 2363 programs and 44 words, seed 21717, count 512,
+  sha256 38e6dc3123f195b1c46d0cc8f97134187d8c1295a01bf1f563a525fe6babdeab.
+- Rows: hand 44; M 338 (bit 126, load 126, address 56, mode1_bad 24, noncanonical 6); T 302 (v0.16 rows with
+  settling = true, every v0.16 op); v16 slice 932 (none changed); draw 512.
+- Programs: v16 1774 (unchanged, mode1_settling = false); K 589 (safe 256, unsafe 152, seq 43, slot 37, order 30,
+  domain 20, loop 19, entry 11, safe_err 10, call 4, r15_5 4, seq_broken 3).
+- Words: 44 (21 ok, 23 unsupported). `MODE1 = DM(0xC000)` = 107b0000c000; `BIT SET MODE1 0x00010000` =
+  140b00010000; `BIT CLR MODE1 0x00010000` = 142b00010000.
+- Both derivations agree on every row and program.
+- CTest: oracle.v17.exact (9), .repeat (7), .coverage (9), .diff (4), .words (4); all pass. Full suite
+  `LAB_JOBS=24 bash scripts/test.sh` (main 78f6865 + this lane; 282465d changes only scripts/g4p.sh): 100% passed,
+  0 failed of 768 (41 skips: hardware / upstream / rehearsal). Release, GCC 13 (/usr/bin/g++-13), fresh build tree:
+  the build succeeds and oracle.v13.* … oracle.v17.* (24 tests) pass.
+
+## Integration entry (coordinator: integration/g3v13.py)
+
+Add `"17": ("generate_v17.py", 21717, 512, "38e6dc3123f195b1c46d0cc8f97134187d8c1295a01bf1f563a525fe6babdeab")` and a
+v17probe against lab::v17. The runner needs: the three ops; the row key `settling` (Machine::mode1_settling in) and
+the outcome keys `mode1_out` / `settling_out` (null on error); the state key `mode1_settling`. Words check as for
+v16: lab::v17::decode(word) gives `decode` and the `ins`.
+
+## Evidence
+
+- DOC: the TR figures and tables above. TEST: two methods (v17_exact via v13 step hooks; tests/v17_second.py with a
+  name-built safe set and the forms run as a NOP through the v0.16 second interpreter plus the MODE1 effect);
+  field positions re-typed in oracle.v17.words. OBS: 117b0000c106 (asm21k, STATUS.md) equals the encoder's store
+  word.
+- HYP as DOMAIN_V17 §5 lists it (HV-rnd32-switch / restore / nest): the float results here are the contract's
+  RND32 = 0 / 1 models, not card readings.
+
+## Rulings (§3.1) and what changed
+
+- The first draft held the R17-1 cases back as Ambiguous (settling against a field / register / later error).
+  After the rulings: field and register errors and branch / DO bad_sequence and loop-active checks keep their
+  error; the settling refusal beats every later error and the condition. Changed in v17_exact / v17_second; the
+  T rows of abs_f32 and sub_f32 (v0.16 unsupported_number) are now emitted; new rows (hand) and K:order programs.
+- R17-3: the loop-end refusal now checks every loop on the stack (was the innermost); K:loop:outer_end_entry.
+- R17-2 and R17-4 already matched (no change).
+- SREG = 0xB: already the encoder's value.
+
+## Questions (open, not emitted)
+
+- Q17-1: settling refusal against the R15-5 bound. Q17-2: slot / loop-end refusal against the form's own error of
+  another class or the bound, and loop end meeting settling. Minimal examples in ORACLE.md.
+
+## Blockers
+
+None.
+
+## Next check
+
+Coordinator: add the OPS entry, run integration.v17.ops against lab::v17 (rows, programs, words); rule Q17-1 / Q17-2
+if wanted.
