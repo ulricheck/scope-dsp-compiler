@@ -1685,3 +1685,7 @@ Merged through `integration/g2` into main at this commit.
   (DSP 3 → DSP 4) not run yet. Details: HARDWARE-VALIDATION.md.
 - **Round 7 record (1c48de5):** observed table t3r7-20261231-124049.tsv and t3r7_facts.py (9 facts, 8 mutations each
   caught); integration.studio.t3r7run.facts in the gate, 727/727 Debug and Release.
+- **T3 round 7, second run with xdsp (2026-12-31 13:09, OBS):** all steps PASS; T3 repeated identically (tear excess 0
+  again). First lab cross-DSP sync on the card: a constant from DSP 3 arrives unchanged at DSP 4 in all 8896 samples;
+  slots inside each DSP's f13e583 block (DSP 3 reused 0xC15A/0xC154, DSP 4 0xC184/0xC186); round trip DSP 3 → 4 → 3 is
+  4 samples on DSP 3's own clock, i.e. 2 samples per hop; forward lag 2 (trace-relative). Round 7 complete.

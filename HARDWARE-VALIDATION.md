@@ -538,3 +538,23 @@ The owner ran kit sha256 298d4f43…, lab_commit dd741d3, on DSP 3 only, with pr
 - This is the lab's own observation of the f13e583 fix. Round 6 drivers 57f785d and 739a2a6 are known to tear.
 
 **Slots:** DSP 3 outputs used slots 0xC144…0xC170, inside the f13e583 block (0xC144 + 2k, k < 28), reused in FIFO order across modules.
+
+### T3 round 7, second run with the xdsp step, 2026-12-31 13:09 (OBS)
+
+The kit was the same, 298d4f43…, and the driver check was the same: pid 931 behind /run/pulsard.sock, f13e583 in 8 files, set fix present. The results tarball has sha256 ba3b43c7…. Preflight, T0, T3, xdsp and cleanup all PASS.
+
+**T3 repeated**
+- bitgate 13/13, trigmask 8/8, t7_sz 12/12 judged (+7 recorded) and t3_fix 2/2, all equal.
+- Tear excess 0 over 32 sets again.
+- The slots differ from the first run because of FIFO reuse.
+
+**xdsp step: first lab cross-DSP sync on the card**
+- **Placement:** t7_cnt on DSP 3 (+10 cycles, as expected) and t7_rd on DSP 4 (+6, as expected).
+- **Slots:**
+  - DSP 3's outputs got sync slots 0xC15A and 0xC154. Both are inside DSP 3's f13e583 block [0xC144, 0xC17C), reused from the slots T3 freed; a fresh block would give 0xC144/0xC146.
+  - DSP 4's outputs got 0xC184 and 0xC186, the first slots of DSP 4's block, as the 0x40 span predicts.
+  - The sync block at 0xC140 (64 words) is recorded.
+- **Values:** the constant 0x5A0F3C96 crossed unchanged: it was equal in DSP 3's slot and at DSP 4's output in both halves, and in every one of 8896 traced samples. The counter advanced by 1 per sample.
+- **Latency**
+  - Forward: 2 samples, DSP 3's output → DSP 4's reader → its output. This is trace-relative and assumes both traces share the same capture phase (HYP).
+  - Round trip: 4 samples, DSP 3 → DSP 4 → DSP 3, both ends on DSP 3, in one timebase (OBS). That gives 2 samples per hop, consistent with the forward lag.
