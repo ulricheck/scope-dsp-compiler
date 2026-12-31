@@ -174,10 +174,11 @@ class DaemonError(Exception):
 
 
 class HoldSigint:
-    """Review S1 (round 8): hold Ctrl-C while a load, an unload or a cleanup is in flight, so that pulsard's reply
-    (the new node id) is never lost. A Ctrl-C that arrives inside the block is remembered and raised as
-    KeyboardInterrupt when the block ends; with final=True (cleanup) it is dropped, so a second Ctrl-C during cleanup
-    cannot stop it half way."""
+    """Review S1/B1 (round 8): hold Ctrl-C while a load, an unload or a cleanup is in flight, so that pulsard's reply
+    (the new node id) is never lost and a cleanup always runs to its end. A Ctrl-C that arrives inside the block is
+    remembered and raised as KeyboardInterrupt when the block ends, also when the block ends with an error (a load
+    that fails after the press). It is dropped only for a final=True block (a cleanup) that runs while an exception
+    already propagates: that is a second Ctrl-C, pressed during the cleanup of the first."""
 
     def __init__(self, final=False):
         self.final, self.hit, self.old = final, False, None
@@ -195,9 +196,11 @@ class HoldSigint:
     def __exit__(self, t, v, tb):
         if self.old is not None:
             signal.signal(signal.SIGINT, self.old)
-        if self.hit and not self.final and t is None:
-            raise KeyboardInterrupt
-        return False
+        if not self.hit or t is KeyboardInterrupt:
+            return False
+        if self.final and (t is not None or sys.exc_info()[0] is not None):
+            return False  # an exception already propagates (in a finally): keep it, drop this press
+        raise KeyboardInterrupt
 
 
 def back_to_baseline(run, d, base_ids, base3):
@@ -826,6 +829,7 @@ def cmd_t1(a):
     m = ex["modules"][noop]
     d = Daemon(run)
     st, base3 = baseline(run, d)
+    base_ids = {n["id"] for n in st["nodes"]}
     first0 = d.word(DSP, sym="_firstsync")
     run.say("baseline DSP3: cycles %d, PM free %d, DM free %d, _firstsync 0x%x" % (
         base3["cycles"], base3["pm_free"], base3["dm_free"], first0))
@@ -834,7 +838,8 @@ def cmd_t1(a):
     for cyc in range(3):
         nid = None
         try:
-            nid = d.req(cmd="load", file=noop, dsp=DSP, name="LabNoop")["id"]
+            with HoldSigint():
+                nid = d.req(cmd="load", file=noop, dsp=DSP, name="LabNoop")["id"]
             time.sleep(a.wait)
             s1 = d.dsp()
             f1 = d.word(DSP, sym="_firstsync")
@@ -848,8 +853,13 @@ def cmd_t1(a):
                 run.say("wclk stopped: abort", fail=True)
                 break
         finally:
-            if nid:
-                d.req(cmd="unload", id=nid)
+            with HoldSigint(final=True):
+                if nid:
+                    try:
+                        d.req(cmd="unload", id=nid)
+                    except DaemonError as e:
+                        run.say("unload %s: %s" % (noop, e), fail=True)
+                back_to_baseline(run, d, base_ids, base3)
         time.sleep(a.wait)
         s2 = d.dsp()
         f2 = d.word(DSP, sym="_firstsync")

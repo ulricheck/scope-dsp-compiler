@@ -721,11 +721,13 @@ endif()
 
 # T3 kit round 8 (D-053): per-module RND32 on the card. --contract 17 float kernels judged against
 # t3r8_model M24 (host IEEE single) and lab::v17, --contract 16 controls against M32 (the card's RND32 = 0), and the
-# rnd32 chain step on DSP 3 (MODE1 restore, read back by labmode1; nesting recorded only). The rehearsal runs the mock on lab::v17;
-# .negative corrupts every peeked word; .leak lets RND32 stay set after a module that sets it (the chain must name the
-# no-restore words); .reorder makes every load the chain start (rnd32's _firstsync order check must fail); .sigint sends Ctrl-C (once, and twice) at 10 points of t3 and rnd32 with slow mock replies, and
-# DSP 3 must be empty and a RESULT line written every time (review S1); the guards test the model against the T2 card data, the rows generator, the judging functions and
-# the builder's stops on mutated inputs.
+# rnd32 chain step on DSP 3 (MODE1 restore, read back by labmode1; nesting recorded only). The rehearsal runs the
+# mock on lab::v17; .negative corrupts every peeked word; .leak lets RND32 stay set after a module that sets it (the
+# chain must name the no-restore words); .reorder makes every load the chain start (rnd32's _firstsync order check
+# must fail); .sigint sends Ctrl-C (once, and twice) at 10 points before the end of t3 and of rnd32 with slow mock
+# replies: every trial must end aborted by Ctrl-C with RESULT FAIL and DSP 3 empty (review S1, B1); the guards test
+# the model against the T2 card data, the rows generator, the judging functions and the builder's stops on mutated
+# inputs.
 if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v17probe AND TARGET lab_module_encode)
   foreach(_v IN ITEMS rehearsal rehearsal.negative rehearsal.leak rehearsal.reorder rehearsal.sigint)
     set(_flag "")

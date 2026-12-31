@@ -31,9 +31,10 @@ and rnd32 must fail every row on exactly the modules after a --contract 17 modul
 changes (the --contract 16 modules and the MODE1 read-back), naming the no-restore words, and fail its trace.
 With --reorder (MOCK_REORDER=1: each load becomes the chain start, as if pulsard inserted it first) t3 must pass and
 rnd32 must fail its _firstsync order check (review N2).
-With --sigint (MOCK_SLOW=0.3: load and unload replies come late) t3 and rnd32 are each started 10 times and sent
-Ctrl-C (once, or twice 0.2 s apart) at 0.4 to 2.3 s. After every trial DSP 3 must be empty and the run must have
-written a RESULT line; at least half the trials must have been interrupted (review S1).
+With --sigint (MOCK_SLOW=0.3: load and unload replies come late) t3 and rnd32 each run once uninterrupted (must pass;
+its time T), then 10 times with Ctrl-C (once, or twice 0.2 s apart) at 3 % to 90 % of T. Every interrupted trial must
+have been signalled before the step ended and must end with "aborted by Ctrl-C", a non-zero rc, RESULT FAIL (never
+PASS) and DSP 3 empty (review S1, B1).
 """
 import os
 import re
@@ -167,24 +168,35 @@ try:
             return next(d for d in _j.loads(buf)["dsps"] if d["dsp"] == 3)["modules"]
         trials = []
         for step in ("t3", "rnd32"):
-            for delay in (0.4, 0.8, 1.2, 1.7, 2.3):
+            a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir, "--tools",
+                 fork, "--settle", "0", "--window", "0"]
+            t0_ = time.time()
+            p = subprocess.run(a, cwd=kit, env=env, capture_output=True, text=True)
+            full = time.time() - t0_
+            base_ok = p.returncode == 0 and re.search(r"^RESULT PASS", p.stdout, re.M) and dsp3_modules() == 0
+            print("sigint %s uninterrupted: rc %d in %.1f s" % (step, p.returncode, full))
+            trials.append((step, "uninterrupted", False, True, bool(base_ok)))
+            for frac in (0.03, 0.2, 0.45, 0.7, 0.9):  # Ctrl-C always before the step's normal end
                 for twice in (False, True):
-                    a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir, "--tools",
-                         fork, "--settle", "0", "--window", "0"]
+                    delay = max(frac * full, 0.6)  # after the kit has started its run (results directory)
                     p = subprocess.Popen(a, cwd=kit, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                     time.sleep(delay)
+                    landed = p.poll() is None
                     p.send_signal(_s.SIGINT)
                     if twice:
                         time.sleep(0.2)
-                        p.send_signal(_s.SIGINT)
+                        if p.poll() is None:
+                            p.send_signal(_s.SIGINT)
                     out = p.communicate(timeout=300)[0]
                     left = dsp3_modules()
                     res = re.findall(r"^(?:FAIL )?RESULT (PASS|FAIL)", out, re.M)
                     ctrl = "aborted by Ctrl-C" in out
-                    trials.append((step, delay, twice, left, res, ctrl))
-                    print("sigint %s at %.1f s%s: rc %d, DSP3 modules after %d, RESULT %s, Ctrl-C noted %s" % (
-                        step, delay, " twice" if twice else "", p.returncode, left, res, ctrl))
-                    if left or not res:
+                    ok = landed and p.returncode != 0 and ctrl and res == ["FAIL"] and left == 0
+                    trials.append((step, delay, twice, landed, ok))
+                    print("sigint %s at %.1f s%s: %s, rc %d, DSP3 modules after %d, RESULT %s, Ctrl-C noted %s: %s" % (
+                        step, delay, " twice" if twice else "", "landed" if landed else "AFTER THE END", p.returncode,
+                        left, res, ctrl, "ok" if ok else "BAD"))
+                    if not ok:
                         print("\n".join(out.splitlines()[-30:]))
         p = subprocess.run([sys.executable, "-B", os.path.join(kit, "studio_kit.py"), "cleanup", "--dsp-dir", dspdir],
                            cwd=kit, env=env, capture_output=True, text=True)
@@ -217,11 +229,10 @@ if nomove:
     print("negative control (outputs not moved): %d/17 kernels refused, %d judged" % (len(bad), len(judged)))
     sys.exit(0 if ok else 1)
 if sigint:
-    bad = [t for t in trials if t[3] != 0 or not t[4]]
-    hit = [t for t in trials if t[5]]
-    print("sigint control: %d trials, %d interrupted, %d left DSP3 not empty or wrote no RESULT line" % (
-        len(trials), len(hit), len(bad)))
-    sys.exit(0 if not bad and len(hit) >= len(trials) // 2 and rc["cleanup"] == 0 else 1)
+    bad = [t for t in trials if not t[4]]
+    print("sigint control: %d trials (2 uninterrupted), %d landed before the end, %d bad" % (
+        len(trials), sum(1 for t in trials if t[3]), len(bad)))
+    sys.exit(0 if not bad and len(trials) == 22 and rc["cleanup"] == 0 else 1)
 if reorder:
     okf = re.search(r"^FAIL _firstsync .* CHANGED .* NOT shown$", outs["rnd32"], re.M)
     ok = rc["t3"] == 0 and rc["rnd32"] != 0 and bool(okf)

@@ -129,8 +129,9 @@ as follows:
   refuse to start unless DSP 3 is empty.
 - **Ctrl-C.** T3 and rnd32 hold Ctrl-C while a load, an unload or the cleanup is in progress, so the kit always
   knows which modules it loaded. On Ctrl-C or any error they unload every module on DSP 3 that was not there at
-  the start. If DSP 3 is then not back at its baseline, they print `DSP3 not at baseline: run restore`. Every run
-  ends with a `RESULT` line.
+  the start. If DSP 3 is then not back at its baseline, they print `DSP3 not at baseline: run restore`. A Ctrl-C
+  pressed during a cleanup stops the step as soon as that cleanup ends; a second Ctrl-C during cleanup is ignored
+  until the cleanup ends. An interrupted run ends with `RESULT FAIL`, never `RESULT PASS`.
 - **Reset the card before this run and again after it** (power-cycle).
 - **System registers.**
   - Only the `--contract 17` modules write a system register: MODE1, and only its RND32 bit. Each saves MODE1 to
