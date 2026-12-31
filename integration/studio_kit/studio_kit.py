@@ -204,11 +204,15 @@ def halves_differ(got, astat=()):
 
 # Drivers with a known issue for these tests (D-052). `set` on a sync input: two separate writes for the two halves,
 # so a module can read new, old, new for a sample each (third-party report, VCV developer, 2026-12-31, on 57f785d;
-# the pin's own code issues two writes too, pulsar_modules.py set_in_pad). Reported fixed at f13e583 (fork
-# `integration`), so far in simulation only. Steady-state rows are not affected; t3 records the effect (t7_tear).
+# the pin's own code issues the same two writes, pulsar_modules.py set_in_pad, DOC-3P). Reported fixed at f13e583
+# (fork `integration`, one message for both halves; third-party card run 2026-12-31: 64 changes, none doubled).
+# Steady-state rows are not affected; t3 records the effect either way (t7_tear), so the row shows a fix working.
 KNOWN_DRIVER_ISSUES = {
     "57f785d": "set on a sync input writes the two halves in two messages (reported: new, old, new)",
-    "739a2a6": "set on a sync input writes the two halves in two messages (pin code, set_in_pad)",
+    "739a2a6": "set on a sync input writes the two halves in two messages (same set_in_pad code as 57f785d)",
+}
+KNOWN_DRIVER_FIXES = {
+    "f13e583": "set tear reported fixed (third party); the t7_tear row should show excess 0",
 }
 
 
@@ -221,7 +225,8 @@ def driver_line(git_head, pin):
     line = "installed driver tools commit: %s; kit pin %s: %s" % (head[:12], pin[:7],
                                                                   "same" if head.startswith(pin[:7]) else "DIFFERENT")
     issue = next((v for k, v in KNOWN_DRIVER_ISSUES.items() if head.startswith(k)), None)
-    return line + ("; known issue: " + issue if issue else "")
+    fix = next((v for k, v in KNOWN_DRIVER_FIXES.items() if head.startswith(k)), None)
+    return line + ("; known issue: " + issue if issue else "") + ("; " + fix if fix else "")
 
 
 def tear_count(c0, c1, sets):

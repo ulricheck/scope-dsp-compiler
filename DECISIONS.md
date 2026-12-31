@@ -945,4 +945,6 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   only; xdsp sets its constant before wiring). New recorded probe t7_tear (DSP 3, after the rows): 32 sets, the
   module's own change counter, excess = changes − 32 (0 whole, 2 per torn set). Preflight names the known issue for
   57f785d and 739a2a6. Mock MOCK_TEAR=1 tears every set; the guards rehearse with it: all 35 judged rows still
-  equal, excess 64. A new driver pin waits for a card run of f13e583.
+  equal, excess 64. Later the same day the VCV developer reported f13e583 on their Pulsar II: 64 changes, none
+  doubled (third party). The kit pin stays 739a2a6 (moving it is the owner's decision); preflight warns only for
+  57f785d and 739a2a6, notes f13e583 as reported fixed, and t7_tear stays recorded so it would show the fix.
