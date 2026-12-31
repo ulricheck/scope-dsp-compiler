@@ -632,6 +632,12 @@ if(TARGET integration_v16probe AND TARGET lab-asm)
                        integration.studio.t3r5run.flags_v16 integration.studio.t3r6run.flags_v16 PROPERTIES TIMEOUT 900)
 endif()
 
+# T3 round 7 (D-052): the facts of the card run, with a mutation check. No flags replay: no round 7 module stores ASTAT,
+# and the judged words were already checked against lab::v16 when the kit was built.
+add_test(NAME integration.studio.t3r7run.facts
+         COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r7_facts.py
+                 ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/observed/t3r7-20261231-124049.tsv --mutations)
+
 # Contract v0.12 (D-039): the T3 observed tables and the T2 table replayed on lab::v12.
 if(TARGET lab-asm AND TARGET integration_v11probe AND TARGET integration_v12probe AND TARGET lab_module_encode)
   add_test(NAME integration.studio.t3.replay_v12
