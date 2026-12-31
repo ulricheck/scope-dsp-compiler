@@ -1,0 +1,15 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V18.md: 8-step sequencer, pattern[step & 7]).
+kernel seq3
+code_base 0x9000
+ret_sync 0x8192
+slot 0  clk       sync_in     f32 0xC100
+slot 1  in        sync_in     f32 0xC102
+slot 2  rec       param       i32 0xC300
+slot 3  pattern   param_array f32 0xC000 8
+slot 4  rows      state_array f32 0xC020 8
+slot 5  step      state       i32 0xC200
+slot 6  last      state       f32 0xC201
+slot 7  cv        sync_out    f32 0xC104
+slot 8  recorded  sync_out    f32 0xC106
+local 0xC3E0 1
+mode1save 0xC3FF

@@ -1,0 +1,10 @@
+kernel	instructions	sync_cycles
+chordstep	37	40
+lut16_switch	90	33
+lut16_table	15	17
+lut4_switch	27	26
+lut4_table	15	17
+lut8_switch	50	29
+lut8_table	15	17
+ptable	15	17
+seq3	37	41

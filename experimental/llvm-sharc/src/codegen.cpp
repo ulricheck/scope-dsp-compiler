@@ -681,6 +681,8 @@ struct Lowering {
   };
   std::map<const llvm::Instruction*, ShPlan> sh_plan;
   std::set<const llvm::Instruction*> sh_skip;
+  const llvm::Value* m_holds = nullptr;  // IR-SUBSET-V18.md §2: the table index M holds in this block
+  std::int64_t m_off = 0;
   std::map<const llvm::Value*, int> sh_neg, sh_mod, sh_negmod;  // per block: -y, c mod 32, -(c mod 32)
   std::set<const llvm::Value*> sh_checked;                      // per block: checked variable counts
   std::set<const llvm::Instruction*> sh_cand;                   // see-through operands (dead-value candidates)
@@ -1402,6 +1404,14 @@ struct Lowering {
         return;
       case Acc::vidx: {
         // IR-SUBSET-V15.md §3: the index reaches M through the transfer word.
+        // IR-SUBSET-V18.md §2: a table access reuses M when an earlier access
+        // in this block already loaded the same index (M holds only these).
+        if (a.table && m_holds == a.index && m_off == a.off) {
+          code.push_back(mov(write ? MOp::store_mpre : MOp::load_mpre));
+          return;
+        }
+        m_holds = a.table ? a.index : nullptr;
+        m_off = a.off;
         int x = operand(a.index);
         if (a.off != 0) {
           MInst add;
@@ -1409,7 +1419,7 @@ struct Lowering {
           add.a = x;
           add.b = imm_vreg(static_cast<std::uint32_t>(a.off), "constant " + std::to_string(a.off));
           add.d = fresh();
-          add.comment = "local index + " + std::to_string(a.off);
+          add.comment = (a.table ? "table index + " : "local index + ") + std::to_string(a.off);
           code.push_back(add);
           x = add.d;
         }
@@ -1417,9 +1427,9 @@ struct Lowering {
         st.op = MOp::store_abs;
         st.a = x;
         st.imm = a.addr;
-        st.comment = "local index to the transfer word";
+        st.comment = a.table ? "table index to the transfer word" : "local index to the transfer word";
         code.push_back(st);
-        code.push_back(dag_inst({'M', a.mreg, DagOp::load, a.addr, "local index into M"}));
+        code.push_back(dag_inst({'M', a.mreg, DagOp::load, a.addr, a.table ? "table index into M" : "local index into M"}));
         code.push_back(mov(write ? MOp::store_mpre : MOp::load_mpre));
         return;
       }
@@ -1731,6 +1741,7 @@ struct Lowering {
   }
 
   void lower_call(const llvm::CallInst* C, int callee) {
+    m_holds = nullptr;  // IR-SUBSET-V18.md §2: a helper may load M
     MInst call;
     call.op = MOp::call;
     call.callee = callee;
@@ -1918,6 +1929,7 @@ struct Lowering {
       sh_mod.clear();
       sh_negmod.clear();
       sh_checked.clear();
+      m_holds = nullptr;  // IR-SUBSET-V18.md §2: M reuse within one block only
       plan_shifter(bb);  // contract v0.10 (IR-SUBSET-V10.md)
       for (auto& I : *bb) {
         if (llvm::isa<llvm::PHINode>(&I) || I.isTerminator() || cf.absorbed(&I) || deferred.count(&I) || sh_skip.count(&I) ||

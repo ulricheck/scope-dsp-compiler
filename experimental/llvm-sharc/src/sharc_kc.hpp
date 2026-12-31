@@ -136,6 +136,7 @@ struct MemAccess {
   std::int32_t step = 0;   // post with mreg < 0: Type 4 modify
   bool sync_ptr = false;   // cursor: store Ia to the pointer word first
   std::string what;        // comment
+  bool table = false;                  // vidx into an array slot (IR-SUBSET-V18.md)
   const llvm::Value* index = nullptr;  // vidx: the i32 index value
   std::int64_t off = 0;                // vidx: constant element offset added to it
 };

@@ -1,0 +1,10 @@
+# sharc-kc kernel ABI manifest v1 (IR-SUBSET-V18.md: table[place & 15]).
+kernel ptable
+code_base 0x9000
+ret_sync 0x8192
+slot 0  table  param_array f32 0xC000 16
+slot 1  place  param       i32 0xC300
+slot 2  gain   param       f32 0xC301
+slot 3  out    sync_out    f32 0xC104
+local 0xC3E0 1
+mode1save 0xC3FF
