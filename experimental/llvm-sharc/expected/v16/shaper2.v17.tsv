@@ -1,0 +1,18 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	mreg	dag	source
+009000	mode1_store_abs	always	0	0	0	0	0000c3ff	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC3FF) = MODE1;
+009001	bit_set_mode1	always	0	0	0	0	00010000	0	0	0	0	0	nop	0	00000000	0	none	BIT SET MODE1 0x00010000;
+009002	dm_load_abs	always	0	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	0	none	R0 = DM(0xC300);
+009003	dm_load	always	15	0	0	7	0000c100	0	0	0	0	0	nop	0	00000000	0	none	R15 = DM(0xC100, I7);
+009004	call_pc6	always	14	0	0	0	00000009	0	0	0	0	0	pass_f32	0	00000000	0	none	CALL (PC, shaper2_shape), F14 = PASS F0;
+009005	dm_store	always	15	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC104, I7) = R15;
+009006	dm_load	always	15	0	0	7	0000c102	0	0	0	0	0	nop	0	00000000	0	none	R15 = DM(0xC102, I7);
+009007	call_pc6	always	14	0	0	0	00000006	0	0	0	0	0	pass_f32	0	00000000	0	none	CALL (PC, shaper2_shape), F14 = PASS F0;
+009008	mode1_load_abs	always	0	0	0	0	0000c3ff	0	0	0	0	0	nop	0	00000000	0	none	MODE1 = DM(0xC3FF);
+009009	dm_store	always	15	0	0	7	0000c106	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC106, I7) = R15;
+00900a	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	0	none	JUMP ret_sync (DB);
+00900b	nop	always	0	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	NOP;
+00900c	nop	always	0	0	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	NOP;
+00900d	mul_f32	always	13	15	14	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	F13 = F15 * F14;
+00900e	mul_f32	always	12	14	14	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	F12 = F14 * F14;
+00900f	mul_f32	always	14	12	15	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	F14 = F12 * F15;
+009010	rts	always	15	13	14	0	00000000	0	0	0	0	0	add_f32	0	00000000	0	none	RTS, F15 = F13 + F14;

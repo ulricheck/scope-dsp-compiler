@@ -1,0 +1,27 @@
+pm_addr	op	cond	rn	rx	ry	ireg	imm	delayed	ra	rs	rxa	rya	cop	else	count	mreg	dag	source
+009000	mode1_store_abs	always	0	0	0	0	0000c3ff	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC3FF) = MODE1;
+009001	bit_set_mode1	always	0	0	0	0	00010000	0	0	0	0	0	nop	0	00000000	0	none	BIT SET MODE1 0x00010000;
+009002	dm_load	always	2	0	0	7	0000c100	0	0	0	0	0	nop	0	00000000	0	none	R2 = DM(0xC100, I7);
+009003	dm_load_abs	always	3	0	0	0	0000c200	0	0	0	0	0	nop	0	00000000	0	none	R3 = DM(0xC200);
+009004	dm_load_abs	always	0	0	0	0	0000c201	0	0	0	0	0	nop	0	00000000	0	none	R0 = DM(0xC201);
+009005	dm_load_abs	always	5	0	0	0	0000c202	0	0	0	0	0	nop	0	00000000	0	none	R5 = DM(0xC202);
+009006	dm_load_abs	always	1	0	0	0	0000c203	0	0	0	0	0	nop	0	00000000	0	none	R1 = DM(0xC203);
+009007	dm_load_abs	always	4	0	0	0	0000c300	0	0	0	0	0	nop	0	00000000	0	none	R4 = DM(0xC300);
+009008	mul_f32	always	8	2	4	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	F8 = F2 * F4;
+009009	dm_load_abs	always	4	0	0	0	0000c301	0	0	0	0	0	nop	0	00000000	0	none	R4 = DM(0xC301);
+00900a	mul_f32	always	12	3	4	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	F12 = F3 * F4;
+00900b	dm_load_abs	always	4	0	0	0	0000c302	0	0	0	0	0	nop	0	00000000	0	none	R4 = DM(0xC302);
+00900c	mf_mul_add	always	6	0	4	0	00000000	0	9	0	8	12	nop	0	00000000	0	none	F6 = F0 * F4, F9 = F8 + F12;
+00900d	dm_load_abs	always	0	0	0	0	0000c303	0	0	0	0	0	nop	0	00000000	0	none	R0 = DM(0xC303);
+00900e	mul_f32	always	4	5	0	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	F4 = F5 * F0;
+00900f	sub_f32	always	12	6	4	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	F12 = F6 - F4;
+009010	dm_load_abs	always	4	0	0	0	0000c304	0	0	0	0	0	nop	0	00000000	0	none	R4 = DM(0xC304);
+009011	mf_mul_add	always	6	1	4	0	00000000	0	0	0	9	12	nop	0	00000000	0	none	F6 = F1 * F4, F0 = F9 + F12;
+009012	sub_f32	always	1	0	6	0	00000000	0	0	0	0	0	nop	0	00000000	0	none	F1 = F0 - F6;
+009013	mode1_load_abs	always	0	0	0	0	0000c3ff	0	0	0	0	0	nop	0	00000000	0	none	MODE1 = DM(0xC3FF);
+009014	dm_store_abs	always	3	0	0	0	0000c201	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC201) = R3;
+009015	dm_store_abs	always	2	0	0	0	0000c200	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC200) = R2;
+009016	dm_store_abs	always	5	0	0	0	0000c203	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC203) = R5;
+009017	jump	always	0	0	0	0	00008192	1	0	0	0	0	nop	0	00000000	0	none	JUMP ret_sync (DB);
+009018	dm_store_abs	always	1	0	0	0	0000c202	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC202) = R1;
+009019	dm_store	always	1	0	0	7	0000c104	0	0	0	0	0	nop	0	00000000	0	none	DM(0xC104, I7) = R1;

@@ -1,0 +1,9 @@
+# sharc-kc kernel ABI manifest v1 (contract v0.7 nested DO UNTIL LCE).
+kernel decay_nest
+code_base 0x9000
+ret_sync 0x8192
+slot 0 in  sync_in  f32 0xC100
+slot 1 a   param    f32 0xC300
+slot 2 b   param    f32 0xC301
+slot 3 out sync_out f32 0xC104
+mode1save 0xC3FF

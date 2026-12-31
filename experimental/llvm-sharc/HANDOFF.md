@@ -1,3 +1,89 @@
+# A8 LLVM lane: IR-SUBSET-V16 (per-module RND32, contract v0.17, D-053)
+
+- **Branch:** lab/llvm. **Base commit:** 282465d (main; fast-forwarded). The final commit
+  is in the coordinator report.
+- **Written paths:** only `experimental/llvm-sharc/`:
+  - `IR-SUBSET-V16.md` (new): which kernels get the MODE1 sequence and why (the
+    RND32-dependent list), the sequence, the checker, the `mode1save` ABI line, the cycle
+    table, tests, open HV;
+  - `src/sharc_kc.hpp`, `src/abi.cpp`: `.abi` `mode1save <addr>` (checks: duplicate, fields,
+    short-word space, slot/spill/local overlap); `MOp::mode1_save` / `mode1_restore` /
+    `bit_set_mode1`; `MInst::mode1_seq`; `CompileOptions::mode1_fault` (test only);
+    `rnd32_dependent`, `needs_rnd32`, `settling_safe`, `mode1_rule_violation`, `uses_v17`;
+    `ModuleLayout::mode1_off`;
+  - `src/codegen.cpp`: the sequence at `--contract 17` (entry save + BIT SET + settling
+    instruction, restore in the exit block after its last unsafe instruction + settling
+    instruction; never folded or moved into a delay slot), the checker (internal error),
+    text / Type / listing17 names, module operand `_priv + k` and header line;
+  - `src/main.cpp`: `--contract 17`, `--listing17`; older listings refused (exit 3) when the
+    sequence is present;
+  - `src/mexec.cpp`: lane-local executor starts at MODE1 0x14FC and enforces settling, RND32
+    in effect for RND32-dependent ops, restore at the exit;
+  - `tests/v16.cpp` (new), `CMakeLists.txt` (g7 block), `tools/check_v16.py`,
+    `tools/check_cycles16.py` (new), `tools/asm21k_words.sh` (expected/v16 branch);
+  - `expected/v16/` (10 goldens: `<k>.s17`, `<k>.v17.tsv`, `module/<k>.s17`, `abi/<k>.abi`;
+    `cycles.tsv`, `asm21k_words.tsv`). The suffix is `.s17`, and the table is not under
+    expected/asm21k_words*.tsv. assembler.v17.normal (every repository `.s` must assemble
+    the same at contract 16 and 17) and integration.a8v11.threeway (every
+    expected/asm21k_words*.tsv naming kernel k must match expected/k.s) would otherwise fail.
+    Both scans assume no repository source has v0.17 forms. Coordinator: if contract 17
+    texts should be `.s`, those two tests need an exclusion, e.g. sources containing
+    `BIT SET MODE1`. Minimal failing example: any expected/v16/<k>.s17 renamed to `.s`
+    makes assembler.v17.normal report "output differs between --contract 16 and 17".
+  - `abi/*.abi` are unchanged: the module writer does not accept `mode1save` yet (request 1).
+- **Build / test:**
+  - `LAB_JOBS=24 bash scripts/test.sh` (Debug): 778/778 passed (the skips are the existing
+    environment-gated ones), no warnings.
+  - Release in a scratch tree: `CC=gcc-13 CXX=g++-13 cmake -S . -B <scratch> -DCMAKE_BUILD_TYPE=Release && cmake --build <scratch> --parallel 24 && ctest --test-dir <scratch> -R llvm_sharc --parallel 24`: 151/151 passed, no warnings.
+  - asm21k fixture: `bash tools/asm21k_words.sh <g21k build-m32> <fresh dir> expected/v16`, run
+    twice, byte-identical. The preprocessor's known double free (rc 134) is handled by the
+    script.
+- **New CTests for g4p** (all `llvm_sharc.v16.*`):
+  - `llvm_sharc.v16.golden`, `.negative`, `.emulator`, `.module`, `.cycles`;
+  - `.asm.gain_f32`, `.asm.biquad`, `.asm.clip_knee`, `.asm.shaper2`, `.asm.decay_nest`,
+    `.asm.fir8`, `.asm.stress13`, `.asm.modesel`, `.asm.drumsw`, `.asm.q31_pan`.
+- **Results (TEST):**
+  - 26 of 49 kernels get the sequence. The 23 others are byte-identical at contract 17, and
+    they run under 0x14FC on lab::v17 with the IR interpreter's results.
+  - The 26 float kernels run on the real lab::v17 decoder and machine under MODE1 0x14FC. They
+    are bit-exact with the IR interpreter and native C, with 4 option sets, I7 0/1 and 48
+    seeded vectors.
+  - MODE1 = 0x14FC with nothing settling after every run.
+  - Steps are equal to the lane-local executor's.
+  - The contract 16 text under 0x14FC differs on 3..48 of 48 vectors for every float kernel
+    (modesel 3, quant 5, gain_f32 23, biquad 48).
+  - Module texts give the same results.
+  - The asm21k words equal the lab-asm `--contract 17` words (30 MODE1 words: 117b…, 140b00010000,
+    107b…, the same as research/g21k/fixtures/v17_mode1_words.tsv).
+  - Faults and mutations are internal errors.
+- **syncCycles** (flow model, module text, BIT SET counted as 1 cycle = HYP):
+  - c16 -> c17: arp8 326->328, attenuverter 6->10, biquad 24->26, blockgain 143->148,
+    chord4 210->212, clip_knee 17->20, comb 28->31, comp_knee 13->17, decay_nest 36->39,
+    delayv 29->32, drumsw 36->38, fir8 65->68, gain_f32 6->10, mixer2 8->12, modesel 29->32,
+    ms_width 12->15, muladd 8->12, onepole 9->13, phase_acc 10->14, pow_n unbounded both,
+    q31_pan 23->27, quant 34->37, rect_limit 21->25, shaper2 26->29, smooth8 32->35,
+    stress13 392->394.
+  - +2..+5, mean 3.2 (IR-SUBSET-V16.md §5).
+- **Requests to the module lane** (minimal examples):
+  1. Accept (or ignore) `.abi` line `mode1save <addr>`.
+     - `abi`: `kernel gain_f32`, its slots, then `mode1save 0xC3FF`. Today:
+       `write_kernel_module: gain_f32.abi:9: unrecognised line 'mode1save 0xC3FF'`.
+     - The save word itself is `_priv + k` after the layout/scratch/spill words. It is
+       written by `DM(_priv+k) = MODE1` (0x117b) and read by `MODE1 = DM(_priv+k)` (0x107b),
+       so it already fits the G4-A4 scratch-word rule.
+     - With the line removed and Type 18 replaced by NOP, the writer builds gain_f32, fir8,
+       stress13 and modesel (checked by hand).
+  2. Cover Type 18 in `module/cycles/flow_model.py`. `BIT SET MODE1 0x00010000;` = word
+     140b00010000. Today: `word 1: instruction type (top byte 0x14) not covered by the model`.
+- **Uncertainty:**
+  - BIT SET timing is HYP (1 cycle, no settling stall).
+  - HV-rnd32-switch, HV-rnd32-restore and HV-rnd32-nest (DOMAIN_V17 §5) are for round 8.
+  - The RND32 rule is conservative: FLOAT + PASS + store gets the sequence although its
+    result does not depend on RND32.
+- **Blockers:** none for this lane. The kernels' modules need requests 1 and 2 before
+  `--contract 17` modules can be packaged.
+- **Next check:** round 8 card results for the 26 kernels, and MODE1 read back by the next module.
+
 # A8 LLVM lane: IR-SUBSET-V15 (`switch`, switch lookup tables, local arrays)
 
 - **Branch:** lab/llvm. **Base commit:** 6b7b461 (main; fast-forwarded). The final commit

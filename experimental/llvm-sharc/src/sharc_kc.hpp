@@ -61,6 +61,12 @@ struct Abi {
   // data value, one index transfer word. No slot or spill word may lie in it.
   std::uint32_t local_addr = 0;
   std::uint32_t local_len = 0;
+  // IR-SUBSET-V16.md §3: the MODE1 save word (directive `mode1save <addr>`),
+  // one private DM word. With --contract 17 a kernel with RND32-dependent ops
+  // stores MODE1 there before it sets RND32 and reloads MODE1 from it before
+  // the exit. No slot, spill or local word may be it.
+  bool has_mode1save = false;
+  std::uint32_t mode1save = 0;
   // Flat word layout of the host-side slot vector used by the interpreter,
   // the executors and the tests: slots in argument order; a scalar or sync
   // slot is one word, an array N words, a circular buffer L words followed by
@@ -320,7 +326,12 @@ enum class MOp {
   // written (d = -1); sets SZ = 1 iff bit p of Ra is 0 (p > 31 or, register
   // form, p < 0: SZ = 1), read by the IF SZ / IF NOT SZ instruction that
   // directly follows it (DOMAIN_V16 §2-§3).
-  sh_btst
+  sh_btst,
+  // IR-SUBSET-V16.md (contract v0.17, DOMAIN_V17): per-module RND32. imm = the
+  // .abi mode1save address (mode1_save / mode1_restore) or the mask 0x00010000.
+  mode1_save,     // DM(addr) = MODE1                  Type 14 (v0.11 mode1_store_abs)
+  mode1_restore,  // MODE1 = DM(addr)                  Type 14 (v0.17 mode1_load_abs)
+  bit_set_mode1   // BIT SET MODE1 0x00010000          Type 18 (v0.17)
 };
 // True for the contract v0.8 compute ops above.
 bool is_v8_op(MOp op);
@@ -371,6 +382,10 @@ struct MInst {
   // (Type 17); spill_word = the word's index in the spill area (1, 2).
   int spill = 0;
   int spill_word = -1;
+  // IR-SUBSET-V16.md §2: part of the MODE1 sequence (a MODE1 write or the
+  // settling instruction after it): never folded into a branch, never moved
+  // into a delay slot.
+  bool mode1_seq = false;
 };
 
 struct MachineFunction {
@@ -402,7 +417,36 @@ struct CompileOptions {
   // (contract v0.16, sharc-kc --contract 16). 15 (the default) emits no SZ
   // condition, byte-identical to the earlier subsets.
   unsigned contract = 15;
+  // IR-SUBSET-V16.md §5: test-only fault injection into the MODE1 sequence
+  // (0 = none; 1 = no restore, 2 = no settling instruction after the restore,
+  // 3 = a float op as the settling instruction after BIT SET, 4 = the restore
+  // before the last float op). The MODE1 rule check must turn each into an
+  // internal error.
+  unsigned mode1_fault = 0;
 };
+
+// IR-SUBSET-V16.md §1: true for an op whose result depends on MODE1 RND32
+// (DOMAIN_V11 §3.2), also as a folded compute.
+bool rnd32_dependent(const MInst& m);
+// IR-SUBSET-V16.md §1: true if the code's results depend on RND32: it has a
+// rounding float op (add, subtract, multiply, multifunction, dual
+// add/subtract), or a FLOAT (whose 40-bit result has x != 0 in both modes)
+// together with an op that reads F40 operands (PASS, ABS, NEG, MIN, MAX,
+// COMP, FIX, TRUNC). Without either, every register has x = 0 and the F40
+// readers give the RND32 = 1 result (DOMAIN_V11 §3).
+bool needs_rnd32(const std::vector<MInst>& code);
+// DOMAIN_V17 §3: a settling-safe form (may directly follow a MODE1 write).
+bool settling_safe(const MInst& m);
+// IR-SUBSET-V16.md §2: the MODE1 rule on scheduled code (contract v0.17).
+// Without MODE1 forms: nullopt. Otherwise every path from the entry runs
+// DM(save) = MODE1; BIT SET MODE1 RND32 before any RND32-dependent op (also
+// in a called helper) and MODE1 = DM(save) after the last one and before the
+// exit; each MODE1 write is followed directly by a settling-safe non-branch
+// instruction, is not in a delay slot or at a loop end, and the exit's delay
+// slots hold no RND32-dependent op. Returns the first violation.
+std::optional<std::string> mode1_rule_violation(const std::vector<MInst>& code, const std::vector<MachineFunction>& funcs);
+// True if the code has a contract v0.17 form (needs lab-asm --contract 17).
+bool uses_v17(const MachineKernel& mk);
 
 // IR-SUBSET-V14.md §3: the SZ rule on scheduled code. Every IF SZ / IF NOT SZ
 // instruction (or folded compute) must be preceded by a BTST with only SZ
@@ -440,12 +484,15 @@ struct ModuleLayout {
   // IR-SUBSET-V15.md §3: local word w is _priv + local_off + w, after the
   // spill words (emit_module_asm: local_off = spill_off + spill words used).
   std::uint32_t local_off = 0;
+  // IR-SUBSET-V16.md §3: the MODE1 save word is _priv + mode1_off, after the
+  // spill words and before the local words (emit_module_asm).
+  std::uint32_t mode1_off = 0;
 };
 ModuleLayout module_layout(const Abi& abi);
 // The symbolic DM operand of an absolute slot address (`input3`, `_out0`,
 // `_priv`, `_priv + 5`); nullopt if the address is in no slot. `pair` is true
 // for a sync pad or output (the operand is accessed with I7).
-struct ModuleOperand { std::string text; SlotKind kind{}; unsigned arg = 0; bool pair = false; bool spill = false; bool local = false; };
+struct ModuleOperand { std::string text; SlotKind kind{}; unsigned arg = 0; bool pair = false; bool spill = false; bool local = false; bool mode1 = false; };
 std::optional<ModuleOperand> module_operand(const Abi& abi, const ModuleLayout& lay, std::uint32_t addr);
 // The --module text, or nullopt with `why` when an instruction cannot take a
 // relocatable operand under MODULE-PACKAGING.md §2 (sharc-kc exit status 4).

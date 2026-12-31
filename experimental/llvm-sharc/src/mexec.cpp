@@ -21,6 +21,14 @@
 //                  p < 0 (register form) or x[p] = 0; IF SZ / IF NOT SZ. sz
 //                  is unknown at entry and after every other shifter op
 //                  (rule F1); reading an unknown sz leaves the domain.
+//   v0.17 MODE1:   DOMAIN_V17 (IR-SUBSET-V16.md): a kernel with the MODE1
+//                  sequence starts with MODE1 = 0x14FC (the Pulsar II word,
+//                  RND32 = 0); a MODE1 write takes effect after the settling
+//                  instruction, which must be settling-safe; every
+//                  RND32-dependent op must run with RND32 = 1 in effect (the
+//                  float semantics here are the RND32 = 1 ones, K-1); MODE1
+//                  must be 0x14FC again at the exit. Without the sequence, K-1
+//                  is assumed as before.
 #include <bit>
 #include <functional>
 #include <map>
@@ -350,6 +358,11 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
     return true;
   };
 
+  // IR-SUBSET-V16.md: MODE1 (architectural and in effect) when the code has the sequence.
+  const bool v17 = uses_v17(mk);
+  constexpr std::uint32_t kPulsar2 = 0x000014FCu, kRnd32 = 0x00010000u;
+  std::uint32_t mode1 = kPulsar2, mode1_eff = kPulsar2;
+  bool settling = false;
   struct Loop { std::uint32_t end, remaining; };
   std::vector<std::uint32_t> pcs;
   std::vector<Loop> loops;
@@ -365,7 +378,33 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
     const MInst& m = *it->second;
     std::uint32_t next = pc + 1;
     const bool in_slot = slots_left > 0;
+    const bool was_settling = settling;
+    if (v17) {
+      if (settling && !settling_safe(m)) { bad("the settling instruction after a MODE1 write is not settling-safe (DOMAIN_V17 §3)"); break; }
+      if (rnd32_dependent(m) && !(mode1_eff & kRnd32)) { bad("RND32-dependent op with RND32 = 0 in effect (IR-SUBSET-V16.md)"); break; }
+    }
+    settling = false;
     switch (m.op) {
+      case MOp::mode1_save:
+        if (in_slot) { bad("MODE1 form in a delay slot"); break; }
+        if (was_settling) { bad("MODE1 store while settling"); break; }
+        dm[m.imm] = mode1;
+        break;
+      case MOp::bit_set_mode1:
+        if (in_slot) { bad("MODE1 form in a delay slot"); break; }
+        if (m.imm != kRnd32) { bad("BIT SET MODE1 mask other than RND32 (DOMAIN_V17 §2)"); break; }
+        mode1 |= m.imm;
+        settling = true;
+        break;
+      case MOp::mode1_restore: {
+        if (in_slot) { bad("MODE1 form in a delay slot"); break; }
+        auto d = dm.find(m.imm);
+        if (d == dm.end()) { bad("read of unwritten DM word"); break; }
+        if ((d->second ^ mode1) & ~kRnd32) { bad("MODE1 load changes a bit other than RND32 (DOMAIN_V17 §2)"); break; }
+        mode1 = d->second;
+        settling = true;
+        break;
+      }
       case MOp::load_sync:
       case MOp::load_abs: {
         const std::uint32_t a = m.imm + (m.op == MOp::load_sync ? i7 : 0u);
@@ -500,6 +539,8 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
         if (!compute(m)) bad("unexpected instruction");
     }
     if (!res.in_domain) break;
+    if (was_settling) mode1_eff = mode1;  // the new MODE1 counts from the instruction after the settling one
+    if (settling && !loops.empty() && pc == loops.back().end) { bad("MODE1 write as the last instruction of a loop"); break; }
     if (slots_left > 0) {
       --slots_left;
       if (slots_left == 0) { next = pending; slots_left = -1; }
@@ -516,6 +557,7 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
     pc = next;
   }
   if (res.in_domain && (!pcs.empty() || !loops.empty())) bad("PC or loop stack not empty at exit");
+  if (res.in_domain && v17 && (mode1 != kPulsar2 || settling)) bad("MODE1 is not restored to 0x14FC at the exit (IR-SUBSET-V16.md)");
   for (std::size_t i = 0; i < k.abi.slots.size(); ++i) {
     const Slot& s = k.abi.slots[i];
     const std::size_t fo = k.abi.flat(static_cast<unsigned>(i));
