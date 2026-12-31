@@ -5,8 +5,11 @@ Usage: t3r7_guards.py ROOT LAB_ASM LAB_MODULE_ENCODE V10PROBE FORK_TOOLS V16PROB
 Part 1, the kit's pure judging functions (studio_kit.py, imported from the source tree):
 - halves_differ: recorded rows; an ASTAT output may differ between halves in 0x0D00000D only, everything else is strict;
 - driver_line: preflight names the installed driver tools commit against the pin;
-- xdsp_judge: the cross-DSP trace rules (counter +1 per sample, constant, one constant lag).
-Part 2, the fork text at the pin f13e583 that the kit's slot addresses and the tear fix rely on (read as text only).
+- xdsp_judge: the cross-DSP trace rules (counter +1 per sample, constant, one lag or two alternating by parity
+  (recorded), forward and round trip); slots_in_block: a DSP's output slots lie in its own sync block;
+- rehearsal / proc_root: the rehearsal hooks apply only against the mock daemon.
+Part 2, the fork text at the pin f13e583 that the kit's slot addresses and the tear fix rely on (read as text only),
+and driver_check / running_pulsard (B1) on fake /proc and tools trees built from the pin's files.
 Part 3, build_kit.py --t3 ... t3r7 with mutated copies (test hooks LAB_KIT_TEST_ROWS / _MODEL_DIR / _MODULES; with
 them the builder never writes a kit). The unmutated copy must pass the row checks (status 3, "no kit written"); each
 mutation must stop with its own message.
@@ -55,19 +58,51 @@ check("tear.torn", K.tear_count(100, 100 + 96, 32) == (96, 64))
 check("driver.unknown", "unknown" in K.driver_line("fatal: not a git repository", "739a2a6"))
 C = 0x5A0F3C96
 src = [(0xFFFFFF00 + t) & 0xFFFFFFFF for t in range(400)]  # wraps through 0
-good = K.xdsp_judge([(s - 2) & 0xFFFFFFFF for s in src], [C] * 400, src, C, 16)
-check("xdsp.good_lag2", not good[0] and good[1].get("latency") == 2, str(good))
-check("xdsp.good_lag0", K.xdsp_judge(list(src), [C] * 400, src, C, 16)[1].get("latency") == 0)
-jit = [(s - (1 + (t % 2))) & 0xFFFFFFFF for t, s in enumerate(src)]
-check("xdsp.jitter", any("single latency" in f for f in K.xdsp_judge(jit, [C] * 400, src, C, 16)[0]))
+
+
+def lagged(x, L):
+    return [(s - L) & 0xFFFFFFFF for s in x]
+
+
+def xj(dst0, dst1, s, loop=None):
+    return K.xdsp_judge(dst0, dst1, s, lagged(s, 4) if loop is None else loop, C, 16)
+
+
+good = xj(lagged(src, 2), [C] * 400, src)
+check("xdsp.good_lag2", not good[0] and good[1]["forward"].get("lag") == 2 and good[1]["round_trip"].get("lag") == 4,
+      str(good[0]))
+check("xdsp.good_lag0", xj(list(src), [C] * 400, src)[1]["forward"].get("lag") == 0)
+alt = [(s - (1 + (t % 2))) & 0xFFFFFFFF for t, s in enumerate(src)]
+ra = xj(alt, [C] * 400, src)
+check("xdsp.alternating_recorded", not ra[0] and ra[1]["forward"]["verdict"] == "alternating"
+      and ra[1]["forward"]["lags_by_parity"] == [1, 2], str(ra[1]["forward"]))
+jit = [(s - (1 + (t % 3 == 0))) & 0xFFFFFFFF for t, s in enumerate(src)]
+check("xdsp.jitter", any("forward: no single latency" in f for f in xj(jit, [C] * 400, src)[0]))
+check("xdsp.round_trip_jitter", any("round trip: no single" in f for f in xj(lagged(src, 2), [C] * 400, src, jit)[0]))
+check("xdsp.round_trip_too_big", any("round trip" in f for f in xj(lagged(src, 2), [C] * 400, src, lagged(src, 33))[0]))
 skip = src[:200] + [(s + 1) & 0xFFFFFFFF for s in src[200:]]
-check("xdsp.counter_skip", any("counter" in f for f in K.xdsp_judge(skip, [C] * 400, skip, C, 16)[0]))
+check("xdsp.counter_skip", any("counter" in f for f in xj(skip, [C] * 400, skip)[0]))
 bad1 = [C] * 400
 bad1[17] ^= 1
-check("xdsp.const", any("constant" in f for f in K.xdsp_judge(list(src), bad1, src, C, 16)[0]))
-check("xdsp.lag_too_big", any("single latency" in f for f in K.xdsp_judge([(s - 40) & 0xFFFFFFFF for s in src],
-                                                                           [C] * 400, src, C, 16)[0]))
-check("xdsp.short", bool(K.xdsp_judge(src[:10], [C] * 10, src[:10], C, 16)[0]))
+check("xdsp.const", any("constant" in f for f in xj(list(src), bad1, src)[0]))
+check("xdsp.lag_too_big", any("forward: no single latency" in f for f in xj(lagged(src, 40), [C] * 400, src)[0]))
+check("xdsp.short", bool(K.xdsp_judge(src[:10], [C] * 10, src[:10], src[:10], C, 16)[0]))
+check("xdsp.loop_missing", bool(K.xdsp_judge(src, [C] * 400, src, [], C, 16)[0]))
+check("slots.fresh", K.slots_in_block([0xC144, 0xC146], 0xC140, 28))
+check("slots.reused_after_t3", K.slots_in_block([0xC14C, 0xC14E], 0xC140, 28))
+check("slots.dsp4", K.slots_in_block([0xC184, 0xC186], 0xC180, 28) and not K.slots_in_block([0xC184], 0xC140, 28))
+check("slots.odd_or_same", not K.slots_in_block([0xC145], 0xC140, 28) and not K.slots_in_block([0xC144, 0xC144], 0xC140, 28))
+check("slots.end", K.slots_in_block([0xC17A], 0xC140, 28) and not K.slots_in_block([0xC17C], 0xC140, 28))
+check("slots.header", not K.slots_in_block([0xC142], 0xC140, 28))
+
+# the rehearsal hooks: only against the mock daemon
+os.environ["SHARC_KIT_REHEARSAL"] = "1"
+check("rehearsal.mock_only", K.rehearsal("mock") and not K.rehearsal("Pulsar II") and not K.rehearsal(None))
+os.environ["SHARC_KIT_PROC"] = "/nonexistent"
+check("rehearsal.proc_mock_only", K.proc_root("Pulsar II") == "/proc" and K.proc_root("mock") == "/nonexistent")
+os.environ.pop("SHARC_KIT_REHEARSAL")
+check("rehearsal.off", not K.rehearsal("mock") and K.proc_root("mock") == "/proc")
+os.environ.pop("SHARC_KIT_PROC")
 
 # ---------------------------------------------------------------- part 2: what the kit takes from the pin (fork text)
 if not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
@@ -90,6 +125,88 @@ for f, pat, n in PIN_TEXT:
     check("pin.%s:%s" % (f, pat[:28]), got == n, "%d of %d" % (got, n))
 bk = open(os.path.join(here, "build_kit.py")).read()
 check("pin.build_kit_constants", 'FORK_COMMIT = "f13e583"' in bk and "SYNC_SPAN_PIN = 0x40" in bk)
+check("pin.files_r7", 'PIN_FILES += ("pulsar_loader.py", "pulsar_delay.py")' in bk)
+
+# B1: the running pulsard (fake /proc and tools trees; the pin's file hashes come from the fork checkout)
+import hashlib  # noqa: E402
+import time  # noqa: E402
+
+PINF = ("pulsar_modules.py", "sc_decode.py", "pulsar_boards.py", "pulsard.py", "pulsarctl.py", "sharc_dis.py",
+        "pulsar_loader.py", "pulsar_delay.py")
+pin = {f: hashlib.sha256(open(os.path.join(fork, f), "rb").read()).hexdigest() for f in PINF}
+b1 = os.path.join(work + "-b1")
+shutil.rmtree(b1, ignore_errors=True)
+
+
+def tools_tree(name, edit=None, drop=None):
+    d = os.path.join(b1, name, "tools")
+    os.makedirs(d)
+    for f in PINF:
+        if f == drop:
+            continue
+        t = open(os.path.join(fork, f), "rb").read()
+        if edit and f == edit[0]:
+            t = t.replace(edit[1], edit[2])
+        open(os.path.join(d, f), "wb").write(t)
+    return d
+
+
+def proc_tree(name, procs, btime):
+    d = os.path.join(b1, name, "proc")
+    os.makedirs(d)
+    open(os.path.join(d, "stat"), "w").write("cpu 0\nbtime %d\nprocesses 9\n" % btime)
+    os.makedirs(os.path.join(d, "self"))
+    for pid, args, cwd, ticks in procs:
+        pd = os.path.join(d, str(pid))
+        os.makedirs(pd)
+        open(os.path.join(pd, "cmdline"), "wb").write(b"\0".join(a.encode() for a in args) + b"\0")
+        open(os.path.join(pd, "stat"), "w").write(
+            "%d (python3 (x)) S 1 %d %d 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n" % (pid, pid, pid, ticks))
+        if cwd:
+            os.symlink(cwd, os.path.join(pd, "cwd"))
+    return d
+
+
+now = int(time.time())
+tt = tools_tree("ok")
+other = [(7, ["/usr/bin/python3", "/usr/bin/pulsarctl", "status"], None, 0), (8, ["bash"], None, 0)]
+
+
+def dc(name, procs, tools_pin=pin, tck=100, btime=now + 10):
+    return K.driver_check(K.running_pulsard(proc_tree(name, procs, btime), tck), tools_pin)
+
+
+f, x = dc("ok", other + [(4242, ["python3", "-I", os.path.join(tt, "pulsard.py"), "--resource", "r"], None, 50)])
+check("b1.ok", not f and x["features"] == {"both_op": True, "set_both": True} and x["started"] == now + 10.5, str(f))
+f, x = dc("relative", [(4243, ["python3", "-I", "pulsard.py"], tt, 0)])
+check("b1.relative_cwd", not f and x["tools"] == tt, str(f))
+f, x = dc("relative_nocwd", [(4244, ["python3", "./pulsard.py"], None, 0)])
+check("b1.relative_unreadable", any("cannot be read" in m for m in f), str(f))
+check("b1.none", dc("none", other)[0] == ["no running pulsard found"])
+check("b1.two", any("2 pulsard processes" in m for m in dc("two", [(1, ["python3", os.path.join(tt, "pulsard.py")], None, 0),
+                                                                    (2, ["python3", os.path.join(tt, "pulsard.py")], None, 0)])[0]))
+check("b1.no_proc", K.running_pulsard(os.path.join(b1, "missing")) == [])
+t2 = tools_tree("old_loader", edit=("pulsar_loader.py", b"def set_both(", b"def set_two("))
+f, _ = dc("old_loader", [(9, ["python3", os.path.join(t2, "pulsard.py")], None, 0)])
+check("b1.differs_and_no_fix", any("differ from the kit pin in pulsar_loader.py" in m for m in f)
+      and any("lack the set fix (set_both)" in m for m in f), str(f))
+t3 = tools_tree("old_modules", edit=("pulsar_modules.py", b'"both" if pad.sync', b'"set" if pad.sync'))
+f, _ = dc("old_modules", [(9, ["python3", os.path.join(t3, "pulsard.py")], None, 0)])
+check("b1.no_both_op", any("both_op" in m for m in f) and any("pulsar_modules.py" in m for m in f), str(f))
+t4 = tools_tree("missing_delay", drop="pulsar_delay.py")
+f, _ = dc("missing_delay", [(9, ["python3", os.path.join(t4, "pulsard.py")], None, 0)])
+check("b1.missing_file", any("pulsar_delay.py" in m for m in f), str(f))
+f, _ = dc("stale", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)], btime=now - 3600)
+check("b1.started_before_install", any("started before its tools were installed" in m for m in f), str(f))
+f, x = dc("vs_57f785d_hashes", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)],
+          tools_pin=dict(pin, **{"pulsar_modules.py": "0" * 64}))
+check("b1.pin_mismatch", any("differ from the kit pin in pulsar_modules.py" in m for m in f), str(f))
+os.makedirs(os.path.join(b1, "badstat", "proc", "5"))
+open(os.path.join(b1, "badstat", "proc", "5", "cmdline"), "wb").write(b"python3\0" + os.path.join(tt, "pulsard.py").encode())
+open(os.path.join(b1, "badstat", "proc", "5", "stat"), "w").write("garbage")
+f, _ = K.driver_check(K.running_pulsard(os.path.join(b1, "badstat", "proc"), 100), pin)
+check("b1.start_unknown", any("start time" in m for m in f), str(f))
+shutil.rmtree(b1, ignore_errors=True)
 
 # ---------------------------------------------------------------- part 3: builder guards
 shutil.rmtree(work, ignore_errors=True)

@@ -15,7 +15,10 @@ clone of the owner's fork (D-032), used host-only by t0 as the "installed" loade
 passes; with --corrupt the mock flips one bit of every peeked output word and t2 must fail every kernel;
 with --nomove outputs stay at their local word after connect and t2 must refuse to judge every kernel.
 A kit with a cross-DSP plan (t3r7, D-052) also runs xdsp (phrase "sharc-lab-verification01 DSP3 DSP4"): the mock
-transfers sync-block slots once per sample, so xdsp must pass and report the mock's lag of 2 samples. The set-tear
+transfers sync-block slots once per sample, so xdsp must pass and report the mock's lag of 2 samples and round trip
+of 4 (DSP 3 -> DSP 4 -> DSP 3). Its preflight, t3 and xdsp check the running pulsard through a fake /proc (WORK/proc:
+one pulsard.py from FORK_TOOLS, started now). With --corrupt every module with judged rows must fail t3, and xdsp
+must fail on the constant peeks without printing its success line. The set-tear
 probe must report excess 0, or 2 per set when MOCK_TEAR=1 (the mock then tears every set, and every judged row must
 still pass: they are steady-state rows). For t3r7
 V11PROBE is the v16 probe, run with sz unknown at entry (MOCK_EXTRA=UNK=100000).
@@ -54,11 +57,23 @@ sys.path.insert(0, os.path.join(root, "module/loader"))
 import upstream_harness  # noqa: E402  (writes the lab's own synthetic OS stub, no upstream code)
 dspdir = os.path.join(work, "dspdir")
 upstream_harness.build_os_stub(os.path.join(dspdir, "puls2os3.21k"))
+upstream_harness.build_os_stub(os.path.join(dspdir, "puls2os4.21k"))  # t0 dry-links t7_rd on DSP 4 (t3r7)
+# A fake /proc for the running-driver check (D-052, B1): one pulsard running the fork tools, started now (btime now,
+# starttime 0), so after the checkout's files. studio_kit.py honours SHARC_KIT_PROC only against the mock daemon.
+fproc = os.path.join(work, "proc")
+os.makedirs(os.path.join(fproc, "4242"))
+with open(os.path.join(fproc, "stat"), "w") as f:
+    f.write("cpu  0 0 0 0\nbtime %d\n" % int(time.time() + 1))
+with open(os.path.join(fproc, "4242", "cmdline"), "wb") as f:
+    f.write(b"\0".join([b"python3", b"-I", os.path.join(os.path.abspath(fork), "pulsard.py").encode(), b"--resource",
+                        b"mock", b""]))
+with open(os.path.join(fproc, "4242", "stat"), "w") as f:
+    f.write("4242 (python3) S 1 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0\n")
 import tempfile  # noqa: E402
 sockdir = tempfile.mkdtemp(prefix="labkit")  # AF_UNIX paths are limited to 108 bytes
 sock = os.path.join(sockdir, "pulsard.sock")
 env = dict(os.environ, PULSARD_SOCKET=sock, SHARC_KIT_REHEARSAL="1", SHARC_KIT_CONFIRM="sharc-lab-verification01 DSP3",
-           SHARC_KIT_CONFIRM_X="sharc-lab-verification01 DSP3 DSP4",
+           SHARC_KIT_CONFIRM_X="sharc-lab-verification01 DSP3 DSP4", SHARC_KIT_PROC=fproc,
            MOCK_CORRUPT="1" if corrupt else "0", MOCK_NOMOVE="1" if nomove else "0")
 if t2b:
     env["MOCK_MODE1"] = "00010000" if wrongmode else "00000000"
@@ -118,6 +133,21 @@ if nomove:
     ok = rc["t2"] != 0 and len(bad) == 17 and not judged
     print("negative control (outputs not moved): %d/17 kernels refused, %d judged" % (len(bad), len(judged)))
     sys.exit(0 if ok else 1)
+if corrupt and t3:
+    # every peeked output word has bit 0 flipped: each module with judged rows must fail t3, the tear and the
+    # cross-DSP constant peeks must show it, and xdsp must not print its success line
+    import json as _j
+    ex = _j.load(open(os.path.join(kit, "expected.json")))
+    need = {m for m, rows in ex["t2"].items() if any(r["out"] is not None for r in rows)}
+    bad = set(re.findall(r"^FAIL (\w+\.dsp)", outs["t3"], re.M))
+    ok = rc["t3"] != 0 and need <= bad and rc["t0"] == 0
+    if xdsp:
+        okx = rc["xdsp"] != 0 and re.search(r"^FAIL constant 0x[0-9a-f]+: .*DIFFERENT", outs["xdsp"], re.M) and \
+            not re.search(r"^xdsp: \d+ samples traced", outs["xdsp"], re.M)
+        print("negative control xdsp: constant peek flagged and no success line: %s" % bool(okx))
+        ok = ok and bool(okx)
+    print("negative control: %d/%d modules with judged rows detected" % (len(need & bad), len(need)))
+    sys.exit(0 if ok else 1)
 if corrupt:
     bad = set(re.findall(r"^FAIL (lab_\w+\.dsp) ", outs["t2"], re.M))
     n = len(re.findall(r"^lab_\w+\.dsp: \d+/\d+ rows", outs["t2"], re.M))
@@ -148,11 +178,15 @@ if t3:
             sys.exit(1)
         print("tear: %s sets, %s changes, excess %s (mock%s)" % (m.groups() + (" with torn sets" if want else "",)))
     if xdsp:
-        m = re.search(r"^xdsp: (\d+) samples traced, .* latency (\d+) samples", outs["xdsp"], re.M)
-        if not m or m.group(2) != "2" or "RESULT PASS" not in outs["xdsp"]:
-            print("FAIL xdsp rehearsal: expected PASS with the mock's lag of 2 samples")
+        m = re.search(r"^xdsp: (\d+) samples traced, .* latency (\d+) samples .* round trip (\d+) samples",
+                      outs["xdsp"], re.M)
+        if not m or m.group(2) != "2" or m.group(3) != "4" or "RESULT PASS" not in outs["xdsp"]:
+            print("FAIL xdsp rehearsal: expected PASS with the mock's lag of 2 samples and round trip of 4")
             sys.exit(1)
-        print("xdsp: %s samples, latency %s (mock)" % m.groups())
+        if "running driver: pulsard pid 4242" not in outs["preflight"]:
+            print("FAIL rehearsal: preflight did not check the (fake) running pulsard")
+            sys.exit(1)
+        print("xdsp: %s samples, latency %s, round trip %s (mock)" % m.groups())
     print("PASS rehearsal: preflight, t0, t3 (%d probe modules), cleanup, collect" % len(ex["t2"]))
     sys.exit(0)
 print("PASS rehearsal: %s (17 kernels), cleanup, collect" % ("preflight, t0, mode1, t2" if t2b else "preflight, t0, t1, t2"))

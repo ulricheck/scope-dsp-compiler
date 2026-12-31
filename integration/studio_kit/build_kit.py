@@ -83,6 +83,10 @@ ROWS_PER = 8
 FORK_COMMIT = "f13e583" if T3DIR == "t3r7" else "739a2a6"
 DRIVER = FORK_COMMIT
 PIN_FILES = ("pulsar_modules.py", "sc_decode.py", "pulsar_boards.py", "pulsard.py", "pulsarctl.py", "sharc_dis.py")
+# Round 7 also pins the files pulsard imports for `set` (pulsar_loader.py: set_both, the fix) and pulsar_delay.py, and
+# its preflight checks the running pulsard's own tools directory against the pin (expected.json "driver_check").
+if T3DIR == "t3r7":
+    PIN_FILES += ("pulsar_loader.py", "pulsar_delay.py")
 py = sys.executable
 
 
@@ -313,6 +317,7 @@ def steady_rows(k, dsp, pads, outs, mr):
 
 
 SYNC_SPAN_PIN = 0x40  # fork f13e583 tools/pulsar_boards.py:30 (PULSAR2 sync_span); t3r7_guards checks the text
+SLOTS_PER_BLOCK_PIN = 28  # (0x40 - 4) / 2 on DSPs 0-4 at f13e583 (D-048 note, module 66c69b2)
 XDSP_CONST = 0x5A0F3C96  # the word the kit sets on t7_cnt's pad; it must arrive unchanged on DSP 4
 
 
@@ -323,15 +328,17 @@ def xdsp_plan(ex, mr, work):
     src = next(n for n, m in ex["modules"].items() if m.get("dsp") == 3 and m["kernel"] in XDSP)
     dst = next(n for n, m in ex["modules"].items() if m.get("dsp") == 4 and m["kernel"] in XDSP)
     ps, pd = KIT / "modules" / src, KIT / "modules" / dst
-    if ex["modules"][src]["numSyncOut"] != 2 or ex["modules"][dst]["numIn"] != 2 or ex["modules"][dst]["numSyncOut"] != 2:
-        raise SystemExit("xdsp: t7_cnt must have 2 outputs, t7_rd 2 inputs and 2 outputs")
-    priv = mr.priv(str(ps), 1)
+    if (ex["modules"][src]["numIn"], ex["modules"][src]["numSyncOut"]) != (2, 3) or \
+            (ex["modules"][dst]["numIn"], ex["modules"][dst]["numSyncOut"]) != (2, 2):
+        raise SystemExit("xdsp: t7_cnt must have 2 inputs and 3 outputs, t7_rd 2 inputs and 2 outputs")
+    priv = mr.priv(str(ps), 2)  # the image cache is keyed by path: link it with both inputs
+    rng = random.Random("t3r7:xdsp")
     for c0 in (0, 0x7FFFFFFE, 0xFFFFFFFE):
-        st, o, mem = mr.step(str(ps), [XDSP_CONST], MODE1_CARD, {priv: c0})
-        want = [[(c0 + 1) & 0xFFFFFFFF, (c0 + 2) & 0xFFFFFFFF], [XDSP_CONST, XDSP_CONST]]
+        back = rng.getrandbits(32)
+        st, o, mem = mr.step(str(ps), [XDSP_CONST, back], MODE1_CARD, {priv: c0})
+        want = [[(c0 + 1) & 0xFFFFFFFF, (c0 + 2) & 0xFFFFFFFF], [XDSP_CONST, XDSP_CONST], [back, back]]
         if st != "ok" or o != want or mem[priv] != (c0 + 2) & 0xFFFFFFFF:
             raise SystemExit("xdsp: t7_cnt from %08x on %s: %s %s, want %s" % (c0, JUDGE, st, o, want))
-    rng = random.Random("t3r7:xdsp")
     for _ in range(16):
         ins = [rng.getrandbits(32), rng.getrandbits(32)]
         st, o = mr.run(str(pd), ins, MODE1_CARD)
@@ -339,14 +346,21 @@ def xdsp_plan(ex, mr, work):
             raise SystemExit("xdsp: t7_rd %s on %s: %s %s" % (ins, JUDGE, st, o))
     # Where the driver at the pin puts the slots (DOC-3P, fork f13e583): block of DSP d at COMM_BASE + sync_span * d
     # (pulsar_modules.py:47, :405), sync_span 0x40 on a Pulsar II (pulsar_boards.py:30), slot = base - 4 + 2 * count
-    # with count 3 after boot (pulsar_modules.py:743, :406), so a fresh DSP 3 block gives 0xC144, 0xC146. Round 6 saw
-    # 0xC144 on 57f785d. Recorded against this, never judged (the kit's xdsp step reads the span from the tools).
-    span, base = SYNC_SPAN_PIN, 0xC080 + SYNC_SPAN_PIN * 3
+    # (pulsar_modules.py:743) where count starts at tcb_count 3 for a block that has not grown (:406). A block only
+    # grows, and pulsard hands the slots of unloaded modules out again in FIFO order (pulsard.py:325-351, :393-399),
+    # so after t3 the slots are other ones (e.g. 0xC14C, 0xC14E): judged is "distinct even slots in the DSP's block,
+    # [base + 4, base + 4 + 2 * 28)"; the exact values of a fresh block (0xC144, 0xC146 on DSP 3) are recorded only.
+    # Round 6 saw 0xC144 on 57f785d.
+    span = SYNC_SPAN_PIN
+    blocks = {n: 0xC080 + span * n for n in (3, 4)}
     return {"src": src, "dst": dst, "src_dsp": 3, "dst_dsp": 4, "const_pad": 0, "const": XDSP_CONST,
-            "sync_span_pin": span, "block_base_pin": base, "expect_slots_pin": [base + 4, base + 6],
-            "wires": [[0, 0], [1, 1]], "trace": {"dst_out0": 0, "dst_out1": 1, "src_out0": 2}, "max_lag": 16,
-            "checked": "%s at MODE1 %08x: counter +1 per sample with wrap, constant both halves, reader copies" % (
-                JUDGE, MODE1_CARD)}
+            "sync_span_pin": span, "block_base_pin": blocks[3], "block_base_pin_dst": blocks[4],
+            "slots_per_block_pin": SLOTS_PER_BLOCK_PIN,
+            "expect_slots_pin": [blocks[3] + 4, blocks[3] + 6], "expect_slots_pin_dst": [blocks[4] + 4, blocks[4] + 6],
+            "wires": [[0, 0], [1, 1]], "back": [0, 1],
+            "trace": {"dst_out0": 0, "dst_out1": 1, "src_out0": 2, "src_loop": 3}, "max_lag": 16,
+            "checked": "%s at MODE1 %08x: counter +1 per sample with wrap, constant and loop input both halves, reader "
+                       "copies" % (JUDGE, MODE1_CARD)}
 
 
 def tear_plan(ex, mr):
@@ -589,6 +603,8 @@ def main():
         ex["xdsp"] = xdsp_plan(ex, mr, work)
     if T3 and TEAR:
         ex["tear"] = tear_plan(ex, mr)
+    if T3DIR == "t3r7" and str(fork_tools) != "-":
+        ex["driver_check"] = "running"  # studio_kit.py: the running pulsard's tools must equal the pin (D-052, B1)
     if OVERRIDE_ROWS or OVERRIDE_MODEL or OVERRIDE_MODULES:
         print("test override (LAB_KIT_TEST_*): rows checked, %d rows; no kit written" % sum(len(r) for r in ex["t2"].values()))
         sys.exit(3)

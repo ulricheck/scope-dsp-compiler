@@ -935,7 +935,7 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   on DSP 3, t7_rd (copies 2 inputs) on DSP 4, wired 0→0, 1→1, then t7_rd's outputs and the counter to trace. Judged:
   counter +1 per traced sample, the constant 0x5A0F3C96 in every sample and by peek in both halves of the DSP 3 slot
   and DSP 4 output, one constant lag 0..16 (the latency; not predicted, HYP-X1 1–2 samples from the fork's notes).
-  Recorded: local words, slot addresses and the 32 words of DSP 3's sync block.
+  Recorded: local words, slot addresses and the 64 words of DSP 3's sync block (0xC140 at f13e583).
 - Kit rules: recorded rows of ASTAT outputs (modules.txt `astat=`) exclude 0x0D00000D from "halves agree" (round 6
   defect); preflight prints the installed driver tools commit against the pin (round 6: 57f785d vs 739a2a6), and
   DSP 4's state when the kit has an xdsp plan.
@@ -959,8 +959,8 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   :743), so DSP 3's first slots are 0xC144/0xC146 (round 6 saw 0xC144 on 57f785d). The kit reads the span from the
   installed tools; t0 passes sync_span to PlutoDsp when the tools take it (pulsar_modules.py:388). The daemon
   protocol the kit uses is unchanged (peek pulsard.py:1523, max 64 words :1546, an output read in its slot :1545;
-  trace :712). The kernel module changed (pulsar_pcm.c, 64 bridge channels), so README_T3R7 asks the owner to
-  install f13e583 with install.sh (DKMS) and reboot before the run. Earlier rounds' rehearsals pass with the
+  trace :712). README_T3R7 asks the owner to install f13e583 with install.sh (DKMS) and reboot before the run.
+  (Corrected by the review below: the kernel module did not change between 57f785d and f13e583.) Earlier rounds' rehearsals pass with the
   f13e583 checkout (t2, t3, t3r6, t3r7 run offline).
 - **Module re-pin merged (module 66c69b2):** at f13e583 28 cross-DSP slots on DSPs 0-4 and 156 on DSP 5,
   DSP 3's first slot 0xC144; `link_image.py --driver f13e583|739a2a6` (default f13e583). The kits up to round 6
@@ -969,3 +969,32 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   (v11run default 739a2a6 for the record replays). g4p.sh exports LAB_SNDPULSAR_FORK_DIR_OLD and requires the 11
   new module tests; build_studio_kit.sh picks the pin per round and builds `--t3r7` as a draft into
   build-studio-kit-draft/.
+- **Independent review of d8e559b, fixes (same day).**
+  - B1, running driver: preflight, t3 and xdsp check the running pulsard, not only `--tools`. Read only through
+    /proc: exactly one process with an argument ending in pulsard.py (a relative path resolved by /proc/PID/cwd);
+    every pinned file in its directory has the f13e583 hash (round 7 pins pulsar_loader.py and pulsar_delay.py
+    too); the fix is present by feature (`"both" if pad.sync`, `def set_both`); the process started (stat field
+    22 + btime) after the newest pinned file's mtime. Any failure: preflight FAIL, t3 and xdsp refuse.
+    expected.json `driver_check: "running"` (t3r7 only; earlier kits rebuild as recorded). The commit-prefix line
+    stays as information. Guards: 12 cases on fake /proc and tools trees. The rehearsal uses a fake /proc
+    (SHARC_KIT_PROC), honoured only against the mock daemon.
+  - S1, slot reuse: pulsard hands freed slots out again, FIFO (pulsard.py:325-351, :393-399), so after t3 xdsp
+    may get e.g. 0xC14C/0xC14E. Judged now: distinct even slots inside the DSP's block [base + 4, base + 4 + 2·28);
+    the fresh-block addresses 0xC144/0xC146 are recorded next to them.
+  - S2: t0 dry-links each module on the OS image of its own DSP (t7_rd: puls2os4.21k, DSP 4, which also holds the
+    Sync Plate); the rehearsal writes a DSP 4 stub.
+  - S3, latency: the forward lag is trace-relative (HYP: both DSPs captured in the same phase). New round trip in
+    one timebase: t7_rd out0 is wired back to t7_cnt input1 (DSP 4 → DSP 3), t7_cnt out2 copies it, and trace
+    channel 3 takes it; counter − out2 must be one lag in 0..32. Two lags that alternate by sample parity are a
+    recorded timing finding (with histogram), not a failure. t7_rd's outputs must sit in DSP 4's block
+    [0xC184, 0xC1BC). Mock: forward 2, round trip 4.
+  - S4, README install: the kernel did not change 57f785d → f13e583 (only pulsar_loader.py, pulsar_modules.py,
+    CHANGES.md and a test; VERSION 0.6.1); a clean `git status` first; install.sh may apt-get and rebuilds DKMS;
+    reboot (also resets the DSPs; a pulsard restart would load the tools); pulsard restores the last rack, so DSP 3
+    and DSP 4 must be emptied; rollback `git checkout 57f785d && sudo ./install.sh`, reboot.
+  - NITs: "count starts at 3 for a block that has not grown"; 64 words; README says trigmask's out and hit are 0 in
+    the steady state; xdsp prints its success line only if the peeks and DSP 4 slots pass too; the confirmation
+    and /proc rehearsal hooks only against the mock (board "mock"); `git --no-optional-locks` in preflight; excess
+    "even, at least 2 per torn set"; `rehearse.py --corrupt` handles t3 kits, new CTest
+    `integration.studio_kit.t3r7.rehearsal.negative` (all 4 modules with judged rows fail t3; xdsp fails on the
+    constant peeks without its success line), required by g4p.sh.

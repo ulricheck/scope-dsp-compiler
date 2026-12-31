@@ -673,13 +673,21 @@ endif()
 # T3 kit round 7 (D-052, DRAFT until reviewed): BTST + IF SZ / IF NOT SZ on the card (sharc-kc bitgate and trigmask,
 # steady-state rows on lab::v16 = t3r7_model; t7_sz), and the DSP 3 -> DSP 4 sync-slot step (xdsp: value and latency
 # from traces). The rehearsal runs the mock on lab::v16 with sz unknown at entry; the guards test the kit's judging
-# functions (ASTAT halves mask, driver line, cross-DSP trace rules) and the builder's stops on mutated inputs.
+# functions (ASTAT halves mask, driver line, running-driver check, cross-DSP trace rules) and the builder's stops on
+# mutated inputs.
 if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v16probe AND TARGET lab_module_encode)
   add_test(NAME integration.studio_kit.t3r7.rehearsal
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
                    "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r7 --t3 $<TARGET_FILE:integration_v16probe> t3r7)
   set_tests_properties(integration.studio_kit.t3r7.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # negative: every peeked output word corrupted; every module with judged rows must fail t3, xdsp its constant peeks
+  add_test(NAME integration.studio_kit.t3r7.rehearsal.negative
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                   "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r7_neg --t3 $<TARGET_FILE:integration_v16probe> t3r7
+                   --corrupt)
+  set_tests_properties(integration.studio_kit.t3r7.rehearsal.negative PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   add_test(NAME integration.studio_kit.t3r7.guards
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r7_guards.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>

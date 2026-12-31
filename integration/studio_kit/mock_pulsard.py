@@ -184,7 +184,8 @@ def handle(req):
         return {}
     if c == "trace":
         chans = [int(x) for x in req["in"]]
-        if req.get("since") is None:
+        if req.get("since") is None:  # the card ran during the kit's settle time: so does the mock (16 samples)
+            simulate(16)
             return {"from": state["clock"], "to": state["clock"], "data": [None] * len(chans)}
         start = state["clock"]
         rec, _ = simulate(int(os.environ.get("MOCK_TRACE_SAMPLES", "96")))

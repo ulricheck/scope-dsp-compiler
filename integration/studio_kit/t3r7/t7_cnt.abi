@@ -1,8 +1,10 @@
-# SHARC Lab T3 round 7 cross-DSP source (original, D-052): sample counter and a constant, on DSP 3.
+# SHARC Lab T3 round 7 cross-DSP source (original, D-052): sample counter, a constant and the round trip, on DSP 3.
 kernel t7_cnt
 code_base 0x9000
 ret_sync 0x8192
 slot 0 k     sync_in  i32 0xC100
-slot 1 count sync_out i32 0xC102
-slot 2 kout  sync_out i32 0xC104
-slot 3 c     state    i32 0xC200
+slot 1 back  sync_in  i32 0xC102
+slot 2 count sync_out i32 0xC104
+slot 3 kout  sync_out i32 0xC106
+slot 4 loop  sync_out i32 0xC108
+slot 5 c     state    i32 0xC200
