@@ -65,6 +65,7 @@ if t2b:
 if t3:
     env["MOCK_MODE1"], env["MOCK_TOLERANT"] = "000014fc", "1"
 xdsp = t3 and t3dir == "t3r7"
+env["MOCK_DRIVER"] = "f13e583" if xdsp else "739a2a6"  # the kit's driver pin (build_kit.FORK_COMMIT)
 if xdsp:
     env["MOCK_EXTRA"] = "UNK=100000"
 mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.py"), root, t2b or t3 or probe, sock, dspdir,

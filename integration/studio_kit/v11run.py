@@ -10,6 +10,8 @@ step(path, ins, mode1, mem) runs the same two samples starting from mem, the dat
 as a module that stays loaded keeps them (D-049, stateful sequences). mode1 None omits the MODE1 key (lab::v10).
 ModuleRunner(..., extra="UNK=100000") adds state keys to every run (D-052: with the v16 probe, sz unknown at entry,
 so a module that reads SZ before its own BTST stops with unsupported_state).
+driver= picks the lab loader's sync-block model (link_image.py --driver): "739a2a6" (default; the rounds <= 6 and T2b
+records, blocks 0x20 apart) or "f13e583" (the round 7 pin, blocks 0x40 apart, D-052).
 """
 import json
 import os
@@ -20,17 +22,17 @@ RET, VAL = 0x8192, 0xD800
 
 
 class ModuleRunner:
-    def __init__(self, root, probe, work, extra=""):
+    def __init__(self, root, probe, work, extra="", driver="739a2a6"):
         sys.path.insert(0, os.path.join(root, "integration"))
         from g3v10 import Probe
-        self.root, self.work, self.pr, self.images, self.extra = root, work, Probe(probe), {}, extra
+        self.root, self.work, self.pr, self.images, self.extra, self.driver = root, work, Probe(probe), {}, extra, driver
 
     def image(self, path, nin):
         if path not in self.images:
             w = os.path.join(self.work, "img-" + os.path.basename(path))
             os.makedirs(w, exist_ok=True)
             a = [sys.executable, "-B", os.path.join(self.root, "module/loader/link_image.py"), path, "--dsp", "3",
-                 "--loader", "reimpl", "--work", w]
+                 "--loader", "reimpl", "--driver", self.driver, "--work", w]
             for i in range(nin):
                 a += ["--input", "input%d=%#x" % (i, VAL + 2 * i)]
             self.images[path] = json.loads(subprocess.run(a, capture_output=True, text=True, check=True).stdout)

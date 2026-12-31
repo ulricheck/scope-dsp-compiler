@@ -855,6 +855,9 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   `mul` by a constant as a NAF Horner chain, at most 32 words, exact mod 2^32 (linear-map argument, 3.15M digit strings and 226 constants
   tested). Kernels chooser 51, step_seq 75, mul_const 54 syncCycles. Existing expected/ unchanged. Q11-1 extends to expected/module_v12/.
 - **Integration callers keep `--shared-outputs all`:** the kits read every output from the PC, which is the driver's shared case.
+- **Note (D-052, 2026-12-31):** the round 7 driver pin f13e583 gives 28 cross-DSP sync slots on DSPs 0-4 and 156 on
+  DSP 5 (blocks 0x40 apart; module 66c69b2, module/SYNC-SLOTS.md "Pin f13e583"). The 12 / 236 above are the
+  739a2a6 model, kept for the kits of rounds up to 6 (`link_image.py --driver 739a2a6`).
 
 **D-049 · 2026-12-30 · T3 round 6 kit: gate_hyst (first sharc-kc module, judged), SSFR edges, BTST flags.**
 - Owner instruction: "go ahead with the round 6 kit with gate_hyst". Scope (coordinator): gate_hyst, the SSFR
@@ -959,3 +962,10 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   trace :712). The kernel module changed (pulsar_pcm.c, 64 bridge channels), so README_T3R7 asks the owner to
   install f13e583 with install.sh (DKMS) and reboot before the run. Earlier rounds' rehearsals pass with the
   f13e583 checkout (t2, t3, t3r6, t3r7 run offline).
+- **Module re-pin merged (module 66c69b2):** at f13e583 28 cross-DSP slots on DSPs 0-4 and 156 on DSP 5,
+  DSP 3's first slot 0xC144; `link_image.py --driver f13e583|739a2a6` (default f13e583). The kits up to round 6
+  and T2/T2b rebuild as recorded: build_kit FORK_COMMIT 739a2a6 for them (f13e583 for t3r7), their rehearsals and
+  guards take `LAB_SNDPULSAR_FORK_DIR_OLD` (739a2a6 checkout), and v11run / mock_pulsard pass `--driver` per round
+  (v11run default 739a2a6 for the record replays). g4p.sh exports LAB_SNDPULSAR_FORK_DIR_OLD and requires the 11
+  new module tests; build_studio_kit.sh picks the pin per round and builds `--t3r7` as a draft into
+  build-studio-kit-draft/.

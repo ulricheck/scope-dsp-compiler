@@ -16,7 +16,8 @@ at the end of the previous sample (one transfer per word clock), so with I7 pair
 is the mock's own choice, not a prediction of the card. MOCK_EXTRA adds probe state keys (e.g. UNK=100000).
 MOCK_TEAR=1 (D-052 guard): a `set` that changes a value first runs two samples with only the first half new, so a
 module reads new, old, new, as reported for driver 57f785d. Without it a set arrives whole, as at the kit pin
-f13e583 (pulsar_modules.py:900, pulsar_loader.py:507). Slot addresses come from module/loader/link_image.py.
+f13e583 (pulsar_modules.py:900, pulsar_loader.py:507). Slot addresses come from module/loader/link_image.py with
+--driver MOCK_DRIVER (rehearse.py: f13e583 for round 7, 739a2a6 for the earlier kits, as recorded).
 Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
 """
 import json
@@ -56,7 +57,7 @@ def image(n):
         return n["img"]
     a = [sys.executable, "-B", os.path.join(root, "module/loader/link_image.py"), n["path"], "--dsp", str(n["dsp"]),
          "--pm-base", hex(n["pm"]), "--dm-base", hex(n["dm"]), "--loader", "reimpl",
-         "--work", os.path.join(work, n["id"])]
+         "--driver", os.environ.get("MOCK_DRIVER", "739a2a6"), "--work", os.path.join(work, n["id"])]
     os.makedirs(os.path.join(work, n["id"]), exist_ok=True)
     for i, (slot, _) in n["values"].items():
         a += ["--input", "input%s=%#x" % (i, slot)]

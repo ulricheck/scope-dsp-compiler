@@ -81,7 +81,8 @@ What this kit does about it:
 - **t7_rd on DSP 4:** copies its two inputs to its two outputs.
 - **Wiring:** t7_cnt outputs 0 and 1 → t7_rd inputs 0 and 1. The driver gives each output a slot in DSP 3's sync
   block. Then t7_rd's outputs and t7_cnt's counter go to `trace` inputs 0, 1 and 2.
-- **Recorded:** the local words and the slot addresses of t7_cnt's outputs, and the words of DSP 3's sync block.
+- **Recorded:** the local words and the slot addresses of t7_cnt's outputs, and DSP 3's sync block: 64 words at
+  0xC140 under f13e583.
   At the pin a DSP's block starts at 0xC080 + sync_span·d (`tools/pulsar_modules.py:47`, `:405`), with sync_span
   0x40 on a Pulsar II (`tools/pulsar_boards.py:30`; 28 cross-DSP outputs per DSP), and a slot is base − 4 + 2·count
   with count 3 after boot (`:743`, `:406`). A fresh DSP 3 block therefore gives 0xC144 and 0xC146, which is where

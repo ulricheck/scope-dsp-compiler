@@ -77,8 +77,11 @@ NOOP_SHA = "62fa515901b1f130625b2f0fdfd29d13a79d46840c388eb360fe9dc47bd85b38"
 T2 = ["gain_q31", "gain_f32", "attenuverter", "mixer2", "muladd", "clip_knee", "clip_knee_abs", "comp_knee",
       "decay_nest", "shaper2", "ms_width", "q31_pan", "iclamp", "quant", "bitcrush", "field12", "flagrot"]
 ROWS_PER = 8
-FORK_COMMIT = "f13e583"  # owner decision 2026-12-31 (D-052, round 7): set writes both halves at once; was 739a2a6 (T2b
-# preflight, 2026-12-28) and 6a1f116 under D-032
+# Driver pin per kit. Round 7 (D-052, owner decision 2026-12-31): f13e583, set writes both halves at once, sync blocks
+# 0x40 apart. Rounds <= 6 and the T2/T2b kits rebuild as recorded: 739a2a6 (T2b preflight, 2026-12-28; 6a1f116 under
+# D-032), with FORK_TOOLS from that checkout and the lab loader's 739a2a6 slot model (link_image.py --driver).
+FORK_COMMIT = "f13e583" if T3DIR == "t3r7" else "739a2a6"
+DRIVER = FORK_COMMIT
 PIN_FILES = ("pulsar_modules.py", "sc_decode.py", "pulsar_boards.py", "pulsard.py", "pulsarctl.py", "sharc_dis.py")
 py = sys.executable
 
@@ -479,7 +482,7 @@ def main():
     if T2B:
         sys.path.insert(0, str(root / "integration/studio_kit"))
         from v11run import ModuleRunner
-        mr = ModuleRunner(str(root), str(V11PROBE), str(work / "v11"))
+        mr = ModuleRunner(str(root), str(V11PROBE), str(work / "v11"), driver=DRIVER)
         used = set()
         for line in (root / "integration/studio_kit/observed/t2-20261228-182048.tsv").read_text().splitlines():
             if not line.startswith("#"):
@@ -506,7 +509,7 @@ def main():
     if T3:
         sys.path.insert(0, str(root / "integration/studio_kit"))
         from v11run import ModuleRunner
-        mr = ModuleRunner(str(root), str(V11PROBE), str(work / "v11"), extra="UNK=100000" if V16 else "")
+        mr = ModuleRunner(str(root), str(V11PROBE), str(work / "v11"), extra="UNK=100000" if V16 else "", driver=DRIVER)
         lst = Path(OVERRIDE_MODULES) if OVERRIDE_MODULES else root / "integration/studio_kit" / T3DIR / "modules.txt"
         # modules.txt: one module per line, optionally followed by "probe-ext" (assembled with lab-asm --probe-ext,
         # include/lab/PROBE-EXT.md, D-040; lab::v11 cannot run such a module, so its rows are record-only)
@@ -527,7 +530,7 @@ def main():
                    if l.strip() and not l.startswith("#")]
             for mod in ("t6_ssfr", "t6_ssfrv"):
                 t3r6_model.check_ssfr_rows([(t, *(int(v, 16) for v in i.split(",")), lab) for m, t, i, lab in tab if m == mod])
-        mr10 = ModuleRunner(str(root), str(probe), str(work / "v10"))
+        mr10 = ModuleRunner(str(root), str(probe), str(work / "v10"), driver=DRIVER)
 
         def tok(l, key, default):
             return next((t[len(key) + 1:] for t in l[1:] if t.startswith(key + "=")), default)

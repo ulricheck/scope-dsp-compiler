@@ -359,6 +359,13 @@ set(_fork_tools "")
 if(LAB_SNDPULSAR_FORK_DIR)
   set(_fork_tools "${LAB_SNDPULSAR_FORK_DIR}/tools")
 endif()
+# The kits of rounds <= 6 and T2/T2b rebuild as recorded, at driver pin 739a2a6 (build_kit.FORK_COMMIT): their
+# rehearsals and guards take the tools of that checkout (D-052). Round 7 takes LAB_SNDPULSAR_FORK_DIR (f13e583).
+set(LAB_SNDPULSAR_FORK_DIR_OLD "$ENV{LAB_SNDPULSAR_FORK_DIR_OLD}" CACHE PATH "snd-pulsar fork checkout at 739a2a6 (earlier kit pin)")
+set(_fork_tools_old "")
+if(LAB_SNDPULSAR_FORK_DIR_OLD)
+  set(_fork_tools_old "${LAB_SNDPULSAR_FORK_DIR_OLD}/tools")
+endif()
 if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET lab_module_encode)
   foreach(_mode IN ITEMS "" corrupt nomove)
     if(_mode STREQUAL "")
@@ -371,7 +378,7 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET lab_module_encode)
     add_test(NAME ${_name}
              COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
                      $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
-                     "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_${_mode}rehearsal ${_flag})
+                     "${_fork_tools_old}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_${_mode}rehearsal ${_flag})
     set_tests_properties(${_name} PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   endforeach()
 endif()
@@ -417,7 +424,7 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11prob
     add_test(NAME ${_name}
              COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
                      $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
-                     "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t2b${_mode}
+                     "${_fork_tools_old}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t2b${_mode}
                      --t2b $<TARGET_FILE:integration_v11probe> $<$<STREQUAL:${_mode},wrongmode>:--wrongmode>)
     set_tests_properties(${_name} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   endforeach()
@@ -443,7 +450,7 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11prob
   add_test(NAME integration.studio_kit.t3.rehearsal
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
-                   "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3 --t3 $<TARGET_FILE:integration_v11probe>)
+                   "${_fork_tools_old}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3 --t3 $<TARGET_FILE:integration_v11probe>)
   set_tests_properties(integration.studio_kit.t3.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
 
@@ -458,7 +465,7 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11prob
   add_test(NAME integration.studio_kit.t3r2.rehearsal
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
-                   "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r2 --t3 $<TARGET_FILE:integration_v11probe> t3r2)
+                   "${_fork_tools_old}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r2 --t3 $<TARGET_FILE:integration_v11probe> t3r2)
   set_tests_properties(integration.studio_kit.t3r2.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
 
@@ -467,29 +474,29 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v11prob
   add_test(NAME integration.studio_kit.t3r3.rehearsal
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
-                   "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r3 --t3 $<TARGET_FILE:integration_v11probe> t3r3)
+                   "${_fork_tools_old}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r3 --t3 $<TARGET_FILE:integration_v11probe> t3r3)
   set_tests_properties(integration.studio_kit.t3r3.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   add_test(NAME integration.studio_kit.t3r4.rehearsal
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
-                   "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r4 --t3 $<TARGET_FILE:integration_v11probe> t3r4)
+                   "${_fork_tools_old}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r4 --t3 $<TARGET_FILE:integration_v11probe> t3r4)
   set_tests_properties(integration.studio_kit.t3r4.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # T3 kit round 5 (D-045): interrupt registers read-only (P1 extended), MVS of a written product.
   add_test(NAME integration.studio_kit.t3r5.rehearsal
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
-                   "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r5 --t3 $<TARGET_FILE:integration_v11probe> t3r5)
+                   "${_fork_tools_old}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r5 --t3 $<TARGET_FILE:integration_v11probe> t3r5)
   set_tests_properties(integration.studio_kit.t3r5.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # T3 kit round 6 (D-049): gate_hyst (sharc-kc, judged stateful sequence), SSFR edges, BTST flags.
   add_test(NAME integration.studio_kit.t3r6.rehearsal
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
-                   "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r6 --t3 $<TARGET_FILE:integration_v11probe> t3r6)
+                   "${_fork_tools_old}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r6 --t3 $<TARGET_FILE:integration_v11probe> t3r6)
   set_tests_properties(integration.studio_kit.t3r6.rehearsal PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   add_test(NAME integration.studio_kit.t3r6.guards
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r6_guards.py ${PROJECT_SOURCE_DIR}
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
-                   "${_fork_tools}" $<TARGET_FILE:integration_v11probe> ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r6_guards)
+                   "${_fork_tools_old}" $<TARGET_FILE:integration_v11probe> ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r6_guards)
   set_tests_properties(integration.studio_kit.t3r6.guards PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # T3 round 5 run 2026-12-30 (D-045): the conclusions of HARDWARE-VALIDATION.md, checked on the observed table.
   add_test(NAME integration.studio.t3r5run.facts
