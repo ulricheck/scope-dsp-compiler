@@ -21,7 +21,7 @@ changes it.
 | op | syntax | encoding | evidence |
 |---|---|---|---|
 | mode1_load_abs | `MODE1 = DM(<addr32>)` | Type 14, G = DM, D = read, UREG 0x7B (the v0.11 MODE1 code) | TR p. A-63 (Type 14), p. A-24 and Table A-9 on p. A-26 (universal register codes); DOC. Words: asm21k (TEST, g21k lane) |
-| bit_set_mode1 | `BIT SET MODE1 <data32>` | Type 18: bits 47–45 = 000, 44–40 = 10100, BOP = 000 (Set), SREG = MODE1, DATA = mask | TR p. A-71/A-72 (Type 18), p. A-19 (BOP codes), p. A-19 (SREG = 0–15, see p. A-24) and Table A-9 on p. A-26: MODE1 is the low nibble of UREG 0x7B (a reading of the TR; asm21k agrees, TEST); DOC. Words: asm21k (TEST) |
+| bit_set_mode1 | `BIT SET MODE1 <data32>` | Type 18: bits 47–45 = 000, 44–40 = 10100, BOP = 000 (Set), SREG = MODE1, DATA = mask | TR p. A-71/A-72 (Type 18), p. A-19 (BOP codes), Table A-5 on p. A-22 (SREG = 0–15, see p. A-24) and Table A-9 on p. A-26: MODE1 is the low nibble of UREG 0x7B (a reading of the TR; asm21k agrees, TEST); DOC. Words: asm21k (TEST) |
 | bit_clr_mode1 | `BIT CLR MODE1 <data32>` | as above, BOP = 001 (Clear) | same |
 
 - **SREG code:** the decoder lane must take MODE1's SREG code from TR Table A-9 (p. A-26) and confirm it with asm21k. If the
@@ -75,6 +75,21 @@ unchanged.
   executes.
 - **Evidence:** the rule is HYP-safe. It asks nothing the manual leaves open, because no dependent
   instruction runs in the slot where the manual does not say which MODE1 value applies.
+
+### 3.1 Rulings (coordinator, 2026-12-31; from the machine lane's reading, machine/NOTES_V17.md)
+
+- **R17-1, error order:**
+  - Field and register errors keep their v16 error, even while settling.
+  - The settling refusal (`unsupported_state`) comes after the branch/DO `bad_sequence` and loop-active checks,
+    and before the condition is evaluated.
+  - For mode1_load_abs, `bad_address` comes before the §2 domain check, because the check needs the loaded
+    word.
+- **R17-2, conditions:** a settling-safe form with a false condition still counts as the settling instruction
+  and clears the flag. An unsafe form is refused whatever its condition.
+- **R17-3, DO loops:** the loop-end refusal applies to the last instruction of any loop on the loop stack, not
+  only the innermost one.
+- **R17-4, unchanged writes:** a MODE1 write that leaves MODE1 unchanged (for example BIT SET when RND32 is
+  already 1) is allowed and still sets `mode1_settling`.
 
 ## 4. Use by sharc-kc (informative)
 
