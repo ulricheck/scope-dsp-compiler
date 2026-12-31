@@ -136,6 +136,25 @@ if(TARGET lab-asm)
                      --exec $<TARGET_FILE:module_kernel_exec_v16> --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin f13e583)
     set_tests_properties(module.loader.local_exec PROPERTIES TIMEOUT 600)
   endif()
+  # IR-SUBSET-V16 (contract v0.17, per-module RND32): the .abi `mode1save` line and the MODE1 save word on the
+  # 10 golden kernels; exec runs them at two placements on lab::v17 against their absolute text
+  add_test(NAME module.writer.mode1
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_mode1.py build --asm $<TARGET_FILE:lab-asm>
+                   --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_writer.mode1)
+  add_test(NAME module.writer.mode1.negative
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_mode1.py negative --asm $<TARGET_FILE:lab-asm>
+                   --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_writer.mode1.negative)
+  set_tests_properties(module.writer.mode1 module.writer.mode1.negative PROPERTIES TIMEOUT 300)
+  if(TARGET lab_machine AND TARGET lab_decoder)
+    add_executable(module_kernel_exec_v17 tests/kernel_exec_v17.cpp)
+    target_compile_options(module_kernel_exec_v17 PRIVATE ${LAB_MODULE_WARNINGS})
+    target_link_libraries(module_kernel_exec_v17 PRIVATE lab_machine lab_decoder)
+    add_test(NAME module.loader.mode1_exec
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_mode1.py exec --asm $<TARGET_FILE:lab-asm>
+                     --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_loader.mode1_exec
+                     --exec $<TARGET_FILE:module_kernel_exec_v17>)
+    set_tests_properties(module.loader.mode1_exec PROPERTIES TIMEOUT 600)
+  endif()
   # Flow cycle model on the probe-only forms P1-P5 (D-040, include/lab/PROBE-EXT.md), via lab-asm --probe-ext
   foreach(_c IN ITEMS modify forms dot reject mutation)
     add_test(NAME module.cycles.probeext.${_c}

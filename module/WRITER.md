@@ -293,3 +293,25 @@ Validation (TEST, every listed kernel):
   syncCycles = max(cycles.tsv, words), determinism; modesel, drumsw and chordtab without an area),
   `module.writer.local.negative` (15 refused `.abi` lines, 4 accepted edges, 6 refused objects, 1 reader refusal),
   `module.loader.local_exec` (two placements, lab::v16, C reference).
+
+### 8.2 MODE1 save word (IR-SUBSET-V16.md s.3, contract v0.17, sharc-kc `mode1save` line)
+
+- **`.abi` line `mode1save <addr>`.** sharc-kc's refusals: a duplicate line, a missing or extra field, a bad number
+  (decimal or `0x` hex up to 0xFFFFFFFF), an address in 0x10000-0x1FFFF, on a slot word (both words of a sync pair,
+  array, buffer, circ pointer), in the spill area or in the local area. The address is then ignored.
+- **Save word.** In `--module` text it is `_priv + k` after the slot layout, the routed-param scratch words and the
+  spill words, and before the local area. The module header says `mode1save k`. It is the **last G4-A4 scratch word**:
+  written once by Type 14 `DM(_priv + k) = MODE1` (0x117b...) and read by `MODE1 = DM(_priv + k)` (0x107b...), and
+  touched by no other form. Refused: a MODE1 access without the line, MODE1 saved to or restored from several words, a
+  save word that is not the last scratch word (the G4-A4 gap rule catches most), a word written twice or never read,
+  another access to it, and a Type 18 word without a save word. A kernel without the sequence may carry the line;
+  it then gets no save word (as sharc-kc). The word starts 0 like every scratch word. facts `layout.mode1save` =
+  `{"off", "seg_mod_word"}`; the reader re-checks it (facts `private.mode1save`).
+- **syncCycles.** The flow model covers Type 18 `BIT SET/CLR MODE1` and the Type 14 MODE1 load and store, 1 cycle each,
+  no stall (HYP-C5, CYCLES.md). Over the 10 golden kernels the model equals expected/v16/cycles.tsv `sync_cycles_c17`.
+- TEST: `module.writer.mode1` (10 golden kernels of expected/v16 written; save word = header = last scratch word,
+  syncCycles = max(cycles.tsv c17, words), reader, determinism), `module.writer.mode1.negative` (12 refused and 4
+  accepted `.abi` lines, the line on a kernel without the sequence, 6 refused and 1 accepted object edits, the
+  stress13 save word moved, flow-model forms and refusals, 1 reader refusal), `module.loader.mode1_exec` (two
+  placements on lab::v17 from MODE1 0x14FC against the absolute golden text: same error, steps, outputs, state and
+  buffers; MODE1 0x14FC and nothing settling after each run; the save word holds 0x14FC).

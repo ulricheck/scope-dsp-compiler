@@ -36,12 +36,16 @@ in assembler/ENCODING.md, TR pp. A-32..A-77) and walks the control-flow graph:
   conservative: the UM names only DAG register loads);
 - stores of ASTAT, STKY, CURLCNTR, LCNTR (Types 14/15, probe-only P1) cost 1
   (read latency 0, UM Tables 3-2/3-3); a conditional Type 3 access (P4) costs
-  1 on both outcomes, and a conditional jump takes the worse of both outcomes.
+  1 on both outcomes, and a conditional jump takes the worse of both outcomes;
+- contract v0.17 (IR-SUBSET-V16.md): BIT SET / BIT CLR MODE1 data32 (Type 18, TR p. A-72) and
+  the Type 14 MODE1 load and store cost 1 cycle each with no stall (HYP-C5: the UM gives MODE1
+  an effect latency of one cycle, Table 3-3 p. 3-9, which the kernel covers with a settling-safe
+  next instruction; no extra cycle is counted). They are not DAG writes.
 
 The model refuses what it cannot bound: backward branches (loops only through
 DO UNTIL), branches into or out of a loop body, branches in the last three
 words of a loop or in a delay slot, recursion, conditional exits, PM data
-accesses, Type 1/5/10/16/18-20 words, Type 7 other than MODIFY (Ia, Mb), Type 13
+accesses, Type 1/5/10/16/19/20 words, Type 18 other than BIT SET/CLR MODE1, Type 7 other than MODIFY (Ia, Mb), Type 13
 with another termination code, a zero loop count and any path that
 falls off the end of the code. All costs assume internal memory with no block
 conflict (cycle_model.CONDITIONS, checked at link time by check_placement).
@@ -55,6 +59,8 @@ import sys
 COND_TRUE = 31
 # DO UNTIL termination codes accepted for Type 13 (UM Table 3-4, pp. 3-13..3-15; PROBE-EXT.md P5)
 TERM_ALLOWED = {0: "EQ", 1: "LT", 2: "LE", 16: "NE", 17: "GE", 18: "GT"}
+UREG_MODE1 = 0x7B          # TR Table A-9 (assembler/ENCODING.md)
+SREG_MODE1 = 0xB           # Type 18 SREG code of MODE1 (assembler/ENCODING.md, TEST against asm21k)
 
 
 class FlowError(Exception):
@@ -89,6 +95,10 @@ def classify(i: int, w: int, reloc: dict | None, n: int) -> dict:
         ins["dag_write"] = _is_dag_ureg(_bits(w, 39, 32))
     elif top in (0x10, 0x11):
         ins["form"] = "T14 DM(addr32) access"
+        if _bits(w, 39, 32) == UREG_MODE1:
+            # contract v0.17 MODE1 = DM(addr32) (107b...) and v0.11 DM(addr32) = MODE1 (117b...): HYP-C5,
+            # 1 cycle, no stall (the MODE1 effect latency is the kernel's settling rule, DOMAIN_V17 s.3)
+            ins["form"] = "T14 MODE1 load" if top == 0x10 else "T14 MODE1 store"
         ins["dag_write"] = top == 0x10 and _is_dag_ureg(_bits(w, 39, 32))
     elif top in (0x12, 0x13):
         raise FlowError(f"word {i}: Type 14 PM data access (cache effects, UM p. 13-2) not modelled")
@@ -169,6 +179,12 @@ def classify(i: int, w: int, reloc: dict | None, n: int) -> dict:
                    end=i + _sext(_bits(w, 23, 0), 24))
         if not i < ins["end"] < n:
             raise FlowError(f"word {i}: loop end {ins['end']} not after the DO inside the code")
+    elif top == 0x14:
+        # Type 18, TR p. A-72: BIT SET / BIT CLR MODE1 data32 only (contract v0.17, 140b... / 142b...)
+        bop, sreg = _bits(w, 39, 37), _bits(w, 35, 32)
+        if bop not in (0, 1) or _bits(w, 36, 36) or sreg != SREG_MODE1:
+            raise FlowError(f"word {i}: Type 18 is modelled only as BIT SET / BIT CLR MODE1 (BOP {bop}, SREG {sreg})")
+        ins["form"] = f"T18 BIT {'SET' if bop == 0 else 'CLR'} MODE1 0x{_bits(w, 31, 0):08x}"   # HYP-C5: 1 cycle
     else:
         raise FlowError(f"word {i}: instruction type (top byte 0x{top:02x}) not covered by the model")
     return ins

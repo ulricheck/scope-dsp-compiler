@@ -167,6 +167,10 @@ them; everything not listed here is unchanged (every pinned kernel and module ke
 - **HYP-C4 (short condition loops).** For counter loops the UM gives the 2-cycle exit overhead (pp. 3-28/3-29, 13-4);
   for 1- and 2-word condition loops it describes the extra passes (p. 3-30) but no exit cycle count. The model adds
   +2 for every N (the counter-loop maximum). Loops of ≥ 3 words get no overhead (Table 3-10, p. 3-26).
+- **HYP-C5 (contract v0.17 MODE1 forms).** `BIT SET/CLR MODE1 data32` (Type 18, top 0x14, BOP 000/001, SREG 0xB) and
+  the Type 14 `MODE1 = DM(addr)` / `DM(addr) = MODE1` cost 1 cycle each with no stall and are not DAG writes. The UM
+  gives MODE1 an effect latency of one cycle (Table 3-3, p. 3-9). sharc-kc follows every MODE1 write with a
+  settling-safe instruction (DOMAIN_V17 s.3), so no extra cycle is counted. Other Type 18 words are refused.
 - **Nesting (DOC).** An outer condition loop must end at least two words after any inner loop (UM p. 3-30); otherwise
   refused. The other loop restrictions (no branch in the last three words, no shared end word) apply unchanged.
 - **Refused:** Type 7 with a condition, a compute, DAG2 or a non-zero blank bit; Type 13 with LCE, FOREVER or any code

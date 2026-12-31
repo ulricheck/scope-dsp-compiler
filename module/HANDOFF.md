@@ -1,5 +1,38 @@
 # HANDOFF: module lane
 
+## Contract 17 kernels in a module: `.abi` `mode1save`, flow model Type 18 (round 8)
+
+- Branch `lab/module`, fast-forwarded to main `3176bce`. Paths changed (only `module/`): `writer/write_kernel_module.py`,
+  `writer/read_module.py`, `cycles/flow_model.py`, new `tests/test_mode1.py`, new `tests/kernel_exec_v17.cpp`,
+  `CMakeLists.txt`, `WRITER.md` s.8.2, `CYCLES.md` (HYP-C5), this file.
+- Request: experimental/llvm-sharc/HANDOFF.md (IR-SUBSET-V16) requests 1-2. Both minimal failing examples now pass:
+  `gain_f32.abi:9: unrecognised line 'mode1save 0xC3FF'` and `word 1: instruction type (top byte 0x14) not covered`.
+- **Writer:** `mode1save <addr>` with sharc-kc's refusals (duplicate, fields/number, short-word space, slot word,
+  spill area, local area). The save word is the last G4-A4 scratch word (after routed-param and spill words, before
+  the local area), written once by `DM(_priv + k) = MODE1` and read by `MODE1 = DM(_priv + k)`, no other access.
+  A MODE1 access without the line, several MODE1 words, and a Type 18 word with no save word are refused. A kernel
+  without the sequence may carry the line (no word, as sharc-kc). facts `layout.mode1save`; reader `private.mode1save`.
+- **Flow model:** Type 18 BIT SET/CLR MODE1 (140b..., 142b...) and the Type 14 MODE1 load/store (107b..., 117b...)
+  cost 1 cycle, no stall, not DAG writes (**HYP-C5**). Other Type 18 words are refused. The model equals
+  expected/v16/cycles.tsv `sync_cycles_c17` on all 10 golden kernels.
+- **TEST:** `module.writer.mode1` (the 10 golden kernels written; save word = header `mode1save k` = last scratch word;
+  syncCycles = max(c17 model, words); reader; deterministic). `module.writer.mode1.negative` (12 refused and 4
+  accepted `.abi` lines, 6 refused object edits plus BIT CLR accepted, a moved stress13 save word, flow-model
+  forms/refusals, reader refusal). `module.loader.mode1_exec` (new runner `module_kernel_exec_v17`): each .dsp linked
+  at two placements (DSP 3 0x8400/0xC700, DSP 4 0x9013/0xD601) and run on lab::v17 from MODE1 0x14FC with junk
+  registers, I7 0/1, seed 21065, until 32 in-domain runs per kernel. Reference = the absolute golden text
+  `expected/v16/<k>.s17` at the .abi addresses on lab::v17. Same error, steps, outputs, state, arrays, circ buffers
+  and pointer; MODE1 0x14FC with nothing settling after every run, the save word holds 0x14FC, no stray DM write.
+  Out-of-domain vectors (unsupported_number) give the same error in both; fir8 has the narrowest domain (32 of 152).
+- Earlier outputs: unchanged (all pinned writer/kmod hashes pass). New CTest names for g4p.sh:
+  `module.writer.mode1`, `module.writer.mode1.negative`, `module.loader.mode1_exec`.
+- Build/test: `LAB_JOBS=24 LAB_SNDPULSAR_FORK_DIR=<fork-f13e583> LAB_SNDPULSAR_FORK_DIR_OLD=<fork-739a2a6>
+  LAB_SNDPULSAR_DIR=<snd-pulsar ff06f21> bash scripts/test.sh` (clean build/): 789 tests, 0 failed, 3 skipped
+  (research.g21k.*.fixture). Release (gcc-13/g++-13, scratch tree): 789 / 0 failed / 3 skipped, no warnings.
+- Uncertainty: HYP-C5 (BIT SET timing); the reference is the llvm lane's absolute text, itself checked against the IR
+  interpreter and C (not re-derived here). No card run.
+- Next: round 8 card check of the modules; async_in phase 1 (next commit).
+
 ## Bus-full refusal (f13e583 daemon check) and the async pad design study
 
 - Branch `lab/module`, fast-forwarded to main `8e5644b` (the requested `cfd9b0e` is not an object in the repository;

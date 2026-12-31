@@ -20,6 +20,10 @@ G4-A2 (s.7), G4-A3 (s.8) and G4-A4 (s.9), D-031. Field evidence: module/WRITER.m
   IR-SUBSET-V15 s.3: with an .abi `local <addr> <N>` line, a local area of N words
   follows the scratch words (0; Type 14 and Type 17 references, accessed through
   DAG registers; gaps allowed); the region is then sized to its end.
+  IR-SUBSET-V16 s.3 (contract v0.17): with an .abi `mode1save <addr>` line, the MODE1 save word
+  is _priv + k after the slot layout, scratch and spill words and before the local area. It is
+  the scratch word that Type 14 `DM(_priv + k) = MODE1` writes once and `MODE1 = DM(_priv + k)`
+  reads; no other form touches it, and a MODE1 access needs the line.
 - seg_desc: nIn, 0, nS, syncCycles, 0, flags 0, then type/min/max per pad:
   0x8001 i32 full range, 0x8002 f32 -1.0f..1.0f (HYP-P3); inputs, then outputs.
 - seg_name: module short/long name, then short/long name per pad (from the .abi).
@@ -59,6 +63,9 @@ NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 U32_RE = re.compile(r"0[xX][0-9a-fA-F]+|[0-9]+")    # decimal or 0x hex, as sharc-kc's parse_u32 takes them
 MAX_SPILL = 256                                      # IR-SUBSET-V13.md s.2
 MAX_LOCAL = 1024                                     # IR-SUBSET-V15.md s.3
+UREG_MODE1 = 0x7B                                    # TR Table A-9 (assembler/ENCODING.md)
+T14_LOAD, T14_STORE = 0x10, 0x11
+T18_TOP = 0x14                                       # BIT SET/CLR sreg data32 (Type 18, TR p. A-72)
 
 
 class KmodError(Exception):
@@ -73,9 +80,13 @@ def parse_abi(path: str) -> dict:
     ignored: in a module the spill words are _priv offsets past the slot layout (V13 s.4), i.e.
     G4-A4 scratch words that scratch_words() sizes and checks from the object.
     `local <addr> <N>` (IR-SUBSET-V15.md s.3): the same checks, and no overlap with the spill area.
-    The address is ignored; N sizes the module's local area (private_words())."""
+    The address is ignored; N sizes the module's local area (private_words()).
+    `mode1save <addr>` (IR-SUBSET-V16.md s.3): one word with sharc-kc's refusals (duplicate, fields,
+    short-word space, a slot word, the spill or the local area). The address is ignored; in a module
+    the word is a _priv offset (mode1_word())."""
     kernel, slots, spill, spill_where = None, [], None, None
     local, local_where = None, None
+    mode1, mode1_where = None, None
     with open(path, encoding="utf-8") as fh:
         for ln, line in enumerate(fh, 1):
             f = line.split("#", 1)[0].split()
@@ -94,6 +105,12 @@ def parse_abi(path: str) -> dict:
                 spill, spill_where = (int(f[1], 0), int(f[2], 0)), where
                 if not 1 <= spill[1] <= MAX_SPILL:
                     raise KmodError(f"{where}: the spill area must be 1..{MAX_SPILL} words (IR-SUBSET-V13.md s.2)")
+            elif f[0] == "mode1save":
+                if len(f) != 2 or not (U32_RE.fullmatch(f[1]) and int(f[1], 0) <= 0xFFFFFFFF):
+                    raise KmodError(f"{where}: expected: mode1save <DM address> (IR-SUBSET-V16.md s.3)")
+                if mode1 is not None:
+                    raise KmodError(f"{where}: duplicate mode1save line (IR-SUBSET-V16.md s.3)")
+                mode1, mode1_where = int(f[1], 0), where
             elif f[0] == "local":
                 if len(f) != 3 or not all(U32_RE.fullmatch(x) and int(x, 0) <= 0xFFFFFFFF for x in f[1:]):
                     raise KmodError(f"{where}: expected: local <DM address> <N> (IR-SUBSET-V15.md s.3)")
@@ -133,7 +150,15 @@ def parse_abi(path: str) -> dict:
         check_spill_area(local, slots, local_where, "local", "IR-SUBSET-V15.md s.3")
         if spill is not None and local[0] < spill[0] + spill[1] and spill[0] < local[0] + local[1]:
             raise KmodError(f"{local_where}: the local area overlaps the spill area (IR-SUBSET-V15.md s.3)")
-    out = {"kernel": kernel, "slots": slots}
+    if mode1 is not None:
+        ref = "IR-SUBSET-V16.md s.3"
+        if 0x10000 <= mode1 < 0x20000:
+            raise KmodError(f"{mode1_where}: the mode1save word lies in the short-word space 0x10000-0x1FFFF ({ref})")
+        check_spill_area((mode1, 1), slots, mode1_where, "mode1save", ref)
+        for area, what in ((spill, "spill"), (local, "local")):
+            if area is not None and area[0] <= mode1 < area[0] + area[1]:
+                raise KmodError(f"{mode1_where}: the mode1save word lies in the {what} area ({ref})")
+    out = {"kernel": kernel, "slots": slots, "mode1save": mode1 is not None}
     if local is not None:
         out["local"] = local[1]                       # words of the module's local area
     return out
@@ -302,6 +327,47 @@ def scratch_words(obj: dict, lay: dict, end: int | None = None) -> list[int]:
     return offs
 
 
+def mode1_word(obj: dict, lay: dict, scratch: list[int], has_line: bool) -> int | None:
+    """IR-SUBSET-V16.md s.3: the _priv offset of the MODE1 save word, or None (no MODE1 sequence).
+
+    Every Type 14 access with UREG MODE1 must be to one _priv offset k past the slot layout, which is
+    the last scratch word (after the routed-param and spill words, before the local area); k is written
+    once (DM(_priv + k) = MODE1) and read (MODE1 = DM(_priv + k)) and no other access touches it. A
+    MODE1 access or a Type 18 word needs the .abi line."""
+    ref = "IR-SUBSET-V16.md s.3"
+    m1 = {}
+    other = set()
+    for r in obj["relocs"]:
+        if r["symbol"] != "_priv":
+            continue
+        w = obj["words"][r["word"]]
+        top, ureg = w >> 40, (w >> 32) & 0xFF
+        if top in (T14_LOAD, T14_STORE) and ureg == UREG_MODE1:
+            m1.setdefault(r["addend"], []).append(top)
+        else:
+            other.add(r["addend"])
+    t18 = [i for i, w in enumerate(obj["words"]) if w >> 40 == T18_TOP]
+    if not m1:
+        if t18:
+            raise KmodError(f"seg_sync[{t18[0]}]: BIT SET/CLR MODE1 without a MODE1 save and restore through a "
+                            f"mode1save word ({ref})")
+        return None
+    if not has_line:
+        raise KmodError(f"MODE1 is saved to _priv + {min(m1)} but the .abi has no mode1save line ({ref})")
+    if len(m1) != 1:
+        raise KmodError(f"MODE1 is saved to or restored from several private words {sorted(m1)} ({ref})")
+    (k, tops), = m1.items()
+    if k < lay["priv_size"] or not scratch or k != scratch[-1]:
+        raise KmodError(f"the MODE1 save word _priv + {k} is not the last word after the slot layout, scratch and "
+                        f"spill words (scratch {scratch}) ({ref})")
+    if tops.count(T14_STORE) != 1 or T14_LOAD not in tops:
+        raise KmodError(f"the MODE1 save word _priv + {k} must be written once and read ({ref})")
+    if k in other:
+        raise KmodError(f"the MODE1 save word _priv + {k} is also accessed by a form other than the MODE1 save and "
+                        f"restore ({ref})")
+    return k
+
+
 def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[bytes, dict]:
     lay = layout(abi)
     n_in, n_s, pb = lay["nIn"], lay["nS"], lay["priv_base"]
@@ -309,6 +375,7 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
     for r in obj["relocs"]:
         check_site(r, words[r["word"]], lay, n, abi.get("local") is not None)
     scratch, local_off = private_words(obj, lay, abi.get("local"))
+    m1 = mode1_word(obj, lay, scratch, abi.get("mode1save", False))
     slot_words = lay["priv_size"]
     priv_size = slot_words + len(scratch) if local_off is None else local_off + abi["local"]
     value = {"sync": 0, "_priv": pb}
@@ -368,6 +435,7 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
                         for j, s in enumerate(lay["outs"])},
             "priv_base": pb, "priv_size": priv_size, "slot_words": slot_words,
             "scratch": [{"off": k, "seg_mod_word": pb + k} for k in scratch],
+            **({"mode1save": {"off": m1, "seg_mod_word": pb + m1}} if m1 is not None else {}),
             **({"local": {"off": local_off, "words": abi["local"], "seg_mod_word": pb + local_off}}
                if local_off is not None else {}),
             "private": [{"slot": p["name"], "kind": p["kind"], "type": p["type"], "off": p["off"], "size": p["size"]}

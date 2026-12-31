@@ -18,6 +18,9 @@ scratch words must follow the layout without a gap (facts private.scratch).
 IR-SUBSET-V15 s.3: an .abi `local <addr> <N>` line makes the last N private words a local
 area (0, referenced only by Type 14 or Type 17 I/B = _priv + k, gaps allowed; it starts at the
 lowest Type 17 offset past the layout, or after the last referenced word; facts private.local).
+IR-SUBSET-V16 s.3: a Type 14 MODE1 access to _priv + k needs an .abi `mode1save` line; k is the
+last scratch word, written once by DM(_priv + k) = MODE1 and read by MODE1 = DM(_priv + k)
+(facts private.mode1save).
 """
 from __future__ import annotations
 
@@ -252,6 +255,7 @@ class Reader:
         imports = set()
         ret_sites = []
         self.priv_sites = []                     # (seg_sync word, top byte, private offset) for check_abi
+        self.mode1_sites = []                    # the Type 14 MODE1 accesses among them (IR-SUBSET-V16 s.3)
         mod_rel = {}
         for s in self.secs:
             for vaddr, symndx, rtype in s["relocs"]:
@@ -314,6 +318,8 @@ class Reader:
                                      f"inside the private region (field 0x{field:x})")
                         else:
                             self.priv_sites.append((vaddr, top, field - priv_lo))
+                            if top in (0x10, 0x11) and (w >> 32) & 0xFF == 0x7B:     # MODE1 (TR Table A-9)
+                                self.mode1_sites.append((vaddr, top, field - priv_lo))
                     else:
                         self.err(f"{at}: type-3 relocation against an unexpected symbol")
                 else:
@@ -354,7 +360,7 @@ class Reader:
     def check_abi(self, path):
         """Independent re-reading of a sharc-kc kernel .abi (no writer code) against the module."""
         f = self.facts
-        slots, local_n = [], None
+        slots, local_n, mode1_line = [], None, False
         with open(path, encoding="utf-8") as fh:
             for line in fh:
                 t = line.split("#", 1)[0].split()
@@ -362,6 +368,8 @@ class Reader:
                     slots.append((int(t[1], 0), t[2], t[3], t[4], [int(x, 0) for x in t[6:]]))
                 elif t and t[0] == "local" and len(t) == 3:
                     local_n = int(t[2], 0)
+                elif t and t[0] == "mode1save":
+                    mode1_line = True
         slots.sort()
         pads = [s for s in slots if s[2] in ("sync_in", "param")]
         outs = [s for s in slots if s[2] == "sync_out"]
@@ -409,6 +417,18 @@ class Reader:
                 self.err(f"abi: scratch word {k} is referenced by a form other than Type 14 DM(_priv + k)")
             elif 0x11 not in tops or 0x10 not in tops:
                 self.err(f"abi: scratch word {k} is {'never written' if 0x11 not in tops else 'never read'} by Type 14")
+        # IR-SUBSET-V16 s.3: the MODE1 save word is the last scratch word, saved once and restored
+        m1 = sorted({o for _, _, o in getattr(self, "mode1_sites", [])})
+        if m1:
+            tops = [t for _, t, o in self.mode1_sites]
+            if not mode1_line:
+                self.err("abi: the module saves MODE1 to a private word but the .abi has no mode1save line")
+            elif len(m1) != 1 or not scratch or m1[0] != scratch[-1]:
+                self.err(f"abi: MODE1 save word(s) {m1} are not the last scratch word (scratch {scratch})")
+            elif tops.count(0x11) != 1 or 0x10 not in tops or \
+                    len([1 for _, _, o in sites if o == m1[0]]) != len(self.mode1_sites):
+                self.err(f"abi: the MODE1 save word {m1[0]} is not written once and read by MODE1 forms only")
+            f["private"]["mode1save"] = m1[0]
         f["private"]["slot_words"] = size
         f["private"]["scratch"] = scratch
         if f.get("private", {}).get("pointers", {}) != ptrs:
