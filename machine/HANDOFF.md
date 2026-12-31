@@ -2164,3 +2164,112 @@ Observations only, each with a minimal example in NOTES_V7.md:
 - Integration: lab_machine + lab_decoder. Replay the T3 round 6 t6_ssfr / t6_ssfrv / t6_btst tables, and
   lab-asm `IF SZ` / `IF NOT SZ` words (V16_SZ_WORDS.tsv), through lab::v16::step.
 - Hardware: HV-ssfr-a, HV-ssfr-tie, HV-sz-other.
+
+# Machine lane handoff (contract v0.17, D-053)
+
+- **Branch:** lab/machine. **Base commit:** main af5c506 (fast-forwarded).
+- **What this implements:** `lab::v17::execute / step / run` (include/lab/contract_v17.hpp) per DOMAIN_V17:
+  the v0.16 semantics plus mode1_load_abs, bit_set_mode1 and bit_clr_mode1.
+  - §1: refused (`unsupported`) in either delay slot and at the end of any active DO loop.
+  - §2: only RND32 may change (mask exactly 0x00010000; a loaded word differs from MODE1 only in RND32).
+    Otherwise `unsupported_state`, with the Machine bit-identical.
+  - §3: a successful MODE1 write sets `mode1_settling`. The next instruction must be one of the 61 safe ops,
+    otherwise `unsupported_state`. Any instruction that executes clears the flag. MODE1 is written at once,
+    because no safe form reads it.
+  - Float under RND32 = 1 is the unchanged v0.11 path (Regs::rnd32 from MODE1).
+  - Readings R17-1 … R17-4 (error positions, false-condition settling, any-loop end, idempotent writes) are in
+    machine/NOTES_V17.md. None changes a supported result.
+- **Decode switch:** `#define LAB_MACHINE_V17_DECODE 1` in execute_v17.cpp.
+  - **1:** lab::v17::decode, an external symbol until the decoder lane merges (the lab::v2 pattern). No
+    existing target references lab::v17.
+  - **0:** a lab::v16::decode adapter.
+  - The tests link the TEST-ONLY stub tests/stub_decoder_v17.cpp (tag 0xE0; other words go through stub16).
+- **Paths changed (machine/ only):**
+  - new: execute_v17.cpp, NOTES_V17.md, tests/check_v17.hpp, tests/stub17.hpp, tests/stub_decoder_v17.cpp,
+    tests/mode1_v17.cpp, tests/settle_v17.cpp, tests/refuse_v17.cpp, tests/switched_v17.cpp,
+    tests/switch0_v17.cpp, tests/v16equiv_v17.cpp;
+  - changed: CMakeLists.txt (G3p block, appended), HANDOFF.md.
+  - Older sources and tests are byte-unchanged.
+- **Dependencies:** none new.
+
+## Commands
+
+    LAB_JOBS=24 bash scripts/test.sh
+    ctest --test-dir build -R 'machine\.v17\.'
+    ./build/machine/machine_v17_mode1_test <seed> <count>
+    ./build/machine/machine_v17_v16_equiv_test <seed> <count>
+
+## Tests (CTest names)
+
+- **machine.v17.mode1:**
+  - BIT SET / CLR from 5 MODE1 bases.
+  - Every non-RND32 mask is refused: 0, all ones, ~RND32, each of the 31 other single bits alone and with
+    RND32, and seeded random masks.
+  - Load: equal and RND32-flipped words load. Each other bit flipped (alone, with RND32, the required-zero
+    bits) and random words are refused. The access rule gives bad_address.
+  - The MODE1 store after the settle reads the new value.
+  - 200000 seeded float ops after BIT SET / CLR + NOP equal lab::v16::execute at that MODE1, and before the
+    switch equal it at the old MODE1.
+- **machine.v17.settle:**
+  - Every one of the 96 ops is run as a valid instance with the flag set. The test's own DOMAIN §3 list has
+    61 safe ops (same result, flag cleared) and 35 unsafe ones (unsupported_state, unchanged).
+  - Conditions: false or unknown flags.
+  - The R17-1 positions, and the flag lifetime.
+- **machine.v17.refuse:**
+  - Field refusals.
+  - Delay slots 1 and 2, through execute and step.
+  - Loop end (innermost and outer, through execute and step), and e − 1 with a safe e running 3 passes.
+  - A delayed branch, or a DO, as the settling instruction.
+  - Required-zero MODE1 first.
+- **machine.v17.switched:** execute_v17.cpp built with switch 1 and the stub17 decoder.
+  - The save / set / settle / body / restore / settle / exit kernel: mul 3e29667c × be277555 and add
+    1 + 1.5·2⁻²⁴. Before: bcdd9efd:f3, 3f800000:c0. Body: bcdd9efe:00, 3f800001:00. After the restore:
+    RND32 = 0 again. Checked with restore by load and by BIT CLR, and step by step for the flag and MODE1.
+  - All 61 safe forms as either settling instruction.
+  - 31 unsafe forms there stop run() at that pc.
+  - A called module (CALL / RTS) run twice, and RTS right after the restore refused.
+- **machine.v17.switch0:** switch 0. A v16 program (float add under both MODE1 values, BTST + IF NOT SZ, a
+  DO loop) gives the literal results. A stub17 word is `unsupported`.
+- **machine.v17.v16_equiv:** the machine.v16.refine generators plus sz / not_sz variants. lab::v17 equals
+  lab::v16 (error and Machine) through execute, step and run (programs of 2–8 words, 12 steps).
+  Generated ops whose ordinal is a v0.17 op (wild values) are skipped and counted: 2 of 300000.
+
+## Results (TEST, 2026-12-31, Ubuntu 24.04, GCC 13, /usr/bin/g++-13, LAB_JOBS=24)
+
+- **Debug** (`LAB_JOBS=24 bash scripts/test.sh`): exit 0, no warnings (-Werror). 749 tests, 0 failed (303 s).
+  The skips are the environment-dependent studio_kit ones, none from machine/.
+- **Release** (-O3, clean tree /tmp/claude-1000/s/467824994861/scratchpad/mach17, g++-13 verified in
+  CMakeCache): 749 tests, 0 failed, 0 warnings.
+- **machine.v17.mode1, seed 21065, 200000:** float ok 176849, error 23151. RND32 changed the result in 79560.
+- **machine.v17.v16_equiv, seed 21065, 300000:** ok 197569, error 102429, RND32 = 1 54004, runs 74814
+  (106074 steps), skipped 2. Seed 7, 100000: pass.
+- **Mutation check:** 6 mutants of execute_v17.cpp each fail at least one machine.v17 test:
+  - abs_f32 made safe;
+  - the delay-slot refusal dropped;
+  - the loop-end refusal dropped;
+  - any mask containing RND32 accepted;
+  - a load changing bit 0 accepted;
+  - the flag not cleared.
+
+## Evidence
+
+- **TEST:** the commands above.
+- **DOC / HYP:** as DOMAIN_V17 marks them. The settling rule is HYP-safe. HV-rnd32-* are open for round 8.
+- **Independence:** decoder/ and oracle/ were not read. The expectations come from the DOMAIN text, from
+  literal values or from lab::v16.
+
+## Uncertainty
+
+- R17-1 … R17-4 (NOTES_V17.md) need a coordinator ruling. The oracle lane may have chosen other error
+  positions where two refusals apply.
+- Switch 1 has not run against the real lab::v17::decode yet.
+
+## Blockers
+
+- None.
+
+## Next check
+
+- Integration: lab_machine + lab_decoder (lab::v17::decode) and lab-asm `--contract 17` words for the
+  sharc-kc prologue / epilogue, through lab::v17::run.
+- Oracle lab.v17ops.v1 comparison, including the R17-1 positions.

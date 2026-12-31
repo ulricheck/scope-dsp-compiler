@@ -522,3 +522,72 @@ set_target_properties(machine_v16_switched_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(machine_v16_switched_test PRIVATE ${LAB_MACHINE_WARNINGS})
 target_include_directories(machine_v16_switched_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 add_test(NAME machine.v16.switched COMMAND machine_v16_switched_test 21065 20000)
+
+# ---- G3p: contract v0.17 (lab::v17::execute/step/run, D-053) -----------------
+# execute_v17.cpp is execute_v16.cpp in namespace lab::v17 (v0.17 types) with
+# DOMAIN_V17 §1 (MODE1 = DM(addr), BIT SET / CLR MODE1), §2 (only RND32 may
+# change) and §3 (mode1_settling: the next instruction must be settling-safe).
+# step() decodes through the DECODE SWITCH in execute_v17.cpp: 1 (current) =
+# lab::v17::decode (decoder lane, an external symbol until it merges; only
+# lab::v17::step / run users need it); 0 = lab::v16::decode mapped to the v0.17
+# types. The tests link the TEST-ONLY v17 stub (tests/stub_decoder_v17.cpp: tag
+# 0xE0 words, every other word through the v16 stub), so they build and pass in
+# both switch positions.
+target_sources(lab_machine PRIVATE execute_v17.cpp)
+
+add_library(machine_stub_decoder_v17 STATIC tests/stub_decoder_v17.cpp)
+target_link_libraries(machine_stub_decoder_v17 PUBLIC lab_contract machine_stub_decoder_v16)
+set_target_properties(machine_stub_decoder_v17 PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_stub_decoder_v17 PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_stub_decoder_v17 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+
+foreach(t IN ITEMS mode1 settle refuse)
+  add_executable(machine_v17_${t}_test tests/${t}_v17.cpp)
+  target_link_libraries(machine_v17_${t}_test PRIVATE lab_machine machine_stub_decoder_v17 machine_stub_decoder_v16
+                        machine_stub_decoder_v13)
+  set_target_properties(machine_v17_${t}_test PROPERTIES CXX_EXTENSIONS OFF)
+  target_compile_options(machine_v17_${t}_test PRIVATE ${LAB_MACHINE_WARNINGS})
+  target_include_directories(machine_v17_${t}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+endforeach()
+add_test(NAME machine.v17.mode1 COMMAND machine_v17_mode1_test 21065 200000)
+add_test(NAME machine.v17.settle COMMAND machine_v17_settle_test)
+add_test(NAME machine.v17.refuse COMMAND machine_v17_refuse_test)
+
+# machine.v17.switched: execute_v17.cpp compiled into the test with the DECODE
+# SWITCH at 1 (step() calls lab::v17::decode = the TEST-ONLY v17 stub): the
+# save / set / settle / body / restore / settle kernel and the refusals through
+# step() and run(). Standalone: it does not link lab_machine; expected values are
+# literal (the execute_v16.cpp static_asserts and NOTES_V11 derivations).
+add_executable(machine_v17_switched_test tests/switched_v17.cpp execute_v17.cpp)
+target_link_libraries(machine_v17_switched_test PRIVATE lab_contract machine_stub_decoder_v17
+                      machine_stub_decoder_v16 machine_stub_decoder_v13)
+target_compile_definitions(machine_v17_switched_test PRIVATE LAB_MACHINE_V17_DECODE=1)
+target_compile_features(machine_v17_switched_test PRIVATE cxx_std_20)
+set_target_properties(machine_v17_switched_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v17_switched_test PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v17_switched_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME machine.v17.switched COMMAND machine_v17_switched_test)
+
+# machine.v17.switch0: execute_v17.cpp with the DECODE SWITCH at 0 (lab::v16::decode
+# mapped): v16 words step as before, a v0.17-only stub word is not decodable.
+add_executable(machine_v17_switch0_test tests/switch0_v17.cpp execute_v17.cpp)
+target_link_libraries(machine_v17_switch0_test PRIVATE lab_contract machine_stub_decoder_v17
+                      machine_stub_decoder_v16 machine_stub_decoder_v13)
+target_compile_definitions(machine_v17_switch0_test PRIVATE LAB_MACHINE_V17_DECODE=0)
+target_compile_features(machine_v17_switch0_test PRIVATE cxx_std_20)
+set_target_properties(machine_v17_switch0_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v17_switch0_test PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v17_switch0_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME machine.v17.switch0 COMMAND machine_v17_switch0_test)
+
+# machine.v17.v16_equiv: seeded v17-vs-v16 equivalence on v0.16 instructions and
+# programs (the machine.v16.refine generators, copied; they need the gen10
+# objects and their stub decoders).
+add_executable(machine_v17_v16_equiv_test tests/v16equiv_v17.cpp)
+target_link_libraries(machine_v17_v16_equiv_test PRIVATE lab_machine machine_stub_decoder_v17
+                      machine_stub_decoder_v16 machine_stub_decoder_v13 machine_stub_decoder_v11
+                      machine_stub_decoder_v10 machine_stub_decoder_v9 machine_stub_decoder_v8 machine_stub_decoder_v7)
+set_target_properties(machine_v17_v16_equiv_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(machine_v17_v16_equiv_test PRIVATE ${LAB_MACHINE_WARNINGS})
+target_include_directories(machine_v17_v16_equiv_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME machine.v17.v16_equiv COMMAND machine_v17_v16_equiv_test 21065 300000)
