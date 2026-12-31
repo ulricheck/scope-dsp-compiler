@@ -266,3 +266,30 @@ Validation (TEST, every listed kernel):
   `lab::v11::decode` (word 0 = mode1_store I7, imm = slot; v0.10 decode `unsupported`); `module.kmod.mode1_exec` runs it
   on `lab::v11::run` once the machine lane's v0.11 is in the tree (skips, 77, until then). The writer and reader accept
   any Type 15 DM write via I7 at an `_out<j>` site (top 0xAF), so no writer change was needed.
+
+### 8.1 Local arrays (IR-SUBSET-V15.md s.3, sharc-kc `local` line)
+
+- **`.abi` line `local <addr> <N>`.** Checked like `spill` and then the address is ignored: one line at most,
+  `<addr>` and `<N>` decimal or `0x` hex up to 0xFFFFFFFF, N 1..1024 (V15 s.3; the spill limit is 256, V13 s.2),
+  no wrap past 0xFFFFFFFF, no word in 0x10000-0x1FFFF, no slot word (both words of a sync pair, array, buffer
+  and circ pointer words), no overlap with the spill area.
+- **Local area.** In `--module` text the local words are `_priv + off` after the slot layout, the scratch words and
+  the spill words. They are referenced by Type 14 `DM(_priv + k)` and by Type 17 `B/I = _priv + k` (an array base),
+  and most are reached only through DAG registers (Type 3 premodify `DM(Mm, Ia)`, Type 4/15 streams). No relocation
+  names them, so the object alone cannot size the area. The writer puts the area at the **lowest `_priv` offset past
+  the layout that a Type 17 references** (the first DAG-addressed array; with no such Type 17, right after the last
+  referenced offset) and makes it **N words** long. The words between the layout and the area are G4-A4 scratch
+  words (contiguous, Type 14 only, written and read). Inside the area the references may leave gaps. A `_priv`
+  offset at or past the area's end is refused ("_priv + k is past the local area"). Without a `local` line a
+  Type 17 past the layout is refused as before (G4-A4). Local words start 0; their value does not matter (sharc-kc
+  proves each is written before it is read in every sample, V15 s.4).
+- The private region is `local off + N` words, which can be more than the `--module` header's `private words`
+  (median5: 8 for 6 used, wavelut: 17 for 12): the area is reserved as declared, so a DAG access anywhere in it stays
+  inside the module.
+- facts `layout.local` = `{"off", "words", "seg_mod_word"}`. The reader re-reads the `local` line independently:
+  the area is the last N private words, it must start where the rule above puts it, and its words may only be
+  referenced by Type 14 or Type 17 (facts `private.local`).
+- TEST: `module.writer.local` (median5, wavelut written; facts, reader, the header's Local words inside the area,
+  syncCycles = max(cycles.tsv, words), determinism; modesel, drumsw and chordtab without an area),
+  `module.writer.local.negative` (15 refused `.abi` lines, 4 accepted edges, 6 refused objects, 1 reader refusal),
+  `module.loader.local_exec` (two placements, lab::v16, C reference).

@@ -117,6 +117,25 @@ if(TARGET lab-asm)
            COMMAND ${_mod_py} ${_mod_dir}/tests/test_spill.py negative --asm $<TARGET_FILE:lab-asm>
                    --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_writer.spill.negative)
   set_tests_properties(module.writer.spill module.writer.spill.negative PROPERTIES TIMEOUT 300)
+  # IR-SUBSET-V15 s.3 local arrays: the .abi `local` line and the local area (median5, wavelut); exec runs
+  # the linked images at two placements on lab::v16 (module_kernel_exec_v16)
+  add_test(NAME module.writer.local
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_local.py build --asm $<TARGET_FILE:lab-asm>
+                   --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_writer.local)
+  add_test(NAME module.writer.local.negative
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_local.py negative --asm $<TARGET_FILE:lab-asm>
+                   --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_writer.local.negative)
+  set_tests_properties(module.writer.local module.writer.local.negative PROPERTIES TIMEOUT 300)
+  if(TARGET lab_machine AND TARGET lab_decoder)
+    add_executable(module_kernel_exec_v16 tests/kernel_exec_v16.cpp)
+    target_compile_options(module_kernel_exec_v16 PRIVATE ${LAB_MODULE_WARNINGS})
+    target_link_libraries(module_kernel_exec_v16 PRIVATE lab_machine lab_decoder)
+    add_test(NAME module.loader.local_exec
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_local.py exec --asm $<TARGET_FILE:lab-asm>
+                     --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_loader.local_exec
+                     --exec $<TARGET_FILE:module_kernel_exec_v16> --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin f13e583)
+    set_tests_properties(module.loader.local_exec PROPERTIES TIMEOUT 600)
+  endif()
   # Flow cycle model on the probe-only forms P1-P5 (D-040, include/lab/PROBE-EXT.md), via lab-asm --probe-ext
   foreach(_c IN ITEMS modify forms dot reject mutation)
     add_test(NAME module.cycles.probeext.${_c}
