@@ -91,6 +91,17 @@ unchanged.
 - **R17-4, unchanged writes:** a MODE1 write that leaves MODE1 unchanged (for example BIT SET when RND32 is
   already 1) is allowed and still sets `mode1_settling`.
 
+- **R17-5, unsettled combinations (excluded):** two kinds of combination are outside the v0.17 domain:
+  - a settling refusal against the R15-5 address bound (Q17-1);
+  - a delay-slot or loop-end refusal against another error class, the bound, or a second settling refusal (Q17-2).
+
+  The corpus has no rows for them, and sharc-kc never emits them. Both models must still refuse them, but the
+  error class is not part of the contract.
+- **R17-6, integer ALU forms:** in the §3 safe-form list, "the integer ALU forms (`add_i32` … `clip_i32`)" means the
+  integer ALU ops (`add_i32`, `sub_i32`, `add_ci_i32`, `sub_ci_i32`, `pass_i32`, `comp_i32`, the logic ops,
+  `min_i32`, `max_i32`, `clip_i32`). It is not the enum range, which would include `jump`, `nop` and the
+  multifunction ops; `nop` is listed separately. This is the oracle's reading (oracle/ORACLE.md), adopted.
+
 ## 4. Use by sharc-kc (informative)
 
 A kernel with float arithmetic runs this sequence:
