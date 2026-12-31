@@ -24,30 +24,40 @@
 | G5 hardware validation | **in progress**, owner-run on DSP 3 of the Pulsar II (D-032, D-033, D-036): T0 dry link, T1 no-op load/unload, T2 17 kernels (integer exact; float mismatches → finding R1, RND32 = 0), T2b MODE1 read-back 0x000014FC + 136/136 fresh rows, T3 round 1 shifter/FIX edge values (47/47 modelled) | HARDWARE-VALIDATION.md; open HV items below |
 | Publication | **prepared** (D-035, D-037): GPL-2.0-or-later (reference-models GPL-3.0-or-later), audit clean, fresh clone 514 tests with external checkouts skipped | owner creates the repository and instructs the push |
 
-## Next milestones (recommended order, 2026-12-29)
+## State and next milestones (2026-12-31)
 
-1. **T3 round 2 (D-038): done 2026-12-29.** Model 33/33; 12 alternatives ruled out (HARDWARE-VALIDATION.md).
-2. **Flag and form probes (T3 round 3).** HV-zero, HV-mfor, HV-cvtaf, HV-sub, HV-cb7, HV-par, HV-modwrap,
-   HV-condmove, HV-dot, HV-shsv, HV-shflags and the flag parts of HV-bitneg, HV-orsz and
-   HV-fix40edge. They need the SV/SZ/AV conditions or ASTAT stores in lab-asm as a probe-only
-   extension (assembler lane). HV-dataex and HV-shiftop need hand-made words.
-3. **Contract v0.12 (D-039): done 2026-12-29.**
-   - It brings the T3-observed values into the contract (L1–L10); flags the card did not show are
-     *unknown*.
-   - The FIX overflow value agrees with TR p. B-39.
-   - lab::v12 equals the oracle on all lab.v12ops.v1 rows and reproduces 79/80 T3 rows; the 80th has a
-     −0 operand, which is not lifted.
-   - **Next:** round 3 flag probes would turn unknown flags into known ones. Kit expectations can move to
-     lab::v12.
-4. **First audio-path use (not authorised).** Until now every module writes only to the trace node. The next
-   real milestone is a lab module (gain or mixer) wired into audio on the card, heard and measured. It needs
-   an abort and restore plan for the audio path and an owner decision.
-5. **Wider hardware coverage.** Other DSPs of the Pulsar II, and the Scope SP (14 DSPs; board-ID question
-   A6 Q12).
-6. **Open items:**
-   - MM-001 needs the R8/R9 captures;
-   - pow_n exceeds its cycle budget;
+- **Contract:** v0.16 (D-051): SSFR ties and region (c), IF SZ / IF NOT SZ, sz known only after BTST.
+- **Compiler (sharc-kc, strategy B):** IR subsets V7–V14 are merged.
+  - V11 covers compares as values and unsigned ops.
+  - V12 covers chosen-pointer loads, constant stores and mul by a constant.
+  - V13 adds register spilling and V14 BTST lowering.
+  - Roadmap steps 1–8 of research/llvm/ROADMAP.md are done.
+- **Hardware (G5):** T3 rounds 1–7 have run on DSP 3 (round 7 also used DSP 4).
+  - gate_hyst, bitgate and trigmask are compiler output equal on the card.
+  - Cross-DSP sync works at 2 samples per hop.
+  - The driver is pinned to f13e583.
+
+Next, in order. The owner chose this on 2026-12-31: exact features first, keep bit-exact.
+
+1. **IR-SUBSET-V15: `switch` and local arrays (`alloca`), bit-exact.** In progress in the llvm lane.
+2. **Round 8 card test:** spilled kernels (V13), V12 chooser/mul_const, the switch/local-array kernels, the syncCycles
+   length-floor option, and the DOMAIN_V16 §5 open items. DSP 3 and DSP 4.
+3. **Division and math functions:** these need an accuracy contract (owner decision). Division would use a reciprocal seed
+   plus refinement, and `sinf`, `expf` and `tanhf` would be polynomial. Neither is bit-exact with host IEEE.
+4. **Graph compiler driver** (research/llvm/ROADMAP.md step 9): patch graph → one module per DSP plus cross-DSP slots.
+5. **Optimisation, measured on the VCV-on-SCOPE parts:**
+   - scheduling;
+   - more multifunction pairing;
+   - spill-word sharing;
+   - `IF SZ` after other shifter ops, once HV-sz-other is observed.
+6. **First audio-path use (not authorised):** a lab module wired into audio, heard and measured. It needs an abort and
+   restore plan and an owner decision.
+7. **Wider hardware coverage:** other Pulsar II DSPs, and the SCOPE SP.
+8. **Open:**
+   - the MM-001 captures;
+   - the pow_n cycle budget;
    - R3 board photos;
-   - the VCV report (research/vcv) may also be marked GPL-3.0-or-later (D-037 note).
+   - the daemon's bus-full refusal at 96 kHz, which is not modelled;
+   - spill-area support in module.kmod.
 
-The G3 feasibility assessment of 2026-12-26 that stood here is in the git history (ROADMAP.md before D-037).
+The 2026-12-29 list that stood here is in the git history.
