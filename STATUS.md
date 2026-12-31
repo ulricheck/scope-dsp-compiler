@@ -1680,6 +1680,8 @@ Merged through `integration/g2` into main at this commit.
   726/726 Debug and Release, two builds byte-identical. Supersedes 187ed907….
 - **T3 round 7 run (2026-12-31 12:40, OBS):** preflight, T0, T3 and cleanup PASS on DSP 3, driver f13e583 verified on the
   running Pulsar II pulsard (socket peer pid 931; the SCOPE SP daemon was noted, not checked). First card run of sharc-kc
-  `--contract 16` code: bitgate 13/13, trigmask 8/8 equal; t7_sz 12/12 judged; counts ≥ 32 and negative take SZ = 1 as
-  lab::v16 predicts (recorded); t3_fix 2/2; set tear excess 0 over 32 sets (fix confirmed by our own OBS). xdsp
+  `--contract 16` code: bitgate 13/13, trigmask 8/8 equal; t7_sz 12/12 judged; counts ≥ 32 and negative take SZ = 1 in the
+  count-dependent outputs, as lab::v16 predicts (recorded); t3_fix 2/2; set tear excess 0 over 32 sets (fix confirmed by our own OBS). xdsp
   (DSP 3 → DSP 4) not run yet. Details: HARDWARE-VALIDATION.md.
+- **Round 7 record (1c48de5):** observed table t3r7-20261231-124049.tsv and t3r7_facts.py (9 facts, 8 mutations each
+  caught); integration.studio.t3r7run.facts in the gate, 727/727 Debug and Release.

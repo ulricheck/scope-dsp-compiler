@@ -528,7 +528,7 @@ The owner ran kit sha256 298d4f43…, lab_commit dd741d3, on DSP 3 only, with pr
 
 **BTST with a register count (t7_sz)**
 - 12/12 judged rows (counts 0..31) are equal.
-- Counts 32, 63, 127, 128, −1 and −128 are recorded only. All give the SZ = 1 branch in every output and both halves, as lab::v16 predicts, which agrees with DOMAIN_V16 R16-1.
+- Counts 32, 63, 127, 128, −1 and −128 are recorded only. In all of them, out0 and out1 (which depend on the register count) take the SZ = 1 branch in both halves, as lab::v16 predicts and as DOMAIN_V16 R16-1 states. out2 and out3 test fixed bits of x and match x.
 
 **Control:** t3_fix 2/2 equal.
 
