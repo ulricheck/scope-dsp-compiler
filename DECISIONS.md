@@ -998,3 +998,11 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
     "even, at least 2 per torn set"; `rehearse.py --corrupt` handles t3 kits, new CTest
     `integration.studio_kit.t3r7.rehearsal.negative` (all 4 modules with judged rows fail t3; xdsp fails on the
     constant peeks without its success line), required by g4p.sh.
+- **Follow-up review of c50a6f7 (no blocking, no should-fix; owner: fix the NITs before release).** A pulsard
+  counts only if argv[0] is python3 / python3.N and a later argument ends in /pulsard.py (an editor or pager on the
+  file is ignored; two real ones still fail). The socket-ownership check (/proc/net/unix and fd links) was skipped:
+  the socket path differs per board (pulsard.py:191-192) and the interpreter rule already removes the decoys. The
+  start rule allows 2 s (btime is whole seconds) and its failure prints the process start and the newest pinned
+  mtime. Guards: decoys ignored, two real fail, 1 s early passes, 3 s early fails, message has both times. README:
+  the fork's CHANGES.md at f13e583 still says "Not yet on a card" for the fix (t7_tear is the lab's own check);
+  `restore` (load_project) touches every DSP; `dkms status` is information only (0.6.1 for both drivers).

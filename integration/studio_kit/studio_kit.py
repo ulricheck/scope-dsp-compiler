@@ -260,10 +260,19 @@ def proc_root(board):
     return os.environ.get("SHARC_KIT_PROC", "/proc") if rehearsal(board) else "/proc"
 
 
+PYTHON_RE = __import__("re").compile(r"^python3(\.\d+)?$")
+START_TOLERANCE = 2.0  # seconds: btime in /proc/stat is whole seconds
+
+
+def stamp(t):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t)) + ".%02d UTC" % int((t % 1) * 100)
+
+
 def running_pulsard(proc="/proc", clk_tck=None):
-    """Read only: every process whose command line has an argument ending in pulsard.py (pulsar-start runs
-    `python3 -I /usr/lib/snd-pulsar/tools/pulsard.py`). A relative path is resolved against /proc/PID/cwd. The start
-    time is /proc/PID/stat field 22 (clock ticks after boot) plus btime from /proc/stat."""
+    """Read only: every process whose argv[0] is a python interpreter (basename python3 or python3.N) and a later
+    argument a path ending in /pulsard.py (pulsar-start runs `python3 -I /usr/lib/snd-pulsar/tools/pulsard.py`), so
+    an editor or pager open on pulsard.py does not count. A relative path is resolved against /proc/PID/cwd. The
+    start time is /proc/PID/stat field 22 (clock ticks after boot) plus btime from /proc/stat (whole seconds)."""
     found = []
     try:
         pids = sorted(int(x) for x in os.listdir(proc) if x.isdigit())
@@ -282,7 +291,9 @@ def running_pulsard(proc="/proc", clk_tck=None):
                 args = [x.decode("utf-8", "replace") for x in f.read().split(b"\0") if x]
         except OSError:
             continue
-        script = next((x for x in args if x.endswith("pulsard.py")), None)
+        if not args or not PYTHON_RE.match(os.path.basename(args[0])):
+            continue
+        script = next((x for x in args[1:] if x.endswith("/pulsard.py")), None)
         if script is None:
             continue
         if not os.path.isabs(script):
@@ -347,9 +358,11 @@ def driver_check(procs, pin_files):
     facts["started"] = p["started"]
     if p["started"] is None:
         fails.append("the start time of pulsard (pid %d) cannot be read" % p["pid"])
-    elif mt and p["started"] < max(mt):
+    elif mt and p["started"] + START_TOLERANCE < max(mt):
         fails.append("pulsard (pid %d) started before its tools were installed: it runs the old code; restart it "
-                     "(reboot, as install.sh asks)" % p["pid"])
+                     "(reboot, as install.sh asks). Process start %s, newest pinned file %s (%.1f s later; "
+                     "tolerance %.0f s; a large gap with no install since points at clock skew)" % (
+                         p["pid"], stamp(p["started"]), stamp(max(mt)), max(mt) - p["started"], START_TOLERANCE))
     return fails, facts
 
 

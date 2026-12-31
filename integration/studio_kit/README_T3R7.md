@@ -56,9 +56,14 @@ What this kit does about it:
   and fails unless: exactly one runs; every pinned file in its tools directory (the six of earlier rounds plus
   `pulsar_loader.py` and `pulsar_delay.py`) has the f13e583 hash; the fix is there by feature (`"both" if pad.sync`
   in `pulsar_modules.py`, `def set_both` in `pulsar_loader.py`); and the process started after those files were
-  installed (else it still runs the old code). T3 and xdsp run the same check and refuse if it fails.
+  installed (else it still runs the old code; 2 s of tolerance, because btime is whole seconds). On that last
+  failure it prints the process start time and the newest file's mtime, so clock skew can be told from a missing
+  restart. Only a python3 process with a path ending in `/pulsard.py` counts, so an editor or pager open on the
+  file does not. T3 and xdsp run the same check and refuse if it fails.
 - **The same kit is right for a fixed driver.** No judged row depends on the tear, and t7_tear is recorded either
-  way: excess 0 on a driver with the fix would be the lab's own observation of it.
+  way: excess 0 on a driver with the fix would be the lab's own observation of it. The fork's own CHANGES.md at
+  f13e583 still lists the fix as "Not yet on a card" (simulated in `tests/test_both_halves.py`); the VCV
+  developer's run is third-party data, and t7_tear is the lab's own check.
 - **Offline check:** the guards rehearse the whole kit with a mock that tears every set (MOCK_TEAR=1). Every judged
   row still passes, and t7_tear reports excess 64.
 
@@ -148,7 +153,9 @@ sources and `packaging/VERSION` (0.6.1) are the same. In the owner's snd-pulsar 
    the step to take, because it also resets all DSPs, which this run needs anyway.
 5. pulsard restores the last rack at start (autosave `/var/lib/snd-pulsar/current-project.json`). DSP 3 and DSP 4
    must be empty: remove any modules on them from the rack. The kit refuses otherwise.
-6. Check: `dkms status snd-pulsar` lists the version as installed, and `pulsarctl.py status` answers.
+6. Check that `pulsarctl.py status` answers. `dkms status snd-pulsar` is information only: it shows 0.6.1 for
+   both 57f785d and f13e583, so it cannot tell them apart. Preflight's running-driver check (step 7) is what
+   verifies the install.
 7. Run preflight with `--tools /usr/lib/snd-pulsar/tools`. It must pass the running-driver check (see "Preflight
    checks the running driver" above): the running pulsard's files equal f13e583, the fix is there, and pulsard
    started after the install. Without git in that directory the commit line says "unknown"; that is expected.
@@ -197,4 +204,6 @@ As in the earlier T3 kits:
 As in the T2 kit README (module/TRIAL-NOOP.md §5):
 - stop on load or unload errors, wclk stopping, DSP 3 or DSP 4 not returning to its baseline, or any audible change;
 - also stop if a `set`, `peek` or `trace` step does not return within its normal time (a hung DSP);
-- restore with `sudo python3 studio_kit.py restore`, then reset the card.
+- restore with `sudo python3 studio_kit.py restore`, then reset the card. `restore` loads the saved baseline project
+  (`load_project`), which touches every DSP, not only DSP 3 and DSP 4: use it only to recover, never as a routine
+  step.

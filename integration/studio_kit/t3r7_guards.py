@@ -178,7 +178,7 @@ def dc(name, procs, tools_pin=pin, tck=100, btime=now + 10):
 
 f, x = dc("ok", other + [(4242, ["python3", "-I", os.path.join(tt, "pulsard.py"), "--resource", "r"], None, 50)])
 check("b1.ok", not f and x["features"] == {"both_op": True, "set_both": True} and x["started"] == now + 10.5, str(f))
-f, x = dc("relative", [(4243, ["python3", "-I", "pulsard.py"], tt, 0)])
+f, x = dc("relative", [(4243, ["python3", "-I", "./pulsard.py"], tt, 0)])
 check("b1.relative_cwd", not f and x["tools"] == tt, str(f))
 f, x = dc("relative_nocwd", [(4244, ["python3", "./pulsard.py"], None, 0)])
 check("b1.relative_unreadable", any("cannot be read" in m for m in f), str(f))
@@ -198,6 +198,24 @@ f, _ = dc("missing_delay", [(9, ["python3", os.path.join(t4, "pulsard.py")], Non
 check("b1.missing_file", any("pulsar_delay.py" in m for m in f), str(f))
 f, _ = dc("stale", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)], btime=now - 3600)
 check("b1.started_before_install", any("started before its tools were installed" in m for m in f), str(f))
+newest = max(os.path.getmtime(os.path.join(tt, n)) for n in PINF)
+f, _ = dc("early1", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, int((newest - 1 - int(newest - 1)) * 100))],
+          btime=int(newest - 1))
+check("b1.start_1s_early_passes", not f, str(f))
+f, _ = dc("early3", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)], btime=int(newest) - 3)
+m3 = [m for m in f if "started before" in m]
+check("b1.start_3s_early_fails", bool(m3), str(f))
+check("b1.start_message_times", bool(m3) and K.stamp(int(newest) - 3) in m3[0] and K.stamp(newest) in m3[0],
+      m3[0] if m3 else "")
+deco = [(20, ["vim", os.path.join(tt, "pulsard.py")], None, 0), (21, ["less", os.path.join(tt, "pulsard.py")], None, 0),
+        (22, ["/usr/bin/python3", "-m", "pydoc", "pulsard.py"], None, 0),
+        (23, ["python3", "/home/x/notpulsard.pyc"], None, 0)]
+f, x = dc("decoys", deco + [(4242, ["/usr/bin/python3.11", "-I", os.path.join(tt, "pulsard.py"), "--resource", "r"],
+                             None, 0)])
+check("b1.editor_decoys_ignored", not f and [p["pid"] for p in x["processes"]] == [4242], str(f))
+f, _ = dc("two_real", deco + [(30, ["python3", "-I", os.path.join(tt, "pulsard.py")], None, 0),
+                              (31, ["/usr/bin/python3.12", os.path.join(tt, "pulsard.py"), "--resource", "b"], None, 0)])
+check("b1.two_real_fail", any("2 pulsard processes" in m for m in f), str(f))
 f, x = dc("vs_57f785d_hashes", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)],
           tools_pin=dict(pin, **{"pulsar_modules.py": "0" * 64}))
 check("b1.pin_mismatch", any("differ from the kit pin in pulsar_modules.py" in m for m in f), str(f))
