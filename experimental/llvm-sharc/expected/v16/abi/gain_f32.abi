@@ -1,0 +1,9 @@
+# sharc-kc kernel ABI manifest v1 (MEMORY-MODEL.md section 4)
+# slot <arg> <name> <kind> <type> <DM address>   (synthetic addresses)
+kernel gain_f32
+code_base 0x9000
+ret_sync 0x8192
+slot 0 in   sync_in  f32 0xC100
+slot 1 gain sync_in  f32 0xC102
+slot 2 out  sync_out f32 0xC104
+mode1save 0xC3FF

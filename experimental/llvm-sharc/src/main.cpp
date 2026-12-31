@@ -1,7 +1,8 @@
 // sharc-kc: experimental restricted LLVM IR -> SHARC assembly translator.
 // Usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv]
 //                 [--listing7 out.tsv] [--listing8 out.tsv] [--listing9 out.tsv] [--listing10 out.tsv] [--stats]
-//                 [--abs-branches] [--no-multifunction] [--module] [--contract 15|16] [--listing16 out.tsv]
+//                 [--abs-branches] [--no-multifunction] [--module] [--contract 15|16|17] [--listing16 out.tsv]
+//                 [--listing17 out.tsv]
 //                 [--no-short-branches] [--switch auto|chain|tree]
 //                 [--interpret --set name=value ... --samples N]
 // Exit status: 0 ok, 1 usage or I/O error, 2 rejected by the subset checker or
@@ -23,6 +24,12 @@
 // (15) is byte-identical to the earlier subsets. --listing16 writes the
 // v0.10-format listing with the lab::v16::Cond names sz / not_sz; the older
 // listings are refused (exit 3) for a kernel that reads SZ.
+// --contract 17 (IR-SUBSET-V16.md) adds the per-module RND32 sequence to a
+// kernel with RND32-dependent float ops (contract v0.17; the .abi needs a
+// `mode1save <addr>` line; assemble with lab-asm --contract 17); it includes
+// the contract 16 lowering. --listing17 writes the v0.10-format listing with
+// the lab::v17::Op names; the older listings are refused (exit 3) for a kernel
+// with the MODE1 sequence.
 // --switch (IR-SUBSET-V15.md §1) forces the compare chain or the balanced
 // compare tree for every switch; the default (auto) picks by test count.
 #include <algorithm>
@@ -43,7 +50,7 @@ static int usage() {
   std::cerr << "usage: sharc-kc <kernel.ll> --abi <kernel.abi> [-o out.s] [--listing out.tsv] [--listing7 out.tsv]\n"
                "                [--listing8 out.tsv] [--listing9 out.tsv] [--listing10 out.tsv]\n"
                "                [--stats] [--abs-branches] [--no-multifunction] [--no-short-branches] [--module]\n"
-               "                [--contract 15|16] [--listing16 out.tsv] [--switch auto|chain|tree]\n"
+               "                [--contract 15|16|17] [--listing16 out.tsv] [--listing17 out.tsv] [--switch auto|chain|tree]\n"
                "                [--interpret [--set name=value]... [--samples N]]\n";
   return 1;
 }
@@ -56,7 +63,7 @@ static bool write_file(const std::string& path, const std::string& text) {
 }
 
 int main(int argc, char** argv) {
-  std::string in, abi_path, out_path, listing_path, listing7_path, listing8_path, listing9_path, listing10_path, listing16_path;
+  std::string in, abi_path, out_path, listing_path, listing7_path, listing8_path, listing9_path, listing10_path, listing16_path, listing17_path;
   bool stats = false, interp = false, module = false;
   CompileOptions opt;
   SwitchMode swmode = SwitchMode::automatic;
@@ -73,9 +80,10 @@ int main(int argc, char** argv) {
     else if (a == "--listing9") listing9_path = next();
     else if (a == "--listing10") listing10_path = next();
     else if (a == "--listing16") listing16_path = next();
+    else if (a == "--listing17") listing17_path = next();
     else if (a == "--contract") {
       const std::string c = next();
-      if (c != "15" && c != "16") return usage();
+      if (c != "15" && c != "16" && c != "17") return usage();
       opt.contract = static_cast<unsigned>(std::stoul(c));
     }
     else if (a == "--switch") {
@@ -103,7 +111,8 @@ int main(int argc, char** argv) {
   }
   if (in.empty() || abi_path.empty()) return usage();
   if (module && (interp || !listing_path.empty() || !listing7_path.empty() || !listing8_path.empty() ||
-                 !listing9_path.empty() || !listing10_path.empty() || !listing16_path.empty()))
+                 !listing9_path.empty() || !listing10_path.empty() || !listing16_path.empty() ||
+                 !listing17_path.empty()))
     return usage();
   std::string abi_text, err;
   if (!read_text_file(abi_path, abi_text)) { std::cerr << "sharc-kc: cannot read " << abi_path << "\n"; return 1; }
@@ -204,7 +213,7 @@ int main(int argc, char** argv) {
   }
   if (!out_path.empty() && !write_file(out_path, text)) { std::cerr << "sharc-kc: cannot write " << out_path << "\n"; return 1; }
   if (out_path.empty() && listing_path.empty() && listing7_path.empty() && listing8_path.empty() && listing9_path.empty() &&
-      listing10_path.empty() && listing16_path.empty() && !stats)
+      listing10_path.empty() && listing16_path.empty() && listing17_path.empty() && !stats)
     std::cout << text;
   if (stats)
     std::cout << "kernel " << abi.kernel << " instructions " << mk->size << " body " << mk->body_len
@@ -214,6 +223,16 @@ int main(int argc, char** argv) {
   bool v7_refused = false;
   const bool v10 = uses_v10(*mk);
   const bool v16 = uses_v16(*mk);
+  const bool v17 = uses_v17(*mk);
+  if (!listing17_path.empty() && !write_file(listing17_path, listing9_tsv(logical_listing7(*ck, *mk)))) {
+    std::cerr << "sharc-kc: cannot write " << listing17_path << "\n";
+    return 1;
+  }
+  if (v17 && (!listing16_path.empty() || !listing10_path.empty() || !listing9_path.empty() || !listing8_path.empty() ||
+              !listing7_path.empty() || !listing_path.empty())) {
+    std::cerr << in << ": note: the kernel has the MODE1 sequence (contract v0.17 forms); no older listing (use --listing17)\n";
+    return 3;
+  }
   if (!listing16_path.empty() && !write_file(listing16_path, listing9_tsv(logical_listing7(*ck, *mk)))) {
     std::cerr << "sharc-kc: cannot write " << listing16_path << "\n";
     return 1;

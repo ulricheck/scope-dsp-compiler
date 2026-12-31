@@ -123,6 +123,7 @@ static bool reads_sz(const MInst& m);  // IR-SUBSET-V14.md §3 (below)
 // Compute ops that may be the COMPUTE field of Type 9/11 (DOMAIN_V6 §2): the
 // unconditional Type 2 forms.
 static bool foldable(const MInst& m) {
+  if (m.mode1_seq) return false;  // IR-SUBSET-V16.md §2: the MODE1 sequence stays unfolded
   switch (m.op) {
     case MOp::fadd: case MOp::fsub: case MOp::fmul: case MOp::iadd: case MOp::mul_ssfr: case MOp::fpass:
     case MOp::fcomp: case MOp::mf_mul_add: case MOp::mf_mul_sub: case MOp::addsub: case MOp::mf_mul_addsub:
@@ -130,6 +131,195 @@ static bool foldable(const MInst& m) {
     default:
       return is_v8_op(m.op) && m.cond == Cond::always;  // DOMAIN_V8 §1: every v0.8 op may be the cop
   }
+}
+
+// IR-SUBSET-V16.md §1: the ops whose result depends on MODE1 RND32. DOMAIN_V11
+// §3.2 defines exactly these per RND32: the float add/sub/multiply and the
+// multifunction and dual add/subtract forms (rounding to 24 or 32 bits), PASS,
+// ABS, NEG, MIN, MAX and COMP (they read F40 operands under RND32 = 0), and
+// FIX/TRUNC [BY] (their operand is F40). Not in the list: FLOAT [BY] (rounds
+// to 40 bits regardless of RND32, DOMAIN_V11 §3.3), mul_ssfr and every
+// fixed-point, shifter, move and branch form (DOMAIN_V11 §3: fixed-point
+// operands are r, results set x = 0).
+bool rnd32_dependent(const MInst& m) {
+  switch (m.op) {
+    case MOp::fadd: case MOp::fsub: case MOp::fmul: case MOp::fpass: case MOp::fcomp: case MOp::cond_fpass:
+    case MOp::mf_mul_add: case MOp::mf_mul_sub: case MOp::addsub: case MOp::mf_mul_addsub:
+    case MOp::fneg: case MOp::fabs: case MOp::fmin: case MOp::fmax:
+    case MOp::fix: case MOp::fix_by: case MOp::trunc: case MOp::trunc_by:
+      return true;
+    case MOp::copy: return !m.int_copy;
+    default: break;
+  }
+  for (const MInst& c : m.cop)
+    if (rnd32_dependent(c)) return true;
+  return false;
+}
+
+static bool rounds_f32(const MInst& m) {
+  switch (m.op) {
+    case MOp::fadd: case MOp::fsub: case MOp::fmul: case MOp::mf_mul_add: case MOp::mf_mul_sub: case MOp::addsub:
+    case MOp::mf_mul_addsub:
+      return true;
+    default: break;
+  }
+  for (const MInst& c : m.cop)
+    if (rounds_f32(c)) return true;
+  return false;
+}
+
+bool needs_rnd32(const std::vector<MInst>& code) {
+  bool flt = false, reader = false;
+  for (const MInst& m : code) {
+    if (is_pseudo(m.op) && m.op != MOp::copy) continue;
+    if (rounds_f32(m)) return true;
+    flt = flt || m.op == MOp::ffloat || m.op == MOp::ffloat_by;
+    reader = reader || rnd32_dependent(m);
+    for (const MInst& c : m.cop) flt = flt || c.op == MOp::ffloat || c.op == MOp::ffloat_by;
+  }
+  return flt && reader;
+}
+
+// DOMAIN_V17 §3: nop, load_imm, the integer ALU and shifter forms, the DM
+// moves, the DAG forms. Not safe: every float compute, multifunction and
+// conversion (FLOAT included), mul_ssfr, the MODE1 forms, branches and DO.
+bool settling_safe(const MInst& m) {
+  if (is_pseudo(m.op) || is_branch(m.op) || m.op == MOp::do_loop || !m.cop.empty() || rnd32_dependent(m)) return false;
+  switch (m.op) {
+    case MOp::mul_ssfr: case MOp::ffloat: case MOp::ffloat_by:
+    case MOp::mode1_save: case MOp::mode1_restore: case MOp::bit_set_mode1:
+      return false;
+    default:
+      return true;
+  }
+}
+
+static bool is_mode1_op(MOp op) { return op == MOp::mode1_save || op == MOp::mode1_restore || op == MOp::bit_set_mode1; }
+
+bool uses_v17(const MachineKernel& mk) {
+  for (const MInst& m : mk.code)
+    if (is_mode1_op(m.op)) return true;
+  return false;
+}
+
+std::optional<std::string> mode1_rule_violation(const std::vector<MInst>& code, const std::vector<MachineFunction>& funcs) {
+  bool any = false;
+  for (const MInst& m : code) any = any || is_mode1_op(m.op);
+  if (!any) return std::nullopt;
+  auto at = [](std::size_t i) { return "instruction " + std::to_string(i); };
+  // delay slots of the exit jump
+  std::set<std::size_t> slot;
+  for (std::size_t i = 0; i < code.size(); ++i)
+    if (code[i].op == MOp::jump_db)
+      for (std::size_t j = i + 1, n = 0; j < code.size() && n < 2; ++j)
+        if (!is_pseudo(code[j].op)) { slot.insert(j); ++n; }
+  for (std::size_t i = 0; i < code.size(); ++i) {
+    const MInst& m = code[i];
+    if (!is_mode1_op(m.op)) continue;
+    if (slot.count(i)) return at(i) + ": a MODE1 form in a delay slot (DOMAIN_V17 §1)";
+    if (m.cond != Cond::always) return at(i) + ": a conditional MODE1 form";
+    if (m.op == MOp::mode1_save) continue;
+    if (m.op == MOp::bit_set_mode1 && m.imm != 0x00010000u) return at(i) + ": BIT SET MODE1 with a mask other than RND32";
+    if (i + 1 >= code.size() || is_pseudo(code[i + 1].op))
+      return at(i) + ": a label, loop end or the end of the code follows a MODE1 write (the settling instruction must "
+                     "follow it directly, DOMAIN_V17 §3)";
+    if (!settling_safe(code[i + 1]))
+      return at(i + 1) + " directly follows a MODE1 write and is not settling-safe (DOMAIN_V17 §3)";
+    if (slot.count(i + 1)) return at(i + 1) + ": the settling instruction is in a delay slot";
+  }
+  // which functions do RND32-dependent work (directly or through calls)
+  std::vector<bool> hf(funcs.size(), false);
+  auto func_of = [&](std::size_t i) {
+    for (std::size_t f = 0; f < funcs.size(); ++f)
+      if (i >= funcs[f].first && i < funcs[f].end) return static_cast<int>(f);
+    return -1;
+  };
+  for (std::size_t i = 0; i < code.size(); ++i) {
+    const int f = func_of(i);
+    if (f > 0 && is_mode1_op(code[i].op)) return at(i) + ": a MODE1 form in a helper function";
+    if (f >= 0 && rnd32_dependent(code[i]) && !is_pseudo(code[i].op)) hf[static_cast<std::size_t>(f)] = true;
+  }
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (std::size_t i = 0; i < code.size(); ++i) {
+      const int f = func_of(i);
+      if (f < 0 || code[i].op != MOp::call || code[i].callee < 0) continue;
+      const std::size_t c = static_cast<std::size_t>(code[i].callee);
+      if (c < hf.size() && hf[c] && !hf[static_cast<std::size_t>(f)]) { hf[static_cast<std::size_t>(f)] = true; changed = true; }
+    }
+  }
+  // state on every path through the kernel: 0 unreached, 1 RND32 not set by
+  // the kernel (MODE1 as at entry), 2 RND32 set (after BIT SET, before the restore)
+  if (funcs.empty()) return std::string("no kernel function");
+  std::map<int, int> in_label, loop_state;
+  std::set<int> seen;
+  int st = 1, slots_left = 0;
+  bool saved = false, exit_seen = false;
+  std::uint32_t save_addr = 0;
+  auto join = [&](int a, int b, std::size_t i) -> std::optional<int> {
+    if (a == 0) return b;
+    if (b == 0 || a == b) return a;
+    (void)i;
+    return std::nullopt;
+  };
+  for (std::size_t i = funcs[0].first; i < funcs[0].end; ++i) {
+    const MInst& m = code[i];
+    if (m.op == MOp::label) {
+      seen.insert(m.label);
+      auto j = join(st, in_label.count(m.label) ? in_label[m.label] : 0, i);
+      if (!j) return at(i) + ": paths with and without RND32 set join here (the MODE1 sequence is not on every path)";
+      st = *j;
+      continue;
+    }
+    if (m.op == MOp::loop_end) {
+      if (st != 0 && loop_state.count(m.label) && loop_state[m.label] != st)
+        return at(i) + ": the loop body changes the MODE1 state";
+      continue;
+    }
+    if (is_pseudo(m.op) || st == 0) continue;
+    if (rnd32_dependent(m) && st != 2)
+      return at(i) + ": an RND32-dependent op runs without RND32 set (no BIT SET MODE1 before it on some path, or "
+                     "after the restore)";
+    if (m.op == MOp::call && m.callee >= 0 && static_cast<std::size_t>(m.callee) < hf.size() &&
+        hf[static_cast<std::size_t>(m.callee)] && st != 2)
+      return at(i) + ": a call of a helper with RND32-dependent ops without RND32 set";
+    bool consumed_slot = false;
+    switch (m.op) {
+      case MOp::mode1_save:
+        if (st != 1) return at(i) + ": MODE1 saved while RND32 is set by the kernel";
+        saved = true;
+        save_addr = m.imm;
+        break;
+      case MOp::bit_set_mode1:
+        if (st != 1 || !saved) return at(i) + ": BIT SET MODE1 without DM(save) = MODE1 before it";
+        st = 2;
+        break;
+      case MOp::mode1_restore:
+        if (st != 2) return at(i) + ": MODE1 restored on a path where RND32 was not set";
+        if (m.imm != save_addr) return at(i) + ": MODE1 restored from another word than the save word";
+        st = 1;
+        break;
+      case MOp::do_loop: loop_state[m.label] = st; break;
+      case MOp::jump: {
+        if (seen.count(m.label)) return at(i) + ": a backward jump";
+        auto j = join(in_label.count(m.label) ? in_label[m.label] : 0, st, i);
+        if (!j) return at(i) + ": paths with and without RND32 set reach the same label";
+        in_label[m.label] = *j;
+        if (m.cond == Cond::always) st = 0;
+        break;
+      }
+      case MOp::jump_db:
+        if (st != 1) return at(i) + ": a path reaches the exit with RND32 still set (the MODE1 restore is missing on it)";
+        exit_seen = true;
+        slots_left = 2;
+        consumed_slot = true;
+        break;
+      default: break;
+    }
+    if (!consumed_slot && slots_left > 0 && --slots_left == 0) st = 0;
+  }
+  if (!exit_seen) return std::string("no exit jump in the kernel");
+  return std::nullopt;
 }
 
 // IR-SUBSET-V12.md §3: the non-adjacent form of s = int32(C), as (bit, +-1)
@@ -2774,6 +2964,74 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
         }
       }
     }
+    // ---- IR-SUBSET-V16.md §2 (contract v0.17): RND32 for the kernel body.
+    // DM(save) = MODE1; BIT SET MODE1 RND32; <settling-safe instruction> at the
+    // entry; MODE1 = DM(save); <settling-safe instruction> in the exit block
+    // after its last non-settling-safe op (every path passes the exit block,
+    // the single exit). Both MODE1 writes and their settling instructions are
+    // kept out of the delay slots and out of Type 9/11 folding.
+    const bool rnd32 = needs_rnd32(code);
+    if (opt.contract >= 17 && rnd32) {
+      if (!k.abi.has_mode1save) {
+        diags.push_back({"error: the kernel has RND32-dependent float ops; --contract 17 sets RND32 for the body and "
+                         "needs a MODE1 save word: add `mode1save <DM address>` to the .abi (IR-SUBSET-V16.md §3)"});
+        return std::nullopt;
+      }
+      auto seq = [&](MOp op, std::uint32_t imm, const std::string& c) {
+        MInst m;
+        m.op = op;
+        m.imm = imm;
+        m.comment = c;
+        m.mode1_seq = true;
+        return m;
+      };
+      const std::uint32_t sv = k.abi.mode1save;
+      std::size_t p = 0;
+      while (p < code.size() && is_pseudo(code[p].op)) ++p;
+      insert_at(p, seq(MOp::mode1_save, sv, "save MODE1 (IR-SUBSET-V16.md §2)"));
+      insert_at(p + 1, seq(MOp::bit_set_mode1, 0x00010000u, "RND32 = 1 for the body (K-1, DOMAIN_V17)"));
+      if (opt.mode1_fault == 3) {
+        MInst f;
+        f.op = MOp::fmul;
+        f.d = f.a = f.b = 0;
+        f.comment = "fault 3";
+        insert_at(p + 2, f);
+      } else if (!settling_safe(code[p + 2])) {
+        insert_at(p + 2, nop("settling: the new MODE1 counts from the next instruction (DOMAIN_V17 §3)"));
+      }
+      code[p + 2].mode1_seq = true;
+      if (opt.mode1_fault != 3 && code[p + 2].op != MOp::nop)
+        code[p + 2].comment += code[p + 2].comment.empty() ? "settling (DOMAIN_V17 §3)" : " (settling, DOMAIN_V17 §3)";
+      std::size_t x = 0;
+      while (code[x].op != MOp::exit) ++x;
+      std::size_t s0 = x;
+      while (s0 > 0 && !is_pseudo(code[s0 - 1].op) && !is_branch(code[s0 - 1].op) && code[s0 - 1].op != MOp::do_loop &&
+             !code[s0 - 1].mode1_seq)
+        --s0;
+      std::size_t r = s0;
+      for (std::size_t i = s0; i < x; ++i)
+        if (!settling_safe(code[i])) r = i + 1;
+      if (opt.mode1_fault == 4) {  // the restore (and a NOP) before the last RND32-dependent op of the kernel
+        std::size_t f = x;
+        while (f-- > p + 3)
+          if (!is_pseudo(code[f].op) && rnd32_dependent(code[f])) break;
+        insert_at(f, seq(MOp::mode1_restore, sv, "fault 4"));
+        insert_at(f + 1, nop("fault 4"));
+        code[f + 1].mode1_seq = true;
+      }
+      if (opt.mode1_fault != 1 && opt.mode1_fault != 4) {
+        insert_at(r, seq(MOp::mode1_restore, sv, "restore MODE1 (IR-SUBSET-V16.md §2)"));
+        ++x;
+        if (opt.mode1_fault != 2) {
+          if (r + 1 == x) {
+            insert_at(r + 1, nop("settling: MODE1 restored from the next instruction (DOMAIN_V17 §3)"));
+          } else {
+            code[r + 1].comment += code[r + 1].comment.empty() ? "settling (DOMAIN_V17 §3)" : " (settling, DOMAIN_V17 §3)";
+          }
+          code[r + 1].mode1_seq = true;
+        }
+      }
+    }
     // ---- exit: JUMP ret_sync (DB) with its two delay slots filled from the
     // end of the exit block (any non-branch instruction after the last label
     // may occupy a slot; slots execute in program order before the target,
@@ -2785,7 +3043,7 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
       std::size_t t = x;
       while (t-- > 0 && movable.size() < 2) {
         const MOp op = code[t].op;
-        if (is_pseudo(op) || is_branch(op) || op == MOp::do_loop) break;
+        if (is_pseudo(op) || is_branch(op) || op == MOp::do_loop || code[t].mode1_seq) break;
         movable.push_back(t);
       }
       std::vector<MInst> slots;
@@ -2926,6 +3184,22 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
       }
       if (auto v = sz_rule_violation(code)) {
         diags.push_back({"error: internal: the SZ rule is broken: " + *v + " (IR-SUBSET-V14.md §3)"});
+        return std::nullopt;
+      }
+    }
+    // IR-SUBSET-V16.md §2: the MODE1 sequence exactly when contract v0.17 and
+    // RND32-dependent ops; every path follows the MODE1 rule. A violation is a
+    // compiler bug.
+    {
+      bool m1 = false;
+      for (const MInst& m : code) m1 = m1 || is_mode1_op(m.op);
+      if (m1 != (opt.contract >= 17 && rnd32)) {
+        diags.push_back({"error: internal: the MODE1 sequence is " + std::string(m1 ? "present" : "missing") +
+                         " (IR-SUBSET-V16.md §2)"});
+        return std::nullopt;
+      }
+      if (auto v = mode1_rule_violation(code, mk.funcs)) {
+        diags.push_back({"error: internal: the MODE1 rule is broken: " + *v + " (IR-SUBSET-V16.md §2)"});
         return std::nullopt;
       }
     }
@@ -3072,6 +3346,9 @@ static std::string inst_text_impl(const MInst& m, const MachineKernel& mk, const
     }
     case MOp::dag_load: return std::string(1, m.dag) + std::to_string(m.ireg) + " = DM(" + A(m.imm) + ");";
     case MOp::dag_store: return "DM(" + A(m.imm) + ") = " + std::string(1, m.dag) + std::to_string(m.ireg) + ";";
+    case MOp::mode1_save: return "DM(" + A(m.imm) + ") = MODE1;";
+    case MOp::mode1_restore: return "MODE1 = DM(" + A(m.imm) + ");";
+    case MOp::bit_set_mode1: return "BIT SET MODE1 " + hex32(m.imm) + ";";
     default: return (is_v8_op(m.op) ? ifc : std::string()) + compute_text(m) + ";";
   }
 }
@@ -3094,6 +3371,8 @@ static const char* type_of(const MInst& m, bool pcrel, const ModCtx* mc = nullpt
     case MOp::load_post6: case MOp::store_post6: return "T4";
     case MOp::dag_imm: return "T17";
     case MOp::dag_load: case MOp::dag_store: return "T14";
+    case MOp::mode1_save: case MOp::mode1_restore: return "T14";
+    case MOp::bit_set_mode1: return "T18";
     default: return is_v10_op(m.op) && m.b < 0 ? "T6" : "T2";
   }
 }
@@ -3118,6 +3397,10 @@ static void header_trailer(std::ostringstream& o, const CheckedKernel& k, const 
   else if (uses_v10(mk))
     o << " * Shifter (contract v0.10, experimental/llvm-sharc/IR-SUBSET-V10.md): no SV/SZ reader; register\n"
       << " * shift counts are checked to 0..31 on the machine (unsupported_number otherwise).\n";
+  if (uses_v17(mk))
+    o << " * MODE1 (contract v0.17, experimental/llvm-sharc/IR-SUBSET-V16.md): MODE1 is saved to the mode1save\n"
+      << " * word, RND32 is set for the body (K-1 holds there) and MODE1 is restored before the exit, each MODE1\n"
+      << " * write followed by a settling-safe instruction (DOMAIN_V17 section 3); assemble with lab-asm --contract 17.\n";
   o << " * Instructions: " << mk.size + extra << " (body " << mk.body_len + extra << ", jump 1, nop " << mk.nops
     << "); registers R0-R" << (mk.regs_used ? mk.regs_used - 1 : 0);
   if (k.uses_cfg)
@@ -3248,6 +3531,13 @@ ModuleLayout module_layout(const Abi& abi) {
 }
 
 std::optional<ModuleOperand> module_operand(const Abi& abi, const ModuleLayout& lay, std::uint32_t a) {
+  if (abi.has_mode1save && a == abi.mode1save) {
+    ModuleOperand o;  // IR-SUBSET-V16.md §3: the MODE1 save word, a private word after the spill words
+    o.kind = SlotKind::state;
+    o.mode1 = true;
+    o.text = priv_text(lay.mode1_off);
+    return o;
+  }
   if (abi.local_len && a >= abi.local_addr && std::uint64_t{a} < std::uint64_t{abi.local_addr} + abi.local_len) {
     ModuleOperand o;  // IR-SUBSET-V15.md §3: a local word is a private word after the spill words
     o.kind = SlotKind::state;
@@ -3302,7 +3592,8 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
     if (is_pseudo(m.op)) continue;
     const bool addr = m.op == MOp::load_sync || m.op == MOp::store_sync || m.op == MOp::load_abs ||
                       m.op == MOp::store_abs || m.op == MOp::dag_load || m.op == MOp::dag_store ||
-                      (m.op == MOp::dag_imm && (m.dag == 'I' || m.dag == 'B'));
+                      (m.op == MOp::dag_imm && (m.dag == 'I' || m.dag == 'B')) || m.op == MOp::mode1_save ||
+                      m.op == MOp::mode1_restore;
     if (!addr) continue;
     const std::string text = inst_text(m, mk);
     auto op = module_operand(abi, mc.lay, m.imm);
@@ -3311,6 +3602,15 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
       return std::nullopt;
     }
     const bool sync = m.op == MOp::load_sync || m.op == MOp::store_sync;
+    if (op->mode1 != (m.op == MOp::mode1_save || m.op == MOp::mode1_restore)) {
+      why = "`" + text + "`: the MODE1 save word is accessed by another form than DM(save) = MODE1 / MODE1 = DM(save) "
+            "(IR-SUBSET-V16.md §3)";
+      return std::nullopt;
+    }
+    if (op->mode1) {
+      used.insert("_priv");
+      continue;
+    }
     if (op->spill && m.op != MOp::load_abs && m.op != MOp::store_abs) {
       why = "`" + text + "`: a spill word is accessed by a form other than Type 14 (IR-SUBSET-V13.md §4)";
       return std::nullopt;
@@ -3343,7 +3643,9 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
   for (const Slot& s : abi.slots)
     if (routed_args.count(s.arg)) scratch_of[s.arg] = mc.lay.priv_size + static_cast<std::uint32_t>(scratch_of.size());
   mc.lay.spill_off = mc.lay.priv_size + static_cast<std::uint32_t>(scratch_of.size());  // IR-SUBSET-V13.md §4
-  mc.lay.local_off = mc.lay.spill_off + mk.spill_words;                                 // IR-SUBSET-V15.md §3
+  const std::uint32_t m1 = uses_v17(mk) ? 1u : 0u;                                       // IR-SUBSET-V16.md §3
+  mc.lay.mode1_off = mc.lay.spill_off + mk.spill_words;
+  mc.lay.local_off = mc.lay.mode1_off + m1;                                              // IR-SUBSET-V15.md §3
   if (!mc.routes.empty()) {
     // Straight-line code only: the routing adds two words per site, which moves
     // branch targets, loop ends and the short (Type 9, +-32) branch range.
@@ -3446,7 +3748,7 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
   }
   // private words: the whole private region, the scratch words included (G4-A4 coordinator note).
   o << " * Module: pads " << lay.pads.size() << ", outputs " << lay.outs.size() << ", private words "
-    << lay.priv_size + scratch_of.size() + mk.spill_words + k.local_words << "\n";
+    << lay.priv_size + scratch_of.size() + mk.spill_words + m1 + k.local_words << "\n";
   if (!scratch_of.empty()) {
     o << " * Scratch words (G4-A4, MODULE-PACKAGING.md section 9: _priv + off right after the slot layout, .abi order),\n"
       << " * one per param that is loaded into a DAG register (Rk = DM(input<i>, I7); DM(_priv + off) = Rk;\n"
@@ -3457,6 +3759,10 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
     o << " * Spill words (IR-SUBSET-V13.md section 4: _priv + off after the slot layout and the scratch words,\n"
       << " * Type 14 only, each written before it is read in every sample; not state):\n"
       << " *   spill " << lay.spill_off << " " << mk.spill_words << "\n";
+  if (m1)
+    o << " * MODE1 save word (IR-SUBSET-V16.md section 3: _priv + off after the spill words, Type 14 only,\n"
+      << " * written by DM(_priv + off) = MODE1 at the entry and read by MODE1 = DM(_priv + off) before the exit):\n"
+      << " *   mode1save " << lay.mode1_off << "\n";
   if (k.local_words) {
     o << " * Local words (IR-SUBSET-V15.md section 3: _priv + off after the spill words; local arrays are\n"
       << " * written before they are read in every sample, not state):\n";
@@ -3753,6 +4059,10 @@ std::vector<LogicalInst7> logical_listing7(const CheckedKernel& k, const Machine
         l.ireg = u(m.ireg);
         l.imm = m.imm;
         break;
+      // contract v0.17 (lab::v17::Op names; imm = address or mask)
+      case MOp::mode1_save: l.op = "mode1_store_abs"; l.imm = m.imm; break;
+      case MOp::mode1_restore: l.op = "mode1_load_abs"; l.imm = m.imm; break;
+      case MOp::bit_set_mode1: l.op = "bit_set_mode1"; l.imm = m.imm; break;
       case MOp::do_loop:
         l.op = m.count_reg ? "do_lce_r" : "do_lce";
         l.imm = rel(loop_end_pm.at(m.label), 0xffffff);

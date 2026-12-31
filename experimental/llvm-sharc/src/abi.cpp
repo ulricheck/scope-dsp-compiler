@@ -94,6 +94,13 @@ bool parse_abi(const std::string& text, Abi& out, std::string& err) {
       if (n < 1 || n > kMaxLocal) return bad("the local area must be 1.." + std::to_string(kMaxLocal) + " words");
       abi.local_addr = a;
       abi.local_len = n;
+    } else if (f[0] == "mode1save") {
+      // mode1save <addr> (IR-SUBSET-V16.md §3): the MODE1 save word
+      std::uint32_t a;
+      if (f.size() != 2 || !parse_u32(f[1], a)) return bad("expected: mode1save <DM address>");
+      if (abi.has_mode1save) return bad("duplicate mode1save line");
+      abi.has_mode1save = true;
+      abi.mode1save = a;
     } else if (f[0] == "slot") {
       // slot <arg> <name> <kind> <type> <addr>
       // slot <arg> <name> param_array|state_array <type> <addr> <N>        (contract v0.9)
@@ -194,6 +201,23 @@ bool parse_abi(const std::string& text, Abi& out, std::string& err) {
       if (lo < r.second && r.first < hi) { err = "abi: the local area overlaps a slot word"; return false; }
     if (abi.spill_len && lo < std::uint64_t{abi.spill_addr} + abi.spill_len && abi.spill_addr < hi) {
       err = "abi: the local area overlaps the spill area";
+      return false;
+    }
+  }
+  if (abi.has_mode1save) {
+    const std::uint64_t a = abi.mode1save;
+    if (a >= 0x10000ull && a < 0x20000ull) {
+      err = "abi: the mode1save word lies in the short-word space 0x10000-0x1FFFF (IR-SUBSET-V16.md §3)";
+      return false;
+    }
+    for (auto& r : ranges)
+      if (r.first <= a && a < r.second) { err = "abi: the mode1save word overlaps a slot word"; return false; }
+    if (abi.spill_len && a >= abi.spill_addr && a < std::uint64_t{abi.spill_addr} + abi.spill_len) {
+      err = "abi: the mode1save word lies in the spill area";
+      return false;
+    }
+    if (abi.local_len && a >= abi.local_addr && a < std::uint64_t{abi.local_addr} + abi.local_len) {
+      err = "abi: the mode1save word lies in the local area";
       return false;
     }
   }
