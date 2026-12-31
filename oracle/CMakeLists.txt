@@ -142,3 +142,11 @@ foreach(t IN ITEMS exact repeat coverage diff words)
            COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v16_${t}.py)
   set_tests_properties(oracle.v16.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
 endforeach()
+
+# Contract v0.17 (D-053): per-module RND32, the MODE1 load and BIT SET / CLR MODE1, the settling rule
+# (lab.v17ops.v1 with the encoder's words, oracle/ORACLE.md "Contract v0.17").
+foreach(t IN ITEMS exact repeat coverage diff words)
+  add_test(NAME oracle.v17.${t}
+           COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_v17_${t}.py)
+  set_tests_properties(oracle.v17.${t} PROPERTIES ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" TIMEOUT 600)
+endforeach()
