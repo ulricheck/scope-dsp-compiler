@@ -128,6 +128,113 @@ static std::pair<std::int64_t, std::int64_t> i32_range(const llvm::Value* v, int
 
 std::pair<std::int64_t, std::int64_t> i32_value_range(const llvm::Value* v) { return i32_range(v, 0); }
 
+// IR-SUBSET-V18.md §1: the signed range of an i32 array index, from its own
+// definition (a separate function so that i32_range, which other proofs use,
+// keeps its exact behaviour). Proof forms: a constant; `and` with a
+// non-negative constant m ([0, m]); lshr by a constant k ([0, 2^(32-k) - 1]); smin/smax (both bounds); umin
+// with a non-negative constant m ([0, m]); select (the union); zext of an
+// iN, N < 32 ([0, 2^N - 1]); add, mul (0..65535) and shl (0..15) by a
+// constant when the operand's range is bounded and the result cannot wrap.
+static std::pair<std::int64_t, std::int64_t> idx_range(const llvm::Value* v, int depth) {
+  const std::pair<std::int64_t, std::int64_t> full{INT32_MIN, INT32_MAX};
+  if (auto* c = llvm::dyn_cast<llvm::ConstantInt>(v)) return {c->getSExtValue(), c->getSExtValue()};
+  if (depth > 16) return full;
+  if (auto* ii = llvm::dyn_cast<llvm::IntrinsicInst>(v)) {
+    const auto id = ii->getIntrinsicID();
+    if (id == llvm::Intrinsic::smin || id == llvm::Intrinsic::smax) {
+      const auto a = idx_range(ii->getArgOperand(0), depth + 1), b = idx_range(ii->getArgOperand(1), depth + 1);
+      return id == llvm::Intrinsic::smin ? std::pair{std::min(a.first, b.first), std::min(a.second, b.second)}
+                                         : std::pair{std::max(a.first, b.first), std::max(a.second, b.second)};
+    }
+    if (id == llvm::Intrinsic::umin)
+      for (int i = 0; i < 2; ++i)
+        if (auto* m = llvm::dyn_cast<llvm::ConstantInt>(ii->getArgOperand(static_cast<unsigned>(i))); m && m->getSExtValue() >= 0)
+          return {0, m->getSExtValue()};
+    return full;
+  }
+  if (auto* b = llvm::dyn_cast<llvm::BinaryOperator>(v)) {
+    auto* c1 = llvm::dyn_cast<llvm::ConstantInt>(b->getOperand(1));
+    switch (b->getOpcode()) {
+      case llvm::Instruction::And:
+        for (int i = 0; i < 2; ++i)
+          if (auto* m = llvm::dyn_cast<llvm::ConstantInt>(b->getOperand(static_cast<unsigned>(i))); m && m->getSExtValue() >= 0)
+            return {0, m->getSExtValue()};
+        return full;
+      case llvm::Instruction::LShr:
+        if (c1 && c1->getZExtValue() >= 1 && c1->getZExtValue() <= 31)
+          return {0, (std::int64_t{1} << (32 - c1->getZExtValue())) - 1};
+        return full;
+      case llvm::Instruction::Add:
+      case llvm::Instruction::Mul:
+      case llvm::Instruction::Shl: {
+        if (!c1) return full;
+        const auto a = idx_range(b->getOperand(0), depth + 1);
+        if (a.first <= INT32_MIN || a.second >= INT32_MAX) return full;
+        const std::int64_t c = c1->getSExtValue();
+        std::int64_t lo = 0, hi = 0;
+        if (b->getOpcode() == llvm::Instruction::Add) { lo = a.first + c; hi = a.second + c; }
+        else if (b->getOpcode() == llvm::Instruction::Mul) {
+          if (c < 0 || c > 0xFFFF) return full;
+          lo = a.first * c; hi = a.second * c;
+        } else {
+          if (c < 0 || c > 15) return full;
+          lo = a.first * (std::int64_t{1} << c); hi = a.second * (std::int64_t{1} << c);
+        }
+        if (lo < INT32_MIN || hi > INT32_MAX) return full;  // may wrap: no proof
+        return {lo, hi};
+      }
+      default: return full;
+    }
+  }
+  if (auto* z = llvm::dyn_cast<llvm::ZExtInst>(v); z && z->getSrcTy()->isIntegerTy() && z->getSrcTy()->getIntegerBitWidth() < 32)
+    return {0, (std::int64_t{1} << z->getSrcTy()->getIntegerBitWidth()) - 1};
+  if (auto* sel = llvm::dyn_cast<llvm::SelectInst>(v)) {
+    const auto a = idx_range(sel->getTrueValue(), depth + 1), b = idx_range(sel->getFalseValue(), depth + 1);
+    return {std::min(a.first, b.first), std::max(a.second, b.second)};
+  }
+  return full;
+}
+
+// IR-SUBSET-V18.md §1: narrows [lo, hi] of x by every conditional branch on
+// `icmp pred x, C` (or `icmp pred C, x`) whose taken edge dominates `at`.
+static void branch_bounds(const llvm::Value* x, const llvm::Instruction& at, const llvm::DominatorTree& dt,
+                          std::int64_t& lo, std::int64_t& hi) {
+  const llvm::Function* fn = at.getFunction();
+  for (const llvm::BasicBlock& bb : *fn) {
+    auto* br = llvm::dyn_cast<llvm::BranchInst>(bb.getTerminator());
+    if (!br || !br->isConditional() || br->getSuccessor(0) == br->getSuccessor(1)) continue;
+    auto* ic = llvm::dyn_cast<llvm::ICmpInst>(br->getCondition());
+    if (!ic) continue;
+    llvm::CmpInst::Predicate pr = ic->getPredicate();
+    const llvm::ConstantInt* c = nullptr;
+    if (ic->getOperand(0) == x) c = llvm::dyn_cast<llvm::ConstantInt>(ic->getOperand(1));
+    else if (ic->getOperand(1) == x) {
+      c = llvm::dyn_cast<llvm::ConstantInt>(ic->getOperand(0));
+      pr = llvm::CmpInst::getSwappedPredicate(pr);
+    }
+    if (!c || !c->getType()->isIntegerTy(32)) continue;
+    for (unsigned e = 0; e < 2; ++e) {
+      if (!dt.dominates(llvm::BasicBlockEdge(&bb, br->getSuccessor(e)), at.getParent())) continue;
+      const llvm::CmpInst::Predicate p = e == 0 ? pr : llvm::CmpInst::getInversePredicate(pr);
+      const std::int64_t k = c->getSExtValue();
+      switch (p) {
+        case llvm::CmpInst::ICMP_EQ: lo = std::max(lo, k); hi = std::min(hi, k); break;
+        case llvm::CmpInst::ICMP_SLT: hi = std::min(hi, k - 1); break;
+        case llvm::CmpInst::ICMP_SLE: hi = std::min(hi, k); break;
+        case llvm::CmpInst::ICMP_SGT: lo = std::max(lo, k + 1); break;
+        case llvm::CmpInst::ICMP_SGE: lo = std::max(lo, k); break;
+        case llvm::CmpInst::ICMP_ULT:  // x <u k with 0 < k: 0 <= x < k
+          if (k > 0) { lo = std::max<std::int64_t>(lo, 0); hi = std::min(hi, k - 1); }
+          break;
+        case llvm::CmpInst::ICMP_ULE:
+          if (k >= 0) { lo = std::max<std::int64_t>(lo, 0); hi = std::min(hi, k); }
+          break;
+        default: break;  // ne, ugt, uge: no bound on the signed range
+      }
+    }
+  }
+}
+
 bool CheckedFunction::absorbed(const llvm::Instruction* i) const {
   return std::find(absorbed_list.begin(), absorbed_list.end(), i) != absorbed_list.end();
 }
@@ -257,6 +364,7 @@ struct Pending {
   const llvm::BasicBlock* bb = nullptr;
   // IR-SUBSET-V15.md §3: a local array element at a data-dependent index.
   bool vidx = false;
+  bool table = false;  // IR-SUBSET-V18.md: vidx into a param_array/state_array slot
   const llvm::Value* index = nullptr;
   std::int64_t voff = 0;
 };
@@ -290,6 +398,9 @@ struct FunctionChecker {
   std::map<const llvm::CallInst*, unsigned> lifetimes;  // lifetime.start/end -> local
   std::uint32_t local_words = 0;
   std::int64_t local_xfer = -1;
+  const llvm::DominatorTree* domt = nullptr;  // IR-SUBSET-V18.md §1: dominating compares
+  bool index_proven(const llvm::Value* x, std::int64_t off, std::int64_t n, const llvm::Instruction& at,
+                    std::string& why) const;
   FunctionChecker(const Abi& a, std::vector<Diagnostic>& d, bool& s2, bool& cfg)
       : abi(a), diags(d), uses_s2(s2), uses_cfg(cfg) {}
 
@@ -530,11 +641,21 @@ bool FunctionChecker::v9_access(const llvm::Instruction& I, const llvm::Value* p
   Aff a;
   std::string why;
   if (!ptr_affine(ptr, loop, a, why, 0)) {
-    // IR-SUBSET-V15.md §3: a local array element at a data-dependent index.
+    // IR-SUBSET-V15.md §3: a local array element at a data-dependent index;
+    // IR-SUBSET-V18.md §1: also a param_array/state_array element, and (both)
+    // only with a proven index range.
     const llvm::Value* index = nullptr;
     std::int64_t off = 0;
-    std::string why2;
-    if (is_local(s) && local_index(ptr, index, off, why2)) {
+    std::string why2, why3;
+    const bool table = !is_local(s);
+    const bool form = local_index(ptr, index, off, why2);
+    if (form && !index_proven(index, off, s->len, I, why3)) {
+      fail(fname + ": " + it + (table ? ": array slot '" : ": local array '") + s->name + "': " + why +
+           (table ? " (IR-SUBSET-V9.md §2)" : "") + "; nor a proven data-dependent index: " + why3 +
+           " (IR-SUBSET-V18.md §1)");
+      return true;
+    }
+    if (form) {
       Pending p;
       p.I = &I;
       p.what = Pending::arr;
@@ -542,9 +663,11 @@ bool FunctionChecker::v9_access(const llvm::Instruction& I, const llvm::Value* p
       p.is_store = is_store;
       p.bb = I.getParent();
       p.vidx = true;
+      p.table = table;
       p.index = index;
       p.voff = off;
       pending.push_back(p);
+      if (table) return true;
       LocalAcc la;
       la.li = s->arg - static_cast<unsigned>(abi.slots.size());
       la.store = is_store;
@@ -625,10 +748,36 @@ bool FunctionChecker::local_index(const llvm::Value* p, const llvm::Value*& inde
     }
     p = g->getPointerOperand();
   }
-  if (!llvm::isa<llvm::AllocaInst>(p) || !index) { why = "not a local array element with one variable index"; return false; }
+  if (!(llvm::isa<llvm::AllocaInst>(p) || arg_slot(p)) || !index) { why = "not a local array element with one variable index"; return false; }
   if (bytes % 4 != 0) { why = "byte offset " + std::to_string(bytes) + " is not a multiple of 4"; return false; }
   off = bytes / 4;
   return true;
+}
+
+// IR-SUBSET-V18.md §1: true if 0 <= x + off < n is proven from the IR;
+// otherwise `why` names the missing bound.
+bool FunctionChecker::index_proven(const llvm::Value* x, std::int64_t off, std::int64_t n, const llvm::Instruction& at,
+                                   std::string& why) const {
+  auto [lo, hi] = idx_range(x, 0);
+  if (domt) branch_bounds(x, at, *domt, lo, hi);
+  lo += off;
+  hi += off;
+  const std::string ix = "`" + text_of(x) + "`" + (off ? (off > 0 ? " + " : " - ") + std::to_string(off < 0 ? -off : off) : "");
+  auto shown = [](std::int64_t v) {
+    return v <= INT32_MIN ? std::string("unbounded") : v >= INT32_MAX ? std::string("unbounded") : std::to_string(v);
+  };
+  if (lo >= 0 && hi < n) return true;
+  why = "the index " + ix + " has the proven range [" + shown(lo) + ", " + shown(hi) + "], not inside [0, " +
+        std::to_string(n) + ")";
+  if (hi >= n)
+    why += hi >= INT32_MAX ? "; missing upper bound: no mask, clamp, shift or dominating compare bounds it below " + std::to_string(n)
+                           : "; the upper bound " + std::to_string(hi) + " is >= N = " + std::to_string(n) +
+                                 " (a mask needs 2^k <= N, a compare or clamp N - 1)";
+  if (lo < 0)
+    why += lo <= INT32_MIN ? "; missing lower bound: a signed index needs i >= 0 (a mask, an unsigned compare, a clamp "
+                             "at 0 or a dominating i >= 0)"
+                           : "; the lower bound " + std::to_string(lo) + " is below 0";
+  return false;
 }
 
 // IR-SUBSET-V15.md §3: every alloca of the kernel becomes a local array.
@@ -905,7 +1054,9 @@ void FunctionChecker::plan_dag(CheckedFunction& cf, const std::string& fname) {
   // index (B = I = its base for the whole sample; premodify leaves I unchanged).
   std::map<unsigned, int> vreg_i;
   for (const Pending& p : pending)
-    if (p.vidx && !vreg_i.count(p.arg)) vreg_i[p.arg] = take_i("the data-dependent index of local array '" + slot(p.arg).name + "'");
+    if (p.vidx && !vreg_i.count(p.arg))
+      vreg_i[p.arg] = take_i(std::string("the data-dependent index of ") + (p.table ? "array slot '" : "local array '") +
+                             slot(p.arg).name + "'");
   // ---- M registers: constants (deduplicated) and param loads, in scan order.
   std::map<std::int64_t, int> mconst;
   std::vector<std::pair<int, std::int64_t>> mval;  // (M index, constant)
@@ -937,11 +1088,17 @@ void FunctionChecker::plan_dag(CheckedFunction& cf, const std::string& fname) {
   // M register, loaded from the transfer word right before each access.
   if (!vreg_i.empty()) {
     const int mv = take_m("the data-dependent index of a local array");
+    bool tables = false;
+    for (const Pending& p : pending) tables = tables || (p.vidx && p.table);
+    if (tables && abi.local_len == 0)
+      fail(fname + ": a data-dependent index into an array slot reaches M through the index transfer word, a private "
+           "word of the .abi local area: add `local <DM address> 1` (IR-SUBSET-V18.md §2)");
     if (local_xfer < 0) local_xfer = local_words++;
     for (const Pending& p : pending) {
       if (!p.vidx) continue;
       MemAccess m;
       m.kind = Acc::vidx;
+      m.table = p.table;
       m.ireg = vreg_i[p.arg];
       m.mreg = mv;
       m.addr = abi.local_addr + static_cast<std::uint32_t>(local_xfer);
@@ -1103,6 +1260,26 @@ void FunctionChecker::plan_dag(CheckedFunction& cf, const std::string& fname) {
       cf.mem[pending[v[n]].I] = m;
     }
   }
+  // IR-SUBSET-V18.md §2: a table access at x + off (0 < off < N) uses its own
+  // I register based at element off, so it shares M (= x) with the access at
+  // x; only while DAG1 index registers are left over (else x + off is added).
+  std::map<std::pair<unsigned, std::int64_t>, int> fold_i;
+  {
+    int top = next_i;
+    for (int r : linear) top = std::max(top, r + 1);
+    for (const Pending& p : pending) {
+      if (!p.vidx || !p.table || p.voff <= 0 || p.voff >= static_cast<std::int64_t>(slot(p.arg).len)) continue;
+      const auto key = std::make_pair(p.arg, p.voff);
+      if (!fold_i.count(key)) {
+        if (top >= 7) continue;
+        fold_i[key] = top++;
+      }
+      MemAccess& m = cf.mem[p.I];
+      m.ireg = fold_i[key];
+      m.off = 0;
+      m.what = slot(p.arg).name + "[x + " + std::to_string(p.voff) + "] (I based at element " + std::to_string(p.voff) + ")";
+    }
+  }
   if (diags.size() != diag0) return;
   // ---- prologue: B before I (a B write also sets I), then L, then I from the
   // pointer word; L = 0 for every linear stream register; M constants.
@@ -1117,7 +1294,13 @@ void FunctionChecker::plan_dag(CheckedFunction& cf, const std::string& fname) {
     }
   }
   for (auto& [a, r] : vreg_i)
-    cf.prologue.push_back({'B', r, DagOp::imm, slot(a).addr, "local array " + slot(a).name + ": base (also sets I; premodify ignores L)"});
+    cf.prologue.push_back({'B', r, DagOp::imm, slot(a).addr,
+                           (a < abi.slots.size() ? "array slot " : "local array ") + slot(a).name +
+                               ": base (also sets I; premodify ignores L)"});
+  for (auto& [key, r] : fold_i)
+    cf.prologue.push_back({'B', r, DagOp::imm, slot(key.first).addr + static_cast<std::uint32_t>(key.second),
+                           "array slot " + slot(key.first).name + ": element " + std::to_string(key.second) +
+                               " (also sets I; premodify ignores L)"});
   for (int r : linear) cf.prologue.push_back({'L', r, DagOp::imm, 0u, "linear address stream (L = 0)"});
   for (auto& [m, v] : mval)
     cf.prologue.push_back({'M', m, DagOp::imm, static_cast<std::uint32_t>(v), "modify " + std::to_string(v)});
@@ -1176,6 +1359,7 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
 
   llvm::DominatorTree dt(*fn);
   llvm::LoopInfo li(dt);
+  domt = &dt;
 
   // ---- §8 counted loops
   std::map<const llvm::Loop*, int> loop_index;
@@ -1756,7 +1940,7 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
             for (const llvm::User* u : I.users()) {
               auto* g = llvm::dyn_cast<llvm::GetElementPtrInst>(u);
               const Slot* s = g ? array_base(g) : nullptr;
-              if (!g || g->getPointerOperand() == &I || !is_local(s)) idx_only = false;
+              if (!g || g->getPointerOperand() == &I || !s) idx_only = false;  // local or array slot (V18)
             }
             if (idx_only) {
               check_operand(I, I.getOperand(0));

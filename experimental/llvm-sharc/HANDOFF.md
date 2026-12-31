@@ -1,3 +1,88 @@
+# A8 LLVM lane: IR-SUBSET-V18 (`table[i]` with a proven run-time index)
+
+- **Branch:** lab/llvm. **Base commit:** 312d4f3 (main; fast-forwarded). The final commit
+  is in the coordinator report.
+- **Written paths:** only `experimental/llvm-sharc/`:
+  - `IR-SUBSET-V18.md` (new): the proof rules, the lowering, the table layout assumption,
+    kernels, the cost against a switch, tests, open items;
+  - `src/subset.cpp`: `idx_range` (a new range function; `i32_range` is unchanged),
+    `branch_bounds` (dominating icmp edges), `FunctionChecker::index_proven`; the
+    data-dependent index path (`local_index`) also accepts an array-slot base; a proof is
+    required for array slots and V15 locals; refusals name the missing bound; the transfer
+    word needs a `local` line for slot tables; offset I registers for `x + k`; zext of a
+    table index is absorbed as for locals;
+  - `src/sharc_kc.hpp` (`MemAccess::table`), `src/codegen.cpp`: "table index" comments, M reuse
+    for the same index in a block (reset at block start and at calls);
+  - `tables/` (new): `ptable`, `seq3`, `chordstep` (.c, clang-18 .ll, .abi);
+    `tools/build_kernels.sh` covers tables/;
+  - `tests/v18.cpp`, `tests/host_kernels18.cpp` (new), `CMakeLists.txt` (g9 block),
+    `tools/check_cycles18.py` (new);
+  - `expected/v18/` (`<k>.s17`, `module/<k>.s17`, `asm21k_words.tsv`, `cycles.tsv`),
+    `tools/asm21k_words.sh` (expected/v18 branch).
+  - Kernels without a data-dependent array-slot access are byte-identical: all earlier
+    goldens pass.
+- **Build / test:** `LAB_JOBS=24 bash scripts/test.sh` (Debug): 796/796 passed, no warnings;
+  after the last codegen edit, `ctest -R llvm_sharc` in Debug: 160/160 passed.
+  Release scratch tree (GCC 13, `-DCMAKE_BUILD_TYPE=Release`, `--parallel 24`), `ctest -R llvm_sharc`:
+  160/160 passed, no warnings. The asm21k fixture comes from
+  `bash tools/asm21k_words.sh <g21k build-m32> <fresh dir> expected/v18`, run twice with
+  identical output. The .ll files regenerate byte-identically from the .c files.
+- **New CTests for g4p:** `llvm_sharc.v18.golden`, `llvm_sharc.v18.negative`,
+  `llvm_sharc.v18.emulator`, `llvm_sharc.v18.module`, `llvm_sharc.v18.cycles`.
+- **Results (TEST):**
+  - IR interpreter == native C == lane-local executor (x8) on 64 vectors x 24 samples per
+    kernel, with index sources that include INT32_MIN/MAX, -1, N - 1, N and 2N. Nine IR proof
+    cases agree on 1,280 runs each.
+  - On the real lab::v17 decoder and machine under MODE1 0x14FC: 6,144 runs per kernel are
+    bit-exact, with the same step counts as the executor. The module texts with the tables at
+    `_priv = 0xD601` agree.
+  - asm21k words == lab-asm words. The access is the existing Type 3 premodify
+    (`dm_load_pre` / `dm_store_pre`): no new form.
+  - Cost (flow model, syncCycles): the table form costs 17 cycles for N = 4, 8 and 16, against
+    26, 29 and 33 for a switch lookup (IR-SUBSET-V18.md §5).
+  - Negative tests: 14 refusals, each with the bound it names (IR-SUBSET-V18.md §6).
+- **Evidence:** TEST for all of the above. HYP: the cycle counts on hardware, and how a real
+  host writes a table (below).
+- **Uncertainty:**
+  - V15 locals now need the same proof. No earlier kernel or test was affected (TEST), but a
+    user kernel that relied on an unproven local index is now refused.
+  - `urem` by a constant that is not a power of two stays refused: the contract has no exact
+    lowering for it.
+- **Blockers:** none.
+- **Next check:** an HV run of ptable with a host-written param_array, once the module lane
+  decides how the host writes tables.
+
+## For the module lane: how the compiler sees a table
+
+The compiler does not design the host side. It assumes the following (IR-SUBSET-V18.md §3):
+
+1. A table of N elements is N consecutive 32-bit DM words: element `e` is at `base + e`
+   (stride 1, no double buffer, no I7 offset).
+2. `base` is fixed when the code is linked: the `.abi` address in the absolute form, or
+   `_priv + off` in the module form, where param_array and state_array are private words
+   (`.abi` order, N words each), as today. The prologue sets `B a = base` at every sample
+   entry. There is no pointer word, so the table cannot move at run time.
+3. The kernel never writes a param_array. A state_array is kernel state.
+4. Each access reads one word. A host write in the middle of a sample can mix old and new
+   elements within that sample, but never tears a word. A consistent table is the host's
+   job, for example by double-buffering whole tables under a select param.
+5. The kernel guarantees `0 <= index < N`, so the host need not pad or clamp.
+6. Each kernel with a table index also needs one private word, the index transfer word
+   (`local <addr> 1` in the `.abi`; `_priv + off` after the spill words in the module form,
+   as in V15).
+
+Open questions for the module/driver lane, with a minimal example (tables/ptable.abi:
+`slot 0 table param_array f32 0xC000 16`; module form `_priv + 0 .. _priv + 15`):
+
+- How does the host set a param_array's words? There is no pad for it today, because
+  private words are not host-visible.
+- A "table made of pads that lie one after the other" matches assumption 1 only if the pads
+  are single words at consecutive addresses (like the V17 async pads). Double-buffered
+  sync/param pads are pairs selected by I7, and would need a stride-2 form that this subset
+  does not have. If the module lane picks a contiguous pad block, the compiler side would be a
+  new slot kind (for example `async_array`). That change is small, but it needs the layout
+  first.
+
 # A8 LLVM lane: IR-SUBSET-V17 (`async_in`, phase 1)
 
 - **Branch:** lab/llvm. **Base commit:** 3176bce (main; fast-forwarded). The final commit

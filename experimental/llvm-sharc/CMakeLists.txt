@@ -480,3 +480,33 @@ if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
 else()
   message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v17.emulator/module not built")
 endif()
+# (g9) IR-SUBSET-V18.md (`table[i]` with a proven run-time index): the kernels
+# of tables/ (the VCV example table[place & 15], an 8-step sequencer, a chord
+# table). golden (IR interpreter == native C == lane-local executor; every
+# accepted proof form as an IR case), negative (every unproven bound), and
+# with the lanes' libraries the real lab::v17 decoder and machine (asm21k
+# words of expected/v18/asm21k_words.tsv == lab-asm words) and the --module
+# texts; the cost against a switch lookup (expected/v18/cycles.tsv).
+add_library(llvm_sharc_hostkernels18 STATIC tests/host_kernels18.cpp)
+target_include_directories(llvm_sharc_hostkernels18 PRIVATE kernels)
+target_compile_options(llvm_sharc_hostkernels18 PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_features(llvm_sharc_hostkernels18 PRIVATE cxx_std_20)
+add_executable(llvm_sharc_v18_test tests/v18.cpp)
+target_link_libraries(llvm_sharc_v18_test PRIVATE llvm_sharc_core llvm_sharc_hostkernels18)
+target_compile_options(llvm_sharc_v18_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_definitions(llvm_sharc_v18_test PRIVATE LS_DIR="${LS_DIR}")
+add_test(NAME llvm_sharc.v18.golden COMMAND llvm_sharc_v18_test golden 21065 64)
+add_test(NAME llvm_sharc.v18.negative COMMAND llvm_sharc_v18_test negative 0 0)
+if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
+  target_link_libraries(llvm_sharc_v18_test PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_definitions(llvm_sharc_v18_test PRIVATE LS_V18_EMULATOR=1)
+  add_test(NAME llvm_sharc.v18.emulator COMMAND llvm_sharc_v18_test emulator 21065 32)
+  add_test(NAME llvm_sharc.v18.module COMMAND llvm_sharc_v18_test module 21065 32)
+else()
+  message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v18.emulator/module not built")
+endif()
+if(TARGET lab-asm AND EXISTS ${PROJECT_SOURCE_DIR}/module/cycles/flow_model.py)
+  add_test(NAME llvm_sharc.v18.cycles
+    COMMAND ${Python3_EXECUTABLE} -I -B ${LS_DIR}/tools/check_cycles18.py $<TARGET_FILE:sharc-kc> $<TARGET_FILE:lab-asm>
+            ${PROJECT_SOURCE_DIR}/module/cycles/flow_model.py ${LS_DIR})
+endif()
