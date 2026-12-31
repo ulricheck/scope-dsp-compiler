@@ -51,15 +51,22 @@ What this kit does about it:
   set on a sync input writes the two halves in two messages" only for 57f785d and 739a2a6. For f13e583 it says that
   set writes both halves at once, and for any other commit it warns about nothing. This line is information only;
   what counts is the running driver (next point).
-- **Preflight checks the running driver.** It finds the running pulsard (read only, through `/proc`: the process
-  with an argument ending in `pulsard.py`, normally `/usr/lib/snd-pulsar/tools/pulsard.py` from `pulsar-start`)
-  and fails unless: exactly one runs; every pinned file in its tools directory (the six of earlier rounds plus
-  `pulsar_loader.py` and `pulsar_delay.py`) has the f13e583 hash; the fix is there by feature (`"both" if pad.sync`
-  in `pulsar_modules.py`, `def set_both` in `pulsar_loader.py`); and the process started after those files were
-  installed (else it still runs the old code; 2 s of tolerance, because btime is whole seconds). On that last
-  failure it prints the process start time and the newest file's mtime, so clock skew can be told from a missing
-  restart. Only a python3 process with a path ending in `/pulsard.py` counts, so an editor or pager open on the
-  file does not. T3 and xdsp run the same check and refuse if it fails.
+- **Preflight checks the running driver.** It checks the pulsard behind the kit's socket (`/run/pulsard.sock`,
+  the Pulsar II's; a second card's pulsard uses `/run/pulsard-<type>.sock` and is only listed). Read only: the kit
+  connects, reads the listening process's PID (SO_PEERCRED, no root needed) and closes without sending anything.
+  It then reads that process in `/proc` and fails unless:
+  - it is a python3 process with an argument ending in `/pulsard.py` (normally
+    `/usr/lib/snd-pulsar/tools/pulsard.py` from `pulsar-start`), so an editor or pager open on the file never counts;
+  - every pinned file in its tools directory (the six of earlier rounds plus `pulsar_loader.py` and
+    `pulsar_delay.py`) has the f13e583 hash;
+  - the fix is there by feature (`"both" if pad.sync` in `pulsar_modules.py`, `def set_both` in `pulsar_loader.py`);
+  - the process started after those files were installed (else it still runs the old code; 2 s of tolerance,
+    because btime is whole seconds). On this failure it prints the process start time and the newest file's mtime,
+    so clock skew can be told from a missing restart.
+
+  If the socket does not answer or its process is not such a pulsard, it says "driver not verified" and why. It
+  says "is not the kit pin f13e583" only when it compared the files and they differ. T3 and xdsp run the same check
+  and refuse if it fails.
 - **The same kit is right for a fixed driver.** No judged row depends on the tear, and t7_tear is recorded either
   way: excess 0 on a driver with the fix would be the lab's own observation of it. The fork's own CHANGES.md at
   f13e583 still lists the fix as "Not yet on a card" (simulated in `tests/test_both_halves.py`); the VCV

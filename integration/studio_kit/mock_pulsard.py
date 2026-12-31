@@ -241,6 +241,8 @@ def handle(req):
 class H(socketserver.StreamRequestHandler):
     def handle(self):
         line = self.rfile.readline()
+        if not line:  # a connection closed without a request (the kit's SO_PEERCRED probe): nothing to answer
+            return
         try:
             rep = dict(ok=True, **handle(json.loads(line)))
         except Exception as e:  # noqa: BLE001

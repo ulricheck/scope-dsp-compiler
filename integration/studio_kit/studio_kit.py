@@ -320,18 +320,46 @@ def file_sha(path):
         return None
 
 
-def driver_check(procs, pin_files):
-    """B1 (D-052): the driver that serves the kit is the running pulsard, not the --tools directory. Returns
-    (failures, facts). Fails unless exactly one pulsard runs, its tools directory has every pinned file with the
-    pin's hash, the set fix is there by feature ('"both" if pad.sync' in pulsar_modules.py, 'def set_both' in
-    pulsar_loader.py), and the process started after the newest of those files was installed (else it runs the
-    code from before the install: restart it, normally by the reboot install.sh asks for)."""
-    fails, facts = [], {"processes": procs}
-    if len(procs) != 1:
-        fails.append("no running pulsard found" if not procs else
-                     "%d pulsard processes (%s): cannot tell which serves the kit" % (len(procs), [p["pid"] for p in procs]))
-        return fails, facts
-    p = procs[0]
+def socket_peer(sock):
+    """The PID of the process that listens on the daemon socket `sock`: connect, read SO_PEERCRED (Linux: for a
+    unix stream socket, the credentials of the peer that called listen(); no root needed), close without sending
+    anything. pulsard (fork f13e583) serves each connection in its own thread (pulsard.py:2064-2065, ThreadingMixIn,
+    daemon_threads) and reads requests with `for line in self.rfile` (:1982); it writes only after a request line
+    (:2060-2061), so a connection closed without a request ends that loop at EOF and does nothing.
+    Returns (pid, None) or (None, reason)."""
+    so = getattr(socket, "SO_PEERCRED", None)
+    if so is None:
+        return None, "SO_PEERCRED is not available on this system"
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+            c.settimeout(5)
+            c.connect(sock)
+            pid = struct.unpack("3i", c.getsockopt(socket.SOL_SOCKET, so, struct.calcsize("3i")))[0]
+    except OSError as e:
+        return None, "cannot connect to the daemon socket %s (%s)" % (sock, e)
+    if pid <= 0:
+        return None, "the daemon socket %s gives no peer process (pid %d)" % (sock, pid)
+    return pid, None
+
+
+def driver_check(procs, pin_files, peer, peer_err=None, sock=None):
+    """B1 (D-052): the driver that serves the kit is the pulsard behind the kit's own socket, not the --tools
+    directory and not any other pulsard (STUDIOPC runs one per card: /run/pulsard.sock for the Pulsar II,
+    /run/pulsard-<type>.sock for others, pulsard.py:189-193). `procs` = running_pulsard(), `peer` = socket_peer()'s
+    PID. Returns (failures, facts); facts["differ"] lists pinned files compared and found different.
+    Fails if the peer is unknown or is not a python3 pulsard.py process, or unless its tools directory has every
+    pinned file with the pin's hash, the set fix is there by feature ('"both" if pad.sync' in pulsar_modules.py,
+    'def set_both' in pulsar_loader.py), and the process started after the newest of those files was installed
+    (else it runs the code from before the install: restart it, normally by the reboot install.sh asks for).
+    The other pulsard processes are listed in facts["others"] (information)."""
+    fails, facts = [], {"processes": procs, "peer": peer, "socket": sock}
+    facts["others"] = [{"pid": q["pid"], "script": q["script"]} for q in procs if q["pid"] != peer]
+    if peer_err or peer is None:
+        return [peer_err or "no peer process on the daemon socket"], facts
+    p = next((q for q in procs if q["pid"] == peer), None)
+    if p is None:
+        return ["the process behind the daemon socket%s (pid %d) is not a python3 pulsard.py process" % (
+            " " + sock if sock else "", peer)], facts
     if not p["script"]:
         return ["pulsard (pid %d) runs a relative pulsard.py whose directory cannot be read" % p["pid"]], facts
     tools = os.path.dirname(p["script"])
@@ -339,8 +367,9 @@ def driver_check(procs, pin_files):
     got = {f: file_sha(os.path.join(tools, f)) for f in pin_files}
     facts["files"] = got
     diff = sorted(f for f, h in pin_files.items() if got[f] != h)
+    facts["differ"] = diff
     if diff:
-        fails.append("the running pulsard's tools (%s) differ from the kit pin in %s" % (tools, ", ".join(diff)))
+        fails.append("the tools of pulsard pid %d (%s) differ from the kit pin in %s" % (p["pid"], tools, ", ".join(diff)))
 
     def text(f):
         try:
@@ -352,7 +381,8 @@ def driver_check(procs, pin_files):
             "set_both": "def set_both" in text("pulsar_loader.py")}
     facts["features"] = feat
     if not all(feat.values()):
-        fails.append("the running pulsard's tools lack the set fix (%s)" % ", ".join(k for k, v in feat.items() if not v))
+        fails.append("the tools of pulsard pid %d lack the set fix (%s)" % (
+            p["pid"], ", ".join(k for k, v in feat.items() if not v)))
     mt = [os.path.getmtime(os.path.join(tools, f)) for f in pin_files if got[f] is not None]
     facts["newest_mtime"] = max(mt) if mt else None
     facts["started"] = p["started"]
@@ -366,20 +396,35 @@ def driver_check(procs, pin_files):
     return fails, facts
 
 
+def driver_verdict(fails, facts, pin):
+    """The follow-up line of preflight, t3 and xdsp. "is not the kit pin" only when pinned files were compared and
+    differ; otherwise why the driver could not be verified."""
+    if not fails:
+        return None
+    if facts.get("differ"):
+        return "the running driver is not the kit pin %s" % pin[:7]
+    return "driver not verified: %s" % fails[0]
+
+
 def running_driver(run, a, board):
-    """Preflight, t3 and xdsp of a kit with "driver_check": "running": record and judge the running pulsard."""
+    """Preflight, t3 and xdsp of a kit with "driver_check": "running": record and judge the pulsard behind SOCK.
+    Returns the verdict line (None if verified)."""
     ex = expected()
     procs = running_pulsard(proc_root(board))
-    fails, facts = driver_check(procs, ex["fork_pin"]["files"])
+    peer, err = socket_peer(SOCK)
+    fails, facts = driver_check(procs, ex["fork_pin"]["files"], peer, err, SOCK)
     run.event("running_driver", facts=facts, fails=fails)
+    for q in facts["others"]:
+        run.say("note: another pulsard runs, pid %d, %s (not behind %s; not checked)" % (q["pid"], q["script"], SOCK))
     if facts.get("tools") and a.tools and os.path.realpath(facts["tools"]) != os.path.realpath(a.tools):
         run.say("note: the running pulsard's tools are %s, --tools is %s" % (facts["tools"], a.tools))
     for f in fails:
         run.say("running driver: " + f, fail=True)
     if not fails:
-        run.say("running driver: pulsard pid %d, tools %s equal the kit pin %s (%d files), set fix present, started "
-                "after the install" % (procs[0]["pid"], facts["tools"], ex["fork_pin"]["commit"][:7], len(facts["files"])))
-    return not fails
+        run.say("running driver: pulsard pid %d behind %s, tools %s equal the kit pin %s (%d files), set fix present, "
+                "started after the install" % (peer, SOCK, facts["tools"], ex["fork_pin"]["commit"][:7],
+                                               len(facts["files"])))
+    return driver_verdict(fails, facts, ex["fork_pin"]["commit"])
 
 
 def tear_count(c0, c1, sets):
@@ -526,8 +571,9 @@ def cmd_preflight(a):
         run.say("trace node present: %s" % any(n["id"] == "trace" for n in st["nodes"]))
     except (OSError, DaemonError) as e:
         run.say("pulsard not reachable (%s): t1/t2 need it" % e, fail=True)
-    if expected().get("driver_check") == "running" and not running_driver(run, a, board):
-        run.say("the running driver is not the kit pin: t3 and xdsp refuse", fail=True)
+    why = running_driver(run, a, board) if expected().get("driver_check") == "running" else None
+    if why:
+        run.say("%s: t3 and xdsp refuse" % why, fail=True)
     return run.close()
 
 
@@ -723,9 +769,9 @@ def cmd_t2(a):
         run.say("no trace node (driver without signal traces): outputs cannot be moved to sync slots; T2 not run",
                 fail=True)
         return run.close()
-    if ex.get("driver_check") == "running" and not running_driver(run, a, st.get("board")):
-        run.say("the running driver is not the kit pin %s: t3 not run (see README, install)" % ex["fork_pin"]["commit"][:7],
-                fail=True)
+    why = running_driver(run, a, st.get("board")) if ex.get("driver_check") == "running" else None
+    if why:
+        run.say("%s; t3 not run (see README, install)" % why, fail=True)
         return run.close()
     kernels = list(ex["t2"])
     tear = ex.get("tear")
@@ -952,9 +998,9 @@ def cmd_xdsp(a):
     if not any(n["id"] == "trace" for n in st["nodes"]):
         run.say("no trace node (driver without signal traces): the latency cannot be measured; not run", fail=True)
         return run.close()
-    if ex.get("driver_check") == "running" and not running_driver(run, a, st.get("board")):
-        run.say("the running driver is not the kit pin %s: xdsp not run (see README, install)" % ex["fork_pin"]["commit"][:7],
-                fail=True)
+    why = running_driver(run, a, st.get("board")) if ex.get("driver_check") == "running" else None
+    if why:
+        run.say("%s; xdsp not run (see README, install)" % why, fail=True)
         return run.close()
     confirm(run, "copy %s and %s into %s, load %s on DSP %d and %s on DSP %d, wire DSP %d -> DSP %d and to trace" % (
         x["src"], x["dst"], a.dsp_dir, x["src"], s3, x["dst"], s4, s3, s4), PHRASE_X)

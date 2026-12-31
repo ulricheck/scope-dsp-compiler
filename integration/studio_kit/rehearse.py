@@ -16,8 +16,9 @@ passes; with --corrupt the mock flips one bit of every peeked output word and t2
 with --nomove outputs stay at their local word after connect and t2 must refuse to judge every kernel.
 A kit with a cross-DSP plan (t3r7, D-052) also runs xdsp (phrase "sharc-lab-verification01 DSP3 DSP4"): the mock
 transfers sync-block slots once per sample, so xdsp must pass and report the mock's lag of 2 samples and round trip
-of 4 (DSP 3 -> DSP 4 -> DSP 3). Its preflight, t3 and xdsp check the running pulsard through a fake /proc (WORK/proc:
-one pulsard.py from FORK_TOOLS, started now). With --corrupt every module with judged rows must fail t3, and xdsp
+of 4 (DSP 3 -> DSP 4 -> DSP 3). Its preflight, t3 and xdsp check the pulsard behind the socket (SO_PEERCRED: the
+mock's PID) through a fake /proc (WORK/proc: the mock's PID as pulsard.py from FORK_TOOLS, started now, and a
+second pulsard listed as information). With --corrupt every module with judged rows must fail t3, and xdsp
 must fail on the constant peeks without printing its success line. The set-tear
 probe must report excess 0, or 2 per set when MOCK_TEAR=1 (the mock then tears every set, and every judged row must
 still pass: they are steady-state rows). For t3r7
@@ -58,17 +59,27 @@ import upstream_harness  # noqa: E402  (writes the lab's own synthetic OS stub, 
 dspdir = os.path.join(work, "dspdir")
 upstream_harness.build_os_stub(os.path.join(dspdir, "puls2os3.21k"))
 upstream_harness.build_os_stub(os.path.join(dspdir, "puls2os4.21k"))  # t0 dry-links t7_rd on DSP 4 (t3r7)
-# A fake /proc for the running-driver check (D-052, B1): one pulsard running the fork tools, started now (btime now,
-# starttime 0), so after the checkout's files. studio_kit.py honours SHARC_KIT_PROC only against the mock daemon.
-fproc = os.path.join(work, "proc")
-os.makedirs(os.path.join(fproc, "4242"))
-with open(os.path.join(fproc, "stat"), "w") as f:
-    f.write("cpu  0 0 0 0\nbtime %d\n" % int(time.time() + 1))
-with open(os.path.join(fproc, "4242", "cmdline"), "wb") as f:
-    f.write(b"\0".join([b"python3", b"-I", os.path.join(os.path.abspath(fork), "pulsard.py").encode(), b"--resource",
-                        b"mock", b""]))
-with open(os.path.join(fproc, "4242", "stat"), "w") as f:
-    f.write("4242 (python3) S 1 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0\n")
+fproc = os.path.join(work, "proc")  # filled in once the mock runs (fake_proc below)
+
+
+def fake_proc(mock_pid):
+    """A fake /proc for the running-driver check (D-052, B1). The kit takes the PID behind its socket (SO_PEERCRED),
+    which here is the mock's own PID, so the mock's entry claims `python3 -I FORK/pulsard.py` started now (btime now,
+    starttime 0: after the checkout's files). A second pulsard (another card's, as on STUDIOPC) is listed as
+    information only. studio_kit.py honours SHARC_KIT_PROC only against the mock daemon."""
+    os.makedirs(fproc)
+    with open(os.path.join(fproc, "stat"), "w") as f:
+        f.write("cpu  0 0 0 0\nbtime %d\n" % int(time.time() + 1))
+    other = mock_pid + 1 if mock_pid + 1 != os.getpid() else mock_pid + 2
+    for pid, extra in ((mock_pid, [b"--resource", b"mock"]), (other, [b"--socket", b"/run/pulsard-scope.sock"])):
+        os.makedirs(os.path.join(fproc, str(pid)))
+        with open(os.path.join(fproc, str(pid), "cmdline"), "wb") as f:
+            f.write(b"\0".join([b"python3", b"-I", os.path.join(os.path.abspath(fork), "pulsard.py").encode()] + extra
+                               + [b""]))
+        with open(os.path.join(fproc, str(pid), "stat"), "w") as f:
+            f.write("%d (python3) S 1 %d %d 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0\n" % (pid, pid, pid))
+
+
 import tempfile  # noqa: E402
 sockdir = tempfile.mkdtemp(prefix="labkit")  # AF_UNIX paths are limited to 108 bytes
 sock = os.path.join(sockdir, "pulsard.sock")
@@ -87,6 +98,7 @@ mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.
                          os.path.join(work, "mock")], env=env, stdout=subprocess.PIPE, text=True)
 try:
     assert mock.stdout.readline().startswith("mock pulsard ready")
+    fake_proc(mock.pid)
     rc = {}
     outs = {}
     steps = (("preflight", []), ("t0", []), ("t1", ["--wait", "0.2"]), ("t2", ["--settle", "0"]), ("cleanup", []), ("collect", []))
@@ -183,7 +195,8 @@ if t3:
         if not m or m.group(2) != "2" or m.group(3) != "4" or "RESULT PASS" not in outs["xdsp"]:
             print("FAIL xdsp rehearsal: expected PASS with the mock's lag of 2 samples and round trip of 4")
             sys.exit(1)
-        if "running driver: pulsard pid 4242" not in outs["preflight"]:
+        if "running driver: pulsard pid %d behind " % mock.pid not in outs["preflight"] or \
+                "note: another pulsard runs" not in outs["preflight"]:
             print("FAIL rehearsal: preflight did not check the (fake) running pulsard")
             sys.exit(1)
         print("xdsp: %s samples, latency %s, round trip %s (mock)" % m.groups())

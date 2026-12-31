@@ -172,57 +172,99 @@ tt = tools_tree("ok")
 other = [(7, ["/usr/bin/python3", "/usr/bin/pulsarctl", "status"], None, 0), (8, ["bash"], None, 0)]
 
 
-def dc(name, procs, tools_pin=pin, tck=100, btime=now + 10):
-    return K.driver_check(K.running_pulsard(proc_tree(name, procs, btime), tck), tools_pin)
+def dc(name, procs, peer, tools_pin=pin, tck=100, btime=now + 10, err=None):
+    """driver_check on a fake /proc; `peer` = the PID the kit's socket would give (SO_PEERCRED)."""
+    return K.driver_check(K.running_pulsard(proc_tree(name, procs, btime), tck), tools_pin, peer, err, "/run/pulsard.sock")
 
 
-f, x = dc("ok", other + [(4242, ["python3", "-I", os.path.join(tt, "pulsard.py"), "--resource", "r"], None, 50)])
-check("b1.ok", not f and x["features"] == {"both_op": True, "set_both": True} and x["started"] == now + 10.5, str(f))
-f, x = dc("relative", [(4243, ["python3", "-I", "./pulsard.py"], tt, 0)])
+P = ["python3", "-I", os.path.join(tt, "pulsard.py"), "--resource", "r"]
+f, x = dc("ok", other + [(4242, P, None, 50)], 4242)
+check("b1.ok", not f and x["features"] == {"both_op": True, "set_both": True} and x["started"] == now + 10.5
+      and x["others"] == [], str(f))
+f, x = dc("relative", [(4243, ["python3", "-I", "./pulsard.py"], tt, 0)], 4243)
 check("b1.relative_cwd", not f and x["tools"] == tt, str(f))
-f, x = dc("relative_nocwd", [(4244, ["python3", "./pulsard.py"], None, 0)])
+f, x = dc("relative_nocwd", [(4244, ["python3", "./pulsard.py"], None, 0)], 4244)
 check("b1.relative_unreadable", any("cannot be read" in m for m in f), str(f))
-check("b1.none", dc("none", other)[0] == ["no running pulsard found"])
-check("b1.two", any("2 pulsard processes" in m for m in dc("two", [(1, ["python3", os.path.join(tt, "pulsard.py")], None, 0),
-                                                                    (2, ["python3", os.path.join(tt, "pulsard.py")], None, 0)])[0]))
 check("b1.no_proc", K.running_pulsard(os.path.join(b1, "missing")) == [])
-t2 = tools_tree("old_loader", edit=("pulsar_loader.py", b"def set_both(", b"def set_two("))
-f, _ = dc("old_loader", [(9, ["python3", os.path.join(t2, "pulsard.py")], None, 0)])
-check("b1.differs_and_no_fix", any("differ from the kit pin in pulsar_loader.py" in m for m in f)
-      and any("lack the set fix (set_both)" in m for m in f), str(f))
-t3 = tools_tree("old_modules", edit=("pulsar_modules.py", b'"both" if pad.sync', b'"set" if pad.sync'))
-f, _ = dc("old_modules", [(9, ["python3", os.path.join(t3, "pulsard.py")], None, 0)])
-check("b1.no_both_op", any("both_op" in m for m in f) and any("pulsar_modules.py" in m for m in f), str(f))
-t4 = tools_tree("missing_delay", drop="pulsar_delay.py")
-f, _ = dc("missing_delay", [(9, ["python3", os.path.join(t4, "pulsard.py")], None, 0)])
-check("b1.missing_file", any("pulsar_delay.py" in m for m in f), str(f))
-f, _ = dc("stale", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)], btime=now - 3600)
-check("b1.started_before_install", any("started before its tools were installed" in m for m in f), str(f))
-newest = max(os.path.getmtime(os.path.join(tt, n)) for n in PINF)
-f, _ = dc("early1", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, int((newest - 1 - int(newest - 1)) * 100))],
-          btime=int(newest - 1))
-check("b1.start_1s_early_passes", not f, str(f))
-f, _ = dc("early3", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)], btime=int(newest) - 3)
-m3 = [m for m in f if "started before" in m]
-check("b1.start_3s_early_fails", bool(m3), str(f))
-check("b1.start_message_times", bool(m3) and K.stamp(int(newest) - 3) in m3[0] and K.stamp(newest) in m3[0],
-      m3[0] if m3 else "")
+# STUDIOPC: two pulsards by design, one per card; the socket peer picks the kit's
+ts = tools_tree("scope", edit=("pulsar_loader.py", b"def set_both(", b"def set_two("))
+two = [(924, ["/usr/bin/python3", "-I", os.path.join(ts, "pulsard.py"), "--socket", "/run/pulsard-scope.sock"], None, 0),
+       (931, ["python3", "-I", os.path.join(tt, "pulsard.py"), "--resource", "r"], None, 0)]
+f, x = dc("two_peer_right", two, 931)
+check("b1.two_pulsards_peer_right", not f and x["others"] == [{"pid": 924, "script": os.path.join(ts, "pulsard.py")}],
+      str(f))
+f, x = dc("two_peer_scope", two, 924)
+check("b1.peer_scope_wrong_hash", any("pid 924" in m and "differ from the kit pin in pulsar_loader.py" in m for m in f)
+      and any("lack the set fix (set_both)" in m for m in f) and x["differ"] == ["pulsar_loader.py"], str(f))
+f, x = dc("peer_not_pulsard", other + two, 7)
+check("b1.peer_not_pulsard", f == ["the process behind the daemon socket /run/pulsard.sock (pid 7) is not a python3 "
+                                   "pulsard.py process"] and K.driver_verdict(f, x, "f13e583").startswith(
+                                       "driver not verified: "), str(f))
+f, x = dc("peer_unknown_pid", two, 5555)
+check("b1.peer_no_proc_entry", any("pid 5555) is not a python3 pulsard.py" in m for m in f), str(f))
 deco = [(20, ["vim", os.path.join(tt, "pulsard.py")], None, 0), (21, ["less", os.path.join(tt, "pulsard.py")], None, 0),
         (22, ["/usr/bin/python3", "-m", "pydoc", "pulsard.py"], None, 0),
         (23, ["python3", "/home/x/notpulsard.pyc"], None, 0)]
 f, x = dc("decoys", deco + [(4242, ["/usr/bin/python3.11", "-I", os.path.join(tt, "pulsard.py"), "--resource", "r"],
-                             None, 0)])
+                             None, 0)], 4242)
 check("b1.editor_decoys_ignored", not f and [p["pid"] for p in x["processes"]] == [4242], str(f))
-f, _ = dc("two_real", deco + [(30, ["python3", "-I", os.path.join(tt, "pulsard.py")], None, 0),
-                              (31, ["/usr/bin/python3.12", os.path.join(tt, "pulsard.py"), "--resource", "b"], None, 0)])
-check("b1.two_real_fail", any("2 pulsard processes" in m for m in f), str(f))
-f, x = dc("vs_57f785d_hashes", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)],
+f, x = dc("peer_is_editor", deco + two, 20)
+check("b1.peer_is_editor", any("pid 20) is not a python3 pulsard.py" in m for m in f), str(f))
+# the socket probe itself: a real listening socket in this process gives our own PID; no listener: refused
+import socket as _so  # noqa: E402
+import tempfile as _tf  # noqa: E402
+sd = _tf.mkdtemp(prefix="labpeer")
+sp = os.path.join(sd, "d.sock")
+srv = _so.socket(_so.AF_UNIX, _so.SOCK_STREAM)
+srv.bind(sp)
+srv.listen(1)
+check("b1.socket_peer_listener", K.socket_peer(sp) == (os.getpid(), None), str(K.socket_peer(sp)))
+srv.close()
+pid_r, err_r = K.socket_peer(sp)  # the file stays, nobody listens: ECONNREFUSED
+check("b1.connect_refused_probe", pid_r is None and err_r.startswith("cannot connect to the daemon socket %s" % sp)
+      and "refused" in err_r.lower(), str(err_r))
+pid_m, err_m = K.socket_peer(os.path.join(sd, "missing.sock"))
+check("b1.socket_missing_probe", pid_m is None and "cannot connect" in err_m, str(err_m))
+shutil.rmtree(sd, ignore_errors=True)
+f, x = dc("refused", two, pid_r, err=err_r)
+check("b1.connect_refused", f == [err_r] and K.driver_verdict(f, x, "f13e583") == "driver not verified: " + err_r, str(f))
+# wording of the follow-up line: "is not the kit pin" only when files were compared and differ
+v_diff = K.driver_verdict(*dc("w_diff", two, 924), "f13e583")
+v_refused = K.driver_verdict(f, x, "f13e583")
+f_st, x_st = dc("w_stale", two, 931, btime=now - 3600)
+v_stale = K.driver_verdict(f_st, x_st, "f13e583")
+check("b1.verdict_wording", v_diff == "the running driver is not the kit pin f13e583"
+      and "is not the kit pin" not in v_refused and v_refused.startswith("driver not verified: cannot connect")
+      and v_stale.startswith("driver not verified: pulsard (pid 931) started before")
+      and K.driver_verdict([], x_st, "f13e583") is None, " | ".join(map(str, (v_diff, v_refused, v_stale))))
+t2 = tools_tree("old_loader", edit=("pulsar_loader.py", b"def set_both(", b"def set_two("))
+f, _ = dc("old_loader", [(9, ["python3", os.path.join(t2, "pulsard.py")], None, 0)], 9)
+check("b1.differs_and_no_fix", any("differ from the kit pin in pulsar_loader.py" in m for m in f)
+      and any("lack the set fix (set_both)" in m for m in f), str(f))
+t3 = tools_tree("old_modules", edit=("pulsar_modules.py", b'"both" if pad.sync', b'"set" if pad.sync'))
+f, _ = dc("old_modules", [(9, ["python3", os.path.join(t3, "pulsard.py")], None, 0)], 9)
+check("b1.no_both_op", any("both_op" in m for m in f) and any("pulsar_modules.py" in m for m in f), str(f))
+t4 = tools_tree("missing_delay", drop="pulsar_delay.py")
+f, _ = dc("missing_delay", [(9, ["python3", os.path.join(t4, "pulsard.py")], None, 0)], 9)
+check("b1.missing_file", any("pulsar_delay.py" in m for m in f), str(f))
+f, _ = dc("stale", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)], 9, btime=now - 3600)
+check("b1.started_before_install", any("started before its tools were installed" in m for m in f), str(f))
+newest = max(os.path.getmtime(os.path.join(tt, n)) for n in PINF)
+f, _ = dc("early1", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, int((newest - 1 - int(newest - 1)) * 100))],
+          9, btime=int(newest - 1))
+check("b1.start_1s_early_passes", not f, str(f))
+f, _ = dc("early3", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)], 9, btime=int(newest) - 3)
+m3 = [m for m in f if "started before" in m]
+check("b1.start_3s_early_fails", bool(m3), str(f))
+check("b1.start_message_times", bool(m3) and K.stamp(int(newest) - 3) in m3[0] and K.stamp(newest) in m3[0],
+      m3[0] if m3 else "")
+f, x = dc("vs_57f785d_hashes", [(9, ["python3", os.path.join(tt, "pulsard.py")], None, 0)], 9,
           tools_pin=dict(pin, **{"pulsar_modules.py": "0" * 64}))
 check("b1.pin_mismatch", any("differ from the kit pin in pulsar_modules.py" in m for m in f), str(f))
 os.makedirs(os.path.join(b1, "badstat", "proc", "5"))
 open(os.path.join(b1, "badstat", "proc", "5", "cmdline"), "wb").write(b"python3\0" + os.path.join(tt, "pulsard.py").encode())
 open(os.path.join(b1, "badstat", "proc", "5", "stat"), "w").write("garbage")
-f, _ = K.driver_check(K.running_pulsard(os.path.join(b1, "badstat", "proc"), 100), pin)
+f, _ = K.driver_check(K.running_pulsard(os.path.join(b1, "badstat", "proc"), 100), pin, 5)
 check("b1.start_unknown", any("start time" in m for m in f), str(f))
 shutil.rmtree(b1, ignore_errors=True)
 

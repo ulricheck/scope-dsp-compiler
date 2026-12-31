@@ -1006,3 +1006,16 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   mtime. Guards: decoys ignored, two real fail, 1 s early passes, 3 s early fails, message has both times. README:
   the fork's CHANGES.md at f13e583 still says "Not yet on a card" for the fix (t7_tear is the lab's own check);
   `restore` (load_project) touches every DSP; `dkms status` is information only (0.6.1 for both drivers).
+- **Studio preflight of the released kit (187ed907) failed: "2 pulsard processes ([924, 931])" (same day).**
+  STUDIOPC runs one pulsard per card by design (/run/pulsard.sock for the Pulsar II, /run/pulsard-scope.sock for
+  the SCOPE SP; naming pulsard.py:189-193). Fix (suggested by the VCV developer, third party; checked here):
+  driver_check takes the PID behind the kit's own SOCK via SO_PEERCRED (connect, getsockopt, close without a
+  request; harmless for pulsard: one thread per connection, pulsard.py:2064-2065, `for line in self.rfile` ends at
+  EOF, :1982, replies only after a request line, :2060-2061), requires that PID to be a python3 pulsard.py
+  process, and runs the hash, feature and start-time checks on it only; other pulsards are listed with PID and
+  script. Connect refused, no SO_PEERCRED, or a peer that is not a pulsard: FAIL "driver not verified: <reason>".
+  "is not the kit pin" only when files were compared and differ. The rehearsal goes through the same path: the
+  socket peer is the mock process, whose fake /proc entry (mock only) claims pulsard.py from the fork checkout,
+  plus a second listed pulsard. Guards: two pulsards with the right peer PASS, the peer is the scope pulsard with
+  a wrong hash FAIL, the peer is not a pulsard FAIL (pulsarctl, editor, no /proc entry), connect refused FAIL,
+  a real listener gives this process's PID, and the follow-up wording.
