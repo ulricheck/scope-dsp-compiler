@@ -1689,3 +1689,17 @@ Merged through `integration/g2` into main at this commit.
   again). First lab cross-DSP sync on the card: a constant from DSP 3 arrives unchanged at DSP 4 in all 8896 samples;
   slots inside each DSP's f13e583 block (DSP 3 reused 0xC15A/0xC154, DSP 4 0xC184/0xC186); round trip DSP 3 → 4 → 3 is
   4 samples on DSP 3's own clock, i.e. 2 samples per hop; forward lag 2 (trace-relative). Round 7 complete.
+- **VCV developer reply to round 7 (2026-12-31, third party):**
+  - Their twelve parts are byte-identical at contract 15 with 6b7b461. They will adopt contract 16 part by part.
+  - **Bus full:** pulsard `_fresh_slots` grants `min(tcb_room, bus_words − 1 − pc_window − used)` slots, where
+    `bus_words = int(30e6/rate − 8·nDSP − 29 − 67)`. For the Pulsar II that is 536, 481 and 168 at 44.1, 48 and
+    96 kHz, the same numbers the module lane derived. `pc_window` is 66 with 64 bridge channels.
+  - **DSP 5 blocks over 31 pairs:** the driver does not split them (one sysmsg 0xB per new slot). Unmeasured;
+    treat it as unproven.
+  - **Euclid:** they wrote it themselves (668 cycles, bit-exact on both of their cards).
+  - **Their next asks, in order:**
+    1. async pads (`async_in` / `async_out`; reading an async input from the sync part would do to start);
+    2. a run-time `table[i]` on a `param_array` whose index is proven in range (refused today, IR-SUBSET-V9
+       §2), plus a way for the host to write it;
+    3. the v0.1.0 release.
+  - They offer the quantizer source, `.abi`, `.dsp` and check script if the owner agrees.
