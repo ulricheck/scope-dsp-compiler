@@ -5,7 +5,8 @@
                   [--input inputN=ADDR ...] [--map MAP.json]
                   [--loader reimpl|upstream|both] [--sndpulsar DIR] [--pin NAME] [--work DIR]
                   [--abi KERNEL.abi] [--shared-outputs all|none|J,K,...]
-                  [--driver f13e583|739a2a6]
+                  [--driver f13e583|739a2a6] [--rate HZ] [--pc-window N|stereo|bridge16|bridge64|glide]
+                  [--used N]
 
 MAP.json is {"input0": "0xC100", ...} (inputN -> DM address of the source sync slot);
 --input adds or overrides entries. An unlinked input reads `_null` (DOC-3P).
@@ -21,6 +22,12 @@ DSP 5; 739a2a6 (also 6a1f116 and ff06f21) at 0xC080 + 0x20 d, 12 and 236. It cha
 the slot addresses and the capacity only. With an upstream loader the model follows
 the checkout's pin (ff06f21, 6a1f116 -> 739a2a6; f13e583 -> f13e583); an explicit
 --driver that differs from it is an error (exit 2).
+
+--rate (default 44100), --pc-window (default 66 = bridge64) and --used (slots already in use on
+all DSPs, default 0) model the daemon's bus check of f13e583 (pulsard.py _fresh_slots/bus_words):
+a module gets at most min(block capacity, bus_words(rate) - 1 - pc_window - used) slots, else
+"the bus between the DSPs is full". Not checked under 739a2a6. The upstream host-only loader
+(pulsar_modules) has no bus check; upstream_harness.py `bus` compares with the daemon's code.
 
 Output (schema lab.module.image.v1): the relocated and linked seg_sync words with
 their PM base, the seg_mod base and initial contents (input words linked, private
@@ -144,8 +151,14 @@ def main(argv=None) -> int:
     ap.add_argument("--shared-outputs", default="all", metavar="all|none|J,K,...")
     ap.add_argument("--driver", choices=reimpl_check.DRIVERS, default=None,
                     help=f"sync-block model (default {reimpl_check.DEFAULT_DRIVER}, or the upstream pin's)")
+    ap.add_argument("--rate", type=int, default=reimpl_check.DEFAULT_RATE, choices=reimpl_check.RATES)
+    ap.add_argument("--pc-window", default=str(reimpl_check.DEFAULT_PC_WINDOW))
+    ap.add_argument("--used", type=int, default=0)
     a = ap.parse_args(argv)
     try:
+        pcw = reimpl_check.PC_WINDOW.get(a.pc_window)
+        pcw = int(a.pc_window, 0) if pcw is None else pcw
+        bus_kw = {"rate": a.rate, "pc_window": pcw, "used": a.used}
         kw = {"pm_base": a.pm_base, "dm_base": a.dm_base, "inputs": parse_map(a), "dsp": a.dsp,
               "shared": reimpl_check.parse_shared(a.shared_outputs)}
     except (ValueError, OSError) as e:
@@ -167,7 +180,7 @@ def main(argv=None) -> int:
     try:
         images = {}
         if a.loader in ("reimpl", "both"):
-            images["reimpl"] = reimpl_check.link_image(a.module, **kw, driver=driver)
+            images["reimpl"] = reimpl_check.link_image(a.module, **kw, driver=driver, **bus_kw)
         if a.loader in ("upstream", "both"):
             images["upstream"] = run_upstream(a.sndpulsar, a.module, kw, a.work, a.pin)
     except FileNotFoundError as e:

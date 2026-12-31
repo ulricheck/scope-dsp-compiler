@@ -205,7 +205,7 @@ endif()
 
 # ---- cross-DSP sync-output slots (SYNC-SLOTS.md, D-048): synthetic modules with N sync outputs -------------
 # Default model f13e583 (28 / 156 slots); driver739 = every case under the 739a2a6 model (12 / 236).
-foreach(_c IN ITEMS capacity full local shared dsp5 cli driver739)
+foreach(_c IN ITEMS capacity full local shared dsp5 cli driver739 bus)
   add_test(NAME module.syncslots.${_c}
            COMMAND ${_mod_py} ${_mod_dir}/tests/test_sync_slots.py ${_c} --work ${_mod_out}/t_syncslots.${_c})
 endforeach()
@@ -215,4 +215,9 @@ add_test(NAME module.syncslots.fork
 add_test(NAME module.syncslots.fork_old
          COMMAND ${_mod_py} ${_mod_dir}/tests/test_sync_slots.py fork --work ${_mod_out}/t_syncslots.fork_old
                  --sndpulsar "${LAB_SNDPULSAR_FORK_DIR_OLD}" --pin 6a1f116)
-set_tests_properties(module.syncslots.fork module.syncslots.fork_old PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+# the daemon's own bus check (f13e583 pulsard.py, read and run by upstream_harness.py bus) against the model
+add_test(NAME module.syncslots.fork_bus
+         COMMAND ${_mod_py} ${_mod_dir}/tests/test_sync_slots.py fork_bus --work ${_mod_out}/t_syncslots.fork_bus
+                 --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin f13e583)
+set_tests_properties(module.syncslots.fork module.syncslots.fork_old module.syncslots.fork_bus
+                     PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)

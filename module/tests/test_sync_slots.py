@@ -225,8 +225,69 @@ def t_fork(a):
     return 0
 
 
+def t_bus(a):
+    """f13e583 daemon bus check (pulsard.py:353-366) in reimpl_check / link_image --rate --pc-window --used."""
+    check([R.bus_words(r) for r in (32000, 44100, 48000, 96000)] == [793, 536, 481, 168], "bus_words Pulsar II")
+    check(R.bus_words(44100, 14) == 472 and R.bus_words(48000, 14) == 417 and R.bus_words(96000, 14) == 104,
+          "bus_words SCOPE (14 DSPs), as the fork's test_sync_slots.py")
+    check(R.PC_WINDOW == {"stereo": 2, "bridge16": 18, "bridge64": 66, "glide": 74}, "pc_window presets")
+    # default 44.1 kHz, 64 bridge channels: 469 > 296 block slots, the blocks are the limit
+    check([R.slot_limit(d) for d in range(6)] == [28] * 5 + [156], "44.1 kHz: blocks are the limit")
+    check(R.slot_limit(5, rate=96000) == 101 and R.slot_limit(3, rate=96000) == 28, "96 kHz: DSP 5 bus-limited to 101")
+    check(R.slot_limit(5, rate=96000, pc_window=74) == 93 and R.slot_limit(3, rate=96000, used=100) == 1
+          and R.slot_limit(3, rate=96000, used=101) == 0, "96 kHz with glide lines / used slots")
+    check(R.slot_limit(5, "739a2a6", rate=96000) == 236, "739a2a6: no bus check")
+    m = make_module(a.work, 160)
+    img = R.link_image(m, dsp=5, shared=list(range(101)), rate=96000)
+    check(img["outputs"]["_out100"] == f"0x{slot(5, 100):04x}", "101 slots on DSP 5 at 96 kHz")
+    e = reject(lambda: R.link_image(m, dsp=5, shared=list(range(102)), rate=96000))
+    check("bus between the DSPs is full at 96000 Hz" in e and "room for 101" in e, f"102 at 96 kHz: {e!r}")
+    e = reject(lambda: R.link_image(m, dsp=3, shared=list(range(29)), rate=96000))
+    check("sync block full" in e, f"DSP 3 at 96 kHz: the block, not the bus: {e!r}")
+    e = reject(lambda: R.link_image(m, dsp=3, shared=list(range(29)), rate=96000, used=110))
+    check("bus between" in e and "room for 0" in e, f"used 110 at 96 kHz: {e!r}")
+    check(R.link_image(m, dsp=5, shared=list(range(102)), rate=96000, driver="739a2a6")["outputs"]["_out101"]
+          == f"0x{slot(5, 101, '739a2a6'):04x}", "739a2a6 ignores the bus")
+    check(R.link_image(m, dsp=5, shared=list(range(156))) == R.link_image(m, dsp=5, shared=list(range(156)), rate=44100,
+                                                                     pc_window=66, used=0), "defaults")
+    for bad in (dict(rate=22050), dict(pc_window=1), dict(used=-1)):
+        check("out of range" in reject(lambda: R.link_image(m, dsp=3, shared=[], **bad)), f"{bad} refused")
+    r = run_li([m, "--dsp", "5", "--shared-outputs", ",".join(map(str, range(102))), "--rate", "96000"])
+    check(r.returncode == 1 and "bus between" in r.stderr, f"cli --rate 96000: rc {r.returncode}")
+    r = run_li([m, "--dsp", "5", "--shared-outputs", ",".join(map(str, range(93))), "--rate", "96000", "--pc-window", "glide"])
+    check(r.returncode == 0, f"cli --pc-window glide, 93: rc {r.returncode} {r.stderr[-200:]}")
+    r = run_li([m, "--dsp", "5", "--shared-outputs", ",".join(map(str, range(94))), "--rate", "96000", "--pc-window", "74"])
+    check(r.returncode == 1 and "room for 93" in r.stderr, f"cli --pc-window 74, 94: rc {r.returncode}")
+    r = run_li([m, "--dsp", "3", "--shared-outputs", "0", "--rate", "22050"])
+    check(r.returncode == 2, f"cli --rate 22050: rc {r.returncode}")
+
+
+def t_fork_bus(a):
+    """The fork's own daemon code (pulsard.py Graph bus methods, run by upstream_harness.py bus) == the model."""
+    if not a.sndpulsar:
+        print("SKIP: no fork checkout (LAB_SNDPULSAR_FORK_DIR)")
+        return 77
+    m = make_module(a.work, 160)
+    cmd = [sys.executable, "-I", "-B", os.path.join(MOD, "loader", "upstream_harness.py"), f"--sndpulsar={a.sndpulsar}",
+           f"--pin={a.pin}", "bus", m, os.path.join(a.work, "bus")]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode == 77:
+        print(r.stderr.strip())
+        return 77
+    check(r.returncode == 0, f"harness bus rc {r.returncode}: {r.stdout[-1500:]} {r.stderr[-800:]}")
+    if r.returncode == 0:
+        rep = json.loads(r.stdout)
+        kinds = {c["fork"][1] for c in rep["cases"]}
+        check(len(rep["cases"]) == 96 and kinds == {"bus", "block"}, f"cases {len(rep['cases'])}, kinds {kinds}")
+        check(all(c["take_back_tried"] == 1 for c in rep["cases"]),
+              "the daemon tries once to take an idle slot back, at the refused slot (bus or block)")
+        nb = sum(c["fork"][1] == "bus" for c in rep["cases"])
+        print(f"fork_bus: {len(rep['cases'])} cases agree ({nb} bus refusals)")
+    return 0
+
+
 CASES = {"capacity": t_capacity, "full": t_full, "local": t_local, "shared": t_shared, "dsp5": t_dsp5,
-         "cli": t_cli, "driver739": t_driver739, "fork": t_fork}
+         "cli": t_cli, "driver739": t_driver739, "fork": t_fork, "bus": t_bus, "fork_bus": t_fork_bus}
 
 
 def main() -> int:
