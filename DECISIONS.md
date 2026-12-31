@@ -1073,3 +1073,11 @@ order:
    V15's switch-back.
 3. A numbered release for their build pipeline. The owner decided (2026-12-31): tag `v0.1.0` on main after round 8
    confirms the RND32 switch on the card.
+
+**Quantizer files (owner, 2026-12-31).** Accept the VCV developer's quantizer.c, .abi, .dsp and own_check.py into the
+record:
+- They are kept outside the public repository, under sharc-lab-external/vcv/, as untrusted third-party data
+  unpacked into a new directory.
+- The record holds their sha256 and the check results only.
+- They go into the public repository only if their author grants a licence compatible with REUSE.toml.
+- own_check.py is read, not run; any check of ours is run with python3 -I on a copy.
