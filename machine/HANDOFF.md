@@ -2238,7 +2238,7 @@ Observations only, each with a minimal example in NOTES_V7.md:
 
 - **Debug** (`LAB_JOBS=24 bash scripts/test.sh`): exit 0, no warnings (-Werror). 749 tests, 0 failed (303 s).
   The skips are the environment-dependent studio_kit ones, none from machine/.
-- **Release** (-O3, clean tree /tmp/claude-1000/s/467824994861/scratchpad/mach17, g++-13 verified in
+- **Release** (-O3, clean scratch tree outside the checkout, g++-13 verified in
   CMakeCache): 749 tests, 0 failed, 0 warnings.
 - **machine.v17.mode1, seed 21065, 200000:** float ok 176849, error 23151. RND32 changed the result in 79560.
 - **machine.v17.v16_equiv, seed 21065, 300000:** ok 197569, error 102429, RND32 = 1 54004, runs 74814
