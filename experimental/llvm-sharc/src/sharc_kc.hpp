@@ -30,7 +30,9 @@ namespace sharc {
 // address, indexed through getelementptr) and circular state buffers (L words
 // at base B plus one state word holding the saved index pointer, accessed only
 // through the __sharc_circ_* builtins).
-enum class SlotKind { sync_in, sync_out, state, param, param_array, state_array, circ };
+// IR-SUBSET-V17.md: async_in is one word written by the host or another
+// module at any time (module/ASYNC-PADS.md); read with Type 14 only, at most once per sample.
+enum class SlotKind { sync_in, sync_out, state, param, param_array, state_array, circ, async_in };
 enum class Scalar { f32, i32 };
 
 struct Slot {
@@ -41,6 +43,7 @@ struct Slot {
   std::uint32_t addr = 0;  // DM word address (sync: first word of the pair; array/circ: element 0 = B)
   std::uint32_t len = 1;   // array: N words; circ: L words; otherwise 1
   std::uint32_t ptr = 0;   // circ: DM address of the saved index pointer word
+  bool midi = false;       // async_in midi: an i32 word (pad type nibble 0xE, IR-SUBSET-V17.md §1)
 };
 bool is_array(SlotKind k);  // param_array, state_array
 
@@ -447,6 +450,10 @@ bool settling_safe(const MInst& m);
 std::optional<std::string> mode1_rule_violation(const std::vector<MInst>& code, const std::vector<MachineFunction>& funcs);
 // True if the code has a contract v0.17 form (needs lab-asm --contract 17).
 bool uses_v17(const MachineKernel& mk);
+// IR-SUBSET-V17.md §2: every async_in word is accessed by at most one
+// instruction, an unconditional Type 14 load outside DO loops; otherwise the
+// first violation. A violation of compiled code is an internal error.
+std::optional<std::string> async_rule_violation(const std::vector<MInst>& code, const Abi& abi);
 
 // IR-SUBSET-V14.md §3: the SZ rule on scheduled code. Every IF SZ / IF NOT SZ
 // instruction (or folded compute) must be preceded by a BTST with only SZ

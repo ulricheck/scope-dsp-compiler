@@ -3203,10 +3203,36 @@ std::optional<MachineKernel> compile(const CheckedKernel& k, std::vector<Diagnos
         return std::nullopt;
       }
     }
+    if (auto v = async_rule_violation(code, k.abi)) {  // IR-SUBSET-V17.md §2
+      diags.push_back({"error: internal: the async_in rule is broken: " + *v + " (IR-SUBSET-V17.md §2)"});
+      return std::nullopt;
+    }
     mk.code = std::move(code);
     return mk;
   }
   diags.push_back({"error: " + last_err});
+  return std::nullopt;
+}
+
+std::optional<std::string> async_rule_violation(const std::vector<MInst>& code, const Abi& abi) {
+  for (const Slot& s : abi.slots) {
+    if (s.kind != SlotKind::async_in) continue;
+    unsigned loads = 0;
+    int depth = 0;
+    for (std::size_t i = 0; i < code.size(); ++i) {
+      const MInst& m = code[i];
+      if (m.op == MOp::do_loop) ++depth;
+      if (m.op == MOp::loop_end) --depth;
+      const bool addr = m.op == MOp::load_abs || m.op == MOp::load_sync || m.op == MOp::store_abs ||
+                        m.op == MOp::store_sync || m.op == MOp::dag_load || m.op == MOp::dag_store;
+      if (!addr || m.imm != s.addr) continue;
+      const std::string at = "instruction " + std::to_string(i) + ": async_in '" + s.name + "' ";
+      if (m.op != MOp::load_abs) return at + "is accessed by another form than a Type 14 load";
+      if (m.cond != Cond::always) return at + "is loaded under a condition";
+      if (depth > 0) return at + "is loaded inside a DO loop (more than once per sample)";
+      if (++loads > 1) return at + "is loaded a second time (one load per sample)";
+    }
+  }
   return std::nullopt;
 }
 
@@ -3467,7 +3493,7 @@ std::string emit_asm(const CheckedKernel& k, const MachineKernel& mk) {
     << " * Slots (research/llvm/MEMORY-MODEL.md):\n";
   for (auto& s : k.abi.slots) {
     const bool pair = s.kind == SlotKind::sync_in || s.kind == SlotKind::sync_out;
-    o << " *   arg " << s.arg << "  " << s.name << "  " << kind_name(s.kind) << "  " << scalar_name(s.type) << "  DM "
+    o << " *   arg " << s.arg << "  " << s.name << "  " << kind_name(s.kind) << "  " << (s.midi ? "midi" : scalar_name(s.type)) << "  DM "
       << hexaddr(s.addr);
     if (is_array(s.kind))
       o << ".." << hexaddr(s.addr + s.len - 1) << " (" << s.len << " words)\n";
@@ -3475,7 +3501,10 @@ std::string emit_asm(const CheckedKernel& k, const MachineKernel& mk) {
       o << ".." << hexaddr(s.addr + s.len - 1) << " (circular, L = " << s.len << "; saved index pointer at DM "
         << hexaddr(s.ptr) << ", B <= p < B + L)\n";
     else
-      o << (pair ? " (+I7, double-buffered pair)" : " (single word)") << "\n";
+      o << (pair ? " (+I7, double-buffered pair)"
+                 : s.kind == SlotKind::async_in ? " (single word, async: loaded once per sample, IR-SUBSET-V17.md)"
+                                                : " (single word)")
+        << "\n";
   }
   if (mk.spills || mk.reloads || mk.remats) {
     o << " * Spill area (experimental/llvm-sharc/IR-SUBSET-V13.md section 2): DM " << hexaddr(k.abi.spill_addr) << ".."
@@ -3510,6 +3539,7 @@ ModuleLayout module_layout(const Abi& abi) {
     switch (s.kind) {
       case SlotKind::sync_in:
       case SlotKind::param:
+      case SlotKind::async_in:  // IR-SUBSET-V17.md §3: an async input pad, numbered with the other inputs
         l.pad_of[s.arg] = static_cast<int>(l.pads.size());
         l.pads.push_back(s.arg);
         break;
@@ -3558,7 +3588,7 @@ std::optional<ModuleOperand> module_operand(const Abi& abi, const ModuleLayout& 
     o.arg = s.arg;
     if (lay.pad_of[s.arg] >= 0 && a == s.addr) {
       o.text = "input" + std::to_string(lay.pad_of[s.arg]);
-      o.pair = true;  // a param is a sync input pad (HYP-P1)
+      o.pair = s.kind != SlotKind::async_in;  // a param is a sync input pad (HYP-P1); async_in is one word
       return o;
     }
     if (lay.out_of[s.arg] >= 0 && a == s.addr) {
@@ -3631,6 +3661,10 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
       mc.routes[static_cast<std::size_t>(&m - mk.code.data())] = r;
       routed_args.insert(op->arg);
       used.insert("_priv");
+    } else if (op->kind == SlotKind::async_in && m.op != MOp::load_abs) {
+      why = "`" + text + "`: async_in '" + abi.slots[op->arg].name + "' is read only as Type 14 Rn = DM(input<i>) " +
+            "(IR-SUBSET-V17.md §3)";
+      return std::nullopt;
     } else if (op->kind == SlotKind::param && m.op != MOp::load_abs) {
       why = "`" + text + "`: param '" + abi.slots[op->arg].name + "' is a sync input pad (HYP-P1) and must be read as " +
             "Type 15 with I7, but it is not a load";
@@ -3731,7 +3765,10 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
     if (lay.pad_of[s.arg] >= 0) {
       sym = "input" + std::to_string(lay.pad_of[s.arg]);
       what = "pad " + std::to_string(lay.pad_of[s.arg]) +
-             (s.kind == SlotKind::param ? "  (HYP-P1: a scalar param is a sync input pad)" : "");
+             (s.kind == SlotKind::param ? "  (HYP-P1: a scalar param is a sync input pad)"
+              : s.kind == SlotKind::async_in
+                  ? "  (async input pad: one word, read once per sample as Type 14 DM(input<i>), no I7; IR-SUBSET-V17.md)"
+                  : "");
     } else if (lay.out_of[s.arg] >= 0) {
       sym = "_out" + std::to_string(lay.out_of[s.arg]);
       what = "output " + std::to_string(lay.out_of[s.arg]);
@@ -3743,7 +3780,7 @@ std::optional<std::string> emit_module_asm(const CheckedKernel& k, const Machine
       if (s.kind == SlotKind::circ)
         what += "  (L = " + std::to_string(s.len) + " buffer words, index pointer word " + priv_text(off + s.len) + ")";
     }
-    o << " *   " << sym << "  arg " << s.arg << "  " << s.name << "  " << kind_name(s.kind) << "  " << scalar_name(s.type)
+    o << " *   " << sym << "  arg " << s.arg << "  " << s.name << "  " << kind_name(s.kind) << "  " << (s.midi ? "midi" : scalar_name(s.type))
       << "  " << what << "\n";
   }
   // private words: the whole private region, the scratch words included (G4-A4 coordinator note).

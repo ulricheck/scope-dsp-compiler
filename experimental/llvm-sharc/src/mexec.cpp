@@ -94,6 +94,10 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
     }
     if (s.kind != SlotKind::sync_out) dm[s.addr + (pair ? i7 : 0u)] = slot_words[fo];
   }
+  // IR-SUBSET-V17.md §2: loads of each async_in word in this sample (at most one).
+  std::map<std::uint32_t, unsigned> async_loads;
+  for (const Slot& s : k.abi.slots)
+    if (s.kind == SlotKind::async_in) async_loads[s.addr] = 0;
   // Contract v0.9 DAG1 registers (DOMAIN_V9 §2): no reset values, so every
   // register is undefined until written, except the sync ABI's I7 and L7.
   std::uint32_t I[8] = {}, M[8] = {}, L[8] = {}, B[8] = {};  // DAG1
@@ -408,6 +412,10 @@ ExecResult machine_execute(const CheckedKernel& k, const MachineKernel& mk, std:
       case MOp::load_sync:
       case MOp::load_abs: {
         const std::uint32_t a = m.imm + (m.op == MOp::load_sync ? i7 : 0u);
+        if (auto q = async_loads.find(m.imm); q != async_loads.end()) {
+          if (m.op != MOp::load_abs) bad("an async_in word is read with I7 (IR-SUBSET-V17.md §2)");
+          if (++q->second > 1) bad("an async_in word is loaded twice in one sample (IR-SUBSET-V17.md §2)");
+        }
         auto d = dm.find(a);
         if (d == dm.end()) { bad("read of unwritten DM word"); break; }
         r[m.d] = d->second;

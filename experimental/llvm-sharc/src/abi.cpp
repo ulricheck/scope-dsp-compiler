@@ -16,6 +16,7 @@ const char* kind_name(SlotKind k) {
     case SlotKind::param_array: return "param_array";
     case SlotKind::state_array: return "state_array";
     case SlotKind::circ: return "circ";
+    case SlotKind::async_in: return "async_in";
   }
   return "?";
 }
@@ -122,10 +123,17 @@ bool parse_abi(const std::string& text, Abi& out, std::string& err) {
       else if (f[3] == "param_array") s.kind = SlotKind::param_array;
       else if (f[3] == "state_array") s.kind = SlotKind::state_array;
       else if (f[3] == "circ") s.kind = SlotKind::circ;
-      else return bad("unknown slot kind '" + f[3] + "' (sync_in, sync_out, state, param, param_array, state_array, circ)");
+      else if (f[3] == "async_in") s.kind = SlotKind::async_in;
+      else if (f[3] == "async_out")
+        return bad("slot kind 'async_out' is not supported yet (phase 2: an async output needs a seg_asyn part, "
+                   "module/ASYNC-PADS.md §6.6; IR-SUBSET-V17.md §3)");
+      else return bad("unknown slot kind '" + f[3] + "' (sync_in, sync_out, state, param, param_array, state_array, circ, "
+                      "async_in)");
       if (f[4] == "f32") s.type = Scalar::f32;
       else if (f[4] == "i32") s.type = Scalar::i32;
-      else return bad("unknown scalar type '" + f[4] + "' (f32, i32)");
+      else if (f[4] == "midi" && s.kind == SlotKind::async_in) { s.type = Scalar::i32; s.midi = true; }
+      else if (f[4] == "midi") return bad("type 'midi' is only an async_in type (IR-SUBSET-V17.md §1)");
+      else return bad("unknown scalar type '" + f[4] + "' (f32, i32" + (s.kind == SlotKind::async_in ? ", midi" : "") + ")");
       if (!parse_u32(f[5], addr)) return bad("bad DM address");
       s.addr = addr;
       if (arr) {

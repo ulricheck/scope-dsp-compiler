@@ -455,3 +455,28 @@ if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
 else()
   message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v16.emulator/module not built")
 endif()
+# (g8) IR-SUBSET-V17.md (async_in, phase 1): the kernels of async/ (MIDI-clock
+# divider, async float control). golden (IR interpreter == native C ==
+# lane-local executor, one Type 14 load per async_in, goldens
+# expected/v17/), negative, and with the lanes' libraries the real lab::v17
+# decoder and machine (mid-sample writes of the async word, asm21k words of
+# expected/v17/asm21k_words.tsv == lab-asm --contract 17 words) and the
+# --module texts on lab::v17 (with the `param` contrast of HYP-A1).
+add_library(llvm_sharc_hostkernels17 STATIC tests/host_kernels17.cpp)
+target_include_directories(llvm_sharc_hostkernels17 PRIVATE kernels)
+target_compile_options(llvm_sharc_hostkernels17 PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_features(llvm_sharc_hostkernels17 PRIVATE cxx_std_20)
+add_executable(llvm_sharc_v17_test tests/v17.cpp)
+target_link_libraries(llvm_sharc_v17_test PRIVATE llvm_sharc_core llvm_sharc_hostkernels17)
+target_compile_options(llvm_sharc_v17_test PRIVATE ${LLVM_SHARC_WARNINGS} ${LLVM_SHARC_FP})
+target_compile_definitions(llvm_sharc_v17_test PRIVATE LS_DIR="${LS_DIR}")
+add_test(NAME llvm_sharc.v17.golden COMMAND llvm_sharc_v17_test golden 21065 64)
+add_test(NAME llvm_sharc.v17.negative COMMAND llvm_sharc_v17_test negative 0 0)
+if(TARGET lab_machine AND TARGET lab_decoder AND TARGET lab_assembler)
+  target_link_libraries(llvm_sharc_v17_test PRIVATE lab_machine lab_decoder lab_assembler lab_contract)
+  target_compile_definitions(llvm_sharc_v17_test PRIVATE LS_V17_EMULATOR=1)
+  add_test(NAME llvm_sharc.v17.emulator COMMAND llvm_sharc_v17_test emulator 21065 24)
+  add_test(NAME llvm_sharc.v17.module COMMAND llvm_sharc_v17_test module 21065 32)
+else()
+  message(STATUS "llvm-sharc: lab_machine/lab_decoder/lab_assembler not present; llvm_sharc.v17.emulator/module not built")
+endif()
