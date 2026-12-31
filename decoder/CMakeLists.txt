@@ -146,3 +146,16 @@ foreach(mode valid invalid sweep v13_equiv)
   add_test(NAME decoder.v16.${mode}
            COMMAND decoder_v16_test ${mode} "${LAB_DECODER_CASES_V16}" "${CMAKE_CURRENT_SOURCE_DIR}")
 endforeach()
+
+# G3m: contract v0.17 decoder (lab::v17::decode, D-053): lab::v16::decode plus MODE1 = DM(<addr32>) (Type 14)
+# and BIT SET / CLR MODE1 (Type 18). cases_v17.tsv holds the new rows; the asm21k fixtures are cross-checked.
+target_sources(lab_decoder PRIVATE src/decode_v17.cpp)
+add_executable(decoder_v17_test tests/decoder_v17_test.cpp)
+target_link_libraries(decoder_v17_test PRIVATE lab_decoder)
+target_compile_options(decoder_v17_test PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+set(LAB_DECODER_CASES_V17 "${CMAKE_CURRENT_SOURCE_DIR}/cases_v17.tsv")
+foreach(mode valid invalid sweep v16_equiv manual fixtures)
+  add_test(NAME decoder.v17.${mode}
+           COMMAND decoder_v17_test ${mode} "${LAB_DECODER_CASES_V17}" "${CMAKE_CURRENT_SOURCE_DIR}"
+                   "${PROJECT_SOURCE_DIR}/research/g21k/fixtures")
+endforeach()

@@ -1263,3 +1263,69 @@ None. No root change needed. No ambiguous ISA semantics.
 
 - g21k lane: compare asm21k words for `IF SZ` / `IF NOT SZ` in each of Types 2, 3, 6, 8, 9 and 11 with the FIELDS_V16 worked words (C1-D2). Examples: `IF NOT SZ R3=FEXT R1 BY 8:4;` → `023008100831`, `IF SZ RTS, ELSE R0=LSHIFT R1 BY R15;` → `0a100220001f`.
 - Machine lane: `lab::v16::decode` is now available. Execution reads sz only when `unknown.sz` is false (DOMAIN_V16 §2/§3).
+
+---
+
+# Decoder lane handoff (G3m, contract v0.17, D-053)
+
+- **Base commit:** `git merge --ff-only main` fast-forwarded `lab/decoder` to main `af5c506` (contract v0.17). No merge commit.
+- Only `decoder/` changed. The v0.1-v0.16 decoders, TSVs and tests are unchanged.
+- **Sources (DOC), page numbers only:** TR p. A-63 (Type 14), pp. A-71 / A-72 (Type 18; figure checked on a page render), Table A-5 p. A-19 (BOP), p. A-22 (SREG), pp. A-20 / A-21 (DMD, G), Table A-7 p. A-25, Table A-9 p. A-26; UM pp. 2-11, 3-46, 9-95 (examples, MODE1 bit numbers). Details in `decoder/FIELDS_V17.md`.
+- **asm21k cross-check (TEST, existing g21k fixtures, not our encoder):** `BIT SET MODE1 0x1000;` = `140b00001000`, `BIT CLR MODE1 0x1000;` = `142b00001000` (asm21k_words.tsv, f10_misc.asm), `MODE1=DM(0xC106);` = `107b0000c106` (v11_mode1_words.tsv). The words composed from the TR layouts are identical. The neighbouring asm21k words for TGL ASTAT / TST ASTAT / XOR STKY confirm BOP 010 / 100 / 101 at 39-37 and SREG = the Table A-9 row in column 0111.
+- **MODE1 SREG code:** 1011 (0xB). TR p. A-22 defines SREG as 0-15 referring to the universal register codes; Table A-9 (p. A-26) puts all system registers in column 0111, MODE1 at row 1011. asm21k agrees. The table and asm21k do not disagree, so nothing was escalated.
+
+## Rule
+
+1. `lab::v16::decode(w)`; any result but `unsupported` is returned converted (Op index 1:1, Cond / Dag / Error same types).
+2. 47-42 = 000100 (T14), G = 0, D = 0, UREG 0x7B → `mode1_load_abs`, imm = ADDR.
+3. 47-40 = 00010100 (T18), bit 36 = 0, SREG 1011, BOP 000 → `bit_set_mode1` / 001 → `bit_clr_mode1`, imm = DATA.
+4. Everything else `unsupported`: TGL / TST / XOR / undefined BOPs, other SREGs, bit 36 = 1, G = 1, MODE1 loads in Types 3 / 5 / 15 / 17, other system-register loads. The DOMAIN_V17 §2 value rule and §3 settling rule are left to execution.
+
+## Paths changed
+
+- `decoder/src/decode_v17.cpp`: `lab::v17::decode`
+- `decoder/cases_v17.tsv`: 75 rows: 19 ok (8 set, 5 clr, 6 load), 50 unsupported, 6 bad_word (cases_v16 layout)
+- `decoder/FIELDS_V17.md`: citations, SREG derivation, forms, worked words, rule
+- `decoder/tests/decoder_v17_test.cpp`: six modes (below)
+- `decoder/CMakeLists.txt`: the source, the executable and 6 CTest entries
+- `decoder/HANDOFF.md`
+
+No new dependencies. The TSV composer was scratch-only.
+
+## Tests (CTest names)
+
+`decoder.v17.valid`, `decoder.v17.invalid`, `decoder.v17.sweep`, `decoder.v17.v16_equiv`, `decoder.v17.manual`, `decoder.v17.fixtures`.
+
+## Commands and results (GCC 13.3, 2026-12-31)
+
+    LAB_JOBS=24 bash scripts/test.sh     # Debug: exit 0; 749 tests, 0 failed, 41 env-gated skips (studio_kit rehearsals,
+                                         # module upstream/fork/rack, research.g21k.*.fixture)
+    CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 cmake -S . -B <scratch>/dec17/rel -DCMAKE_BUILD_TYPE=Release
+    cmake --build <scratch>/dec17/rel --parallel 24   # every target, 0 warnings
+    ctest --test-dir <scratch>/dec17/rel -R '^decoder\.'   # 51/51 passed
+
+- **valid:** 21,170 checks. Every cases_v17 row against the row and the mask/value oracle; at least 5 ok rows per op; every word of the 13 earlier decoder tables decodes exactly as under v16.
+- **invalid:** 138,552 checks. Bits 48-63 on every ok row; all BOP × bit 36 × SREG on Type 18 and all G × D × UREG on Type 14, each with a 76-value DATA pool (seed 170531); the asm21k MODE1 loads in Types 3 / 15 and a Type 17 MODE1 load.
+- **sweep:** 6,348,143 checks. All 65,536 values of bits 47-32 × 48 DATA values; single and random double flips of every seed word; 2 M random words, half forced onto the three patterns (seed 170532). It also proves that v16 rejects every pattern word.
+- **v16_equiv:** 9,371,175 words (fixture words, their 64 single-bit flips, 8 M random words, seed 170533). Where v16 gives ok or bad_word, v17 is identical (247,472 v16-ok words). Elsewhere v17 gives unsupported or one of the three ops on its pattern (1,763 words).
+- **manual:** TR p. A-71 examples (`BIT SET MODE2 0x70`, `BIT TST ASTAT 0x2000`: unsupported); UM p. 2-11 `BIT SET MODE1 SRRFL` and UM p. 9-95 `bit set mode1 IRPTEN` (ok, imm = bit 10 / bit 12).
+- **fixtures:** 14,526 asm21k words from research/g21k/fixtures. Text `BIT SET|CLR MODE1 <n>;` and `MODE1 = DM(<n>);` must decode to the v0.17 op with imm = n (3 set, 3 clr, 2 load hits); every other word decodes as under v16.
+- **Mutation check (manual, scratch):** 9 of 10 killed (bit-36 check dropped, SREG 0xA, CLR = 010, G check dropped, imm 24 bits, set/clr swapped, bad_word path dropped, SREG read at 35-33, Type 14 path removed (build fails on the unused function)). Survivor: dropping the D = 0 check is equivalent, because v16 already accepts G = 0, D = 1, UREG 0x7B as `mode1_store_abs`.
+
+## Evidence
+
+- **DOC:** the pages above. **TEST:** the results above and the asm21k fixture agreement. No OBS for these encodings yet (round 8).
+
+## Uncertainty
+
+- The SREG-to-Table-A-9 mapping (column 0111 row) is not stated as a formula in the TR; it follows from SREG "0-15" plus Table A-9, and asm21k agrees for MODE1, MODE2 (UREG only), ASTAT and STKY.
+- Bit 36 in Type 18 is unlabelled in the figure; refusing a nonzero value is lab policy (D-004), not a hardware claim.
+
+## Blockers
+
+None. No root change needed.
+
+## Next check
+
+- g21k lane: when its v0.17 asm21k words land, `decoder.v17.fixtures` picks up any new fixture `.tsv` with `text` / `word` columns automatically; rerun it.
+- Machine lane: `lab::v17::decode` is available; the §2 value rule and §3 settling rule are execution checks.
