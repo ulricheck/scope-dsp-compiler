@@ -2,12 +2,61 @@
 
 - **Branch:** lab/assembler
 - **Worktree:** <projects>/sharc-lab-workers/assembler
-- **Base commit:** 4c7f2f2 (main, D-051, contract v0.16; `git merge --ff-only main` from 0b2ed4d) for the D-051
+- **Base commit:** af5c506 (main, D-053, contract v0.17; `git merge --ff-only main` from 5a31084) for the D-053
+  section; 4c7f2f2 (main, D-051, contract v0.16; `git merge --ff-only main` from 0b2ed4d) for the D-051
   section; 7b5583a (main, D-045, PROBE-EXT P1 extended; fast-forwarded from 4062c90) for the D-045
   section; 5627bc4 (main, contract v0.13, D-042; `git merge main` fast-forwarded from 76e2212) for the
   v0.13 section; a954055 (coord/t3r3, fast-forwarded for the probe-ext follow-up); the probe-ext
   section was on 27281e1 (main + PROBE-EXT.md, D-040), fast-forwarded from eabc907;
   the v0.11 section below was on 8801cce, earlier sections on 5d5b489
+
+## D-053 (contract v0.17): MODE1 = DM(<addr32>), BIT SET / CLR MODE1
+
+- **What changed:** `lab-asm --contract 17` (`Options::contract = 17`) accepts everything `--contract 16` does plus
+  `MODE1 = DM(<addr32>)` (Type 14 load, also `DM(sym [+|- k])` with an abs32 / lab.obj.v1 type 3 relocation),
+  `BIT SET MODE1 0x00010000` and `BIT CLR MODE1 0x00010000` (Type 18). New `encode(const lab::v17::Instruction&)`,
+  `op_name(lab::v17::Op)`, `op_from_name_v17`, `Item::ins17`; `--contract 17 --encode` takes the three op names.
+  Default and 13..16 output is unchanged, diagnostics included.
+- **Words (DOC: TR p. A-63 Type 14, p. A-72 Type 18, p. A-19 BOP, pp. A-24..A-26 SREG/UREG):**
+  `MODE1 = DM(0xC000);` 107b0000c000, `BIT SET MODE1 0x00010000;` 140b00010000, `BIT CLR MODE1 0x00010000;`
+  142b00010000. Type 18: BOP 39-37, bit 36 blank (0) in the page render, SREG 35-32 = 1011 (MODE1's row in column
+  0111 of Table A-9). TEST: the existing asm21k fixture rows `BIT SET MODE1 0x1000;` 140b00001000 and `BIT CLR MODE1
+  0x1000;` 142b00001000 (research/g21k/fixtures/asm21k_words.tsv, f10_misc.asm) equal encode(v17) for mask 0x1000.
+  The Type 14 load has no asm21k row yet; it differs from the asm21k-checked v0.11 store only in D (bit 40).
+- **Decisions (please confirm):**
+  - **Masks other than 0x00010000: lab-asm --contract 17 refuses them** (DOMAIN_V17 s.2 diagnostic). The encoder
+    accepts every mask (encodable; the domain is the machine's check), so such words are still available through
+    `--contract 17 --encode`. Refuse rather than warn: lab-asm has no warning channel, and every other
+    out-of-contract form is an error.
+  - TGL / TST / XOR, other SREGs, `IF c` on either form, MODE1 loads in Types 3 / 4 / 5 / 15 / 17 and PM, parallel
+    clauses: refused at 17 with v0.17 diagnostics.
+  - **Placement:** `assemble()` at 17 refuses a v0.17 form in delay slot 1 or 2 of a `(DB)` branch and at the end
+    address of a DO loop (Type 12 label or (PC, n), Type 13), when both are in the same source. `assemble_statement`,
+    slots reached from outside the source and loop ends outside it are left to the machine (unsupported).
+  - The DOMAIN_V17 s.3 settling rule and the MODE1 load value rule are not checked by lab-asm (execution-dependent;
+    machine).
+- **Paths changed** (assembler/ only): `include/lab_assembler/{encode,assemble}.hpp`, `src/{encode,assemble,main}.cpp`,
+  new `tests/v17.cpp`, `tests/v17.py`, `V17_MODE1_WORDS.tsv`, `CMakeLists.txt`, `tests/v16.cpp` and `tests/v16.py`
+  (the "bad contract value" checks used 17, now 18), `ENCODING.md` (section "Contract v0.17"), `README.md`, this file.
+- **Tests:** `assembler.v17.words` (129 checks: table = TR fields = lab-asm = encode(ins17), negatives with their
+  diagnostics, the refused masks encodable, the three words above literally, names), `assembler.v17.refuse` (4662:
+  every row refused at default / 13..16 / --probe-ext with the unchanged diagnostic; 2000 seeded masks refused in text
+  and encodable; malformed forms; 11 placement refusals and 5 accepted placements; encoder bad_cond / bad_cop /
+  bad_field / bad_op; contract values), `assembler.v17.roundtrip` (200067: 40000 seeded addresses text -> word -> TR
+  fields -> encode; masks through the encoder and back; symbolic and relocatable MODE1 load; 19 v0.16 statements equal
+  at 16 and 17; 40000 seeded encode(v17) == encode(v16), seed 1717), `assembler.v17.cli` (4 formats, the DOMAIN_V17
+  s.4 save / set / restore object with type 3 relocations, --extern, negatives, placements, 6 refusing option sets,
+  --encode, the asm21k BIT rows, usage), `assembler.v17.normal` (160 sources x 3 modes: --contract 17 == 16).
+- **Build/test:** `LAB_JOBS=24 bash scripts/test.sh` (GCC 13, Debug): 100% passed, 748/748 (0 failed; 41 skipped, none an assembler test: module fork/upstream checkouts and sharc_dis, studio_kit rehearsals and t3r6.guards, research.g21k probeext/probeextirq/v16sz fixtures). The five assembler.v17.* tests pass. Release (gcc-13,
+  `-DCMAKE_BUILD_TYPE=Release`, 24 jobs, every target, -Werror): 0 warnings, 0 errors; `ctest -R ^assembler\.` there
+  36/36.
+- **Evidence:** DOC (TR layouts and tables), TEST (asm21k Type 18 rows). Not OBS.
+- **Uncertainty:** the SREG reading (4-bit row of column 0111) is an inference from the TR text "0-15 (see Universal
+  Register Codes)"; the asm21k MODE1 rows confirm it for MODE1. No decoder-lane cross-check (lab::v17::decode was
+  being written in parallel; not used).
+- **Next check:** g21k lane: asm21k words for `MODE1 = DM(<addr32>)` and the RND32 BIT rows against
+  V17_MODE1_WORDS.tsv; decoder lane: lab::v17::decode of the table words; sharc-kc: emit the s.4 sequence and call
+  lab-asm with `--contract 17`.
 
 ## D-051 follow-up: Release build fix (lab-asm --encode)
 

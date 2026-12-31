@@ -767,6 +767,76 @@ std::optional<lab::v16::Cond> cond_from_name_v16(const std::string& name) {
   return static_cast<lab::v16::Cond>(static_cast<int>(*c));
 }
 
+// ------------------------------------------------------------------------------------------ v0.17
+// Contract v0.17 (DOMAIN_V17 s.1, D-053): lab::v17::Op = the v0.13 list followed by mode1_load_abs, bit_set_mode1,
+// bit_clr_mode1; Cond and Dag are lab::v16's.
+static_assert(std::is_same_v<lab::v17::Cond, lab::v16::Cond> && std::is_same_v<lab::v17::Dag, lab::v16::Dag>,
+              "v0.17 reuses the v0.16 Cond and Dag");
+static_assert(static_cast<int>(lab::v17::Op::do_until) == static_cast<int>(lab::v13::Op::do_until) &&
+                  static_cast<int>(lab::v17::Op::mode1_load_abs) == kV13OpCount &&
+                  static_cast<int>(lab::v17::Op::bit_set_mode1) == kV13OpCount + 1 &&
+                  static_cast<int>(lab::v17::Op::bit_clr_mode1) == kV13OpCount + 2,
+              "v0.17 Op extends v0.13 Op");
+namespace {
+constexpr int kV17OpCount = kV13OpCount + 3;
+constexpr std::array<const char*, 3> kV17OpNames = {"mode1_load_abs", "bit_set_mode1", "bit_clr_mode1"};
+// Type 18 (TR p. A-72): 47-45 = 000, 44-40 = 10100, BOP 39-37, bit 36 = 0 (blank in the layout), SREG 35-32,
+// DATA 31-0. BOP (TR p. A-19): 000 Set, 001 Clear. SREG (TR p. A-23 "0-15", codes on pp. A-24..A-26): the system
+// registers are column 0111 of Table A-9; the 4-bit SREG is the row, MODE1 = 1011.
+constexpr u64 kType18 = u64{0x14} << 40;
+constexpr u64 kBopSet = 0x0, kBopClr = 0x1;
+constexpr u64 kSregMode1 = 0xB;
+static_assert((kUregMode1 >> 4) == 0x7 && (kUregMode1 & 0xF) == kSregMode1, "MODE1: Table A-9 column 0111, row 1011");
+}  // namespace
+
+Encoded encode(const lab::v17::Instruction& v) {
+  using O17 = lab::v17::Op;
+  const int op = static_cast<int>(v.op);
+  if (op < 0 || op >= kV17OpCount) return fail(EncodeError::bad_op, "op value out of range");
+  if (op >= kV13OpCount) {
+    // The three v0.17 forms: imm only; cond = always, cop = nop, every other field at its default.
+    if (v.cond != lab::v17::Cond::always)
+      return fail(EncodeError::bad_cond, std::string(kV17OpNames[static_cast<std::size_t>(op - kV13OpCount)]) +
+                                             " has no condition field (Type 14 / Type 18; DOMAIN_V17 s.1)");
+    if (v.cop != O17::nop) return fail(EncodeError::bad_cop, "a v0.17 MODE1 write takes no compute");
+    lab::v17::Instruction d{};
+    d.op = v.op;
+    d.imm = v.imm;
+    if (!(v == d)) return fail(EncodeError::bad_field, "unused field not at its default (only imm is used)");
+    if (v.op == O17::mode1_load_abs) {
+      // Type 14, TR p. A-63: 47-45 = 000, 44-42 = 100, G 41 = 0 (DM), D 40 = 0 (read), UREG 39-32 = 0x7B, ADDR 31-0.
+      return ok((u64{0x4} << 42) | (kUregMode1 << 32) | u64{v.imm});
+    }
+    // The mask is not checked here: every 32-bit DATA is encodable. DOMAIN_V17 s.2 (mask == RND32) is the machine's
+    // check; lab-asm --contract 17 refuses other masks in text (assembler/ENCODING.md "Contract v0.17").
+    const u64 bop = v.op == O17::bit_set_mode1 ? kBopSet : kBopClr;
+    return ok(kType18 | (bop << 37) | (kSregMode1 << 32) | u64{v.imm});
+  }
+  // Every v0.16 form unchanged. A v0.17 op as a cop becomes a value outside lab::v13::Op (bad_cop there).
+  lab::v16::Instruction t{};
+  t.op = static_cast<lab::v16::Op>(op);
+  t.cond = v.cond;
+  t.rn = v.rn; t.rx = v.rx; t.ry = v.ry; t.ireg = v.ireg; t.imm = v.imm; t.delayed = v.delayed;
+  t.ra = v.ra; t.rs = v.rs; t.rxa = v.rxa; t.rya = v.rya;
+  const int cop = static_cast<int>(v.cop);
+  t.cop = static_cast<lab::v16::Op>((cop >= 0 && cop < kV13OpCount) ? cop : kV17OpCount + 64);
+  t.else_compute = v.else_compute; t.count = v.count; t.mreg = v.mreg; t.dag = v.dag;
+  return encode(t);
+}
+
+const char* op_name(lab::v17::Op op) {
+  const int v = static_cast<int>(op);
+  if (v >= kV13OpCount && v < kV17OpCount) return kV17OpNames[static_cast<std::size_t>(v - kV13OpCount)];
+  return op_name(static_cast<lab::v13::Op>(v));
+}
+std::optional<lab::v17::Op> op_from_name_v17(const std::string& name) {
+  for (std::size_t k = 0; k < kV17OpNames.size(); ++k)
+    if (name == kV17OpNames[k]) return static_cast<lab::v17::Op>(kV13OpCount + static_cast<int>(k));
+  const auto o = op_from_name_v13(name);
+  if (!o) return std::nullopt;
+  return static_cast<lab::v17::Op>(static_cast<int>(*o));
+}
+
 Encoded encode(const lab::v8::Instruction& v) {
   // Only op needs the v0.8 range: a cop value in the v0.9-only range is not a compute op, so the
   // v9 path rejects it exactly as an out-of-range cop (bad_cop).

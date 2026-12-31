@@ -1,0 +1,25 @@
+id	form	text	word
+t14_load_c000	mode1_load_abs	MODE1 = DM(0xC000);	107b0000c000
+t14_load_0	mode1_load_abs	MODE1 = DM(0x0);	107b00000000
+t14_load_max	mode1_load_abs	MODE1 = DM(0xFFFFFFFF);	107bffffffff
+t14_load_c106	mode1_load_abs	MODE1 = DM(0xC106);	107b0000c106
+t18_set_rnd32	bit_set_mode1	BIT SET MODE1 0x00010000;	140b00010000
+t18_clr_rnd32	bit_clr_mode1	BIT CLR MODE1 0x00010000;	142b00010000
+t18_set_dec	bit_set_mode1	BIT SET MODE1 65536;	140b00010000
+t18_clr_lower	bit_clr_mode1	bit clr mode1 0x10000;	142b00010000
+neg_mask_1000	bit_set_mode1	BIT SET MODE1 0x1000;	-
+neg_mask_0	bit_clr_mode1	BIT CLR MODE1 0x0;	-
+neg_mask_rnd_plus	bit_set_mode1	BIT SET MODE1 0x00010001;	-
+neg_tgl	-	BIT TGL MODE1 0x00010000;	-
+neg_tst	-	BIT TST MODE1 0x00010000;	-
+neg_xor	-	BIT XOR MODE1 0x00010000;	-
+neg_mode2	-	BIT SET MODE2 0x00010000;	-
+neg_astat	-	BIT CLR ASTAT 0x00010000;	-
+neg_if_bit	-	IF EQ BIT SET MODE1 0x00010000;	-
+neg_t15	-	MODE1 = DM(0x1, I0);	-
+neg_t3	-	MODE1 = DM(I0, M0);	-
+neg_pm	-	MODE1 = PM(0x100);	-
+neg_if_load	-	IF EQ MODE1 = DM(0xC000);	-
+neg_t17	-	MODE1 = 0x1234;	-
+neg_reg	-	MODE1 = R3;	-
+neg_par	-	MODE1 = DM(0xC000), R1 = R2 + R3;	-

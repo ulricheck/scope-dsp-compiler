@@ -366,6 +366,65 @@ Only P1 stays probe-only. Logical form (`Item::ins13`, contract_v13.hpp field us
   `IF NOT SZ R3=FEXT R1 BY 8:4;` -> 023008100831, DOC). The asm21k comparison is the g21k lane's (DOMAIN_V16
   s.2 cross-check, required before integration); not done by this lane.
 
+## Contract v0.17: MODE1 load and BIT SET / CLR MODE1 (D-053, include/lab/DOMAIN_V17.md s.1-2)
+
+- **Selection:** `Options::contract = 17` (lab-asm `--contract 17`). 17 accepts everything 16 does (same words, Item
+  views and diagnostics; `Item::ins17` added) plus the three forms below. Default (15) and 13..16 are unchanged: `BIT
+  ...` is refused with "BIT is outside the contract" and `MODE1 = ...` with the v0.11 load diagnostic, as before
+  (`assembler.v17.refuse`, `assembler.v17.cli`); every repository source gives byte-identical output at 16 and 17
+  (`assembler.v17.normal`). `lab-asm --contract 17 --encode` takes the op names `mode1_load_abs`, `bit_set_mode1`,
+  `bit_clr_mode1` (any 32-bit imm) and encodes through `encode(lab::v17::Instruction)`.
+- **Encodings (DOC; Type 18 also TEST against asm21k):**
+
+| op | text | TR type, page | bits |
+|---|---|---|---|
+| mode1_load_abs | `MODE1 = DM(<addr32>)` | Type 14, p. A-63 | 47-42 = `000 100`, G 41 = 0 (DM), D 40 = 0 (read), UREG 39-32 = 0x7B, ADDR 31-0 |
+| bit_set_mode1 | `BIT SET MODE1 0x00010000` | Type 18, p. A-72 (syntax A-71) | 47-40 = `000 10100`, BOP 39-37 = 000, 36 = 0 (blank), SREG 35-32 = 1011, DATA 31-0 |
+| bit_clr_mode1 | `BIT CLR MODE1 0x00010000` | Type 18, p. A-72 | as above, BOP = 001 |
+
+  - BOP codes: TR p. A-19 (000 Set, 001 Clear, 010 Toggle, 100 Test, 101 XOR).
+  - SREG: TR p. A-23 gives "0-15 (see Universal Register Codes on page A-24)"; the system registers (Table A-7,
+    p. A-25) all sit in column 0111 of Table A-9 (p. A-26), so the 4-bit SREG is the row; MODE1 is row 1011 =
+    0xB (UREG 0x7B, as in the v0.11 store). The page render shows bit 36 as an unlabelled blank cell; it is 0.
+  - The asm21k fixture rows `BIT SET MODE1 0x1000;` -> 140b00001000 and `BIT CLR MODE1 0x1000;` -> 142b00001000
+    (research/g21k/fixtures/asm21k_words.tsv, f10_misc.asm lines 14/15) equal `encode(bit_set_mode1 / bit_clr_mode1,
+    imm 0x1000)` (`assembler.v17.cli`): the Type 18 layout and the MODE1 SREG code agree with asm21k (TEST). No
+    asm21k row for the Type 14 MODE1 load exists in the fixtures yet; it differs from the v0.11 store (asm21k TEST)
+    only in D 40 (g21k lane, D-053).
+  - Words: `MODE1 = DM(0xC000);` 107b0000c000, `BIT SET MODE1 0x00010000;` 140b00010000, `BIT CLR MODE1
+    0x00010000;` 142b00010000 (assembler/V17_MODE1_WORDS.tsv, 8 accepted rows and 16 negative rows, rebuilt from the
+    TR fields in tests/v17.cpp).
+- **Masks (decision):** `encode(lab::v17::Instruction)` accepts every 32-bit mask, because every one is encodable
+  and the DOMAIN_V17 s.2 rule is a machine check (unsupported_state). **lab-asm --contract 17 refuses** a BIT mask
+  other than exactly 0x00010000 with "contract v0.17 lets a MODE1 write change only RND32, so the mask must be
+  0x10000 (DOMAIN_V17 s.2) ...". Refusing (not warning) because lab-asm has no warning channel, every other
+  out-of-contract form in lab-asm is an error, and a warning in a build log would let a word reach a kit that the
+  machine then refuses. Such a word is still available through `--contract 17 --encode` (probes, asm21k
+  comparisons). A mask may be written in hex or decimal; negative values, values above 0xFFFFFFFF and symbols are
+  refused (the Type 18 DATA field is not a lab.obj.v1 relocation field).
+- **Refused at 17 with a v0.17 diagnostic:** BIT TGL / TST / XOR; BIT on any other system register (MODE2, IRPTL,
+  IMASK, IMASKP, ASTAT, STKY, USTAT1, USTAT2) or a non-register; `IF c BIT ...` and `IF c MODE1 = DM(...)` (Types 14
+  and 18 have no COND field); MODE1 loads through Type 3 (`DM(Ia, Mb)`, `DM(Mb, Ia)`), Type 4 (`DM(Ia, <data6>)`),
+  Type 15 (`DM(<data32>, Ia)`), Type 17 (`MODE1 = <data>`), Type 5 (`MODE1 = Rn`, `MODE1 = USTAT1`) and PM; a
+  v0.17 form with a parallel clause.
+- **Symbolic address:** `MODE1 = DM(sym [+|- k])` is an abs32 fixup exactly like `DM(sym) = MODE1` (link value
+  with `--extern`, lab.obj.v1 type 3 relocation; tests: the DOMAIN_V17 s.4 save / set / restore sequence with an
+  `.EXTERN` save word).
+- **Placement (DOMAIN_V17 s.1):** `assemble()` at 17 refuses a v0.17 form (a) in delay slot 1 or 2 of any branch
+  with `(DB)` in the same source (JUMP / CALL absolute or (PC, n), RTS, conditional or not), and (b) at the end
+  address of a DO loop of the same source (`LCNTR = n|Rk, DO lbl|(PC, n) UNTIL LCE`, `DO lbl UNTIL c`; nested loops
+  each checked). The diagnostic names the branch or DO. Not detectable and left to the machine (unsupported):
+  `assemble_statement` (one statement), a slot or loop end reached from code outside the source, and a loop end
+  outside the source.
+- **Not checked by lab-asm:** the MODE1 effect-latency rule (DOMAIN_V17 s.3, the settling instruction after a MODE1
+  write must be settling-safe) and the value rule for `MODE1 = DM(...)` (the loaded word may differ from MODE1 only
+  in RND32): both depend on execution, the machine checks them (unsupported_state).
+- **Encoder:** `encode(const lab::v17::Instruction&)`: ops up to do_until = `encode(lab::v16)` (word, error and reason
+  identical; a v0.17 op as a cop is bad_cop). The three new ops use imm only: cond != always is bad_cond, cop != nop
+  bad_cop, any other non-default field bad_field.
+- **Item views:** `Item::ins17` = ins16 with the same values for every v0.16 form. For a v0.17 item it is the only
+  view; ins16 / ins13 / ins11 / ins10 / ins hold op 255 / 255 / 255 / 127 / 63. Probe-only items hold ins17.op = 255.
+
 ## Probe-only extension (`lab-asm --probe-ext`, D-040, include/lab/PROBE-EXT.md)
 
 *Contract v0.13 (section above) admits P2-P5 without the option; the rest of this section is the D-040 text,

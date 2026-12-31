@@ -177,3 +177,24 @@ foreach(_c IN ITEMS cli normal)
            COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/v16.py
                    ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> ${_c})
 endforeach()
+
+# Contract v0.17 (D-053, DOMAIN_V17 s.1-2): MODE1 = DM(<addr32>), BIT SET / CLR MODE1 with Options::contract = 17
+# (lab-asm --contract 17). words: V17_MODE1_WORDS.tsv against TR field builds, lab-asm and encode(lab::v17); refuse:
+# unchanged pre-v0.17 diagnostics below 17, DOMAIN_V17 s.2 masks, TGL/TST/XOR, other SREGs and MODE1 loads, delay
+# slots and DO loop ends, encoder field errors; roundtrip: seeded text -> word -> TR fields -> encode, 16 == 17 for
+# v0.16 statements, seeded encode(v17) == encode(v16); cli/normal: lab-asm formats, lab.obj.v1, --encode, the asm21k
+# BIT rows, and every repository source unchanged by --contract 16 and 17.
+add_executable(assembler_v17_test tests/v17.cpp)
+target_link_libraries(assembler_v17_test PRIVATE lab_assembler)
+set_target_properties(assembler_v17_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(assembler_v17_test PRIVATE ${LAB_ASM_WARNINGS})
+foreach(_c IN ITEMS words refuse)
+  add_test(NAME assembler.v17.${_c} COMMAND assembler_v17_test ${_c} ${CMAKE_CURRENT_SOURCE_DIR}/V17_MODE1_WORDS.tsv)
+endforeach()
+add_test(NAME assembler.v17.roundtrip
+         COMMAND assembler_v17_test roundtrip ${CMAKE_CURRENT_SOURCE_DIR}/V17_MODE1_WORDS.tsv 1717 40000)
+foreach(_c IN ITEMS cli normal)
+  add_test(NAME assembler.v17.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/v17.py
+                   ${PROJECT_SOURCE_DIR} $<TARGET_FILE:lab-asm> ${_c})
+endforeach()

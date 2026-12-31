@@ -109,7 +109,7 @@ def check_cli() -> None:
     if (e15.returncode != 1 or len(lines) != 5 or lines[4] != "0a0000000000" or
             any(ln != "error usage malformed fields" for ln in lines[:4])):
         fail(f"--encode without 16: exit {e15.returncode} {lines}")
-    for bad in (["--contract", "17"], ["--contract", "12"], ["--contract", "x"], ["--contract"]):
+    for bad in (["--contract", "18"], ["--contract", "12"], ["--contract", "x"], ["--contract"]):
         b = run(bad + ["-"], "NOP;\n")
         if b.returncode != 2:
             fail(f"{' '.join(bad)}: exit {b.returncode}")
