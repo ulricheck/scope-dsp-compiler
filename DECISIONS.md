@@ -1027,3 +1027,48 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
   the rehearsal (checked by mutation); the success line prints the checked process's PID; a missing pinned file is
   "pinned file missing: <name>" (driver not verified), not "is not the kit pin". Guards: board pulsar2 PASS, scope
   FAIL, mock outside a rehearsal FAIL.
+
+## D-053: contract v0.17, per-module RND32 (owner, 2026-12-31)
+
+**Decision.** The owner chose option A: each module that does float arithmetic sets RND32 for its own body and
+restores MODE1 before it exits. It is tested on the card in round 8.
+
+**Why.** sharc-kc assumes K-1 (RND32 = 1), and the host C reference and VCV Rack round the same way. The Pulsar II
+OS runs sync modules with MODE1 0x000014FC, which has RND32 = 0. The evidence:
+- finding R1 (T2, TEST against OBS);
+- the T2b read-back (OBS).
+
+The IR-SUBSET-V15 emulator tests showed 1-ulp float differences under that MODE1 (TEST). Two options were not
+chosen:
+- B: compile to RND32 = 0, which would be bit-exact with the card but not with the host;
+- C: document the difference.
+
+**Contract v0.17** (include/lab/contract_v17.hpp, DOMAIN_V17.md):
+- **New forms:** `MODE1 = DM(<addr32>)` (Type 14 load, UREG 0x7B), `BIT SET MODE1 <mask>` and
+  `BIT CLR MODE1 <mask>` (Type 18).
+- **Domain:** a MODE1 write may change only RND32. The mask must be exactly 0x00010000, and a loaded word may
+  differ from the current MODE1 only in RND32.
+- **Effect latency:** MODE1's effect latency is 1 (UM Table 3-3, p. 3-9). The instruction after a MODE1 write is
+  settling and must be a settling-safe form; otherwise the result is unsupported_state.
+- **Refused:** the new forms in delay slots and as the last instruction of a DO loop.
+
+**Lanes:**
+- decoder, assembler (`lab-asm --contract 17`), g21k (asm21k words for the three forms), machine and oracle
+  (lab.v17ops.v1);
+- then sharc-kc: a prologue and epilogue for float kernels, with a save word in module-private memory;
+- then the module writer, if the save word needs a declared area;
+- then integration;
+- then the round 8 kit.
+
+**Open (HV, round 8):**
+- HV-rnd32-switch: float results equal the host;
+- HV-rnd32-restore: MODE1 is back to 0x14FC for the next module;
+- HV-rnd32-nest: nested interrupts during the body (HYP).
+
+**VCV developer requests (third party, 2026-12-31), recorded for planning.** Nothing is blocking them. In their
+order:
+1. Control-rate inputs and outputs. MIDI Clock and the other MIDI modules need them; MIDI Clock takes 614 cycles
+   today.
+2. Table lookup with a computed position. This needs initialised constant data in the module writer, beyond
+   V15's switch-back.
+3. A numbered release for their build pipeline. Owner decision pending.
