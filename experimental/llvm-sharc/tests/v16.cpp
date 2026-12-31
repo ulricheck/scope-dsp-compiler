@@ -692,6 +692,7 @@ v17::Machine machine_for(const Image& img, const sharc::Abi& abi, const Words& w
     const std::size_t o = abi.flat(s.arg);
     const std::uint32_t a = p.addr[s.arg];
     switch (s.kind) {
+      case sharc::SlotKind::async_in: m.dm[a] = w[o]; break;  // one word, no I7 (IR-SUBSET-V17.md)
       case sharc::SlotKind::param:
         if (!p.param_pad) { m.dm[a] = w[o]; break; }
         [[fallthrough]];

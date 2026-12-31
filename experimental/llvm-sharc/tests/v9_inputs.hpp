@@ -22,6 +22,7 @@ inline void gen(const std::string& k, const sharc::Abi& abi, Words& w, Rng& r, u
     switch (s.kind) {
       case sharc::SlotKind::sync_in:
       case sharc::SlotKind::param:
+      case sharc::SlotKind::async_in:
         if (s.type == sharc::Scalar::f32) w[o] = W(r.normal_f32());
         else w[o] = r.u32();
         break;

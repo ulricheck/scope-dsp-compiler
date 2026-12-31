@@ -31,7 +31,8 @@ mkdir -p "$OUT"; OUT=$(realpath "$OUT")
 case "$OUT" in "$TOP"*) echo "OUT_DIR inside the lab checkout" >&2; exit 2;; esac
 mkdir -p "$OUT/src" "$OUT/w" "$OUT/adi/21k/etc"
 SRC=${3:-$LS/expected}
-if [ "$(basename "$(realpath "$SRC")")" = v16 ]; then  # contract v0.17 texts are kept as .s17 (IR-SUBSET-V16.md §7)
+SB=$(basename "$(realpath "$SRC")")
+if [ "$SB" = v16 ] || [ "$SB" = v17 ]; then  # contract v0.17 texts are kept as .s17 (IR-SUBSET-V16.md §7)
   for f in "$SRC"/*.s17; do cp "$f" "$OUT/src/$(basename "$f" .s17).s"; done
 else cp "$SRC"/*.s "$OUT/src/"; fi
 rm -f "$OUT"/src/graph_*.s   # graph outputs are covered by llvm_sharc.graph
@@ -69,7 +70,15 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
 # IR-SUBSET-V16.md kernels (SRC_DIR = expected/v16, contract v0.17 with the
 # MODE1 sequence, sources <k>.s17): one table, expected/v16/asm21k_words.tsv,
 # llvm_sharc.v16.emulator.
-if [ "$(basename "$(realpath "$SRC")")" = v16 ]; then
+# IR-SUBSET-V17.md kernels (SRC_DIR = expected/v17, sources <k>.s17): expected/v17/asm21k_words.tsv,
+# llvm_sharc.v17.emulator.
+if [ "$SB" = v17 ]; then
+  python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words_v17.tsv"
+  if cmp -s "$OUT/asm21k_words_v17.tsv" "$LS/expected/v17/asm21k_words.tsv"; then echo "same: expected/v17/asm21k_words.tsv"
+  else echo "DIFFERS or new: $OUT/asm21k_words_v17.tsv (copy to expected/v17/asm21k_words.tsv after review)"; fi
+  exit 0
+fi
+if [ "$SB" = v16 ]; then
   python3 -I "$HERE/asm21k_words.py" "$TOP/research/g21k/build" "$OUT/src" "$OUT/w" "$OUT/asm21k_words_v16.tsv"
   if cmp -s "$OUT/asm21k_words_v16.tsv" "$LS/expected/v16/asm21k_words.tsv"; then echo "same: expected/v16/asm21k_words.tsv"
   else echo "DIFFERS or new: $OUT/asm21k_words_v16.tsv (copy to expected/v16/asm21k_words.tsv after review)"; fi

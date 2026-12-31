@@ -1638,6 +1638,9 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
           }
           if (s->kind == SlotKind::sync_in || s->kind == SlotKind::param)
             fail(fname + ": " + it + ": slot '" + s->name + "' is " + kind_name(s->kind) + " (read-only)");
+          if (s->kind == SlotKind::async_in)
+            fail(fname + ": " + it + ": slot '" + s->name + "' is async_in (read-only; writing an async pad is "
+                 "async_out, phase 2, IR-SUBSET-V17.md §3)");
           if (!scalar_ok(S.getValueOperand()->getType(), s->type))
             fail(fname + ": " + it + ": slot '" + s->name + "' is declared " + scalar_name(s->type));
           check_operand(I, S.getValueOperand());
@@ -2084,6 +2087,56 @@ std::optional<CheckedFunction> FunctionChecker::run(llvm::Function* fn, bool is_
   return cf;
 }
 
+// IR-SUBSET-V17.md §2: an async_in word can change at any instruction (the
+// host's DMA or another module writes it), so two loads in one sample may give
+// two values. The kernel argument of an async_in slot may only be the address
+// of plain loads of the declared type. All of them are replaced by one load at
+// the start of the entry block, so the kernel uses one value per sample. This
+// keeps the meaning: the kernel never writes the slot (a store is refused) and
+// slots do not alias (MEMORY-MODEL.md §3), so a second load in the IR exists
+// only because C must assume a store may alias (asyncgain).
+static bool hoist_async_loads(llvm::Function& fn, const Abi& abi, std::vector<Diagnostic>& diags) {
+  const std::size_t d0 = diags.size();
+  const std::string fname = "@" + fn.getName().str();
+  for (llvm::Argument& a : fn.args()) {
+    if (a.getArgNo() >= abi.slots.size()) continue;
+    const Slot& s = abi.slots[a.getArgNo()];
+    if (s.kind != SlotKind::async_in) continue;
+    std::vector<llvm::LoadInst*> loads;
+    llvm::Type* ty = nullptr;
+    bool ok = true;
+    for (llvm::User* u : a.users()) {
+      auto* L = llvm::dyn_cast<llvm::LoadInst>(u);
+      std::string what;
+      if (auto* St = llvm::dyn_cast<llvm::StoreInst>(u); St && St->getPointerOperand() == &a)
+        what = "is stored (async_in is read-only; writing an async pad is async_out, phase 2, IR-SUBSET-V17.md §3)";
+      else if (!L)
+        what = "is used other than as the address of a load (`" + std::string(llvm::cast<llvm::Instruction>(u)->getOpcodeName()) +
+               "`); an async_in slot is read only by direct loads, one per sample (IR-SUBSET-V17.md §2)";
+      else if (L->isVolatile() || L->isAtomic())
+        what = "has a volatile or atomic load; an async_in load is a plain load (IR-SUBSET-V17.md §2)";
+      else if (ty && L->getType() != ty)
+        what = "is loaded with two types; an async_in slot has one (IR-SUBSET-V17.md §2)";
+      if (!what.empty()) {
+        diags.push_back({"error: " + fname + ": async_in slot '" + s.name + "' " + what});
+        ok = false;
+        break;
+      }
+      ty = L->getType();
+      loads.push_back(L);
+    }
+    if (!ok || loads.empty()) continue;
+    llvm::BasicBlock& entry = fn.getEntryBlock();
+    auto* one = new llvm::LoadInst(ty, &a, s.name + ".async", false, loads.front()->getAlign());
+    one->insertBefore(&*entry.getFirstInsertionPt());
+    for (llvm::LoadInst* L : loads) {
+      L->replaceAllUsesWith(one);
+      L->eraseFromParent();
+    }
+  }
+  return diags.size() == d0;
+}
+
 std::optional<CheckedKernel> check_kernel(llvm::Module& m, const Abi& abi, std::vector<Diagnostic>& diags, SwitchMode sw) {
   auto fail = [&](const std::string& msg) { diags.push_back({"error: " + msg}); };
   {
@@ -2136,6 +2189,8 @@ std::optional<CheckedKernel> check_kernel(llvm::Module& m, const Abi& abi, std::
            std::to_string(pt->getAddressSpace()) + "): only addrspace(0) slot pointers are supported");
   }
   if (!diags.empty()) return std::nullopt;
+  // IR-SUBSET-V17.md §2: one load per sample of each async_in slot.
+  if (!hoist_async_loads(*fn, abi, diags)) return std::nullopt;
 
   CheckedKernel k;
   k.fn = fn;

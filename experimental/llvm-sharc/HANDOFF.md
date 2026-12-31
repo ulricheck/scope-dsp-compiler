@@ -1,3 +1,56 @@
+# A8 LLVM lane: IR-SUBSET-V17 (`async_in`, phase 1)
+
+- **Branch:** lab/llvm. **Base commit:** 3176bce (main; fast-forwarded). The final commit
+  is in the coordinator report.
+- **Written paths:** only `experimental/llvm-sharc/`:
+  - `IR-SUBSET-V17.md` (new): slot kind, the one-load rule and why, refusals, module form,
+    kernels, tests, the writer request, open HV;
+  - `src/sharc_kc.hpp`, `src/abi.cpp`: `SlotKind::async_in`, `Slot::midi`; `.abi`
+    `slot <n> <name> async_in <f32|i32|midi> <addr>` (one word); `async_out` refused (phase 2);
+    `midi` only on async_in;
+  - `src/subset.cpp`: `hoist_async_loads` (loads only; one load at the entry; store, call, select,
+    GEP, volatile, two types refused); store to async_in refused;
+  - `src/codegen.cpp`: async_in is an input pad read as Type 14 `DM(input<i>)` (never I7),
+    header lines, `async_rule_violation` (internal error);
+  - `src/mexec.cpp`: second load or I7 read of an async word in one sample refused;
+  - `async/` (new): `midiclk`, `asyncgain` (.c, clang-18 .ll, .abi); `tools/build_kernels.sh`
+    covers async/;
+  - `tests/v17.cpp`, `tests/host_kernels17.cpp` (new), `CMakeLists.txt` (g8 block);
+    `tests/{module,v13,v14,v15,v16}.cpp`: `case async_in` in their slot switches (unchanged behaviour);
+  - `expected/v17/` (`<k>.s17`, `module/<k>.s17`, `asm21k_words.tsv`), `tools/asm21k_words.sh`
+    (expected/v17 branch).
+  - Kernels with no async_in slot are byte-identical: all earlier goldens pass.
+- **Build / test:** `LAB_JOBS=24 bash scripts/test.sh` (Debug): 790/790 passed, no warnings.
+  Release scratch tree (GCC 13, `-DCMAKE_BUILD_TYPE=Release`, `--parallel 24`), `ctest -R llvm_sharc`:
+  155/155 passed, no warnings. The asm21k fixture comes from
+  `bash tools/asm21k_words.sh <g21k build-m32> <fresh dir> expected/v17`, run twice with
+  identical output.
+- **New CTests for g4p:** `llvm_sharc.v17.golden`, `llvm_sharc.v17.negative`, `llvm_sharc.v17.emulator`,
+  `llvm_sharc.v17.module`.
+- **Results (TEST):**
+  - IR interpreter == native C == lane-local executor (x8) on 64 vectors x 40 samples per kernel.
+    midiclk gives 199 clock pulses.
+  - On the real lab::v17 decoder and machine under MODE1 0x14FC: 7,680 runs per kernel are
+    bit-exact.
+  - Mid-sample overwrites of the async word at every instruction boundary (8,956 and 4,320)
+    always give the result for exactly one word: the new word before the load, the old word after.
+  - The module texts agree. Declared as `param` (I7 read) with the same async cell, they differ
+    on 32/32 vectors (HYP-A1 shown in the emulator).
+  - asm21k words == lab-asm words. The async load is Type 14 `100x0000c30x`: no new form.
+  - Negative tests: see IR-SUBSET-V17.md §5.
+- **Request to the module lane (writer, ASYNC-PADS.md §6.2):**
+  - Accept `async_in` with pad types 0x0001 i32, 0x0002 f32 and 0x000E midi.
+  - In `check_site`, accept only the Type 14 load (0x10, type-3 relocation against `input<i>`,
+    addend 0) for an async_in input.
+  - Minimal example: `lab-asm --contract 17 --format obj expected/v17/module/midiclk.s17` plus
+    `async/midiclk.abi`. Today: `write_kernel_module: midiclk.abi:5: unknown slot kind 'async_in'`.
+  - The syntax is exactly ASYNC-PADS.md §6.1.
+- **Uncertainty:**
+  - HYP-A2 (one word does not tear) and HYP-A1 on a card (C1 and C2 of ASYNC-PADS.md §7).
+  - OPEN-9 is answered here by making one load per sample a compiler rule.
+- **Blockers:** none for this lane. Packaging an async kernel needs the writer change above.
+- **Next check:** the module lane's writer, then card runs C1 to C3.
+
 # A8 LLVM lane: IR-SUBSET-V16 (per-module RND32, contract v0.17, D-053)
 
 - **Branch:** lab/llvm. **Base commit:** 282465d (main; fast-forwarded). The final commit
