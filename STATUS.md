@@ -1658,3 +1658,12 @@ Merged through `integration/g2` into main at this commit.
   696, Chord Steps 625 → 595, shift register 231 → 194, SEQ 3 182 → 171, Pulses 139 → 110, the other seven unchanged.
   They keep contract 15 for cards until our IF SZ card test passes. Reported driver defect: `set` on a sync input tears
   across two messages up to 57f785d (fix f13e583 on their fork; their card run 2026-12-31: 64 changes, none doubled); relevant to round 7 and to a future pin.
+- **Driver pin f13e583 (owner decision, 2026-12-31):** module 66c69b2 re-derives the sync-slot model from the f13e583
+  source: blocks 0x40 apart, 28 cross-DSP slots on DSPs 0–4 and 156 on DSP 5 (was 12 / 236), DSP 3 slots from 0xC144
+  (as the card showed in round 6). The 739a2a6 model stays behind `--driver 739a2a6` and the `*_fork_old` tests; kits up to
+  round 6 rebuild at 739a2a6. Not modelled: the daemon's refusal when the inter-DSP bus is full (binds only at 96 kHz).
+- **T3 round 7 kit draft (D-052, d8e559b):** BTST + IF SZ on DSP 3 (bitgate 13 and trigmask 8 rows on steady state; t7_sz
+  12 judged, 7 recorded; t3_fix 2), set-tear probe t7_tear (recorded), DSP 3 → DSP 4 step (value and one constant latency
+  judged; slots and block recorded). ASTAT halves compared without the inherited bits 0x0D00000D. Gate 725/725 Debug and
+  Release with both checkouts. Draft sha256 98375444…, awaiting independent review. The studio PC must install f13e583
+  (DKMS) and reboot before the run.
