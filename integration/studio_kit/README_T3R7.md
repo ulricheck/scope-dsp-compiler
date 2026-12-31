@@ -20,8 +20,30 @@ Round 7 (D-052) runs two things:
 | t3_fix | control module (round 2, contract forms only) | 2, judged |
 | t7_sz | `BTST R0 BY R1` then `IF SZ` and `IF NOT SZ`, plus `BTST R0 BY 31` / `BY 0` | 19: 12 judged, 7 recorded |
 | trigmask | `experimental/llvm-sharc/expected/v14/module/trigmask.s`, BTST by a register, branches on bits | 8, judged |
+| t7_tear | counts the samples in which its input changed; run after the others | 1, recorded (set tear) |
 
 t7_cnt and t7_rd are loaded only by the xdsp step.
+
+### `set` on a sync input can tear (driver issue)
+
+The VCV developer reports (third party, 2026-12-31) that up to driver 57f785d the daemon's `set` writes the two
+halves of a sync input in two messages. In their Pulses run 28 of 64 changes reached the part as new, old, new, one
+sample each, so parts that look for edges or keep a state saw an extra edge, while a later read-back looked right.
+They report a fix at f13e583 on their fork's `integration` branch, so far in simulation only. The kit pin 739a2a6
+issues two writes as well (`pulsar_modules.py`, `set_in_pad`, DOC-3P). Round 6 ran on 57f785d.
+
+What this kit does about it:
+- **No judged row depends on how a `set` arrives.** bitgate and trigmask are judged on steady-state outputs only,
+  the same from every start state of their private words (see below), and read after the settle time. A torn set
+  can change trigmask's hit counter or bitgate's hold word, but not a judged output. t7_sz and t3_fix have no
+  state. The xdsp step sets its constant once, before the wiring, and judges traces taken later.
+- **The tear is recorded (t7_tear).** After the other modules, the kit loads t7_tear, sets its input to 32 new
+  values with 50 ms between them, and reads the module's own change counter before and after. `excess` = changes −
+  32: 0 if every set arrived whole, 2 for each set seen as new, old, new. Recorded only, never a failure.
+- **Preflight names the issue.** It prints the installed driver tools commit next to the pin and adds "known issue:
+  set on a sync input writes the two halves in two messages" for 57f785d and 739a2a6.
+- **Offline check:** the guards rehearse the whole kit with a mock that tears every set (MOCK_TEAR=1). Every judged
+  row still passes, and t7_tear reports excess 64.
 
 ### How the rows are judged
 
@@ -90,19 +112,19 @@ As in the earlier T3 kits:
 | reset | power-cycle the card, wait for pulsard and `pulsarctl.py status` | yes (reset) | – |
 | preflight | `sudo python3 studio_kit.py preflight --tools TOOLS --dsp-dir DSPDIR` | no | – |
 | T0 | `sudo python3 studio_kit.py t0 --tools TOOLS --dsp-dir DSPDIR` | no (dry link) | – |
-| T3 | `sudo python3 studio_kit.py t3 --tools TOOLS --dsp-dir DSPDIR` | yes: 4 modules, one at a time on DSP 3 | `sharc-lab-verification01 DSP3` |
+| T3 | `sudo python3 studio_kit.py t3 --tools TOOLS --dsp-dir DSPDIR` | yes: 5 modules, one at a time on DSP 3 | `sharc-lab-verification01 DSP3` |
 | xdsp | `sudo python3 studio_kit.py xdsp --tools TOOLS --dsp-dir DSPDIR` | yes: t7_cnt on DSP 3, t7_rd on DSP 4 | `sharc-lab-verification01 DSP3 DSP4` |
 | cleanup | `sudo python3 studio_kit.py cleanup --dsp-dir DSPDIR` | no | `sharc-lab-verification01 DSP3` |
 | collect | `python3 studio_kit.py collect` | no | – |
 | reset | power-cycle the card again, whatever the records show | yes (reset) | – |
 
-- **Preflight** now prints the installed driver tools commit next to the kit pin (`same` or `DIFFERENT`). A
-  difference is not a failure (round 6 ran on 57f785d with pin 739a2a6), but the results must say which driver
-  produced them.
+- **Preflight** now prints the installed driver tools commit next to the kit pin (`same` or `DIFFERENT`), and a
+  known issue of that driver (the set tear above). A difference is not a failure (round 6 ran on 57f785d with pin
+  739a2a6), but the results must say which driver produced them.
 - **T0** dry-links every module, t7_rd included, on DSP 3's OS image. It checks the relocation, not the placement
   on DSP 4.
-- **Duration (an estimate, not measured):** T3 loads 4 modules and runs 42 rows with a 0.1 s settle each; xdsp
-  takes a few seconds. Expect well under 10 minutes.
+- **Duration (an estimate, not measured):** T3 loads 5 modules, runs 42 rows with a 0.1 s settle each and 33 tear
+  sets with 50 ms each; xdsp takes a few seconds. Expect well under 10 minutes.
 - **Run order:** stop at the first `RESULT FAIL` from preflight or T0. Run T3 and xdsp to the end, then `cleanup`
   and `collect`.
 - **Any judged row that differs is a finding.** Report it, do not rerun.

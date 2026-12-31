@@ -202,14 +202,33 @@ def halves_differ(got, astat=()):
     return any((g[0] ^ g[1]) & (~ASTAT_INHERITED if j in astat else 0xFFFFFFFF) for j, g in enumerate(got))
 
 
+# Drivers with a known issue for these tests (D-052). `set` on a sync input: two separate writes for the two halves,
+# so a module can read new, old, new for a sample each (third-party report, VCV developer, 2026-12-31, on 57f785d;
+# the pin's own code issues two writes too, pulsar_modules.py set_in_pad). Reported fixed at f13e583 (fork
+# `integration`), so far in simulation only. Steady-state rows are not affected; t3 records the effect (t7_tear).
+KNOWN_DRIVER_ISSUES = {
+    "57f785d": "set on a sync input writes the two halves in two messages (reported: new, old, new)",
+    "739a2a6": "set on a sync input writes the two halves in two messages (pin code, set_in_pad)",
+}
+
+
 def driver_line(git_head, pin):
     """Preflight: the installed snd-pulsar tools commit against the kit's fork pin (round 6 ran on 57f785d while the
-    kit was pinned to 739a2a6; the results must say which driver produced them)."""
+    kit was pinned to 739a2a6; the results must say which driver produced them), and any known issue of it."""
     head = (git_head or "").split()[0] if git_head else ""
     if not head or not all(c in "0123456789abcdef" for c in head):
         return "installed driver tools commit: unknown (%s); kit pin %s" % ((git_head or "no git")[:80], pin[:7])
-    return "installed driver tools commit: %s; kit pin %s: %s" % (head[:12], pin[:7],
+    line = "installed driver tools commit: %s; kit pin %s: %s" % (head[:12], pin[:7],
                                                                   "same" if head.startswith(pin[:7]) else "DIFFERENT")
+    issue = next((v for k, v in KNOWN_DRIVER_ISSUES.items() if head.startswith(k)), None)
+    return line + ("; known issue: " + issue if issue else "")
+
+
+def tear_count(c0, c1, sets):
+    """Set-tear probe: the module's change counter before (c0) and after (c1) `sets` new values. Returns
+    (changes, excess): excess 0 = every set reached the module whole, 2 per set seen as new, old, new."""
+    changes = (c1 - c0) & 0xFFFFFFFF
+    return changes, changes - sets
 
 
 def xdsp_judge(dst0, dst1, src0, const, max_lag):
@@ -489,9 +508,10 @@ def cmd_t2(a):
                 fail=True)
         return run.close()
     kernels = list(ex["t2"])
+    tear = ex.get("tear")
     confirm(run, "copy %d kernel modules into %s and run them one at a time on DSP 3 (outputs to trace only)" % (
-        len(kernels), a.dsp_dir))
-    install(run, a, kernels)
+        len(kernels) + (1 if tear else 0), a.dsp_dir))
+    install(run, a, kernels + ([tear["module"]] if tear else []))
     for name in kernels:
         m, rows = ex["modules"][name], ex["t2"][name]
         nid, wired = None, []
@@ -559,8 +579,60 @@ def cmd_t2(a):
         if any(s2[k] != base3[k] for k in ("modules", "cycles")):
             run.say("%s: DSP3 not back to baseline after unload: abort; run `restore`" % name, fail=True)
             break
+    if tear:  # only on a running DSP 3 that is back at its baseline
+        if alive(d) and all(d.dsp()[k] == base3[k] for k in ("modules", "cycles")):
+            run_tear(run, d, a, ex, base3)
+        else:
+            run.say("%s: not run (wclk stopped or DSP3 not at its baseline)" % tear["module"], fail=True)
     run.save("final-status.json", d.req(cmd="status"))
     return run.close()
+
+
+def run_tear(run, d, a, ex, base3):
+    """D-052: the set-tear probe on DSP 3, recorded only (see tear_count)."""
+    t = ex["tear"]
+    name, m = t["module"], ex["modules"][t["module"]]
+    nid, wired = None, []
+    try:
+        nid = d.req(cmd="load", file=name, dsp=DSP, name=m["title"])["id"]
+        s1 = d.dsp()
+        if s1["cycles"] - base3["cycles"] != m["syncCycles"]:
+            run.say("%s: DSP3 cycles +%d, expected +%d" % (name, s1["cycles"] - base3["cycles"], m["syncCycles"]), fail=True)
+        local = [d.req(cmd="peek", id=nid, pad="so", index=j)["words"][0]["addr"] for j in range(m["numSyncOut"])]
+        for j in range(m["numSyncOut"]):
+            d.req(cmd="connect", src=nid, out=j, dst="trace", **{"in": j})
+            wired.append(j)
+        slots = [d.req(cmd="peek", id=nid, pad="so", index=j)["words"][0]["addr"] for j in range(m["numSyncOut"])]
+        if any(sl == lo or sl % 2 for sl, lo in zip(slots, local)):
+            run.say("%s: outputs not moved to sync slots: not recorded" % name, fail=True)
+            return
+        d.req(cmd="set", id=nid, value=t["first"], **{"in": 0})
+        time.sleep(max(a.settle, t["settle"]))
+        c0 = [w["value"] & 0xFFFFFFFF for w in d.req(cmd="peek", dsp=DSP, addr=slots[0], count=2)["words"]]
+        for v in t["values"]:
+            d.req(cmd="set", id=nid, value=v, **{"in": 0})
+            time.sleep(t["settle"])
+        time.sleep(max(a.settle, t["settle"]))
+        c1 = [w["value"] & 0xFFFFFFFF for w in d.req(cmd="peek", dsp=DSP, addr=slots[0], count=2)["words"]]
+        seen = [w["value"] & 0xFFFFFFFF for w in d.req(cmd="peek", dsp=DSP, addr=slots[1], count=2)["words"]]
+        changes, excess = tear_count(c0[0], c1[0], len(t["values"]))
+        run.event("tear", module=name, c0=c0, c1=c1, seen=seen, sets=len(t["values"]), changes=changes, excess=excess)
+        run.say("tear %s: RECORD %d sets, %d input changes seen by the module, excess %d (0: every set whole; 2 per set "
+                "seen as new, old, new); counter %s -> %s, last input %s" % (name, len(t["values"]), changes, excess,
+                ["%08x" % x for x in c0], ["%08x" % x for x in c1], ["%08x" % x for x in seen]))
+    except DaemonError as e:
+        run.say("%s: %s" % (name, e), fail=True)
+    finally:
+        for j in wired:
+            try:
+                d.req(cmd="disconnect", dst="trace", **{"in": j})
+            except DaemonError as e:
+                run.say("disconnect trace %d: %s" % (j, e), fail=True)
+        if nid:
+            d.req(cmd="unload", id=nid)
+    s2 = d.dsp()
+    if any(s2[k] != base3[k] for k in ("modules", "cycles")):
+        run.say("%s: DSP3 not back to baseline after unload: run `restore`" % name, fail=True)
 
 
 MODE1_BITS = {0: "BR8", 1: "BR0", 2: "SRCU", 3: "SRD1H", 4: "SRD1L", 5: "SRD2H", 6: "SRD2L", 7: "SRRFH", 10: "SRRFL",

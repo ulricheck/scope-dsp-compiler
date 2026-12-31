@@ -14,6 +14,8 @@ output's sync-block slot. `trace` then runs every loaded module sample by sample
 records each traced output word as written in that sample. A reader on another DSP sees the slot words as they were
 at the end of the previous sample (one transfer per word clock), so with I7 pairs the mock's lag is 2 samples. This
 is the mock's own choice, not a prediction of the card. MOCK_EXTRA adds probe state keys (e.g. UNK=100000).
+MOCK_TEAR=1 (D-052 guard): a `set` that changes a value first runs two samples with only the first half new, so a
+module reads new, old, new, as reported for driver 57f785d.
 Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
 """
 import json
@@ -74,6 +76,8 @@ def run_samples(n, i7s=(0, 1), xb=None):
             dm[slot], dm[slot + 1] = (xb or state["xb"]).get(slot, 0), (xb or state["xb"]).get(slot + 1, 0)
         else:
             dm[slot], dm[slot + 1] = v, v
+    for a, v in n.get("torn", {}).items():
+        dm[a + 1] = v
     dm[NULL], dm[NULL + 1] = 0, 0
     for i7 in i7s:
         t = ["pc=%x stop=%x max=200000 I7=%x L7=0 pm:%x=000000000000 region:c000:dfff:rw" % (pm, RET, i7, RET)]
@@ -193,7 +197,15 @@ def handle(req):
         if slot is None:
             slot = state["valslot"]
             state["valslot"] += 2
+        old = n["values"].get(str(i), (None, None))[1]
         n["values"][str(i)] = (slot, int(req["value"]) & 0xFFFFFFFF)
+        if os.environ.get("MOCK_TEAR") == "1" and old is not None and old != n["values"][str(i)][1]:
+            n["torn"] = {slot: old}
+            try:
+                run_samples(n)
+            except RuntimeError:
+                pass
+            n.pop("torn")
         try:
             run_samples(n)  # the module keeps running between two sets
         except RuntimeError:

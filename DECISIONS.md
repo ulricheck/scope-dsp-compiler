@@ -939,3 +939,10 @@ cards: a Pulsar II with 6 DSPs and a Scope SP with 14 DSPs.
 - Tests: `integration.studio_kit.t3r7.rehearsal` (mock: lab::v16, sz unknown at entry, cross-DSP transfer once per
   sample, lag 2) and `integration.studio_kit.t3r7.guards` (halves mask, driver line, 7 trace-rule cases, and 6
   builder mutations: formula, sz rule, mask bit, a count-32 row judged, SZ read before BTST, SZ swapped in bitgate).
+- Set tear (same day; third-party report from the VCV developer: up to driver 57f785d `set` writes the two halves
+  of a sync input in two messages, seen as new, old, new; reported fixed at f13e583, simulation only; the pin
+  739a2a6's set_in_pad issues two writes too, DOC-3P): no judged row depends on how a set arrives (steady-state rows
+  only; xdsp sets its constant before wiring). New recorded probe t7_tear (DSP 3, after the rows): 32 sets, the
+  module's own change counter, excess = changes − 32 (0 whole, 2 per torn set). Preflight names the known issue for
+  57f785d and 739a2a6. Mock MOCK_TEAR=1 tears every set; the guards rehearse with it: all 35 judged rows still
+  equal, excess 64. A new driver pin waits for a card run of f13e583.

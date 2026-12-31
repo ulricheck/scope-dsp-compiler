@@ -15,7 +15,9 @@ clone of the owner's fork (D-032), used host-only by t0 as the "installed" loade
 passes; with --corrupt the mock flips one bit of every peeked output word and t2 must fail every kernel;
 with --nomove outputs stay at their local word after connect and t2 must refuse to judge every kernel.
 A kit with a cross-DSP plan (t3r7, D-052) also runs xdsp (phrase "sharc-lab-verification01 DSP3 DSP4"): the mock
-transfers sync-block slots once per sample, so xdsp must pass and report the mock's lag of 2 samples. For t3r7
+transfers sync-block slots once per sample, so xdsp must pass and report the mock's lag of 2 samples. The set-tear
+probe must report excess 0, or 2 per set when MOCK_TEAR=1 (the mock then tears every set, and every judged row must
+still pass: they are steady-state rows). For t3r7
 V11PROBE is the v16 probe, run with sz unknown at entry (MOCK_EXTRA=UNK=100000).
 """
 import os
@@ -136,6 +138,14 @@ if t3:
     print("t3: %d judged rows equal of %d, %d recorded of %d" % (eq, nj, seen, nrec))
     if seen != nrec or eq != nj:
         sys.exit(1)
+    if "tear" in ex:
+        m = re.search(r"^tear \S+: RECORD (\d+) sets, (\d+) input changes .*? excess (-?\d+)", outs["t3"], re.M)
+        want = 2 * len(ex["tear"]["values"]) if os.environ.get("MOCK_TEAR") == "1" else 0
+        if not m or int(m.group(3)) != want:
+            print("FAIL tear probe: expected excess %d (MOCK_TEAR=%s), got %s" % (want, os.environ.get("MOCK_TEAR"),
+                                                                            m.groups() if m else None))
+            sys.exit(1)
+        print("tear: %s sets, %s changes, excess %s (mock%s)" % (m.groups() + (" with torn sets" if want else "",)))
     if xdsp:
         m = re.search(r"^xdsp: (\d+) samples traced, .* latency (\d+) samples", outs["xdsp"], re.M)
         if not m or m.group(2) != "2" or "RESULT PASS" not in outs["xdsp"]:

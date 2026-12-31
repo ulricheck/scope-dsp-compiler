@@ -38,8 +38,13 @@ check("halves.astat_mv_strict", K.halves_differ([[0x00000100, 0x00000000]], asta
 check("halves.plain_strict", K.halves_differ([[0x00000001, 0x00000000]], astat=()))
 check("halves.other_output_strict", K.halves_differ([[5, 5], [0x00000004, 0x00000009]], astat=(0,)))
 check("halves.equal", not K.halves_differ([[7, 7], [0, 0]]))
-check("driver.same", K.driver_line("739a2a6f6a0c msg", "739a2a6").endswith(": same"))
-check("driver.different", K.driver_line("57f785d1234 msg", "739a2a6").endswith(": DIFFERENT"))
+check("driver.same", "kit pin 739a2a6: same" in K.driver_line("739a2a6f6a0c msg", "739a2a6"))
+check("driver.different", "kit pin 739a2a6: DIFFERENT" in K.driver_line("57f785d1234 msg", "739a2a6"))
+check("driver.known_57f785d", "known issue: set on a sync input" in K.driver_line("57f785d1234 msg", "739a2a6"))
+check("driver.known_pin", "known issue" in K.driver_line("739a2a6f6a0c msg", "739a2a6"))
+check("driver.no_issue", "known issue" not in K.driver_line("f13e5831234 msg", "739a2a6"))
+check("tear.whole", K.tear_count(0xFFFFFFF0, 0x10, 32) == (32, 0))
+check("tear.torn", K.tear_count(100, 100 + 96, 32) == (96, 64))
 check("driver.unknown", "unknown" in K.driver_line("fatal: not a git repository", "739a2a6"))
 C = 0x5A0F3C96
 src = [(0xFFFFFF00 + t) & 0xFFFFFFFF for t in range(400)]  # wraps through 0
@@ -112,4 +117,11 @@ for name, r, m, src_mut, want in CASES:
     ok = (p.returncode == 3) if name == "control" else (p.returncode not in (0, 3))
     ok = ok and want in last and not os.path.exists(os.path.join(d, "out", "sharc-lab-studio-kit-t3r7.tar.gz"))
     check("build." + name, ok, "rc %d: %s" % (p.returncode, last[:200]))
+# ---------------------------------------------------------------- part 3: a rehearsal where every set is torn (MOCK_TEAR=1)
+p = subprocess.run([sys.executable, "-B", os.path.join(here, "rehearse.py"), root, labasm, encode, v10, fork,
+                    os.path.join(work, "torn"), "--t3", v16, "t3r7"], env=dict(os.environ, MOCK_TEAR="1"),
+                   capture_output=True, text=True)
+lines = (p.stdout + p.stderr).splitlines()
+tl = [l for l in lines if l.startswith("tear: ")]
+check("rehearsal.torn_sets", p.returncode == 0 and bool(tl) and "excess 64" in tl[0], (tl or lines[-1:] or [""])[0])
 sys.exit(1 if fails else 0)

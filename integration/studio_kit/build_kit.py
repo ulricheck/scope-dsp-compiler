@@ -43,6 +43,7 @@ STATEFUL = set()  # T3 modules whose rows form one stateful sequence (D-049, seq
 CONTRACT16 = set()  # T3 modules assembled with lab-asm --contract 16 (D-052: BTST + IF SZ / IF NOT SZ)
 STEADY = set()  # T3 modules judged on steady-state outputs, the same from every start state (D-052, steady_rows)
 XDSP = {}  # T3 cross-DSP modules (D-052): name -> DSP; run by the kit's xdsp step, not by t3
+TEAR = set()  # T3 set-tear probe (D-052): recorded by the t3 step after the rows, never judged
 ASTAT = {}  # T3 modules: indices of outputs that store ASTAT (studio_kit.halves_differ masks the inherited bits)
 # Test hooks for integration.studio_kit.t3r6.guards and t3r7.guards only: another rows table, another directory for
 # t3r6_model.py / t3r7_model.py, another modules.txt (its src= paths may be absolute). With any of them set, the
@@ -337,6 +338,28 @@ def xdsp_plan(ex, mr, work):
                 JUDGE, MODE1_CARD)}
 
 
+def tear_plan(ex, mr):
+    """The set-tear probe (D-052; third-party report: up to driver 57f785d `set` writes the two halves of a sync
+    input in two messages, and the fork's own code at the pin 739a2a6 issues two writes too, pulsar_modules.py
+    set_in_pad). t7_tear counts the samples whose input differs from the sample before. Checked on lab::v16: no
+    change keeps the count, a whole change adds exactly 1 (both halves), the count wraps. The kit sets 32 new values
+    and records changes - 32: 0 if every set arrived whole, 2 for each set seen as new, old, new."""
+    name = next(n for n, m in ex["modules"].items() if m.get("kernel") in TEAR)
+    path = KIT / "modules" / name
+    priv = mr.priv(str(path), 1)
+    for prev, cnt, new, want in ((5, 7, 5, 7), (5, 7, 9, 8), (5, 0xFFFFFFFF, 6, 0)):
+        st, o, mem = mr.step(str(path), [new], MODE1_CARD, {priv: prev, priv + 1: cnt})
+        if st != "ok" or o != [[want, want], [new, new]] or mem[priv + 1] != want:
+            raise SystemExit("tear: t7_tear prev %08x count %08x input %08x on %s: %s %s, want count %08x"
+                             % (prev, cnt, new, JUDGE, st, o, want))
+    first = 0x11111111
+    values = [(0xA5A5A5A5 ^ (i * 0x01010101)) & 0xFFFFFFFF for i in range(1, 33)]
+    if any(a == b for a, b in zip([first] + values, values)):
+        raise SystemExit("tear: two consecutive set values are equal")
+    return {"module": name, "first": first, "values": values, "settle": 0.05,
+            "checked": "%s at MODE1 %08x: +0 without a change, +1 per whole change, wrap" % (JUDGE, MODE1_CARD)}
+
+
 def seq_rows(k, dsp, pads, outs, mr, mr10):
     """Stateful sequence rows (D-049): the module stays loaded and its rows run in rows.tsv order, so each row
     starts from the private words the previous rows left. The kit sets the pads one by one and the DSP reads
@@ -485,6 +508,7 @@ def main():
         CONTRACT16.update(l[0] for l in lines if "contract16" in l[1:])
         STEADY.update(l[0] for l in lines if "steady" in l[1:])
         XDSP.update({l[0]: int(t[5:]) for l in lines for t in l[1:] if t.startswith("xdsp=")})
+        TEAR.update(l[0] for l in lines if "tear" in l[1:])
         ASTAT.update({l[0]: [int(j) for j in t[6:].split(",")] for l in lines for t in l[1:] if t.startswith("astat=")})
         if (CONTRACT16 or XDSP) and not V16:
             raise SystemExit("contract16 / xdsp modules belong in a lab::v16 round (t3r7)")
@@ -518,7 +542,7 @@ def main():
         slots = abi(root / abip)
         pads = sorted(facts["layout"]["inputs"].values(), key=lambda v: v["pad"])
         outs = sorted(facts["layout"]["outputs"].items(), key=lambda x: int(x[0][4:]))
-        if T3 and k in XDSP:
+        if T3 and (k in XDSP or k in TEAR):
             rows = None
         elif T3 and k in STEADY:
             rows = steady_rows(k, KIT / "modules" / name, pads, outs, mr)
@@ -551,6 +575,8 @@ def main():
             ex["modules"][name]["dsp"] = XDSP[k]
     if T3 and XDSP:
         ex["xdsp"] = xdsp_plan(ex, mr, work)
+    if T3 and TEAR:
+        ex["tear"] = tear_plan(ex, mr)
     if OVERRIDE_ROWS or OVERRIDE_MODEL or OVERRIDE_MODULES:
         print("test override (LAB_KIT_TEST_*): rows checked, %d rows; no kit written" % sum(len(r) for r in ex["t2"].values()))
         sys.exit(3)
