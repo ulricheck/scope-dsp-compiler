@@ -20,4 +20,4 @@ OS_SYMBOLS = {                        # name -> (space, absolute address)
     "ret_sync": ("PM", 0x8192),
 }
 DSP_INDEX = 1                         # DSP1 of the Pulsar II (A-5); only affects the sync-block base
-COMM_BASE, TCB_SPAN = 0xC080, 0x20    # DOC-3P pulsar_modules.py:45-46
+COMM_BASE, TCB_SPAN = 0xC080, 0x20    # DOC-3P pulsar_modules.py:45-46 (ff06f21); per driver: reimpl_check.SYNC_SPAN

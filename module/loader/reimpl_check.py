@@ -293,8 +293,10 @@ def check(path: str, connect: bool = False) -> dict:
         # input0 -> a 2-word host value slot, input1 -> another, Out -> sync slot.
         slot_in0, slot_in1 = dm.alloc(2), dm.alloc(2)            # set_in_pad :793-806 (2 words for sync pads)
         inputs[0], inputs[1] = slot_in0, slot_in1
-        tcb_base = os_stub.COMM_BASE + os_stub.TCB_SPAN * dsp
-        sync_slots[0] = tcb_base - 4 + 2 * (3 + 1)               # :384, :697-698
+        # bare PlutoDsp(stub, 1) of ff06f21 (0x20 apart); in the fork a bare PlutoDsp keeps sync_span 0x20 too
+        # (f13e583 pulsar_modules.py:388), only Rack(board=) passes the board's span.
+        tcb0 = os_stub.COMM_BASE + os_stub.TCB_SPAN * dsp
+        sync_slots[0] = tcb0 - 4 + 2 * (3 + 1)                   # :384, :697-698
         rep["connect"] = {"input0": f"0x{slot_in0:x}", "input1": f"0x{slot_in1:x}",
                           "out_slot": f"0x{sync_slots[0]:x}"}
         patched = link()["seg_sync"]
@@ -311,17 +313,51 @@ def check(path: str, connect: bool = False) -> dict:
 SYNCPC_LIMIT = 0xC300                                            # pulsar_modules.py:47 (last DSP's block)
 TCB_COUNT_BOOT = 3                                               # :384 (tcb_count after boot)
 
+# Sync-block model of the studio path Rack(board=PULSAR2), by driver pin (module/SYNC-SLOTS.md, DOC-3P).
+# 739a2a6 (= 6a1f116 = ff06f21 for this code): blocks 0x20 apart, pulsar_modules.py:46-47, :403-405,
+#   refusal at base + 2*(count+1) + 1 >= limit (:739-740), slot base - 4 + 2*count (:741-742), limit =
+#   next base or 0xC300 on DSP 5 (:752-757).
+# f13e583: BoardType.sync_span, 0x40 on PULSAR2 (pulsar_boards.py:30), base = 0xC080 + span*d
+#   (pulsar_modules.py:403-406, Rack :786), refusal at tcb_room() <= 0 (:740), slot as before (:742-743),
+#   room = (limit - base - 2)//2 - count (:753-755), limit = base + span or 0xC300 on the last DSP
+#   (:757-762). Boot sets the bases with sysmsg 0xB from the last DSP down (pulsar_loader.py:264-268).
+SYNC_SPAN = {"739a2a6": 0x20, "f13e583": 0x40}
+DRIVERS = tuple(SYNC_SPAN)
+DEFAULT_DRIVER = "f13e583"                                       # module lane pin since round 7
+PIN_DRIVER = {"ff06f21": "739a2a6", "6a1f116": "739a2a6", "f13e583": "f13e583"}   # upstream_harness.PINS
 
-def tcb_limit(dsp: int) -> int:                                  # :710-715
-    """Pulsar II only: DSP 5 is the last DSP (fork 739a2a6 tcb_base_limit, pulsar_modules.py:752-757)."""
-    return SYNCPC_LIMIT if dsp == 5 else os_stub.COMM_BASE + os_stub.TCB_SPAN * (dsp + 1)
+
+def _driver(driver: str | None) -> str:
+    d = DEFAULT_DRIVER if driver is None else driver
+    if d not in SYNC_SPAN:
+        raise LoaderReject(f"unknown driver model {d!r} (known: {', '.join(DRIVERS)})")
+    return d
 
 
-def sync_slot_capacity(dsp: int) -> int:
-    """Cross-DSP sync-out slots a DSP's block can hold after boot (alloc_sync_output's test, fork
-    pulsar_modules.py:739-741): 12 on DSPs 0-4, 236 on DSP 5. See module/SYNC-SLOTS.md."""
-    base, count = os_stub.COMM_BASE + os_stub.TCB_SPAN * dsp, TCB_COUNT_BOOT
-    while base + 2 * (count + 1) + 1 < tcb_limit(dsp):
+def tcb_base(dsp: int, driver: str | None = None) -> int:
+    """Base of DSP `dsp`'s sync block after boot (header at base+0..3, slot k at base + 4 + 2k)."""
+    return os_stub.COMM_BASE + SYNC_SPAN[_driver(driver)] * dsp
+
+
+def tcb_limit(dsp: int, driver: str | None = None) -> int:
+    """Pulsar II only: DSP 5 is the last DSP (tcb_base_limit; 739a2a6 pulsar_modules.py:752-757,
+    f13e583 :757-762)."""
+    return SYNCPC_LIMIT if dsp == 5 else tcb_base(dsp, driver) + SYNC_SPAN[_driver(driver)]
+
+
+def _block_full(dsp: int, count: int, driver: str | None) -> bool:
+    """alloc_sync_output's refusal test with `count` = tcb_count before the new slot."""
+    base, lim = tcb_base(dsp, driver), tcb_limit(dsp, driver)
+    if _driver(driver) == "739a2a6":
+        return base + 2 * (count + 1) + 1 >= lim                 # 739a2a6 :739-740
+    return (lim - base - 2) // 2 - count <= 0                    # f13e583 tcb_room :740, :753-755
+
+
+def sync_slot_capacity(dsp: int, driver: str | None = None) -> int:
+    """Cross-DSP sync-out slots a DSP's block can hold after boot (module/SYNC-SLOTS.md):
+    739a2a6: 12 on DSPs 0-4, 236 on DSP 5; f13e583: 28 on DSPs 0-4, 156 on DSP 5."""
+    count = TCB_COUNT_BOOT
+    while not _block_full(dsp, count, driver):
         count += 1
     return count - TCB_COUNT_BOOT
 
@@ -356,7 +392,7 @@ def place(heap: FirstFit, n: int, want: int | None, what: str) -> int:
 
 def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None,
                inputs: dict[int, int] | None = None, dsp: int = os_stub.DSP_INDEX,
-               shared: list[int] | None = None) -> dict:
+               shared: list[int] | None = None, driver: str | None = None) -> dict:
     """Load host-only at a placement, link inputs, allocate sync-out slots; return the image.
 
     Same semantics as check() (pulsar_modules.py _allocate :496-533, relocate :437-485, link_input
@@ -364,9 +400,12 @@ def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None
     only. The input words in seg_mod and every input/sync-out site carry the linked addresses.
 
     `shared`: the sync outputs that get a slot in the DSP's sync block, in ascending order. The driver
-    allocates one only for an output read on another DSP or by the PC (fork 739a2a6 Rack.connect /
-    share_sync_output, pulsar_modules.py:799-835); any other output keeps its own seg_mod word
-    (_map_syncout :515-521). None (default) = every output, the worst case (module/SYNC-SLOTS.md)."""
+    allocates one only for an output read on another DSP or by the PC (Rack.connect / share_sync_output,
+    fork 739a2a6 pulsar_modules.py:799-835, f13e583 :802-840); any other output keeps its own seg_mod word
+    (_map_syncout, 739a2a6 :515-521, f13e583 :516-522). None (default) = every output, the worst case.
+
+    `driver`: the sync-block model, DRIVERS (default DEFAULT_DRIVER = f13e583). It changes the slot
+    addresses and the capacity only (module/SYNC-SLOTS.md)."""
     with open(path, "rb") as fh:
         data = fh.read()
     obj = Obj(data)
@@ -401,17 +440,19 @@ def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None
     want = list(range(num_s)) if shared is None else sorted(shared)
     if len(set(want)) != len(want) or any(not 0 <= j < num_s for j in want):
         raise LoaderReject(f"shared outputs {want} are not distinct indices below numSyncOut {num_s}")
-    if len(want) > sync_slot_capacity(dsp):
+    driver = _driver(driver)
+    cap = sync_slot_capacity(dsp, driver)
+    if len(want) > cap:
         raise LoaderReject(f"DSP{dsp}: sync block full: {len(want)} of {num_s} sync outputs need a slot, "
-                           f"the block holds {sync_slot_capacity(dsp)}; only outputs read on another DSP "
+                           f"the block holds {cap} (driver {driver}); only outputs read on another DSP "
                            "need one (--shared-outputs, module/SYNC-SLOTS.md)")
-    tcb_base, count = os_stub.COMM_BASE + os_stub.TCB_SPAN * dsp, TCB_COUNT_BOOT
+    tbase, count = tcb_base(dsp, driver), TCB_COUNT_BOOT
     slots = [base["seg_mod"] + off_sync_out + j for j in range(num_s)]   # own word (_map_syncout, slot -1)
     for j in want:
-        if tcb_base + 2 * (count + 1) + 1 >= tcb_limit(dsp):
+        if _block_full(dsp, count, driver):
             raise LoaderReject(f"DSP{dsp}: sync block full")       # unreachable after the capacity test
         count += 1
-        slots[j] = tcb_base - 4 + 2 * count
+        slots[j] = tbase - 4 + 2 * count                         # 739a2a6 :742, f13e583 :743
     sites: dict = {}
 
     def lookup(name):

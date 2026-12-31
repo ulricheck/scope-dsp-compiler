@@ -168,7 +168,8 @@ Checks:
 
 - **What it uses.** At run time it imports from a separate checkout outside every lab checkout
   (`LAB_SNDPULSAR_DIR`, snd-pulsar @ ff06f21, or `LAB_SNDPULSAR_FORK_DIR`, the owner's fork, branch
-  integration @ 6a1f116 (D-032); each pinned by file sha256, `upstream_harness.PINS`):
+  integration @ 6a1f116 (D-032) or @ f13e583 (round 7, SYNC-SLOTS.md); each pinned by file sha256,
+  `upstream_harness.PINS`):
   - `tools/pulsar_modules.py` and `tools/sc_decode.py`, which are **GPL-2.0-or-later** (SPDX headers;
     packaging/deb/copyright "GPL-2+");
   - `tools/sharc_dis.py`, which is **BSD-3-Clause** (MAME-derived; it keeps the copyright notice and
