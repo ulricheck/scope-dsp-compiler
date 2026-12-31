@@ -69,3 +69,25 @@ Type 14 loads of every other non-v16 UREG (MODE2, IRPTL, ASTAT, IMASK, STKY, IMA
 
 cases_v17.tsv: 75 rows. 19 ok (8 set, 5 clr, 6 load), 50 unsupported, 6 bad_word. The words were composed with a
 scratch field composer (not committed) from E1 / E3 and agree with all asm21k words they share.
+
+## Type 14 relocation (ASYNC-PADS.md §8 OPEN-1)
+
+Question: does `Rn = DM(input<i>)`, a Type 14 load whose ADDR is filled in by a type-3 relocation, decode exactly,
+with no I register, for every address the loader can write?
+
+| id | what | where |
+|---|---|---|
+| R1 | Type 14 ADDR = bits 31-0, the only field below bit 32; no I field, no COND, no blank bit | TR p. A-63 (E1) |
+| R2 | type-3 relocation patches bytes 2..5 of the 6-byte big-endian PM word (`p, nb = 6 * off + 2, 4`), mod 2^32; a resolved value < 1 is refused | module/loader/reimpl_check.py `relocate_section` |
+| R3 | input addresses must be 1..0xFFFF; unlinked inputs get `_null` 0xC514; a later rewire (sysmsg 6) rewrites the low 16 bits of the PM word | reimpl_check.py `link_image`; module/HANDOFF.md op tuples |
+| R4 | asm21k emits a Type 14 access to an extern as R_ADDR32 (type 3), field_bits 31:0, word field = addend; ld21000 changes only that field | research/g21k/fixtures/reloc_g4_relocs.tsv, reloc_kmod_relocs.tsv (68 Type 14 rows) |
+| R5 | `F4 = DM(_priv + 0x10);` assembles to `100400000010`, the R4 word: Fn and Rn share UREG 0000 nnnn | reloc_g4_relocs.tsv r01_extern_data line 11; TR Table A-9 p. A-26 |
+| R6 | sharc-kc's absolute `param` read is `Rn = DM(<abs>)`; asm21k assembles every such line to `10 0n AAAAAAAA` (and `10 2m ...` for a param step into Mm) | experimental/llvm-sharc/expected/*.s, asm21k_words*.tsv |
+
+Answer: bits 47-32 of the load are `0x100n` (Rn/Fn) and the relocation and the rewire touch only bits 31-0. The
+decoder reads ADDR only into `imm` (`decode_v3.cpp` type14 for Rn, `decode_v9.cpp` for DAG1, `decode_v17.cpp` for
+MODE1). So every 32-bit address gives the same Instruction (`dm_load_abs`, rn = n, ireg 0, dag none, cond always)
+with only imm changing. The decoder refuses no address: not 0, not the short-word region 0x10000-0x1FFFF, not
+bit 31. Address limits come from elsewhere: the loader (1..0xFFFF for inputs, R3), the writer's `_priv`
+rules (no area in 0x10000-0x1FFFF), and the machine's `bad_address` region check when it runs (DOMAIN_V2/V3).
+`decoder.v17.type14_reloc` checks this (HANDOFF G3n).
