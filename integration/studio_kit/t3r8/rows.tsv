@@ -97,7 +97,7 @@ r8_median5	k2	a=40cd211f,b=c08431bc,c=40513e23,d=c0dd54f7,e=40b39804,rank=000000
 r8_median5	k3	a=40b2d57c,b=3e9a7f55,c=3ef2a76b,d=409397fd,e=c02d51cc,rank=00000003	V15 exact
 r8_median5	k4	a=bfff0466,b=403458cd,c=c07b27f5,d=c09f77fb,e=4088ebfa,rank=00000006	V15 exact
 r8_median5	k5	a=40f6bdec,b=4014e06a,c=3e1af8bb,d=40edb6d2,e=4089600c,rank=fffffffe	V15 exact
-chain	c0	r8_gain17=g0,r8_gain16=g0,r8_modesel17=m1_0,r8_modesel16=m1_0,r8_mode1=-	HV-rnd32-restore HV-rnd32-nest
-chain	c1	r8_gain17=g1,r8_gain16=g1,r8_modesel17=m6_0,r8_modesel16=m6_0,r8_mode1=-	HV-rnd32-restore HV-rnd32-nest
-chain	c2	r8_gain17=g2,r8_gain16=g2,r8_modesel17=m1_1,r8_modesel16=m1_1,r8_mode1=-	HV-rnd32-restore HV-rnd32-nest
-chain	c3	r8_gain17=g3,r8_gain16=g3,r8_modesel17=m6_1,r8_modesel16=m6_1,r8_mode1=-	HV-rnd32-restore HV-rnd32-nest
+chain	c0	r8_gain17=g0,r8_gain16=g0,r8_modesel17=m1_0,r8_modesel16=m1_0,r8_mode1=-	HV-rnd32-restore (HV-rnd32-nest recorded)
+chain	c1	r8_gain17=g1,r8_gain16=g1,r8_modesel17=m6_0,r8_modesel16=m6_0,r8_mode1=-	HV-rnd32-restore (HV-rnd32-nest recorded)
+chain	c2	r8_gain17=g2,r8_gain16=g2,r8_modesel17=m1_1,r8_modesel16=m1_1,r8_mode1=-	HV-rnd32-restore (HV-rnd32-nest recorded)
+chain	c3	r8_gain17=g3,r8_gain16=g3,r8_modesel17=m6_1,r8_modesel16=m6_1,r8_mode1=-	HV-rnd32-restore (HV-rnd32-nest recorded)

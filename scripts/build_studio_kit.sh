@@ -4,8 +4,8 @@
 #   LAB_SNDPULSAR_FORK_DIR=<clone>      (default: ../sharc-lab-external/studio/fork-f13e583, the round 7 pin)
 #   LAB_SNDPULSAR_FORK_DIR_OLD=<clone>  (default: ../sharc-lab-external/studio/fork-739a2a6, the pin of the kits up to
 #                                        round 6, which rebuild as recorded)
-# With --t3r8 it builds the T3 round 8 DRAFT (D-053, per-module RND32) into build-studio-kit-draft/ (never into
-# build-studio-kit/kit: a kit is named there only after its review).
+# With --t3r8 it builds the T3 round 8 kit (D-053, per-module RND32) into build-studio-kit-draft/ (never into
+# build-studio-kit/kit: the coordinator copies the same tarball there after the review).
 # With --t3r7 it builds the T3 round 7 kit (D-052) into build-studio-kit-draft/; the released copy is in
 # build-studio-kit/kit.
 # With --t3r6 it builds the T3 round 6 kit (D-049): build-studio-kit/kit/sharc-lab-studio-kit-t3r6.tar.gz.

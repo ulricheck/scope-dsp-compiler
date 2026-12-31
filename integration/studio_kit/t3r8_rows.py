@@ -115,7 +115,7 @@ def main():
         out.append(line("r8_median5", "k%d" % j, ins, "V15 exact"))
     order = ["r8_gain17", "r8_gain16", "r8_modesel17", "r8_modesel16"]
     for j, (gt, mt) in enumerate((("g0", "m1_0"), ("g1", "m6_0"), ("g2", "m1_1"), ("g3", "m6_1"))):
-        out.append("chain\tc%d\t%s,r8_mode1=-\tHV-rnd32-restore HV-rnd32-nest" % (
+        out.append("chain\tc%d\t%s,r8_mode1=-\tHV-rnd32-restore (HV-rnd32-nest recorded)" % (
             j, ",".join("%s=%s" % (m, gt if "gain" in m else mt) for m in order)))
     print("\n".join(out))
 

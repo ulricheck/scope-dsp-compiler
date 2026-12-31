@@ -1,6 +1,6 @@
-# SHARC Lab studio kit T3 round 8: per-module RND32 on the card (DRAFT, D-053)
+# SHARC Lab studio kit T3 round 8: per-module RND32 on the card (D-053)
 
-**Draft.** This kit is not released until an independent review has passed. Do not run it on the card before then.
+**This kit uses DSP 3 only.** It never loads anything on another DSP.
 
 Round 8 (D-053, contract v0.17) runs the first card test of the code sharc-kc emits with `--contract 17`.
 The card runs modules with MODE1 0x000014FC, which has RND32 = 0 (finding R1, T2b). In that mode a float op
@@ -10,7 +10,7 @@ rounds to 40 bits and the store to 32-bit memory truncates. Such a module theref
 3. runs its body with IEEE single rounding;
 4. restores MODE1 from the saved word before it returns.
 
-Two steps, both on DSP 3 only:
+Two steps, both on DSP 3:
 - **T3 step (one module at a time).** It covers:
   - seven `--contract 17` float kernels, judged against the host IEEE single result;
   - two `--contract 16` controls of the same kernels on the same inputs, judged against the card's RND32 = 0
@@ -25,6 +25,8 @@ Two steps, both on DSP 3 only:
 
   If a module did not restore MODE1, the modules after it would round differently and the read-back would show
   RND32 = 1. Each row's expected words and its "no restore" words differ, so a row tells the two cases apart.
+  This verifies HV-rnd32-restore. HV-rnd32-nest (an interrupt inside a module body) is only recorded; see "What
+  this round does not test".
 
 ## Where every expected word comes from
 
@@ -33,8 +35,11 @@ Each judged word has two independent sources, and the kit builder refuses the ki
   rational arithmetic. It does not use lab::v17, sharc-kc or the module writer. It has two rounding models:
   - M24 (RND32 = 1): IEEE single, round to nearest even. This is the expected value for a `--contract 17` module.
   - M32 (RND32 = 0): a 32-bit significand, round to nearest even, and the store truncates to 24 bits. This is the
-    expected value for a `--contract 16` float module. It is the model that reproduced all 32 float rows of the
-    T2 card run (`rnd32_check.py`).
+    expected value for a `--contract 16` float module. It reproduced all 32 float rows of the T2 card run
+    (`rnd32_check.py`), and the same model with a rounding store misses rows. So the T2 card data pins down that
+    the store truncates. Those rows do not tell M32 apart from plain truncation of each op. The round-to-nearest
+    at 32 bits rests on the manual (UM p. 2-33, Table 2-7: RND32 = 0 rounds to 40 bits; TRUNC = 0 is round to
+    nearest) and on TRUNC = 0 in the card's MODE1, read back in T2b.
 - **lab::v17.** The packaged `.dsp`, linked by the lab loader, run with the real decoder at MODE1 0x000014FC with
   sz unknown at entry:
   - each row runs from the module's own private words and from 16 random private states;
@@ -72,11 +77,17 @@ Paths are under `experimental/llvm-sharc/`.
 
 ## rnd32 step: the chain on DSP 3
 
-pulsard runs the modules of a DSP in the order of its host list. A loaded module is inserted at the end, so the
-load order is the run order (fork f13e583 `tools/pulsar_modules.py:402`, `:641`; DOC-3P). The step works as
-follows:
-1. It loads `r8_gain17, r8_gain16, r8_modesel17, r8_modesel16, r8_mode1` in this order, wires every output to the
-   `trace` node (7 inputs), and checks that the outputs moved to distinct sync slots.
+pulsard runs the modules of a DSP in the order of its host list. The kit loads without naming a module to load
+after, so each loaded module goes to the end of the list, and the load order is the run order (fork f13e583
+`tools/pulsard.py:539-540`; `tools/pulsar_modules.py:402`, `:636-637`, `:641`, `:669-680`; DOC-3P). The step works
+as follows:
+1. It loads `r8_gain17, r8_gain16, r8_modesel17, r8_modesel16, r8_mode1` in this order.
+   - **Order check.** pulsard sets `_firstsync` (the chain start) only for the first sync module on a DSP and
+     links each later one after the module before it (`pulsar_modules.py:675-680`). The kit peeks `_firstsync`
+     after every load. It must change at the first load, when r8_gain17 is the only module on DSP 3 (so it then
+     holds r8_gain17's entry), and then stay the same. Otherwise the step fails: the chain did not start with
+     r8_gain17, or a later module was put before it.
+   - It wires every output to the `trace` node (7 inputs), and checks that the outputs moved to distinct sync slots.
 2. **Rows (4).** For each row it sets every module's pads and peeks every output, both halves. The expected words
    are the T3 rows' words, and r8_mode1 must read 0x000014FC. The kit also holds the words a missing restore would
    give:
@@ -85,9 +96,8 @@ follows:
 
    An output equal to those is reported as such.
 3. **Trace.** The outputs of the last row are traced for `--window` seconds (0.2 s by default, about 8800 samples).
-   Every sample of every output must equal its expected word. This covers HV-rnd32-restore over many samples. An
-   interrupt that nested inside a module body and left RND32 set would show up as the no-restore word (HV-rnd32-nest,
-   DOMAIN_V17 §5).
+   Every sample of every output must equal its expected word. This verifies HV-rnd32-restore over many samples.
+   The summary prints the traced MODE1 word from r8_mode1.
 4. **Offline check.** The builder runs the chain on lab::v17 the same way: sample by sample in load order, each
    module starting from the MODE1 the module before it left. The rehearsal's leak control (`--leak`) lets RND32
    stay set after a module that sets it. rnd32 must then name the no-restore words on exactly the modules they
@@ -95,6 +105,11 @@ follows:
 
 ## What this round does not test
 
+- **HV-rnd32-nest (DOMAIN_V17 §5): an interrupt inside a module body.** The trace records it but cannot test it.
+  For IRQ2-0, the timer and VIRPT, the processor pushes ASTAT and MODE1 on entry and RTI pops them (UM p. 3-48,
+  "Status Stack Save and Restore"). An interrupt service routine running while RND32 is set would therefore not
+  leave RND32 set for the modules after it, and a clean trace says nothing about how that routine rounds. Other
+  interrupts do not push the status stack; whether the driver uses any of them is not known to the lab.
 - **The cost of `BIT SET MODE1` (HYP-C5, 1 cycle, no stall).** pulsard's `cycles` figure is the sum of the
   modules' declared syncCycles from the `.dsp` header (fork `tools/pulsard.py:124`, `:129`). It is not a
   measurement, so the kit's cycle check only shows that the header values reached the driver. A real timing
@@ -110,8 +125,12 @@ follows:
 
 ## Safety
 
-These properties are reviewed independently before the kit is released.
-- **DSP 3 only** (owner authority, 2026-12-30: DSP 3 and DSP 4). Both steps refuse to start unless DSP 3 is empty.
+- **DSP 3 only.** This kit uses DSP 3 only (the owner's authority of 2026-12-30 covers DSP 3 and DSP 4). Both steps
+  refuse to start unless DSP 3 is empty.
+- **Ctrl-C.** T3 and rnd32 hold Ctrl-C while a load, an unload or the cleanup is in progress, so the kit always
+  knows which modules it loaded. On Ctrl-C or any error they unload every module on DSP 3 that was not there at
+  the start. If DSP 3 is then not back at its baseline, they print `DSP3 not at baseline: run restore`. Every run
+  ends with a `RESULT` line.
 - **Reset the card before this run and again after it** (power-cycle).
 - **System registers.**
   - Only the `--contract 17` modules write a system register: MODE1, and only its RND32 bit. Each saves MODE1 to
@@ -129,17 +148,32 @@ Operator **sharc-lab-verification01**. The kit contains no snd-pulsar code, and 
 ## Driver: f13e583, as in round 7
 
 The kit pin stays at f13e583 (fork `integration` branch), the driver installed for round 7. Preflight, T3 and rnd32
-check the running pulsard behind `/run/pulsard.sock`, exactly as in round 7 (`README` of round 7, "Preflight checks
-the running driver"):
-- SO_PEERCRED;
-- a python3 `pulsard.py` process;
-- the 8 pinned files equal f13e583;
-- `set_both` present;
-- started after the install;
-- board `pulsar2`.
+check the running pulsard behind `/run/pulsard.sock`, as in round 7. Read only: the kit reads the PID of the process
+behind the socket (SO_PEERCRED) and closes without sending anything. It then fails unless:
+- it is a python3 process running a `pulsard.py`;
+- the 8 pinned files in that process's tools directory equal f13e583;
+- `set_both` is present;
+- the process started after those files were installed;
+- the board is `pulsar2`.
 
-If the studio PC was rolled back to 57f785d after round 7, install f13e583 again as described in the round 7
-README ("Before the run"), and reboot.
+T3 and rnd32 refuse before the confirmation phrase if any check fails.
+
+### If the studio PC no longer runs f13e583
+
+Skip this if preflight's running-driver line says the tools equal the kit pin f13e583. Otherwise, in the owner's
+snd-pulsar checkout on the studio PC:
+1. `git status --short` must print nothing. If it lists changes, stop and keep them; do not check out over them.
+   Note the current commit (`git log -1 --format=%h`) for the rollback.
+2. `git fetch`, then `git checkout f13e583` (branch `integration`). `git log -1` must show f13e583.
+3. `sudo ./install.sh`, as for round 7 (with `--dsp-from PATH` if the DSP files are not in the default place).
+4. Reboot. pulsard keeps running the tools it started with until it restarts, and the reboot also resets the DSPs.
+5. pulsard restores the last rack at start. DSP 3 must be empty: remove any modules on it from the rack. The kit
+   refuses otherwise.
+6. Run preflight (next section). It must report the tools equal to the kit pin f13e583, and pulsard started after
+   the install.
+
+**Rollback** (after the run, or if any of these steps fails): in the same checkout, `git checkout` the commit noted
+in step 1, `sudo ./install.sh`, reboot.
 
 ## Steps
 
@@ -148,7 +182,12 @@ As in the earlier T3 kits:
 - keep the outputs muted and disconnect the monitors and speakers;
 - run with `sudo`.
 
-`TOOLS` is the installed tools directory `/usr/lib/snd-pulsar/tools`, and `DSPDIR` is `/var/lib/snd-pulsar/dsp`.
+`DSPDIR` is `/var/lib/snd-pulsar/dsp`. For `TOOLS`, use the running pulsard's tools directory:
+1. Run preflight once with any `--tools` (for example the checkout's `tools`).
+2. Preflight prints `note: the running pulsard's tools are <dir>, --tools is <dir>` when they differ, and
+   `running driver: ... tools <dir> equal the kit pin f13e583`. Take `<dir>` from that line; in round 7 it was
+   `/usr/local/lib/vos-cards/tools`.
+3. Use it as `TOOLS` for preflight again and for every later step.
 
 | step | command | touches the DSP? | confirmation |
 |---|---|---|---|
@@ -173,5 +212,6 @@ As in the earlier T3 kits:
 As in the T2 kit README (module/TRIAL-NOOP.md §5):
 - stop on load or unload errors, wclk stopping, DSP 3 not returning to its baseline, or any audible change;
 - also stop if a `set`, `peek` or `trace` step does not return within its normal time (a hung DSP);
+- **After Ctrl-C or any traceback, run `restore`, then reset the card.**
 - restore with `sudo python3 studio_kit.py restore`, then reset the card. `restore` loads the saved baseline project
   (`load_project`), which touches every DSP: use it only to recover, never as a routine step.

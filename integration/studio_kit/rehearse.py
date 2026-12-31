@@ -29,6 +29,11 @@ chain row and the trace must pass. With --corrupt (peeked words only) every modu
 With --leak (MOCK_LEAK=1: the mock lets RND32 stay set after a module that sets it) t3 must pass (each module alone),
 and rnd32 must fail every row on exactly the modules after a --contract 17 module whose words a missing restore
 changes (the --contract 16 modules and the MODE1 read-back), naming the no-restore words, and fail its trace.
+With --reorder (MOCK_REORDER=1: each load becomes the chain start, as if pulsard inserted it first) t3 must pass and
+rnd32 must fail its _firstsync order check (review N2).
+With --sigint (MOCK_SLOW=0.3: load and unload replies come late) t3 and rnd32 are each started 10 times and sent
+Ctrl-C (once, or twice 0.2 s apart) at 0.4 to 2.3 s. After every trial DSP 3 must be empty and the run must have
+written a RESULT line; at least half the trials must have been interrupted (review S1).
 """
 import os
 import re
@@ -46,6 +51,8 @@ t3 = sys.argv[sys.argv.index("--t3") + 1] if "--t3" in sys.argv else None
 t3dir = sys.argv[sys.argv.index("--t3") + 2] if t3 and len(sys.argv) > sys.argv.index("--t3") + 2 else "t3"
 wrongmode = "--wrongmode" in sys.argv
 leak = "--leak" in sys.argv
+sigint = "--sigint" in sys.argv
+reorder = "--reorder" in sys.argv
 if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
     print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
     sys.exit(77)
@@ -112,7 +119,10 @@ env["MOCK_DRIVER"] = "f13e583" if xdsp or r8 else "739a2a6"  # the kit's driver 
 if xdsp or r8:
     env["MOCK_EXTRA"] = "UNK=100000"
 env["MOCK_LEAK"] = "1" if leak else "0"
+env["MOCK_REORDER"] = "1" if reorder else "0"
 env["MOCK_VSLOTS"] = "1" if r8 else "0"
+if sigint:
+    env["MOCK_SLOW"] = "0.3"
 mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.py"), root, t2b or t3 or probe, sock, dspdir,
                          os.path.join(work, "mock")], env=env, stdout=subprocess.PIPE, text=True)
 try:
@@ -131,6 +141,8 @@ try:
     if r8:
         steps = (("preflight", []), ("t0", []), ("t3", ["--settle", "0"]), ("rnd32", ["--settle", "0", "--window", "0"]),
                  ("cleanup", []), ("collect", []))
+    if sigint:
+        steps = (("preflight", []), ("t0", []))
     for step, extra in steps:
         a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir]
         if step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32"):
@@ -140,6 +152,43 @@ try:
         p = subprocess.run(a + extra, cwd=kit, env=env, capture_output=True, text=True)
         rc[step], outs[step] = p.returncode, p.stdout + p.stderr
         print("== %s rc %d\n%s" % (step, p.returncode, "\n".join(outs[step].splitlines()[-25:])))
+    if sigint:  # review S1: Ctrl-C (once, or twice: the second during cleanup) at many points of t3 and rnd32
+        import json as _j
+        import signal as _s
+        import socket as _so
+
+        def dsp3_modules():
+            with _so.socket(_so.AF_UNIX, _so.SOCK_STREAM) as c:
+                c.connect(sock)
+                c.sendall(b'{"cmd": "status"}\n')
+                buf = b""
+                while not buf.endswith(b"\n"):
+                    buf += c.recv(65536)
+            return next(d for d in _j.loads(buf)["dsps"] if d["dsp"] == 3)["modules"]
+        trials = []
+        for step in ("t3", "rnd32"):
+            for delay in (0.4, 0.8, 1.2, 1.7, 2.3):
+                for twice in (False, True):
+                    a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir, "--tools",
+                         fork, "--settle", "0", "--window", "0"]
+                    p = subprocess.Popen(a, cwd=kit, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    time.sleep(delay)
+                    p.send_signal(_s.SIGINT)
+                    if twice:
+                        time.sleep(0.2)
+                        p.send_signal(_s.SIGINT)
+                    out = p.communicate(timeout=300)[0]
+                    left = dsp3_modules()
+                    res = re.findall(r"^(?:FAIL )?RESULT (PASS|FAIL)", out, re.M)
+                    ctrl = "aborted by Ctrl-C" in out
+                    trials.append((step, delay, twice, left, res, ctrl))
+                    print("sigint %s at %.1f s%s: rc %d, DSP3 modules after %d, RESULT %s, Ctrl-C noted %s" % (
+                        step, delay, " twice" if twice else "", p.returncode, left, res, ctrl))
+                    if left or not res:
+                        print("\n".join(out.splitlines()[-30:]))
+        p = subprocess.run([sys.executable, "-B", os.path.join(kit, "studio_kit.py"), "cleanup", "--dsp-dir", dspdir],
+                           cwd=kit, env=env, capture_output=True, text=True)
+        rc["cleanup"], outs["cleanup"] = p.returncode, p.stdout + p.stderr
 finally:
     mock.terminate()
     mock.wait()
@@ -166,6 +215,17 @@ if nomove:
     judged = re.findall(r"^lab_\w+\.dsp: \d+/\d+ rows", outs["t2"], re.M)
     ok = rc["t2"] != 0 and len(bad) == 17 and not judged
     print("negative control (outputs not moved): %d/17 kernels refused, %d judged" % (len(bad), len(judged)))
+    sys.exit(0 if ok else 1)
+if sigint:
+    bad = [t for t in trials if t[3] != 0 or not t[4]]
+    hit = [t for t in trials if t[5]]
+    print("sigint control: %d trials, %d interrupted, %d left DSP3 not empty or wrote no RESULT line" % (
+        len(trials), len(hit), len(bad)))
+    sys.exit(0 if not bad and len(hit) >= len(trials) // 2 and rc["cleanup"] == 0 else 1)
+if reorder:
+    okf = re.search(r"^FAIL _firstsync .* CHANGED .* NOT shown$", outs["rnd32"], re.M)
+    ok = rc["t3"] == 0 and rc["rnd32"] != 0 and bool(okf)
+    print("reorder control: t3 rc %d, rnd32 rc %d, order check failed: %s" % (rc["t3"], rc["rnd32"], bool(okf)))
     sys.exit(0 if ok else 1)
 if leak:
     import json as _j

@@ -565,9 +565,10 @@ def r8_rows(k, dsp, pads, outs, mr, obj):
 
 
 def chain_plan(ex, mr):
-    """The rnd32 step (D-053, DOMAIN_V17 HV-rnd32-restore / HV-rnd32-nest): the chain modules are loaded on DSP 3
+    """The rnd32 step (D-053, DOMAIN_V17 HV-rnd32-restore; HV-rnd32-nest recorded only): the chain modules are loaded on DSP 3
     in the listed order, which is the order the DSP runs them every sample (pulsard inserts a loaded module at the end
-    of the host list, which is the sync chain order: fork f13e583 tools/pulsar_modules.py:402, :641; DOC-3P). A
+    of the host list, which is the sync chain order: fork f13e583 tools/pulsard.py:539-540, tools/pulsar_modules.py:402,
+    :636-637, :641, :669-680; DOC-3P; the kit checks it through _firstsync). A
     --contract 17 module that left RND32 set would change what the --contract 16 float module after it computes, and
     the MODE1 read-back module (labmode1, DM(_out0, I7) = MODE1, T2b) reads MODE1 as the chain leaves it.
     Checked here on lab::v17: each sample runs the modules one after the other, each starting from the MODE1 the one

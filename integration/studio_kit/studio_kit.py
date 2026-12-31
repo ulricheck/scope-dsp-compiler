@@ -27,6 +27,7 @@ import json
 import os
 import platform
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -47,8 +48,14 @@ DM_HEAP = (0xC000, 0x10000)
 # ---------------------------------------------------------------- logging
 class Run:
     def __init__(self, step):
-        self.dir = os.path.join(HERE, "results", "%s-%s" % (step, time.strftime("%Y%m%d-%H%M%S")))
-        os.makedirs(self.dir)
+        base = os.path.join(HERE, "results", "%s-%s" % (step, time.strftime("%Y%m%d-%H%M%S")))
+        self.dir, k = base, 1
+        while True:  # a step run again within the same second gets its own directory
+            try:
+                os.makedirs(self.dir)
+                break
+            except FileExistsError:
+                self.dir, k = "%s-%d" % (base, k), k + 1
         self.log = open(os.path.join(self.dir, "log.jsonl"), "a")
         self.summary = open(os.path.join(self.dir, "summary.txt"), "a")
         self.fails = 0
@@ -58,8 +65,10 @@ class Run:
         def hook(t, v, tb):  # an unexpected error (e.g. no write access to the DSP dir) ends up in the results
             import traceback
             self.event("exception", error="".join(traceback.format_exception(t, v, tb)))
-            self.say("aborted by an error: %r" % v, fail=True)
+            self.say("aborted by %s" % ("Ctrl-C" if t is KeyboardInterrupt else "an error: %r" % v), fail=True)
+            self.say("after Ctrl-C or any traceback: run `restore`, then reset the card")
             prev(t, v, tb)
+            self.close()
         sys.excepthook = hook
 
     def event(self, kind, **kv):
@@ -162,6 +171,54 @@ class Daemon:
 
 class DaemonError(Exception):
     pass
+
+
+class HoldSigint:
+    """Review S1 (round 8): hold Ctrl-C while a load, an unload or a cleanup is in flight, so that pulsard's reply
+    (the new node id) is never lost. A Ctrl-C that arrives inside the block is remembered and raised as
+    KeyboardInterrupt when the block ends; with final=True (cleanup) it is dropped, so a second Ctrl-C during cleanup
+    cannot stop it half way."""
+
+    def __init__(self, final=False):
+        self.final, self.hit, self.old = final, False, None
+
+    def _h(self, signum, frame):
+        self.hit = True
+
+    def __enter__(self):
+        try:
+            self.old = signal.signal(signal.SIGINT, self._h)
+        except ValueError:  # not the main thread
+            self.old = None
+        return self
+
+    def __exit__(self, t, v, tb):
+        if self.old is not None:
+            signal.signal(signal.SIGINT, self.old)
+        if self.hit and not self.final and t is None:
+            raise KeyboardInterrupt
+        return False
+
+
+def back_to_baseline(run, d, base_ids, base3):
+    """Review S1: after a step's own unloads (also after Ctrl-C or an error), unload every module node on DSP 3 that
+    was not there at the baseline (a load whose reply never reached the kit), then compare DSP 3 with its baseline.
+    Runs with Ctrl-C held. Returns True if DSP 3 is back at its baseline; otherwise says so."""
+    with HoldSigint(final=True):
+        try:
+            st = d.req(cmd="status")
+            for n in st["nodes"]:
+                if n.get("kind") == "module" and n.get("dsp") == DSP and n["id"] not in base_ids:
+                    run.say("unloading %s (%s), left on DSP3" % (n["id"], n.get("title")))
+                    d.req(cmd="unload", id=n["id"])
+            s2 = d.dsp()
+        except (OSError, DaemonError, ValueError) as e:
+            run.say("DSP3 not at baseline: run restore (status/unload failed: %s)" % e, fail=True)
+            return False
+    if any(s2[k] != base3[k] for k in ("modules", "cycles")):
+        run.say("DSP3 not at baseline: run restore", fail=True)
+        return False
+    return True
 
 
 # ---------------------------------------------------------------- our modules (own COFF reader, FORMAT.md)
@@ -517,7 +574,7 @@ def chain_trace_judge(data, want, leak):
     """rnd32 step (D-053): traced words of the chain's outputs over many samples, one list per channel, against the
     expected word of each channel (`want`) and the word a missing MODE1 restore would give (`leak`). Every sample of
     every channel must equal its expected word (HV-rnd32-restore over many samples; a nested interrupt that left RND32
-    set would show as the leak word, HV-rnd32-nest). Returns (failures, facts)."""
+    set would show as the leak word; HV-rnd32-nest is recorded only, see cmd_rnd32). Returns (failures, facts)."""
     fails, facts = [], {"samples": len(data[0]) if data else 0, "bad": [], "leak_like": []}
     if not data or len(data[0]) < 64 or any(len(x) != len(data[0]) for x in data) or len(data) != len(want):
         return ["trace too short or channels of different length (%s)" % [len(x) for x in data]], facts
@@ -812,6 +869,7 @@ def cmd_t2(a):
     ex = expected()
     d = Daemon(run)
     st, base3 = baseline(run, d)
+    base_ids = {n["id"] for n in st["nodes"]}
     trace = any(n["id"] == "trace" for n in st["nodes"])
     run.say("trace node present: %s" % trace)
     if not trace:
@@ -832,7 +890,8 @@ def cmd_t2(a):
         m, rows = ex["modules"][name], ex["t2"][name]
         nid, wired = None, []
         try:
-            nid = d.req(cmd="load", file=name, dsp=DSP, name=m["title"])["id"]
+            with HoldSigint():
+                nid = d.req(cmd="load", file=name, dsp=DSP, name=m["title"])["id"]
             s1 = d.dsp()
             if s1["cycles"] - base3["cycles"] != m["syncCycles"]:
                 run.say("%s: DSP3 cycles +%d, expected +%d" % (name, s1["cycles"] - base3["cycles"], m["syncCycles"]), fail=True)
@@ -875,8 +934,13 @@ def cmd_t2(a):
                 run.say("%s: %d/%d judged rows equal, %d recorded, outputs at slots %s" % (
                     name, good, len(rows) - rec, rec, ["0x%04x" % s for s in slots]))
             else:
-                run.say("%s: %d/%d rows equal (%s), outputs at slots %s" % (name, good, len(rows), rows[0]["source"],
-                        ["0x%04x" % s for s in slots]))
+                kinds = {}
+                for r in rows:  # the row labels (e.g. "HV-rnd32-switch differ" / "... same"), counted
+                    lab = r["source"].split(";")[0]
+                    kinds[lab] = kinds.get(lab, 0) + 1
+                run.say("%s: %d/%d rows equal (%s), outputs at slots %s" % (
+                    name, good, len(rows), ", ".join("%d %s" % (v, k) for k, v in sorted(kinds.items())),
+                    ["0x%04x" % s for s in slots]))
             if not alive(d):
                 run.say("wclk stopped: abort", fail=True)
                 break
@@ -884,33 +948,38 @@ def cmd_t2(a):
             run.say("%s: %s" % (name, e), fail=True)
             break
         finally:
-            for j in wired:
-                try:
-                    d.req(cmd="disconnect", dst="trace", **{"in": j})
-                except DaemonError as e:
-                    run.say("disconnect trace %d: %s" % (j, e), fail=True)
-            if nid:
-                d.req(cmd="unload", id=nid)
-        s2 = d.dsp()
-        if any(s2[k] != base3[k] for k in ("modules", "cycles")):
+            with HoldSigint(final=True):
+                for j in wired:
+                    try:
+                        d.req(cmd="disconnect", dst="trace", **{"in": j})
+                    except DaemonError as e:
+                        run.say("disconnect trace %d: %s" % (j, e), fail=True)
+                if nid:
+                    try:
+                        d.req(cmd="unload", id=nid)
+                    except DaemonError as e:
+                        run.say("unload %s: %s" % (name, e), fail=True)
+                back = back_to_baseline(run, d, base_ids, base3)
+        if not back:
             run.say("%s: DSP3 not back to baseline after unload: abort; run `restore`" % name, fail=True)
             break
     if tear:  # only on a running DSP 3 that is back at its baseline
         if alive(d) and all(d.dsp()[k] == base3[k] for k in ("modules", "cycles")):
-            run_tear(run, d, a, ex, base3)
+            run_tear(run, d, a, ex, base3, base_ids)
         else:
             run.say("%s: not run (wclk stopped or DSP3 not at its baseline)" % tear["module"], fail=True)
     run.save("final-status.json", d.req(cmd="status"))
     return run.close()
 
 
-def run_tear(run, d, a, ex, base3):
+def run_tear(run, d, a, ex, base3, base_ids):
     """D-052: the set-tear probe on DSP 3, recorded only (see tear_count)."""
     t = ex["tear"]
     name, m = t["module"], ex["modules"][t["module"]]
     nid, wired = None, []
     try:
-        nid = d.req(cmd="load", file=name, dsp=DSP, name=m["title"])["id"]
+        with HoldSigint():
+            nid = d.req(cmd="load", file=name, dsp=DSP, name=m["title"])["id"]
         s1 = d.dsp()
         if s1["cycles"] - base3["cycles"] != m["syncCycles"]:
             run.say("%s: DSP3 cycles +%d, expected +%d" % (name, s1["cycles"] - base3["cycles"], m["syncCycles"]), fail=True)
@@ -939,16 +1008,18 @@ def run_tear(run, d, a, ex, base3):
     except DaemonError as e:
         run.say("%s: %s" % (name, e), fail=True)
     finally:
-        for j in wired:
-            try:
-                d.req(cmd="disconnect", dst="trace", **{"in": j})
-            except DaemonError as e:
-                run.say("disconnect trace %d: %s" % (j, e), fail=True)
-        if nid:
-            d.req(cmd="unload", id=nid)
-    s2 = d.dsp()
-    if any(s2[k] != base3[k] for k in ("modules", "cycles")):
-        run.say("%s: DSP3 not back to baseline after unload: run `restore`" % name, fail=True)
+        with HoldSigint(final=True):
+            for j in wired:
+                try:
+                    d.req(cmd="disconnect", dst="trace", **{"in": j})
+                except DaemonError as e:
+                    run.say("disconnect trace %d: %s" % (j, e), fail=True)
+            if nid:
+                try:
+                    d.req(cmd="unload", id=nid)
+                except DaemonError as e:
+                    run.say("unload %s: %s" % (name, e), fail=True)
+            back_to_baseline(run, d, base_ids, base3)
 
 
 MODE1_BITS = {0: "BR8", 1: "BR0", 2: "SRCU", 3: "SRD1H", 4: "SRD1L", 5: "SRD2H", 6: "SRD2L", 7: "SRRFH", 10: "SRRFL",
@@ -1169,12 +1240,13 @@ def cmd_xdsp(a):
 
 
 def cmd_rnd32(a):
-    """D-053 (DOMAIN_V17 HV-rnd32-restore, HV-rnd32-nest): the chain modules loaded together on DSP 3 in the kit's
-    order, which pulsard runs in that order every sample. --contract 17 modules (RND32 set inside, MODE1 restored
+    """D-053 (DOMAIN_V17 HV-rnd32-restore; HV-rnd32-nest recorded only): the chain modules loaded together on DSP 3 in the kit's
+    order, which pulsard runs in that order every sample (checked through _firstsync). --contract 17 modules (RND32 set inside, MODE1 restored
     before the exit) alternate with --contract 16 float modules (no MODE1 change, so they round with the card's
     RND32 = 0), and the MODE1 read-back module (labmode1) runs last. Each row sets the pads of every module, then
     judges every output (both halves); a word equal to what a missing restore would give is named. Then the outputs
-    of the last row are traced for --window seconds: every sample must equal the expected word."""
+    of the last row are traced for --window seconds: every sample must equal the expected word (HV-rnd32-restore over
+    many samples; HV-rnd32-nest is recorded only: RTI restores MODE1 for IRQ2-0, timer and VIRPT, UM p. 3-48)."""
     run = Run("rnd32")
     if not check_kit(run):
         return run.close()
@@ -1185,6 +1257,7 @@ def cmd_rnd32(a):
     c = ex["chain"]
     d = Daemon(run)
     st, base3 = baseline(run, d)
+    base_ids = {n["id"] for n in st["nodes"]}
     if not any(n["id"] == "trace" for n in st["nodes"]):
         run.say("no trace node (driver without signal traces): outputs cannot be moved to sync slots; not run", fail=True)
         return run.close()
@@ -1198,9 +1271,23 @@ def cmd_rnd32(a):
         len(order), a.dsp_dir, ", ".join(order)))
     install(run, a, order)
     nids, traced, chans = [], [], {}
+    first0 = d.word(DSP, sym="_firstsync")
     try:
+        first = []
         for name in order:
-            nids.append((name, d.req(cmd="load", file=name, dsp=DSP, name=ex["modules"][name]["title"])["id"]))
+            with HoldSigint():  # the node id must reach nids even if Ctrl-C comes during the load (review S1)
+                nids.append((name, d.req(cmd="load", file=name, dsp=DSP, name=ex["modules"][name]["title"])["id"]))
+            first.append(d.word(DSP, sym="_firstsync"))
+        # pulsard loads without `after` (fork f13e583 tools/pulsard.py:539-540), so the module goes to the end of the
+        # host list (pulsar_modules.py:636-637, :641), and _activate (:669-680) sets _firstsync to its entry only when
+        # no sync module runs before it (:675-677), else patches the exit of the module before it (:678-680). So
+        # _firstsync must change at the first load and keep that entry: the chain starts with the first module and
+        # runs in load order.
+        okf = first[0] != first0 and all(f == first[0] for f in first)
+        run.event("chain_firstsync", baseline=first0, after_each_load=first)
+        run.say("_firstsync 0x%04x before, 0x%04x after loading %s, %s after every later load: the chain starts with %s%s" % (
+            first0, first[0], order[0], "unchanged" if okf else "CHANGED %s" % ["0x%04x" % f for f in first],
+            order[0], "" if okf else " NOT shown"), fail=not okf)
         got = d.dsp()["cycles"] - base3["cycles"]
         want = sum(ex["modules"][n]["syncCycles"] for n in order)
         run.say("DSP3 cycles +%d for the chain, expected +%d (the modules' syncCycles)" % (got, want), fail=got != want)
@@ -1263,26 +1350,25 @@ def cmd_rnd32(a):
             run.say("rnd32 trace: " + f, fail=True)
         run.save("rnd32.json", {"slots": slots, "facts": facts, "fails": fails})
         if not fails:
-            run.say("rnd32 trace: %d samples, every output equal in every sample (MODE1 read back %08x after the chain)" % (
-                facts["samples"], last["out"][order[-1]][0]))
+            run.say("rnd32 trace: %d samples, every output equal in every sample (traced MODE1 read back: %08x)" % (
+                facts["samples"], data[-1][0]))
         if not alive(d):
             run.say("wclk stopped: abort", fail=True)
     except DaemonError as e:
         run.say("rnd32: %s" % e, fail=True)
     finally:
-        for chn in traced:
-            try:
-                d.req(cmd="disconnect", dst="trace", **{"in": chn})
-            except DaemonError as e:
-                run.say("disconnect trace %d: %s" % (chn, e), fail=True)
-        for name, nid in reversed(nids):
-            try:
-                d.req(cmd="unload", id=nid)
-            except DaemonError as e:
-                run.say("unload %s: %s" % (name, e), fail=True)
-    s2 = d.dsp()
-    if any(s2[k] != base3[k] for k in ("modules", "cycles")):
-        run.say("DSP3 not back to baseline after unload: run `restore`", fail=True)
+        with HoldSigint(final=True):
+            for chn in traced:
+                try:
+                    d.req(cmd="disconnect", dst="trace", **{"in": chn})
+                except DaemonError as e:
+                    run.say("disconnect trace %d: %s" % (chn, e), fail=True)
+            for name, nid in reversed(nids):
+                try:
+                    d.req(cmd="unload", id=nid)
+                except DaemonError as e:
+                    run.say("unload %s: %s" % (name, e), fail=True)
+            back_to_baseline(run, d, base_ids, base3)
     run.save("final-status.json", d.req(cmd="status"))
     return run.close()
 

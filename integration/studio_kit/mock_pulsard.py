@@ -23,6 +23,8 @@ each starts from the MODE1 the module before it left (the v17 probe reports MODE
 start of every sample. `peek` on a DSP with more than one module runs them all. MOCK_LEAK=1 (negative control):
 after a module that sets RND32 (a BIT SET MODE1 word), the next module starts with RND32 set, as if the module had
 not restored MODE1.
+MOCK_REORDER=1 (review N2 control): every load sets _firstsync, as if pulsard put the new module first.
+MOCK_SLOW=SECONDS (review S1 rehearsal): load and unload reply that much later (the DSP work is already done).
 MOCK_VSLOTS=1 (round 8): the lab loader links every module on its own, so modules loaded together on one DSP would
 get the same slot addresses. The mock then hands each output wired to `trace` its own slot of the DSP's block
 (lowest free even word from base + 4, freed on unload), reports that address, and maps a peek of it back to the
@@ -167,7 +169,9 @@ def handle(req):
     c = req["cmd"]
     d3 = state["dsps"]
     if c == "status":
-        return {"board": "mock", "rate": 44100, "dsps": d3, "nodes": [dict(id=k, kind=v["kind"]) for k, v in state["nodes"].items()],
+        return {"board": "mock", "rate": 44100, "dsps": d3,
+                "nodes": [dict(id=k, kind=v["kind"], **({"dsp": v["dsp"], "title": v.get("title")} if v["kind"] == "module" else {}))
+                          for k, v in state["nodes"].items()],
                 "wires": [], "values": []}
     if c == "save_project":
         return {"project": {"mock": True}}
@@ -179,15 +183,22 @@ def handle(req):
         nid = "n%d" % state["next"]
         state["next"] += 1
         d = int(req["dsp"])
-        n = {"id": nid, "kind": "module", "path": path, "dsp": d, "pm": state["pm"], "dm": state["dm"], "values": {},
-             "pmw": f["sections"][0]["size"] // 6, "dmw": f["sections"][1]["size"] // 5, "cyc": f["syncCycles"]}
+        # a module loaded while others stay on the DSP goes after them in PM (as first fit would put it)
+        pm0 = state["pm"] + sum(m["pmw"] for m in modules() if m["dsp"] == d)
+        n = {"id": nid, "kind": "module", "path": path, "dsp": d, "pm": pm0, "dm": state["dm"], "values": {},
+             "pmw": f["sections"][0]["size"] // 6, "dmw": f["sections"][1]["size"] // 5, "cyc": f["syncCycles"],
+             "title": req.get("name")}
         state["nodes"][nid] = n
         x = d3[d]
         x["modules"] += 1
         x["cycles"] += n["cyc"]
         x["pm_free"] -= n["pmw"]
         x["dm_free"] -= n["dmw"]
-        state["firstsync"] = n["pm"]
+        if os.environ.get("MOCK_REORDER") == "1" or not any(m["dsp"] == d for m in modules() if m["id"] != nid):
+            # pulsar_modules.py:675-677: only the first sync module sets _firstsync (MOCK_REORDER: every one does)
+            state["firstsync"] = n["pm"]
+        if os.environ.get("MOCK_SLOW"):  # S1 rehearsal: the load is done, the reply comes late
+            time.sleep(float(os.environ["MOCK_SLOW"]))
         return {"id": nid}
     if c == "unload":
         n = state["nodes"].pop(req["id"])
@@ -197,7 +208,10 @@ def handle(req):
         x["cycles"] -= n["cyc"]
         x["pm_free"] += n["pmw"]
         x["dm_free"] += n["dmw"]
-        state["firstsync"] = RET
+        left = [m for m in modules() if m["dsp"] == n["dsp"]]
+        state["firstsync"] = left[0]["pm"] if left else RET
+        if os.environ.get("MOCK_SLOW"):
+            time.sleep(float(os.environ["MOCK_SLOW"]))
         return {}
     if c in ("connect", "disconnect"):
         dst, i = req.get("dst"), int(req["in"])
