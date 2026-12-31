@@ -15,6 +15,9 @@ kernel .abi independently and compares pads, names and the private layout.
 G4-A4 (s.9): with --abi, private words past the s.2 slot layout are scratch words:
 each must be 0, referenced only by Type 14 DM(_priv + k), written and read, and the
 scratch words must follow the layout without a gap (facts private.scratch).
+IR-SUBSET-V15 s.3: an .abi `local <addr> <N>` line makes the last N private words a local
+area (0, referenced only by Type 14 or Type 17 I/B = _priv + k, gaps allowed; it starts at the
+lowest Type 17 offset past the layout, or after the last referenced word; facts private.local).
 """
 from __future__ import annotations
 
@@ -351,12 +354,14 @@ class Reader:
     def check_abi(self, path):
         """Independent re-reading of a sharc-kc kernel .abi (no writer code) against the module."""
         f = self.facts
-        slots = []
+        slots, local_n = [], None
         with open(path, encoding="utf-8") as fh:
             for line in fh:
                 t = line.split("#", 1)[0].split()
                 if t and t[0] == "slot":
                     slots.append((int(t[1], 0), t[2], t[3], t[4], [int(x, 0) for x in t[6:]]))
+                elif t and t[0] == "local" and len(t) == 3:
+                    local_n = int(t[2], 0)
         slots.sort()
         pads = [s for s in slots if s[2] in ("sync_in", "param")]
         outs = [s for s in slots if s[2] == "sync_out"]
@@ -377,10 +382,26 @@ class Reader:
         words = f.get("private", {}).get("words", 0)
         if words < size:
             self.err(f"abi: {size} private words, module {words}")
-        # G4-A4: scratch words size..words-1 (one per routed param, after the slot layout)
-        scratch = list(range(size, words))
+        sites = getattr(self, "priv_sites", [])
+        end = words
+        if local_n is not None:
+            # V15 s.3: the local area = the last local_n private words, after the scratch words
+            lo = words - local_n
+            past = [(o, t) for _, t, o in sites if o >= size]
+            t17 = [o for o, t in past if t == 0x0F]
+            want_lo = min(t17) if t17 else max([o + 1 for o, _ in past], default=size)
+            if lo < size or lo != want_lo:
+                self.err(f"abi: local area of {local_n} words at private word {lo}, expected at {want_lo} "
+                         f"(slot layout {size} words)")
+            for _, t, o in sites:
+                if o >= lo and t not in (0x0F, 0x10, 0x11):
+                    self.err(f"abi: local word {o} is referenced by a form other than Type 14 or Type 17")
+            f["private"]["local"] = {"off": lo, "words": local_n}
+            end = max(lo, size)
+        # G4-A4: scratch words size..end-1 (one per routed param, after the slot layout)
+        scratch = list(range(size, end))
         for k in scratch:
-            tops = [t for _, t, o in getattr(self, "priv_sites", []) if o == k]
+            tops = [t for _, t, o in sites if o == k]
             if not tops:
                 self.err(f"abi: private word {k} past the {size}-word slot layout is not referenced "
                          "(scratch words follow the layout without a gap, G4-A4)")

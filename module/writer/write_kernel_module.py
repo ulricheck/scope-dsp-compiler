@@ -17,6 +17,9 @@ G4-A2 (s.7), G4-A3 (s.8) and G4-A4 (s.9), D-031. Field evidence: module/WRITER.m
   are 0 (HYP-P4). G4-A4: the region is sized max(s.2 layout, highest referenced
   _priv offset + 1); words past the s.2 layout are scratch words of routed
   params (0, Type 14 only, written and read, contiguous after the layout).
+  IR-SUBSET-V15 s.3: with an .abi `local <addr> <N>` line, a local area of N words
+  follows the scratch words (0; Type 14 and Type 17 references, accessed through
+  DAG registers; gaps allowed); the region is then sized to its end.
 - seg_desc: nIn, 0, nS, syncCycles, 0, flags 0, then type/min/max per pad:
   0x8001 i32 full range, 0x8002 f32 -1.0f..1.0f (HYP-P3); inputs, then outputs.
 - seg_name: module short/long name, then short/long name per pad (from the .abi).
@@ -55,6 +58,7 @@ ASYNC_CYCLES = 0
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 U32_RE = re.compile(r"0[xX][0-9a-fA-F]+|[0-9]+")    # decimal or 0x hex, as sharc-kc's parse_u32 takes them
 MAX_SPILL = 256                                      # IR-SUBSET-V13.md s.2
+MAX_LOCAL = 1024                                     # IR-SUBSET-V15.md s.3
 
 
 class KmodError(Exception):
@@ -63,12 +67,15 @@ class KmodError(Exception):
 
 # ------------------------------------------------------------------ inputs
 def parse_abi(path: str) -> dict:
-    """sharc-kc kernel ABI manifest: `kernel`, `code_base`, `ret_sync`, `slot` and `spill` lines.
+    """sharc-kc kernel ABI manifest: `kernel`, `code_base`, `ret_sync`, `slot`, `spill` and `local` lines.
 
     `spill <addr> <N>` (experimental/llvm-sharc/IR-SUBSET-V13.md s.2, D-050) is checked and then
     ignored: in a module the spill words are _priv offsets past the slot layout (V13 s.4), i.e.
-    G4-A4 scratch words that scratch_words() sizes and checks from the object."""
+    G4-A4 scratch words that scratch_words() sizes and checks from the object.
+    `local <addr> <N>` (IR-SUBSET-V15.md s.3): the same checks, and no overlap with the spill area.
+    The address is ignored; N sizes the module's local area (private_words())."""
     kernel, slots, spill, spill_where = None, [], None, None
+    local, local_where = None, None
     with open(path, encoding="utf-8") as fh:
         for ln, line in enumerate(fh, 1):
             f = line.split("#", 1)[0].split()
@@ -87,6 +94,14 @@ def parse_abi(path: str) -> dict:
                 spill, spill_where = (int(f[1], 0), int(f[2], 0)), where
                 if not 1 <= spill[1] <= MAX_SPILL:
                     raise KmodError(f"{where}: the spill area must be 1..{MAX_SPILL} words (IR-SUBSET-V13.md s.2)")
+            elif f[0] == "local":
+                if len(f) != 3 or not all(U32_RE.fullmatch(x) and int(x, 0) <= 0xFFFFFFFF for x in f[1:]):
+                    raise KmodError(f"{where}: expected: local <DM address> <N> (IR-SUBSET-V15.md s.3)")
+                if local is not None:
+                    raise KmodError(f"{where}: duplicate local line (IR-SUBSET-V15.md s.3)")
+                local, local_where = (int(f[1], 0), int(f[2], 0)), where
+                if not 1 <= local[1] <= MAX_LOCAL:
+                    raise KmodError(f"{where}: the local area must be 1..{MAX_LOCAL} words (IR-SUBSET-V15.md s.3)")
             elif f[0] == "slot" and len(f) >= 6:
                 kind = f[3]
                 if kind not in KINDS:
@@ -114,17 +129,26 @@ def parse_abi(path: str) -> dict:
         raise KmodError(f"{path}: slot args must be 0..{len(slots) - 1} without gaps or duplicates")
     if spill is not None:
         check_spill_area(spill, slots, spill_where)
-    return {"kernel": kernel, "slots": slots}
+    if local is not None:
+        check_spill_area(local, slots, local_where, "local", "IR-SUBSET-V15.md s.3")
+        if spill is not None and local[0] < spill[0] + spill[1] and spill[0] < local[0] + local[1]:
+            raise KmodError(f"{local_where}: the local area overlaps the spill area (IR-SUBSET-V15.md s.3)")
+    out = {"kernel": kernel, "slots": slots}
+    if local is not None:
+        out["local"] = local[1]                       # words of the module's local area
+    return out
 
 
-def check_spill_area(spill: tuple[int, int], slots: list[dict], where: str) -> None:
-    """IR-SUBSET-V13.md s.2: [addr, addr + N) does not wrap, misses 0x10000-0x1FFFF and every slot word
-    (both words of a sync_in/sync_out pair, each array or buffer word, a circ pointer word)."""
+def check_spill_area(spill: tuple[int, int], slots: list[dict], where: str, what: str = "spill",
+                     ref: str = "IR-SUBSET-V13.md s.2") -> None:
+    """IR-SUBSET-V13.md s.2 (spill), V15 s.3 (local): [addr, addr + N) does not wrap, misses
+    0x10000-0x1FFFF and every slot word (both words of a sync_in/sync_out pair, each array or buffer
+    word, a circ pointer word)."""
     lo, hi = spill[0], spill[0] + spill[1]
     if hi - 1 > 0xFFFFFFFF:
-        raise KmodError(f"{where}: the spill area exceeds the 32-bit DM space (IR-SUBSET-V13.md s.2)")
+        raise KmodError(f"{where}: the {what} area exceeds the 32-bit DM space ({ref})")
     if lo < 0x20000 and hi > 0x10000:
-        raise KmodError(f"{where}: the spill area intersects the short-word space 0x10000-0x1FFFF (IR-SUBSET-V13.md s.2)")
+        raise KmodError(f"{where}: the {what} area intersects the short-word space 0x10000-0x1FFFF ({ref})")
     for s in slots:
         addrs = [s["words"][0]] + ([s["words"][2]] if s["kind"] == "circ" else [])
         if not all(U32_RE.fullmatch(x) and int(x, 0) <= 0xFFFFFFFF for x in addrs):
@@ -133,7 +157,7 @@ def check_spill_area(spill: tuple[int, int], slots: list[dict], where: str) -> N
         width = 2 if s["kind"] in ("sync_in", "sync_out") else s["len"] if s["kind"] in ("state_array", "param_array", "circ") else 1
         ranges = [(addr, addr + width)] + ([(int(addrs[1], 0), int(addrs[1], 0) + 1)] if s["kind"] == "circ" else [])
         if any(lo < b and a < hi for a, b in ranges):
-            raise KmodError(f"{where}: the spill area overlaps a slot word ({s['name']}) (IR-SUBSET-V13.md s.2)")
+            raise KmodError(f"{where}: the {what} area overlaps a slot word ({s['name']}) ({ref})")
 
 
 def layout(abi: dict) -> dict:
@@ -202,7 +226,7 @@ def name_words(strings: list[str]) -> list[int]:
     return out
 
 
-def check_site(r: dict, w: int, lay: dict, n: int) -> None:
+def check_site(r: dict, w: int, lay: dict, n: int, local: bool = False) -> None:
     """Allowed symbol/form pairs (MODULE-PACKAGING.md s.2, s.3; scratch words G4-A4 s.9)."""
     sym, t, k, top = r["symbol"], r["type"], r["addend"], w >> 40
     where = f"seg_sync[{r['word']}] {sym}"
@@ -219,7 +243,7 @@ def check_site(r: dict, w: int, lay: dict, n: int) -> None:
             and m_out.group(1) == str(int(m_out.group(1)))
     elif sym == "_priv":
         ok = t == 3 and top in (0x0F, 0x10, 0x11) and k >= 0
-        if ok and k >= lay["priv_size"] and top == 0x0F:
+        if ok and k >= lay["priv_size"] and top == 0x0F and not local:
             raise KmodError(f"{where}: scratch word _priv + {k} (past the s.2 layout of {lay['priv_size']} words) "
                             "is referenced by Type 17; scratch words are only Type 14 DM(_priv + k) (G4-A4)")
         if ok and top == 0x0F:
@@ -230,14 +254,42 @@ def check_site(r: dict, w: int, lay: dict, n: int) -> None:
         raise KmodError(f"{where}: type {t}, addend {k} or instruction form (top byte 0x{top:02x}) not allowed")
 
 
-def scratch_words(obj: dict, lay: dict) -> list[int]:
-    """G4-A4 (s.9): _priv offsets past the s.2 layout. They must follow the layout contiguously
-    (no gap, no unreferenced word) and each must be written (Type 14 store) and read (Type 14 load)."""
+def private_words(obj: dict, lay: dict, local: int | None) -> tuple[list[int], int | None]:
+    """_priv offsets past the s.2 layout: (G4-A4 scratch words, start of the local area or None).
+
+    Without a `local` line every such offset is a scratch word (scratch_words). With one
+    (IR-SUBSET-V15.md s.3) the local area starts at the lowest offset past the layout that a
+    Type 17 `B/I = _priv + k` references (the first DAG-addressed array; sharc-kc lays the
+    arrays out from local_off = slot words + scratch + spill words), or right after the last
+    referenced offset if no Type 17 points past the layout. The words before it are scratch
+    words; the area is `local` words long, and every _priv offset at or past its start must lie
+    inside it. Words reached only through DAG registers (Types 3, 4, 15) are not referenced by
+    a relocation, so the area is sized from the .abi, not from the object."""
+    past = [(r["addend"], obj["words"][r["word"]] >> 40) for r in obj["relocs"]
+            if r["symbol"] == "_priv" and r["addend"] >= lay["priv_size"]]
+    if local is None:
+        return scratch_words(obj, lay), None
+    t17 = [k for k, top in past if top == 0x0F]
+    start = min(t17) if t17 else max([k + 1 for k, _ in past], default=lay["priv_size"])
+    for k, _ in past:
+        if k >= start + local:
+            raise KmodError(f"_priv + {k} is past the local area (_priv + {start}, {local} words of the .abi `local` "
+                            "line, IR-SUBSET-V15.md s.3)")
+    return scratch_words(obj, lay, start), start
+
+
+def scratch_words(obj: dict, lay: dict, end: int | None = None) -> list[int]:
+    """G4-A4 (s.9): _priv offsets past the s.2 layout (and below `end`, the local area). They must
+    follow the layout contiguously (no gap, no unreferenced word) and each must be written (Type 14
+    store) and read (Type 14 load)."""
     uses: dict[int, set[int]] = {}
     for r in obj["relocs"]:
-        if r["symbol"] == "_priv" and r["addend"] >= lay["priv_size"]:
+        if r["symbol"] == "_priv" and r["addend"] >= lay["priv_size"] and (end is None or r["addend"] < end):
             uses.setdefault(r["addend"], set()).add(obj["words"][r["word"]] >> 40)
     offs = sorted(uses)
+    if end is not None and offs != list(range(lay["priv_size"], end)):
+        raise KmodError(f"_priv offsets {offs} past the s.2 layout ({lay['priv_size']} words) leave a gap before the "
+                        f"local area at _priv + {end}: scratch words must follow the layout contiguously (G4-A4)")
     want = list(range(lay["priv_size"], lay["priv_size"] + len(offs)))
     if offs != want:
         gap = sorted(set(range(lay["priv_size"], offs[-1] + 1)) - set(offs))
@@ -255,10 +307,10 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
     n_in, n_s, pb = lay["nIn"], lay["nS"], lay["priv_base"]
     words, n = list(obj["words"]), len(obj["words"])
     for r in obj["relocs"]:
-        check_site(r, words[r["word"]], lay, n)
-    scratch = scratch_words(obj, lay)
+        check_site(r, words[r["word"]], lay, n, abi.get("local") is not None)
+    scratch, local_off = private_words(obj, lay, abi.get("local"))
     slot_words = lay["priv_size"]
-    priv_size = slot_words + len(scratch)
+    priv_size = slot_words + len(scratch) if local_off is None else local_off + abi["local"]
     value = {"sync": 0, "_priv": pb}
     value.update({f"_out{j}": 5 + j for j in range(n_s)})
     sync_relocs = []
@@ -275,7 +327,7 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
     cyc = flow_model.model_words(obj["words"], obj["relocs"], trips)
     sync_cycles = max(cyc["sync_cycles"], n)
     # seg_mod
-    mod = [0] * (pb + priv_size)                     # scratch words: 0 (G4-A4)
+    mod = [0] * (pb + priv_size)                     # scratch words: 0 (G4-A4); local words: 0 (V15 s.3)
     mod_relocs = [C.Reloc(2, "sync", 4)] + [C.Reloc(6 + n_s + i, f"input{i}", 4) for i in range(n_in)]
     for p in lay["priv"]:
         if p["kind"] == "circ":
@@ -316,6 +368,8 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
                         for j, s in enumerate(lay["outs"])},
             "priv_base": pb, "priv_size": priv_size, "slot_words": slot_words,
             "scratch": [{"off": k, "seg_mod_word": pb + k} for k in scratch],
+            **({"local": {"off": local_off, "words": abi["local"], "seg_mod_word": pb + local_off}}
+               if local_off is not None else {}),
             "private": [{"slot": p["name"], "kind": p["kind"], "type": p["type"], "off": p["off"], "size": p["size"]}
                         for p in lay["priv"]],
         },

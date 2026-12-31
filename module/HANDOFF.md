@@ -1,5 +1,68 @@
 # HANDOFF: module lane
 
+## IR-SUBSET-V15 local arrays: the `.abi` line `local <addr> <N>` and the module's local area
+
+- Branch `lab/module`, fast-forwarded to main `ba667fb` (lab/llvm eb57f4d merged; from `66c69b2`). Paths changed
+  (only `module/`): `writer/write_kernel_module.py`, `writer/read_module.py`, new `tests/test_local.py`, new
+  `tests/kernel_exec_v16.cpp`, `CMakeLists.txt`, `WRITER.md` s.8.1, this file.
+- Request: experimental/llvm-sharc/HANDOFF.md "Requests for the module lane" items 1-2. Both minimal failing
+  examples now pass: `median5.abi:13: unrecognised line 'local 0xC380 8'` and the G4-A4 "referenced by Type 17"
+  refusal of wavelut.
+- **`local` line** (writer `parse_abi`): checks as for `spill` (one line, the U32 syntax, no wrap, no short-word
+  space, no slot word, including the second word of a sync pair), plus no overlap with the spill area. **N is 1..1024,
+  as IR-SUBSET-V15.md s.3 and sharc-kc say. The coordinator's brief said 1..256 (the spill limit).** With 256, a
+  valid sharc-kc kernel with a larger area would be refused, so I followed the spec. Change `MAX_LOCAL` if 256 is
+  wanted.
+- **Local area** (writer `private_words`, WRITER.md s.8.1): it starts at the lowest `_priv` offset past the layout
+  that a Type 17 references (or after the last referenced offset if none) and is N words long. Before it: G4-A4
+  scratch words (unchanged rules, and no gap up to the area). Inside it: Type 14 and Type 17 (I/B only) references,
+  gaps allowed. Any `_priv + k` at or past its end is refused, and a Type 17 past the layout without a `local` line is
+  refused as before. Words are 0 and relocate like the other private words (`_priv` value + addend). The region is
+  sized `off + N`, because words reached only through DAG registers carry no relocation: median5 8 words (header 6
+  used), wavelut 17 (12 used).
+- The reader (no writer code) re-reads the `local` line: the area is the last N words and starts where the rule says;
+  local words only Type 14/17. facts `private.local`.
+- **Existing outputs are byte-identical** (by hand, old writer from main vs this one, every
+  experimental/llvm-sharc `expected/module*/` and `expected/v15/module/` text with an `.abi`): 42 identical, 1 refused
+  by both (pow_n, as before), 2 refused before and written now (median5, wavelut). The pinned writer/kmod hashes
+  (`module.kmod.build`, `module.writer.*`) pass.
+
+### New tests (for scripts/g4p.sh)
+
+- `module.writer.local`: median5 and wavelut written to .dsp; area = `.abi` N after the layout; header "Local words"
+  and the index transfer word inside the area; syncCycles = max(cycles.tsv auto, words) (212, 75); reader with
+  `--abi` clean; deterministic; modesel, drumsw and chordtab write without an area.
+  sha256 median5 `35b4090d…`, wavelut `ed14cfbb…`.
+- `module.writer.local.negative`: 15 refused `.abi` lines (syntax ×4, duplicate, N = 0 and 1025, wrap, short-word
+  space ×2, slot state / sync-pair second word / param, spill overlap ×2), 4 accepted edges (N = 1024, decimal, the
+  word after a sync pair, a spill area next to it), 6 refused objects (no `local` line, area too small ×2, a Type 17
+  past the area, a scratch gap before the area, Type 17 into L), 2 accepted objects (exact area, lowest Type 17),
+  1 reader refusal (N mismatch).
+- `module.loader.local_exec`: each .dsp is linked by link_image at P0 (DSP 3, 0x8400/0xC700) and P1 (DSP 4,
+  0x9013/0xD601, other pad addresses), and P0 also with both loaders when `LAB_SNDPULSAR_FORK_DIR` is set (pin
+  f13e583). Then it runs on lab::v16 (new `module_kernel_exec_v16`), 40 vectors × I7 0/1 per kernel, with junk
+  registers (L7 = 0) and junk local words. Results equal the C reference of kernels/<k>.c, P0 = P1 in results and
+  steps, steps <= syncCycles, and no DM word outside the outputs' I7 half, the state and the local area changes. A
+  mutated reference (rank & 1, one scale entry) gives 100 failures (checked by hand). The default lab::v16 MODE1 is
+  used. median5 only compares floats; wavelut has no float arithmetic, so K-1 (RND32) does not matter here.
+
+### Build and test
+
+```
+LAB_JOBS=24 LAB_SNDPULSAR_FORK_DIR=<fork at f13e583> LAB_SNDPULSAR_FORK_DIR_OLD=<fork at 739a2a6> \
+  LAB_SNDPULSAR_DIR=<snd-pulsar at ff06f21> bash scripts/test.sh          # clean build/
+# Release, gcc-13, scratch tree outside the worktree: the same three -D values, -DCMAKE_BUILD_TYPE=Release
+```
+
+Results (2026-12-31, all three checkouts set): Debug (`scripts/test.sh`, clean `build/`) and Release (gcc-13,
+scratch tree) **742 tests, 739 pass, 0 fail, 3 skip**. The skips are `research.g21k.*.fixture` (`LAB_G21K_BUILD`
+not set, as before). The three new tests pass in both trees.
+
+### Next check
+
+- Owner kit (DSP 3/4): median5.dsp on the card, to see Type 3 premodify and the local area in situ (llvm HANDOFF).
+- Optional, not done: initialised private words (a `table` line, V15 s.2) would let constant tables stay tables.
+
 ## Round 7: driver pin moved from snd-pulsar fork 739a2a6 to f13e583
 
 - Branch `lab/module`, fast-forwarded to main `53b056d` (from `5ca50be`). Paths changed (only `module/`):
