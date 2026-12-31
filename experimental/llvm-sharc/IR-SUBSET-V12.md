@@ -343,6 +343,22 @@ These were checked with clang 18.1.3 and the `tools/build_kernels.sh` flags.
 - **`x * 2^k`** arrives as `shl` (IR-SUBSET-V10.md §1). Other constants arrive
   as `mul`, signed ones with `nsw`, and with `nuw nsw` when Clang can prove
   the range (`(oct & 15) * 12`).
+- **`-mllvm -simplifycfg-sink-common=false`** (Clang flag; the two claims
+  below are about different things):
+  - **It does not stop the pointer merge (TEST).** With the flag, `*out = *c ?
+    *a : *b` and the `if (*c) *out = *a; else *out = *b;` form still give
+    `select i1 …, ptr %b, ptr %a` and one load through it, the same IR as
+    without the flag. Check: clang 18.1.3 (Ubuntu 18.1.3-1ubuntu1), the
+    `tools/build_kernels.sh` flags with and without `-mllvm
+    -simplifycfg-sink-common=false`, at lab/llvm 8e4c036; deterministic, no
+    seed. The merge comes from InstCombine, not from SimplifyCFG sinking
+    (IR-SUBSET-V11.md §7). The flag is not needed for that pattern: §1
+    accepts the load through a chosen slot pointer.
+  - **It helps the branch tree of SEQ 3 (third-party OBS).** The VCV developer
+    reports that SEQ 3's 8-way branch tree compiles to 182 cycles with the flag
+    and 185 without. This lane has not reproduced it (SEQ 3's source is not
+    in this tree); treat the numbers as the developer's report, not as a lane
+    result.
 
 ## 8. Out of scope
 
