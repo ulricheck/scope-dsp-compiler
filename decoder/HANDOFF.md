@@ -1329,3 +1329,66 @@ None. No root change needed.
 
 - g21k lane: when its v0.17 asm21k words land, `decoder.v17.fixtures` picks up any new fixture `.tsv` with `text` / `word` columns automatically; rerun it.
 - Machine lane: `lab::v17::decode` is available; the §2 value rule and §3 settling rule are execution checks.
+
+# Decoder lane handoff (G3n, ASYNC-PADS.md §8 OPEN-1)
+
+- Branch `lab/decoder`, base `3176bce` (fast-forwarded from main). Only `decoder/` changed. No decoder change.
+
+## Answer to OPEN-1
+
+`Rn = DM(input<i>)` / `Fn = DM(input<i>)` is Type 14 G = 0, D = 0, UREG `0000 nnnn`, bits 47-32 = `0x100n`, with
+the type-3 relocation on ADDR = bits 31-0 (TR p. A-63; loader bytes 2..5 of the PM word). Fn and Rn are the same
+word (asm21k `F4 = DM(_priv + 0x10);` = `100400000010`). `lab::v17::decode` (and every version back to v0.3) gives
+`dm_load_abs`, rn = n, ireg 0, dag none, cond always for every one of the 2^32 addresses; only imm = ADDR changes. No I
+register is read. The decoder refuses no address, including 0, the short-word region 0x10000-0x1FFFF and bit 31.
+The limits are elsewhere: the loader takes inputs 1..0xFFFF (unlinked = `_null` 0xC514) and refuses a resolved 0;
+the sysmsg 6 rewire changes bits 15-0 only; the machine checks the region at run time (`bad_address`). sharc-kc's
+absolute `param` read assembles to exactly this word (`10 0n AAAAAAAA`, and `10 2m ...` for a step into Mm), the
+same form `_priv` uses. Details: FIELDS_V17.md "Type 14 relocation".
+
+## Paths changed
+
+- `decoder/tests/decoder_v17_reloc_test.cpp`, `decoder/CMakeLists.txt` (test `decoder.v17.type14_reloc`)
+- `decoder/FIELDS_V17.md` (section "Type 14 relocation"), `decoder/HANDOFF.md`
+
+## Test `decoder.v17.type14_reloc` (11,986,830 checks, about 10 s Debug)
+
+- 98 forms: Rn loads n = 0..15 (the OPEN-1 form), Rn stores, DAG1 I/M/L/B loads and stores, MODE1 load and store.
+  Address list: every value 0..0x1FFFF, every upper half with low 0 / 0xFFFF / 0xC514, every one- and two-bit
+  mask and its complement, edges; plus random addresses (seed 0x0E1A17). Rn loads take the whole list and 200 k
+  random values; the other forms take every 16th value and 20 k random values. Each address must decode ok, with
+  imm = ADDR and every other field equal to ADDR = 0.
+- Patch model: the byte-level type-3 patch is exactly bits 31-0, and the low-16 patch leaves bits 47-16 alone
+  (100 k random words, seed 0x0E1A18).
+- Fixtures: all 68 Type 14 relocation rows of reloc_g4_relocs.tsv / reloc_kmod_relocs.tsv must be type 3 on 31:0
+  with field = word bits 31-0. Each row is then linked to the ld21000 field and to input values 1, 0xC000,
+  0xC100, 0xC514 and 0xFFFF (plus addend), and each linked word is rewired with sysmsg 6. Every result must decode
+  to the same Instruction. The F4 row must equal the R4 word.
+- Mutation (manual, restored): when `decode_v3` type14 refuses ADDR 0x1xxxx, 1,114,656 checks fail; when rn
+  depends on ADDR bit 31, 3,439,948 fail.
+
+## Commands and results
+
+    LAB_JOBS=24 bash scripts/test.sh     # 787/787 passed (Debug, GCC 13.3, 2026-12-31), decoder.v17.type14_reloc 10.5 s
+
+## Evidence
+
+DOC (TR p. A-63, Table A-9), TEST (above, asm21k/ld21000 fixtures), and a read of module/loader and module/writer.
+No OBS: no card run of an input-relocated Type 14 load.
+
+## Uncertainty
+
+- The decoder settles only the decode question. Whether the DSP reads a short-word address the way the lab
+  machine does is not covered here, and the loader keeps inputs below 0x10000 anyway.
+- The writer's planned `check_site` for async_in (top byte 0x10, type 3, addend 0) matches this form. The DAG1
+  (`0x101x` / `0x102x`) and MODE1 (`0x107B`) loads also have top byte 0x10. If only Rn is wanted, the writer should
+  check UREG >> 4 == 0 as well as the top byte.
+
+## Blockers
+
+None.
+
+## Next check
+
+Module lane: accept `0x100n` + type-3 `input<i>` for async_in, and link_image the result. Then decode it with
+`lab::v17::decode` in a module test.

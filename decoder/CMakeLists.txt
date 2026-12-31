@@ -159,3 +159,10 @@ foreach(mode valid invalid sweep v16_equiv manual fixtures)
            COMMAND decoder_v17_test ${mode} "${LAB_DECODER_CASES_V17}" "${CMAKE_CURRENT_SOURCE_DIR}"
                    "${PROJECT_SOURCE_DIR}/research/g21k/fixtures")
 endforeach()
+
+# ASYNC-PADS.md §8 OPEN-1: Type 14 loads decode the same for every 32-bit ADDR (type-3 input<i> relocation).
+add_executable(decoder_v17_reloc_test tests/decoder_v17_reloc_test.cpp)
+target_link_libraries(decoder_v17_reloc_test PRIVATE lab_decoder)
+target_compile_options(decoder_v17_reloc_test PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+add_test(NAME decoder.v17.type14_reloc
+         COMMAND decoder_v17_reloc_test "${PROJECT_SOURCE_DIR}/research/g21k/fixtures")
