@@ -11,12 +11,13 @@ process and, for the word comparison, imports it from the tools directory the op
   python3 studio_kit.py t2        --tools DIR [--dsp-dir DIR]     kernel modules on DSP 3, outputs to trace only
   python3 studio_kit.py mode1     --tools DIR [--dsp-dir DIR]     T2b kits only: MODE1 read-back module on DSP 3
   python3 studio_kit.py xdsp      --tools DIR [--dsp-dir DIR]     kits with a cross-DSP plan only (D-052): DSP 3 -> DSP 4
+  python3 studio_kit.py rnd32     --tools DIR [--dsp-dir DIR]     kits with a MODE1 chain only (D-053): modules in order on DSP 3
   python3 studio_kit.py cleanup   [--dsp-dir DIR]                 remove the kit's .dsp copies from the DSP dir
   python3 studio_kit.py restore                                   load_project of the saved baseline
   python3 studio_kit.py collect                                   results/ -> one tarball to bring back
 
 Every step writes into results/<step>-<time>/ (log.jsonl of every request and reply, summary.txt).
-t1, t2, mode1, cleanup and restore ask for the confirmation phrase "sharc-lab-verification01 DSP3"; xdsp asks for
+t1, t2, mode1, rnd32, cleanup and restore ask for the confirmation phrase "sharc-lab-verification01 DSP3"; xdsp asks for
 "sharc-lab-verification01 DSP3 DSP4".
 See README.md for the procedure, the abort criteria and the restore procedure.
 """
@@ -501,6 +502,36 @@ def xdsp_judge(dst0, dst1, src0, loop, const, max_lag):
     return fails, facts
 
 
+def chain_row_verdict(got, want, leak):
+    """rnd32 step (D-053): one chain module's peeked outputs `got` ([[half0, half1], ...]) against the expected words
+    `want` and the words a missing MODE1 restore before it would give (`leak`). Returns "ok", "leak" (both halves of
+    every output equal the leak words, which differ from the expected ones) or "differ"."""
+    if all(g == [w, w] for g, w in zip(got, want)) and len(got) == len(want):
+        return "ok"
+    if leak != want and len(got) == len(leak) and all(g == [w, w] for g, w in zip(got, leak)):
+        return "leak"
+    return "differ"
+
+
+def chain_trace_judge(data, want, leak):
+    """rnd32 step (D-053): traced words of the chain's outputs over many samples, one list per channel, against the
+    expected word of each channel (`want`) and the word a missing MODE1 restore would give (`leak`). Every sample of
+    every channel must equal its expected word (HV-rnd32-restore over many samples; a nested interrupt that left RND32
+    set would show as the leak word, HV-rnd32-nest). Returns (failures, facts)."""
+    fails, facts = [], {"samples": len(data[0]) if data else 0, "bad": [], "leak_like": []}
+    if not data or len(data[0]) < 64 or any(len(x) != len(data[0]) for x in data) or len(data) != len(want):
+        return ["trace too short or channels of different length (%s)" % [len(x) for x in data]], facts
+    for ch, (xs, w, lk) in enumerate(zip(data, want, leak)):
+        bad = sum(x != w for x in xs)
+        like = sum(x == lk for x in xs) if lk != w else 0
+        facts["bad"].append(bad)
+        facts["leak_like"].append(like)
+        if bad:
+            fails.append("channel %d: %d of %d samples differ from %08x (%d equal the no-restore word %08x)" % (
+                ch, bad, len(xs), w, like, lk))
+    return fails, facts
+
+
 def slots_in_block(slots, base, nslots):
     """Distinct even slot addresses inside one DSP's sync block [base + 4, base + 4 + 2 * nslots)."""
     return len(set(slots)) == len(slots) and all(v % 2 == 0 and base + 4 <= v < base + 4 + 2 * nslots for v in slots)
@@ -570,7 +601,7 @@ def cmd_preflight(a):
         run.save("status.json", st)
         run.say("pulsard: board %s, rate %s, socket %s" % (st.get("board"), st.get("rate"), SOCK))
         if expected().get("driver_check") == "running" and board_check(board):
-            run.say(board_check(board) + ": t3 and xdsp refuse", fail=True)
+            run.say(board_check(board) + ": t3, xdsp and rnd32 refuse", fail=True)
         d3 = d.dsp(st)
         run.say("DSP3: %d modules, cycles %d of %d, PM free %d, DM free %d" % (
             d3["modules"], d3["cycles"], d3["budget"], d3["pm_free"], d3["dm_free"]))
@@ -591,7 +622,7 @@ def cmd_preflight(a):
         run.say("pulsard not reachable (%s): t1/t2 need it" % e, fail=True)
     why = running_driver(run, a, board) if expected().get("driver_check") == "running" else None
     if why:
-        run.say("%s: t3 and xdsp refuse" % why, fail=True)
+        run.say("%s: t3, xdsp and rnd32 refuse" % why, fail=True)
     return run.close()
 
 
@@ -1137,6 +1168,125 @@ def cmd_xdsp(a):
     return run.close()
 
 
+def cmd_rnd32(a):
+    """D-053 (DOMAIN_V17 HV-rnd32-restore, HV-rnd32-nest): the chain modules loaded together on DSP 3 in the kit's
+    order, which pulsard runs in that order every sample. --contract 17 modules (RND32 set inside, MODE1 restored
+    before the exit) alternate with --contract 16 float modules (no MODE1 change, so they round with the card's
+    RND32 = 0), and the MODE1 read-back module (labmode1) runs last. Each row sets the pads of every module, then
+    judges every output (both halves); a word equal to what a missing restore would give is named. Then the outputs
+    of the last row are traced for --window seconds: every sample must equal the expected word."""
+    run = Run("rnd32")
+    if not check_kit(run):
+        return run.close()
+    ex = expected()
+    if "chain" not in ex:
+        run.say("this kit has no MODE1 chain", fail=True)
+        return run.close()
+    c = ex["chain"]
+    d = Daemon(run)
+    st, base3 = baseline(run, d)
+    if not any(n["id"] == "trace" for n in st["nodes"]):
+        run.say("no trace node (driver without signal traces): outputs cannot be moved to sync slots; not run", fail=True)
+        return run.close()
+    why = board_check(st.get("board")) if ex.get("driver_check") == "running" else None
+    why = why or (running_driver(run, a, st.get("board")) if ex.get("driver_check") == "running" else None)
+    if why:
+        run.say("%s; rnd32 not run (see README, install)" % why, fail=True)
+        return run.close()
+    order = c["order"]
+    confirm(run, "copy %d modules into %s and load them together on DSP 3 in the order %s (outputs to trace only)" % (
+        len(order), a.dsp_dir, ", ".join(order)))
+    install(run, a, order)
+    nids, traced, chans = [], [], {}
+    try:
+        for name in order:
+            nids.append((name, d.req(cmd="load", file=name, dsp=DSP, name=ex["modules"][name]["title"])["id"]))
+        got = d.dsp()["cycles"] - base3["cycles"]
+        want = sum(ex["modules"][n]["syncCycles"] for n in order)
+        run.say("DSP3 cycles +%d for the chain, expected +%d (the modules' syncCycles)" % (got, want), fail=got != want)
+        slots, ch = {}, 0
+        for name, nid in nids:
+            m = ex["modules"][name]
+            local = [d.req(cmd="peek", id=nid, pad="so", index=j)["words"][0]["addr"] for j in range(m["numSyncOut"])]
+            chans[name] = []
+            for j in range(m["numSyncOut"]):
+                d.req(cmd="connect", src=nid, out=j, dst="trace", **{"in": ch})
+                traced.append(ch)
+                chans[name].append(ch)
+                ch += 1
+            slots[name] = [d.req(cmd="peek", id=nid, pad="so", index=j)["words"][0]["addr"] for j in range(m["numSyncOut"])]
+            if any(sl == lo or sl % 2 for sl, lo in zip(slots[name], local)):
+                run.say("%s: outputs not moved to sync slots (local %s, after connect %s): not judged" % (
+                    name, local, slots[name]), fail=True)
+                raise DaemonError("no slots")
+        allslots = [v for n in order for v in slots[n]]
+        if len(set(allslots)) != len(allslots):
+            run.say("chain outputs share slots %s: not judged" % allslots, fail=True)
+            raise DaemonError("shared slots")
+        run.event("chain_slots", slots=slots)
+        good = 0
+        for r in c["rows"]:
+            for name, nid in nids:
+                for i, v in enumerate(r["in"][name]):
+                    d.req(cmd="set", id=nid, value=v, **{"in": i})
+            time.sleep(a.settle)
+            row_ok = True
+            for name in order:
+                gw = [[w["value"] & 0xFFFFFFFF for w in d.req(cmd="peek", dsp=DSP, addr=sl, count=2)["words"]]
+                      for sl in slots[name]]
+                v = chain_row_verdict(gw, r["out"][name], r["leak"][name])
+                run.event("chain_row", tag=r["tag"], module=name, got=gw, want=r["out"][name], leak=r["leak"][name],
+                          verdict=v)
+                if v != "ok":
+                    row_ok = False
+                    run.say("rnd32 %s %s: got %s want %s%s" % (
+                        r["tag"], name, [["%08x" % y for y in g] for g in gw], ["%08x" % x for x in r["out"][name]],
+                        " = the words without a MODE1 restore before it (%s)" % ["%08x" % x for x in r["leak"][name]]
+                        if v == "leak" else ""), fail=True)
+            good += row_ok
+        run.say("rnd32: %d/%d chain rows equal (order %s; %s)" % (good, len(c["rows"]), ", ".join(order), c["checked"]))
+        last = c["rows"][-1]
+        cl = [x for n in order for x in chans[n]]
+        want = [w for n in order for w in last["out"][n]]
+        leak = [w for n in order for w in last["leak"][n]]
+        pos = d.req(cmd="trace", **{"in": cl})["to"]
+        time.sleep(max(a.window, 0.0))
+        rep = d.req(cmd="trace", since=pos, **{"in": cl})
+        import base64
+        data = []
+        for raw in rep["data"]:
+            b = base64.b64decode(raw) if raw else b""
+            data.append(list(struct.unpack("<%dI" % (len(b) // 4), b)))
+        run.save("rnd32-trace.json", {"from": rep["from"], "to": rep["to"], "channels": cl, "data": data})
+        fails, facts = chain_trace_judge(data, want, leak)
+        for f in fails:
+            run.say("rnd32 trace: " + f, fail=True)
+        run.save("rnd32.json", {"slots": slots, "facts": facts, "fails": fails})
+        if not fails:
+            run.say("rnd32 trace: %d samples, every output equal in every sample (MODE1 read back %08x after the chain)" % (
+                facts["samples"], last["out"][order[-1]][0]))
+        if not alive(d):
+            run.say("wclk stopped: abort", fail=True)
+    except DaemonError as e:
+        run.say("rnd32: %s" % e, fail=True)
+    finally:
+        for chn in traced:
+            try:
+                d.req(cmd="disconnect", dst="trace", **{"in": chn})
+            except DaemonError as e:
+                run.say("disconnect trace %d: %s" % (chn, e), fail=True)
+        for name, nid in reversed(nids):
+            try:
+                d.req(cmd="unload", id=nid)
+            except DaemonError as e:
+                run.say("unload %s: %s" % (name, e), fail=True)
+    s2 = d.dsp()
+    if any(s2[k] != base3[k] for k in ("modules", "cycles")):
+        run.say("DSP3 not back to baseline after unload: run `restore`", fail=True)
+    run.save("final-status.json", d.req(cmd="status"))
+    return run.close()
+
+
 def cmd_cleanup(a):
     run = Run("cleanup")
     confirm(run, "remove the kit's .dsp copies from %s" % a.dsp_dir)
@@ -1171,19 +1321,20 @@ def cmd_collect(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "cleanup", "restore", "collect"))
+    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "cleanup", "restore",
+                                     "collect"))
     ap.add_argument("--tools", help="snd-pulsar tools directory (pulsar_modules.py, pulsard.py)")
     ap.add_argument("--dsp-dir", default=os.environ.get("PULSAR_DSP_DIR"), help="pulsard's DSP directory (puls2os*.21k)")
     ap.add_argument("--wait", type=float, default=10.0, help="t1: seconds after load/unload")
     ap.add_argument("--settle", type=float, default=0.1, help="t2: seconds after setting inputs")
-    ap.add_argument("--window", type=float, default=0.2, help="xdsp: seconds of trace to judge")
+    ap.add_argument("--window", type=float, default=0.2, help="xdsp, rnd32: seconds of trace to judge")
     a = ap.parse_args()
-    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp") and not a.tools:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32") and not a.tools:
         ap.error("--tools is required")
-    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "cleanup") and not a.dsp_dir:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "cleanup") and not a.dsp_dir:
         ap.error("--dsp-dir (or PULSAR_DSP_DIR) is required")
     return {"preflight": cmd_preflight, "t0": cmd_t0, "t1": cmd_t1, "t2": cmd_t2, "t3": cmd_t2, "cleanup": cmd_cleanup,
-            "restore": cmd_restore, "collect": cmd_collect, "mode1": cmd_mode1, "xdsp": cmd_xdsp}[a.step](a)
+            "restore": cmd_restore, "collect": cmd_collect, "mode1": cmd_mode1, "xdsp": cmd_xdsp, "rnd32": cmd_rnd32}[a.step](a)
 
 
 if __name__ == "__main__":

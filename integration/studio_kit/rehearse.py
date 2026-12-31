@@ -23,6 +23,12 @@ must fail on the constant peeks without printing its success line. The set-tear
 probe must report excess 0, or 2 per set when MOCK_TEAR=1 (the mock then tears every set, and every judged row must
 still pass: they are steady-state rows). For t3r7
 V11PROBE is the v16 probe, run with sz unknown at entry (MOCK_EXTRA=UNK=100000).
+Round 8 (t3r8, D-053): V11PROBE is the v17 probe; the steps are preflight, t0, t3, rnd32, cleanup, collect. rnd32
+loads the chain on DSP 3 and the mock runs it in load order, each module from the MODE1 the one before left: every
+chain row and the trace must pass. With --corrupt (peeked words only) every module with judged rows must fail t3, and every rnd32 chain row must fail.
+With --leak (MOCK_LEAK=1: the mock lets RND32 stay set after a module that sets it) t3 must pass (each module alone),
+and rnd32 must fail every row on exactly the modules after a --contract 17 module whose words a missing restore
+changes (the --contract 16 modules and the MODE1 read-back), naming the no-restore words, and fail its trace.
 """
 import os
 import re
@@ -39,6 +45,7 @@ t2b = sys.argv[sys.argv.index("--t2b") + 1] if "--t2b" in sys.argv else None
 t3 = sys.argv[sys.argv.index("--t3") + 1] if "--t3" in sys.argv else None
 t3dir = sys.argv[sys.argv.index("--t3") + 2] if t3 and len(sys.argv) > sys.argv.index("--t3") + 2 else "t3"
 wrongmode = "--wrongmode" in sys.argv
+leak = "--leak" in sys.argv
 if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
     print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
     sys.exit(77)
@@ -100,9 +107,12 @@ if t2b:
 if t3:
     env["MOCK_MODE1"], env["MOCK_TOLERANT"] = "000014fc", "1"
 xdsp = t3 and t3dir == "t3r7"
-env["MOCK_DRIVER"] = "f13e583" if xdsp else "739a2a6"  # the kit's driver pin (build_kit.FORK_COMMIT)
-if xdsp:
+r8 = t3 and t3dir == "t3r8"
+env["MOCK_DRIVER"] = "f13e583" if xdsp or r8 else "739a2a6"  # the kit's driver pin (build_kit.FORK_COMMIT)
+if xdsp or r8:
     env["MOCK_EXTRA"] = "UNK=100000"
+env["MOCK_LEAK"] = "1" if leak else "0"
+env["MOCK_VSLOTS"] = "1" if r8 else "0"
 mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.py"), root, t2b or t3 or probe, sock, dspdir,
                          os.path.join(work, "mock")], env=env, stdout=subprocess.PIPE, text=True)
 try:
@@ -118,9 +128,12 @@ try:
     if xdsp:
         steps = (("preflight", []), ("t0", []), ("t3", ["--settle", "0"]), ("xdsp", ["--settle", "0", "--window", "0"]),
                  ("cleanup", []), ("collect", []))
+    if r8:
+        steps = (("preflight", []), ("t0", []), ("t3", ["--settle", "0"]), ("rnd32", ["--settle", "0", "--window", "0"]),
+                 ("cleanup", []), ("collect", []))
     for step, extra in steps:
         a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir]
-        if step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp"):
+        if step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32"):
             a += ["--tools", fork]
         if step == "collect":
             a = a[:4]
@@ -154,6 +167,18 @@ if nomove:
     ok = rc["t2"] != 0 and len(bad) == 17 and not judged
     print("negative control (outputs not moved): %d/17 kernels refused, %d judged" % (len(bad), len(judged)))
     sys.exit(0 if ok else 1)
+if leak:
+    import json as _j
+    ex = _j.load(open(os.path.join(kit, "expected.json")))
+    c = ex["chain"]
+    need = {(r["tag"], n) for r in c["rows"] for n in c["order"] if r["leak"][n] != r["out"][n]}
+    named = set(re.findall(r"^FAIL rnd32 (\w+) (\S+\.dsp): got .* = the words without a MODE1 restore", outs["rnd32"], re.M))
+    other = re.findall(r"^FAIL rnd32 \w+ \S+\.dsp: got (?!.* = the words without)", outs["rnd32"], re.M)
+    okt = re.search(r"^FAIL rnd32 trace: channel", outs["rnd32"], re.M)
+    ok = rc["t3"] == 0 and rc["rnd32"] != 0 and named == need and not other and bool(okt) and need
+    print("leak control: t3 rc %d; rnd32 named the no-restore words on %d/%d (row, module) pairs, %d other failures, "
+          "trace flagged %s" % (rc["t3"], len(named & need), len(need), len(other), bool(okt)))
+    sys.exit(0 if ok else 1)
 if corrupt and t3:
     # every peeked output word has bit 0 flipped: each module with judged rows must fail t3, the tear and the
     # cross-DSP constant peeks must show it, and xdsp must not print its success line
@@ -162,6 +187,11 @@ if corrupt and t3:
     need = {m for m, rows in ex["t2"].items() if any(r["out"] is not None for r in rows)}
     bad = set(re.findall(r"^FAIL (\w+\.dsp)", outs["t3"], re.M))
     ok = rc["t3"] != 0 and need <= bad and rc["t0"] == 0
+    if r8:
+        # the mock corrupts peeked words only (not traces): every chain row must fail
+        okr = rc["rnd32"] != 0 and re.search(r"^rnd32: 0/(\d+) chain rows equal", outs["rnd32"], re.M)
+        print("negative control rnd32: every chain row failed: %s" % bool(okr))
+        ok = ok and bool(okr)
     if xdsp:
         okx = rc["xdsp"] != 0 and re.search(r"^FAIL constant 0x[0-9a-f]+: .*DIFFERENT", outs["xdsp"], re.M) and \
             not re.search(r"^xdsp: \d+ samples traced", outs["xdsp"], re.M)
@@ -209,6 +239,17 @@ if t3:
             print("FAIL rehearsal: preflight did not check the (fake) running pulsard")
             sys.exit(1)
         print("xdsp: %s samples, latency %s, round trip %s (mock)" % m.groups())
+    if r8:
+        m = re.search(r"^rnd32: (\d+)/(\d+) chain rows equal", outs["rnd32"], re.M)
+        mt = re.search(r"^rnd32 trace: (\d+) samples, every output equal in every sample", outs["rnd32"], re.M)
+        if not m or m.group(1) != m.group(2) or int(m.group(2)) != len(ex["chain"]["rows"]) or not mt or \
+                "RESULT PASS" not in outs["rnd32"]:
+            print("FAIL rnd32 rehearsal: every chain row and the trace must pass")
+            sys.exit(1)
+        if "running driver: pulsard pid %d behind " % mock.pid not in outs["preflight"]:
+            print("FAIL rehearsal: preflight did not check the (fake) running pulsard")
+            sys.exit(1)
+        print("rnd32: %s/%s chain rows, %s traced samples (mock)" % (m.group(1), m.group(2), mt.group(1)))
     print("PASS rehearsal: preflight, t0, t3 (%d probe modules), cleanup, collect" % len(ex["t2"]))
     sys.exit(0)
 print("PASS rehearsal: %s (17 kernels), cleanup, collect" % ("preflight, t0, mode1, t2" if t2b else "preflight, t0, t1, t2"))

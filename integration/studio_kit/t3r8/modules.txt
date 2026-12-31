@@ -1,0 +1,12 @@
+r8_chordtab contract16 model=chordtab rnd32=0 src=experimental/llvm-sharc/expected/v15/module/chordtab.s abi=experimental/llvm-sharc/abi/chordtab.abi
+r8_clip17 contract17 model=clip_knee rnd32=1 src=experimental/llvm-sharc/expected/v16/module/clip_knee.s17 abi=experimental/llvm-sharc/expected/v16/abi/clip_knee.abi
+r8_decay17 contract17 model=decay_nest rnd32=1 src=experimental/llvm-sharc/expected/v16/module/decay_nest.s17 abi=experimental/llvm-sharc/expected/v16/abi/decay_nest.abi
+r8_drum17 contract17 model=drumsw rnd32=1 src=experimental/llvm-sharc/expected/v16/module/drumsw.s17 abi=experimental/llvm-sharc/expected/v16/abi/drumsw.abi
+r8_gain16 contract16 model=gain_f32 rnd32=0 control src=experimental/llvm-sharc/expected/module/gain_f32.s abi=experimental/llvm-sharc/abi/gain_f32.abi
+r8_gain17 contract17 model=gain_f32 rnd32=1 src=experimental/llvm-sharc/expected/v16/module/gain_f32.s17 abi=experimental/llvm-sharc/expected/v16/abi/gain_f32.abi
+r8_median5 contract16 model=median5 rnd32=0 src=experimental/llvm-sharc/expected/v15/module/median5.s abi=experimental/llvm-sharc/abi/median5.abi
+r8_mode1 chainonly src=module/kernels/labmode1.s abi=module/kernels/labmode1.abi
+r8_modesel16 contract16 model=modesel rnd32=0 control src=experimental/llvm-sharc/expected/v15/module/modesel.s abi=experimental/llvm-sharc/abi/modesel.abi
+r8_modesel17 contract17 model=modesel rnd32=1 src=experimental/llvm-sharc/expected/v16/module/modesel.s17 abi=experimental/llvm-sharc/expected/v16/abi/modesel.abi
+r8_shaper17 contract17 model=shaper2 rnd32=1 src=experimental/llvm-sharc/expected/v16/module/shaper2.s17 abi=experimental/llvm-sharc/expected/v16/abi/shaper2.abi
+r8_stress17 contract17 model=stress13 rnd32=1 src=experimental/llvm-sharc/expected/v16/module/stress13.s17 abi=experimental/llvm-sharc/expected/v16/abi/stress13.abi

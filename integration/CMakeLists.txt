@@ -718,3 +718,31 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v16prob
                    "${_fork_tools}" $<TARGET_FILE:integration_v16probe> ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r7_guards)
   set_tests_properties(integration.studio_kit.t3r7.guards PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
+
+# T3 kit round 8 (D-053, DRAFT until reviewed): per-module RND32 on the card. --contract 17 float kernels judged against
+# t3r8_model M24 (host IEEE single) and lab::v17, --contract 16 controls against M32 (the card's RND32 = 0), and the
+# rnd32 chain step on DSP 3 (MODE1 restore and nesting, read back by labmode1). The rehearsal runs the mock on lab::v17;
+# .negative corrupts every peeked word; .leak lets RND32 stay set after a module that sets it (the chain must name the
+# no-restore words); the guards test the model against the T2 card data, the rows generator, the judging functions and
+# the builder's stops on mutated inputs.
+if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v17probe AND TARGET lab_module_encode)
+  foreach(_v IN ITEMS rehearsal rehearsal.negative rehearsal.leak)
+    set(_flag "")
+    if(_v STREQUAL "rehearsal.negative")
+      set(_flag "--corrupt")
+    elseif(_v STREQUAL "rehearsal.leak")
+      set(_flag "--leak")
+    endif()
+    add_test(NAME integration.studio_kit.t3r8.${_v}
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
+                     $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                     "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r8_${_v}
+                     --t3 $<TARGET_FILE:integration_v17probe> t3r8 ${_flag})
+    set_tests_properties(integration.studio_kit.t3r8.${_v} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  endforeach()
+  add_test(NAME integration.studio_kit.t3r8.guards
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r8_guards.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                   "${_fork_tools}" $<TARGET_FILE:integration_v17probe> ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r8_guards)
+  set_tests_properties(integration.studio_kit.t3r8.guards PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()

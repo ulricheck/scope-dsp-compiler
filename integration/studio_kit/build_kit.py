@@ -41,6 +41,9 @@ T3 = len(sys.argv) > 8 and sys.argv[7] == "--t3"
 PROBE_EXT = set()  # T3 modules assembled with lab-asm --probe-ext (D-040)
 STATEFUL = set()  # T3 modules whose rows form one stateful sequence (D-049, seq_rows)
 CONTRACT16 = set()  # T3 modules assembled with lab-asm --contract 16 (D-052: BTST + IF SZ / IF NOT SZ)
+CONTRACT17 = set()  # T3 modules assembled with lab-asm --contract 17 (D-053: sharc-kc's per-module RND32 sequence)
+MODEL = {}  # round 8 (D-053): module -> (t3r8_model kernel, rnd32 of its expected words, control?)
+CHAINONLY = set()  # round 8: modules loaded only by the rnd32 chain step (no T3 rows)
 STEADY = set()  # T3 modules judged on steady-state outputs, the same from every start state (D-052, steady_rows)
 XDSP = {}  # T3 cross-DSP modules (D-052): name -> DSP; run by the kit's xdsp step, not by t3
 TEAR = set()  # T3 set-tear probe (D-052): recorded by the t3 step after the rows, never judged
@@ -52,7 +55,7 @@ OVERRIDE_ROWS, OVERRIDE_MODEL = os.environ.get("LAB_KIT_TEST_ROWS"), os.environ.
 OVERRIDE_MODULES = os.environ.get("LAB_KIT_TEST_MODULES")
 if OVERRIDE_MODEL:  # load them now under their module names, so every later `import t3r6_model` gets this copy
     import importlib.util
-    for _m in ("t3r6_model", "t3r7_model"):
+    for _m in ("t3r6_model", "t3r7_model", "t3r8_model"):
         if os.path.exists(os.path.join(OVERRIDE_MODEL, _m + ".py")):
             _spec = importlib.util.spec_from_file_location(_m, os.path.join(OVERRIDE_MODEL, _m + ".py"))
             sys.modules[_m] = importlib.util.module_from_spec(_spec)
@@ -65,8 +68,11 @@ T3DIR = (sys.argv[9] if len(sys.argv) > 9 else "t3") if T3 else None  # integrat
 V11PROBE = Path(sys.argv[8]) if (T2B or T3) else None
 # Round 7 (D-052) judges on lab::v16: argv[8] is then integration_v16probe, run with sz unknown at entry (UNK bit 20),
 # so a module that reads SZ before its own BTST stops (unsupported_state) instead of reading a guessed flag.
-V16 = T3 and T3DIR == "t3r7"
-JUDGE = "lab::v16" if V16 else "lab::v11"
+V16 = T3 and T3DIR in ("t3r7", "t3r8")
+# Round 8 (D-053) judges on lab::v17 (argv[8] = integration_v17probe, sz unknown at entry as in round 7): MODE1 forms,
+# the settling rule, and MODE1 and SET reported after every sample.
+R8 = T3 and T3DIR == "t3r8"
+JUDGE = "lab::v17" if R8 else "lab::v16" if V16 else "lab::v11"
 MODE1_CARD = 0x000014FC  # lab::v11::mode1_pulsar2 (D-034, OBS T2b)
 sys.path.insert(0, str(root / "integration"))
 from g3v10 import Probe  # noqa: E402
@@ -80,12 +86,12 @@ ROWS_PER = 8
 # Driver pin per kit. Round 7 (D-052, owner decision 2026-12-31): f13e583, set writes both halves at once, sync blocks
 # 0x40 apart. Rounds <= 6 and the T2/T2b kits rebuild as recorded: 739a2a6 (T2b preflight, 2026-12-28; 6a1f116 under
 # D-032), with FORK_TOOLS from that checkout and the lab loader's 739a2a6 slot model (link_image.py --driver).
-FORK_COMMIT = "f13e583" if T3DIR == "t3r7" else "739a2a6"
+FORK_COMMIT = "f13e583" if T3DIR in ("t3r7", "t3r8") else "739a2a6"
 DRIVER = FORK_COMMIT
 PIN_FILES = ("pulsar_modules.py", "sc_decode.py", "pulsar_boards.py", "pulsard.py", "pulsarctl.py", "sharc_dis.py")
 # Round 7 also pins the files pulsard imports for `set` (pulsar_loader.py: set_both, the fix) and pulsar_delay.py, and
 # its preflight checks the running pulsard's own tools directory against the pin (expected.json "driver_check").
-if T3DIR == "t3r7":
+if T3DIR in ("t3r7", "t3r8"):  # round 8 keeps the round 7 pin and checks (D-053)
     PIN_FILES += ("pulsar_loader.py", "pulsar_delay.py")
 py = sys.executable
 
@@ -471,6 +477,168 @@ def seq_rows(k, dsp, pads, outs, mr, mr10):
     return rows
 
 
+MODE1_WORDS = {"bit_set": "140b00010000", "save": "117b", "restore": "107b"}  # DOMAIN_V17 s.1 (Type 18 / Type 14 UREG 0x7B)
+
+
+def r8_table():
+    """t3r8/rows.tsv: [(module, tag, {pad: word}, label)]."""
+    rows = []
+    for line in T3ROWS().read_text().splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        m, tag, ins, hv = line.split("\t")
+        rows.append((m, tag, ins, hv))
+    return rows
+
+
+def r8_rows(k, dsp, pads, outs, mr, obj):
+    """Round 8 rows (D-053). Every row is judged, and its expected words come from two independent sources that must
+    agree: t3r8_model (written from the C source, exact rational arithmetic: M24 for a --contract 17 module, M32 for a
+    --contract 16 one) and the packaged module run on lab::v17 at the card's MODE1 0x000014FC (sz unknown at entry).
+    The module runs from its own private words and from 16 seeded random private states, three 2-sample steps each:
+    the outputs must be the same from every start (state words never reach an output), equal in both halves, and
+    after every sample MODE1 must be 0x000014FC again with nothing settling. Labels: `differ` rows must have
+    M24 != M32 (so the card's word shows which rounding ran), `same` rows M24 == M32. A --contract 17 module must hold
+    sharc-kc's MODE1 save, BIT SET MODE1 RND32 and restore words; a --contract 16 module none of them."""
+    import t3r8_model
+    kern, rnd, control = MODEL[k]
+    words = obj["words"]
+    has = {n: any(w.startswith(v) for w in words) for n, v in MODE1_WORDS.items()}
+    if (k in CONTRACT17) != rnd or (k in CONTRACT16) == rnd:
+        raise SystemExit("r8 %s: rnd32=%d does not match its contract" % (k, rnd))
+    if rnd and not all(has.values()):
+        raise SystemExit("r8 %s: a --contract 17 float module without the MODE1 sequence %s" % (k, has))
+    if not rnd and any(has.values()):
+        raise SystemExit("r8 %s: a --contract 16 module with MODE1 words %s" % (k, has))
+    names = [p["slot"] for p in pads]
+    onames = [v["slot"] for _, v in outs]
+    priv = mr.priv(str(dsp), len(pads))
+    nwords = int(mr.image(str(dsp), len(pads)).get("private", {}).get("words", 0)) if priv is not None else 0
+    rows, ndiff = [], 0
+    for m, tag, txt, hv in r8_table():
+        if m != k:
+            continue
+        ins = {a: int(b, 16) for a, b in (x.split("=") for x in txt.split(","))}
+        if sorted(ins) != sorted(names):
+            raise SystemExit("r8 %s %s: pads %s, module has %s" % (k, tag, sorted(ins), names))
+        try:
+            want = t3r8_model.expect(kern, ins, bool(rnd))
+            other = t3r8_model.expect(kern, ins, not rnd)
+        except t3r8_model.Domain as e:
+            raise SystemExit("r8 %s %s: outside the model's domain: %s" % (k, tag, e))
+        if sorted(want) != sorted(onames):
+            raise SystemExit("r8 %s %s: model outputs %s, module %s" % (k, tag, sorted(want), onames))
+        lab = hv.split()[-1]
+        if lab in ("differ", "same") and (lab == "differ") != (want != other):
+            raise SystemExit("r8 %s %s: labelled %s, but M24 %s M32" % (k, tag, lab, "!=" if want != other else "=="))
+        ndiff += want != other
+        rng = random.Random("t3r8:%s:%s" % (k, tag))
+        starts = [None] + [{priv + j: rng.getrandbits(32) for j in range(nwords)} for _ in range(16 if nwords else 0)]
+        seen = set()
+        for mem in starts:
+            for _ in range(3):
+                st, o, mem = mr.step(str(dsp), [ins[n] for n in names], MODE1_CARD, mem)
+                if st != "ok":
+                    raise SystemExit("r8 %s %s: %s %s" % (k, tag, JUDGE, st))
+                if mr.seen != [(MODE1_CARD, 0)] * 2:
+                    raise SystemExit("r8 %s %s: MODE1/SET after the samples %s, want 0x%08x and 0" % (k, tag, mr.seen,
+                                                                                                  MODE1_CARD))
+            if any(h[0] != h[1] for h in o):
+                raise SystemExit("r8 %s %s: the two halves differ %s" % (k, tag, o))
+            seen.add(tuple(h[0] for h in o))
+        if len(seen) != 1:
+            raise SystemExit("r8 %s %s: the outputs depend on the start state (%d outcomes)" % (k, tag, len(seen)))
+        got = seen.pop()
+        if list(got) != [want[n] for n in onames]:
+            raise SystemExit("r8 %s %s: %s %s, model (%s) %s" % (k, tag, JUDGE, ["%08x" % w for w in got],
+                             "M24" if rnd else "M32", ["%08x" % want[n] for n in onames]))
+        rows.append((tag, {n: "%08x" % ins[n] for n in names}, {n: "%08x" % want[n] for n in onames},
+                     "%s; %s at MODE1 %08x = t3r8_model %s (RND32=%d)%s" % (
+                         hv, JUDGE, MODE1_CARD, "M24" if rnd else "M32", rnd,
+                         "; with RND32=%d the model gives %s" % (1 - rnd, ",".join("%08x" % other[n] for n in onames))
+                         if want != other else "")))
+    if not rows:
+        raise SystemExit("r8 %s: no rows" % k)
+    if control and ndiff < 4:
+        raise SystemExit("r8 %s: a control needs at least 4 rows where M24 != M32, has %d" % (k, ndiff))
+    return rows
+
+
+def chain_plan(ex, mr):
+    """The rnd32 step (D-053, DOMAIN_V17 HV-rnd32-restore / HV-rnd32-nest): the chain modules are loaded on DSP 3
+    in the listed order, which is the order the DSP runs them every sample (pulsard inserts a loaded module at the end
+    of the host list, which is the sync chain order: fork f13e583 tools/pulsar_modules.py:402, :641; DOC-3P). A
+    --contract 17 module that left RND32 set would change what the --contract 16 float module after it computes, and
+    the MODE1 read-back module (labmode1, DM(_out0, I7) = MODE1, T2b) reads MODE1 as the chain leaves it.
+    Checked here on lab::v17: each sample runs the modules one after the other, each starting from the MODE1 the one
+    before left; every module must leave MODE1 = 0x000014FC with nothing settling, and the outputs must equal the T3
+    rows' expected words (labmode1: 0x000014FC). The leak prediction (what the card would show if a module did not
+    restore MODE1: the --contract 16 modules round with RND32 = 1, the read-back shows RND32) must differ from the
+    expected words in every --contract 16 module and in the read-back, so each row tells the two apart."""
+    import t3r8_model
+    chain = [(tag, txt, hv) for m, tag, txt, hv in r8_table() if m == "chain"]
+    if not chain:
+        raise SystemExit("chain: no rows")
+    order = None
+    plan_rows = []
+    mems = {}
+    for tag, txt, hv in chain:
+        pairs = [x.split("=") for x in txt.split(",")]
+        o = [a for a, _ in pairs]
+        if order is None:
+            order = o
+        if o != order:
+            raise SystemExit("chain %s: order %s differs from %s" % (tag, o, order))
+        ins, want, leak = {}, {}, {}
+        rnd_before = False  # would a missing restore leave RND32 set for this module?
+        for a, b in pairs:
+            name = a + ".dsp"
+            m = ex["modules"][name]
+            if b == "-":
+                if m["numIn"] or m["kernel"] not in CHAINONLY or m["outputs"] != ["mode1"]:
+                    raise SystemExit("chain %s: %s needs a row tag" % (tag, a))
+                ins[name], want[name] = [], [MODE1_CARD]
+                leak[name] = [MODE1_CARD | (t3r8_model.RND32 if rnd_before else 0)]
+                continue
+            r = next((x for x in ex["t2"].get(name, []) if x["tag"] == b), None)
+            if r is None or r["out"] is None:
+                raise SystemExit("chain %s: %s has no judged row %s" % (tag, a, b))
+            kern, rnd, _ = MODEL[m["kernel"]]
+            ins[name], want[name] = r["in"], r["out"]
+            if not rnd and rnd_before:
+                lk = t3r8_model.expect(kern, dict(zip(m["pads"], r["in"])), True)
+                leak[name] = [lk[n] for n in m["outputs"]]
+            else:
+                leak[name] = r["out"]
+            rnd_before = rnd_before or bool(rnd)
+        for name in want:
+            k = ex["modules"][name]["kernel"]
+            if (k in CHAINONLY or not MODEL[k][1]) and order.index(name[:-4]) > 0 and leak[name] == want[name]:
+                raise SystemExit("chain %s: %s: a missing restore would not change its words (%s)" % (tag, name, want[name]))
+        for _ in range(3):  # three 2-sample rounds, modules sample by sample in chain order
+            for i7 in (0, 1):
+                m1 = MODE1_CARD
+                for a in order:
+                    name = a + ".dsp"
+                    st, o, mems[name] = mr.step(str(KIT / "modules" / name), ins[name], m1, mems.get(name), i7s=(i7,))
+                    if st != "ok" or mr.seen != [(MODE1_CARD, 0)]:
+                        raise SystemExit("chain %s: %s on %s from MODE1 %08x: %s, MODE1/SET after %s" % (
+                            tag, name, JUDGE, m1, st, mr.seen))
+                    m1 = mr.seen[-1][0]
+        for a in order:
+            name = a + ".dsp"
+            img = mr.image(str(KIT / "modules" / name), len(ins[name]))
+            got = [[mems[name].get(int(img["outputs"]["_out%d" % j], 16) + h, 0) for h in (0, 1)]
+                   for j in range(len(img["outputs"]))]
+            if got != [[w, w] for w in want[name]]:
+                raise SystemExit("chain %s: %s on %s %s, want %s" % (tag, name, JUDGE, got, want[name]))
+        plan_rows.append({"tag": tag, "label": hv, "in": ins, "out": want, "leak": leak})
+    return {"order": [a + ".dsp" for a in order], "rows": plan_rows, "mode1": MODE1_CARD, "rnd32": t3r8_model.RND32,
+            "window": 0.2,
+            "checked": "%s, modules sample by sample in load order, each from the MODE1 the one before left: MODE1 "
+                       "%08x and nothing settling after every module; outputs = T3 rows = t3r8_model" % (JUDGE, MODE1_CARD)}
+
+
 def main():
     check_fork_commit()
     if KIT.exists():
@@ -479,7 +647,7 @@ def main():
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
     mt = modules_tsv()
-    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049", "t3r7": "D-052"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
+    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049", "t3r7": "D-052", "t3r8": "D-053"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
           "fork_pin": ({"commit": "unpinned (offline replay only)", "files": {}} if str(fork_tools) == "-" else
                        {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}})}
@@ -535,6 +703,12 @@ def main():
         STEADY.update(l[0] for l in lines if "steady" in l[1:])
         XDSP.update({l[0]: int(t[5:]) for l in lines for t in l[1:] if t.startswith("xdsp=")})
         TEAR.update(l[0] for l in lines if "tear" in l[1:])
+        CONTRACT17.update(l[0] for l in lines if "contract17" in l[1:])
+        CHAINONLY.update(l[0] for l in lines if "chainonly" in l[1:])
+        MODEL.update({l[0]: (t[6:], next(int(u[6:]) for u in l[1:] if u.startswith("rnd32=")), "control" in l[1:])
+                      for l in lines for t in l[1:] if t.startswith("model=")})
+        if (CONTRACT17 or MODEL or CHAINONLY) and not R8:
+            raise SystemExit("contract17 / model / chainonly modules belong in a lab::v17 round (t3r8)")
         ASTAT.update({l[0]: [int(j) for j in t[6:].split(",")] for l in lines for t in l[1:] if t.startswith("astat=")})
         if (CONTRACT16 or XDSP) and not V16:
             raise SystemExit("contract16 / xdsp modules belong in a lab::v16 round (t3r7)")
@@ -558,7 +732,8 @@ def main():
         kernels = [(k, mt[k][1], mt[k][2], mt[k][3]) for k in T2]
     for k, src, abip, trips in kernels:
         (work / f"{k}.json").write_text(sh(labasm, *(["--probe-ext"] if k in PROBE_EXT else []),
-                                           *(["--contract", "16"] if k in CONTRACT16 else []), "--format", "obj", root / src))
+                                           *(["--contract", "16"] if k in CONTRACT16 else []),
+                                           *(["--contract", "17"] if k in CONTRACT17 else []), "--format", "obj", root / src))
         targs = [] if trips == "-" else sum((["--trip", t] for t in trips.split(",")), [])
         name = f"{k}.dsp" if T3 else f"lab_{k}.dsp"
         sh(py, "-B", root / "module/writer/write_kernel_module.py", work / f"{k}.json", root / abip, KIT / "modules" / name,
@@ -568,8 +743,10 @@ def main():
         slots = abi(root / abip)
         pads = sorted(facts["layout"]["inputs"].values(), key=lambda v: v["pad"])
         outs = sorted(facts["layout"]["outputs"].items(), key=lambda x: int(x[0][4:]))
-        if T3 and (k in XDSP or k in TEAR):
+        if T3 and (k in XDSP or k in TEAR or k in CHAINONLY):
             rows = None
+        elif R8:
+            rows = r8_rows(k, KIT / "modules" / name, pads, outs, mr, obj)
         elif T3 and k in STEADY:
             rows = steady_rows(k, KIT / "modules" / name, pads, outs, mr)
         elif T3 and k in STATEFUL:
@@ -603,7 +780,9 @@ def main():
         ex["xdsp"] = xdsp_plan(ex, mr, work)
     if T3 and TEAR:
         ex["tear"] = tear_plan(ex, mr)
-    if T3DIR == "t3r7" and str(fork_tools) != "-":
+    if R8:
+        ex["chain"] = chain_plan(ex, mr)
+    if T3DIR in ("t3r7", "t3r8") and str(fork_tools) != "-":
         ex["driver_check"] = "running"  # studio_kit.py: the running pulsard's tools must equal the pin (D-052, B1)
     if OVERRIDE_ROWS or OVERRIDE_MODEL or OVERRIDE_MODULES:
         print("test override (LAB_KIT_TEST_*): rows checked, %d rows; no kit written" % sum(len(r) for r in ex["t2"].values()))

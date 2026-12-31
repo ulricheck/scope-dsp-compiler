@@ -18,6 +18,15 @@ MOCK_TEAR=1 (D-052 guard): a `set` that changes a value first runs two samples w
 module reads new, old, new, as reported for driver 57f785d. Without it a set arrives whole, as at the kit pin
 f13e583 (pulsar_modules.py:900, pulsar_loader.py:507). Slot addresses come from module/loader/link_image.py with
 --driver MOCK_DRIVER (rehearse.py: f13e583 for round 7, 739a2a6 for the earlier kits, as recorded).
+Round 8 (D-053): the modules of one DSP run in load order (pulsard's host list = sync chain order), each sample, and
+each starts from the MODE1 the module before it left (the v17 probe reports MODE1 after a run), from MOCK_MODE1 at the
+start of every sample. `peek` on a DSP with more than one module runs them all. MOCK_LEAK=1 (negative control):
+after a module that sets RND32 (a BIT SET MODE1 word), the next module starts with RND32 set, as if the module had
+not restored MODE1.
+MOCK_VSLOTS=1 (round 8): the lab loader links every module on its own, so modules loaded together on one DSP would
+get the same slot addresses. The mock then hands each output wired to `trace` its own slot of the DSP's block
+(lowest free even word from base + 4, freed on unload), reports that address, and maps a peek of it back to the
+module's own output word.
 Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
 """
 import json
@@ -42,7 +51,21 @@ NULL, RET, FIRSTSYNC = 0xC514, 0x8192, 0xC406
 state = {"dsps": [{"dsp": d, "modules": 0, "cycles": 0, "budget": 1020, "pm_free": 5600, "dm_free": 6900}
                   for d in range(6)],
          "nodes": {"trace": {"id": "trace", "kind": "trace"}}, "next": 1, "pm": 0x8200, "dm": 0xC520,
-         "firstsync": RET, "valslot": 0xD800, "clock": 0, "xb": {}, "trace": {}}
+         "firstsync": RET, "valslot": 0xD800, "clock": 0, "xb": {}, "trace": {}, "vmap": {}}
+VSLOTS = os.environ.get("MOCK_VSLOTS") == "1"
+
+
+def vslot(n, j):
+    """MOCK_VSLOTS: the block slot the mock gives output j of node n (allocated once, while it stays loaded)."""
+    vo = n.setdefault("vout", {})
+    if j not in vo:
+        base = 0xC080 + 0x40 * n["dsp"] + 4
+        a = base
+        while (n["dsp"], a) in state["vmap"]:
+            a += 2
+        state["vmap"][(n["dsp"], a)] = (n["id"], int(image(n)["outputs"]["_out%d" % j], 16))
+        vo[j] = a
+    return vo[j]
 
 
 def facts(path):
@@ -66,8 +89,9 @@ def image(n):
     return img
 
 
-def run_samples(n, i7s=(0, 1), xb=None):
+def run_samples(n, i7s=(0, 1), xb=None, mode1=None):
     img = image(n)
+    m1 = ("%08x" % mode1) if mode1 is not None else MODE1
     dm = {}
     pm = int(img["seg_sync"]["base"], 16)
     for j, w in enumerate(img["seg_mod"]["words"]):
@@ -83,8 +107,8 @@ def run_samples(n, i7s=(0, 1), xb=None):
     dm[NULL], dm[NULL + 1] = 0, 0
     for i7 in i7s:
         t = ["pc=%x stop=%x max=200000 I7=%x L7=0 pm:%x=000000000000 region:c000:dfff:rw" % (pm, RET, i7, RET)]
-        if MODE1:
-            t.append("MODE1=" + MODE1)
+        if m1:
+            t.append("MODE1=" + m1)
         if EXTRA:
             t.append(EXTRA)
         t += ["pm:%x=%s" % (pm + a, w) for a, w in enumerate(img["seg_sync"]["words"])]
@@ -94,6 +118,8 @@ def run_samples(n, i7s=(0, 1), xb=None):
             if TOLERANT:  # T3 rehearsal: a row outside the contract leaves the outputs as they were
                 return dm
             raise RuntimeError("module stopped: %s" % head)
+        if "MODE1" in kv:
+            n["mode1_out"] = kv["MODE1"]
         w = {int(k[3:], 16): v for k, v in kv.items() if k.startswith("dm:")}
         n["mem"].update({a: v for a, v in w.items() if dm.get(a) != v})  # only words the module changed
         dm.update(w)
@@ -101,7 +127,11 @@ def run_samples(n, i7s=(0, 1), xb=None):
 
 
 def modules():
-    return sorted((n for n in state["nodes"].values() if n["kind"] == "module"), key=lambda n: (n["dsp"], n["id"]))
+    return sorted((n for n in state["nodes"].values() if n["kind"] == "module"), key=lambda n: (n["dsp"], int(n["id"][1:])))
+
+
+def sets_rnd32(n):
+    return any(w.startswith("140b00010000") for w in image(n)["seg_sync"]["words"])
 
 
 def simulate(count):
@@ -111,8 +141,14 @@ def simulate(count):
     for _ in range(count):
         i7 = state["clock"] & 1
         xb, nxt = dict(state["xb"]), dict(state["xb"])
+        dsp, m1 = None, None
         for n in modules():
-            dm = run_samples(n, (i7,), xb)
+            if n["dsp"] != dsp:  # every sample starts every DSP's chain with the OS's MODE1
+                dsp, m1 = n["dsp"], int(MODE1, 16) if MODE1 else None
+            n.pop("mode1_out", None)
+            dm = run_samples(n, (i7,), xb, m1)
+            if m1 is not None and n.get("mode1_out") is not None:
+                m1 = n["mode1_out"] | (0x10000 if os.environ.get("MOCK_LEAK") == "1" and sets_rnd32(n) else 0)
             last[n["id"]] = dm
             img = image(n)
             for j in range(len(img["outputs"])):
@@ -155,6 +191,7 @@ def handle(req):
         return {"id": nid}
     if c == "unload":
         n = state["nodes"].pop(req["id"])
+        state["vmap"] = {k: v for k, v in state["vmap"].items() if v[0] != n["id"]}
         x = d3[n["dsp"]]
         x["modules"] -= 1
         x["cycles"] -= n["cyc"]
@@ -180,6 +217,8 @@ def handle(req):
             return {}
         if os.environ.get("MOCK_NOMOVE") != "1":
             state["nodes"][req["src"]].setdefault("wired", set()).add(int(req["out"]))
+            if VSLOTS:
+                vslot(state["nodes"][req["src"]], int(req["out"]))
             state["trace"][i] = (req["src"], int(req["out"]))
         return {}
     if c == "trace":
@@ -226,11 +265,21 @@ def handle(req):
             j = int(req.get("index", 0))
             img = image(n)
             slot = int(img["outputs"]["_out%d" % j], 16) if j in n.get("wired", ()) else int(img["seg_mod"]["base"], 16) + 5 + j
+            if VSLOTS and j in n.get("wired", ()):
+                slot = vslot(n, j)
             return {"words": [{"dsp": n["dsp"], "addr": slot, "value": 0}]}
         addr, cnt = int(req["addr"]), int(req.get("count", 1))
         mods = [n for n in state["nodes"].values() if n["kind"] == "module" and n["dsp"] == int(req["dsp"])]
-        if any(v is None for n in modules() for _, v in n["values"].values()):  # cross-DSP wiring: run them all
-            dm = simulate(2)[1].get(mods[-1]["id"], {}) if mods else {}
+        if VSLOTS and (int(req["dsp"]), addr & ~1) in state["vmap"]:
+            nid, real = state["vmap"][(int(req["dsp"]), addr & ~1)]
+            dm = simulate(2)[1].get(nid, {}) if len(mods) > 1 else run_samples(state["nodes"][nid])
+            return {"words": [{"dsp": int(req["dsp"]), "addr": addr + k, "value": (dm.get(real + (addr & 1) + k, 0) ^
+                                                                                (1 if CORRUPT else 0))} for k in range(cnt)]}
+        if any(v is None for n in modules() for _, v in n["values"].values()) or len(mods) > 1:
+            # cross-DSP wiring, or a chain of modules on one DSP (round 8): run them all, read the output's owner
+            own = next((n for n in mods for j in range(len(image(n)["outputs"]))
+                        if int(image(n)["outputs"]["_out%d" % j], 16) in (addr, addr - 1)), mods[-1] if mods else None)
+            dm = simulate(2)[1].get(own["id"], {}) if own else {}
         else:
             dm = run_samples(mods[-1]) if mods else {}
         return {"words": [{"dsp": int(req["dsp"]), "addr": addr + k,
