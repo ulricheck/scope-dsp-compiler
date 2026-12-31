@@ -6,7 +6,7 @@
                   [--loader reimpl|upstream|both] [--sndpulsar DIR] [--pin NAME] [--work DIR]
                   [--abi KERNEL.abi] [--shared-outputs all|none|J,K,...]
                   [--driver f13e583|739a2a6] [--rate HZ] [--pc-window N|stereo|bridge16|bridge64|glide]
-                  [--used N]
+                  [--used N] [--value inputN=V ...]
 
 MAP.json is {"input0": "0xC100", ...} (inputN -> DM address of the source sync slot);
 --input adds or overrides entries. An unlinked input reads `_null` (DOC-3P).
@@ -28,6 +28,11 @@ all DSPs, default 0) model the daemon's bus check of f13e583 (pulsard.py _fresh_
 a module gets at most min(block capacity, bus_words(rate) - 1 - pc_window - used) slots, else
 "the bus between the DSPs is full". Not checked under 739a2a6. The upstream host-only loader
 (pulsar_modules) has no bus check; upstream_harness.py `bus` compares with the daemon's code.
+
+--value inputN=V gives input N a host value as set_in_pad does (pulsar_modules.py:888-905): a cell from
+the DSP heap after the load, 1 word and one `set` for an async pad (type & 0xC000 == 0), 2 words and
+`both` (f13e583) or two `set` (739a2a6) for a sync pad; the input is linked to the cell. The image
+lists `input_kinds` (sync/async per pad) and `value_ops` (module/ASYNC-PADS.md phase 1).
 
 Output (schema lab.module.image.v1): the relocated and linked seg_sync words with
 their PM base, the seg_mod base and initial contents (input words linked, private
@@ -119,6 +124,17 @@ def add_scratch(img: dict, abi: str | None) -> None:
         pv["scratch"].append({"off": k, "addr": f"0x{a:04x}"})
 
 
+def parse_values(items: list[str]) -> dict[int, int]:
+    out = {}
+    for item in items:
+        k, sep, v = item.partition("=")
+        m = re.fullmatch(r"input(0|[1-9]\d*)", k)
+        if not sep or not m:
+            raise ValueError(f"--value {item!r} is not inputN=V")
+        out[int(m.group(1))] = int(v, 0) & 0xFFFFFFFF
+    return out
+
+
 def run_upstream(root: str, module: str, kw: dict, work: str | None, pin: str | None = None) -> dict:
     import upstream_harness as H
     why = H.verify_checkout(root, pin)
@@ -154,13 +170,14 @@ def main(argv=None) -> int:
     ap.add_argument("--rate", type=int, default=reimpl_check.DEFAULT_RATE, choices=reimpl_check.RATES)
     ap.add_argument("--pc-window", default=str(reimpl_check.DEFAULT_PC_WINDOW))
     ap.add_argument("--used", type=int, default=0)
+    ap.add_argument("--value", action="append", default=[], metavar="inputN=V")
     a = ap.parse_args(argv)
     try:
         pcw = reimpl_check.PC_WINDOW.get(a.pc_window)
         pcw = int(a.pc_window, 0) if pcw is None else pcw
         bus_kw = {"rate": a.rate, "pc_window": pcw, "used": a.used}
         kw = {"pm_base": a.pm_base, "dm_base": a.dm_base, "inputs": parse_map(a), "dsp": a.dsp,
-              "shared": reimpl_check.parse_shared(a.shared_outputs)}
+              "shared": reimpl_check.parse_shared(a.shared_outputs), "values": parse_values(a.value)}
     except (ValueError, OSError) as e:
         print(f"link_image: {e}", file=sys.stderr)
         return 2

@@ -1,0 +1,12 @@
+# SHARC Lab module lane test kernel (original): sync_in, three async_in pads (i32, midi, f32), sync outputs.
+# slot <arg> <name> <kind> <type> <DM address>   (ASYNC-PADS.md s.6.1; synthetic addresses)
+kernel kasync
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x  sync_in  i32  0xC100
+slot 1 a  async_in i32  0xC300
+slot 2 m  async_in midi 0xC301
+slot 3 g  async_in f32  0xC302
+slot 4 y  sync_out i32  0xC104
+slot 5 mo sync_out i32  0xC106
+slot 6 go sync_out f32  0xC108

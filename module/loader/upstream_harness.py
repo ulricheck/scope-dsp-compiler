@@ -305,7 +305,7 @@ def studio_span(pm) -> dict:
 
 
 def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=None, inputs=None,
-                   dsp: int = 1, shared=None) -> tuple[dict, dict]:
+                   dsp: int = 1, shared=None, values=None) -> tuple[dict, dict]:
     """Upstream host-only load at a placement + link_input + alloc_sync_output; the same image
     fields as reimpl_check.link_image. Returns (image, extra) where extra holds ops and heap facts.
     shared: outputs that get a slot (None = all, ascending); the others keep their own word."""
@@ -325,6 +325,16 @@ def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=
     if pm_base is not None and code[0][2] != pm_base or dm_base is not None and data[0][2] != dm_base:
         raise RuntimeError("upstream placement differs from the requested one")
     cops = []
+    vops = []
+    if values:
+        # the pin's own Rack.set_in_pad on this one DSP (cell from d.dm, then link_input; nothing else of Rack)
+        import types
+        shim = types.SimpleNamespace(dsp={dsp: d}, link_input=lambda m, i, a: d.link_input(m, i, a))
+        for i in sorted(values):
+            o = pm.Rack.set_in_pad(shim, mod, i, values[i] & 0xFFFFFFFF)
+            vops += [[x[0], f"0x{x[2]:04x}", f"0x{x[3]:08x}"] for x in o
+                     if x[0] in ("set", "both") and re.search(r" value( \(2nd half\))?$", x[4])]
+            cops += o
     for i in sorted(inputs):
         cops += d.link_input(mod, i, inputs[i])
     for j in (range(mod.cls.numSyncOut) if shared is None else sorted(shared)):
@@ -350,6 +360,8 @@ def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=
         "seg_sync": {"base": f"0x{sync_addr:04x}", "words": [f"{w:012x}" for w in words]},
         "seg_mod": {"base": f"0x{mod_addr:04x}", "words": [f"{v:08x}" for v in mod_words]},
         "inputs": {f"input{i}": f"0x{mod.inputs.get(i, d.sym('_null')):04x}" for i in range(mod.cls.numIn)},
+        "input_kinds": {f"input{i}": "sync" if mod.cls.pads[i].sync else "async" for i in range(mod.cls.numIn)},
+        "value_ops": vops,
         "outputs": {f"_out{j}": f"0x{slots[j]:04x}" for j in range(len(slots))},
         "private": {"base": f"0x{mod_addr + priv.value:04x}" if priv else None,
                     "words": len(mod_words) - priv.value if priv else 0},
@@ -710,6 +722,98 @@ def mode_bus(root: str, module: str, work: str) -> int:
     return 1 if fails else 0
 
 
+def mode_asyncwire(root: str, src_module: str, dst_module: str, work: str) -> int:
+    """async_in phase 1 (module/ASYNC-PADS.md s.6.4). Rack(board=PULSAR2): SRC (a module with async output 0) on
+    DSP 3, DST (async_in pads) on DSP 4 and a second DST on DSP 3. set_out_pad(SRC, 0, V); every async input of
+    both DSTs is wired with Rack.connect. Cross-DSP: the pin's export list and export word must equal
+    reimpl_check.async_wire_ops (header, list, (n << 20) | list), the input points at the receiver cell, and
+    DST's seg_sync equals link_image(inputs={i: cell}); the lab's value copy into the cell is the one op the
+    pin does not send (OPEN-4). Same DSP: the input is SRC.seg_mod + 5 and no export op. Disconnecting all
+    gives export word 0 and both heaps back."""
+    import shutil
+    sys.path.insert(0, HERE)
+    import reimpl_check
+    _, pm, _ = import_upstream(root)
+    if not hasattr(pm, "boards"):
+        print("SKIP: this pin has no pulsar_boards / Rack(board=)", file=sys.stderr)
+        return SKIP
+    os.makedirs(work, exist_ok=True)
+    stub = os.path.join(work, "os_stub.21k")
+    build_os_stub(stub)
+    rackdir = tempfile.mkdtemp(prefix="rack_", dir=work)
+    for d in range(pm.boards.PULSAR2.num_dsp):
+        shutil.copyfile(stub, pm.boards.PULSAR2.os_image(rackdir, d))
+    rack = pm.Rack(rackdir, board=pm.boards.PULSAR2)
+    fails, rows = [], []
+    V = 0x5A5A0123
+    src, sops = rack.load(src_module, 3)
+    if src.cls.numAsyncOut < 1:
+        print("FAIL: SRC has no async output", file=sys.stderr)
+        return 1
+    heaps0 = {k: (rack.dsp[k].pm.blocks(), rack.dsp[k].dm.blocks()) for k in (3, 4)}
+    far, fops = rack.load(dst_module, 4)
+    near, nops = rack.load(dst_module, 3)
+    ov = rack.set_out_pad(src, 0, V)
+    if [(o[0], o[1], o[2], o[3]) for o in ov] != [("set", 3, src.seg_mod + 5, V)]:
+        fails.append(f"set_out_pad ops {ov}")
+    async_in = [i for i in range(far.cls.numIn) if not far.cls.pads[i].sync]
+    if not async_in:
+        fails.append("DST has no async input")
+    headers = []
+    wired = {id(far): [], id(near): []}
+    for i in async_in:
+        ops = rack.connect(src, 0, far, i)
+        wired[id(far)] += ops
+        cell = far.inputs[i]
+        exp = [o for o in ops if o[1] == 3]
+        la = next((o[2] for o in exp if o[0] == "data"), -1)
+        model = reimpl_check.async_wire_ops(3, src.seg_mod, 0, 4, cell, la, V, headers)
+        got = [(o[0], o[1], o[2], o[3]) for o in exp]
+        if got != model[:2]:
+            fails.append(f"input{i}: export ops {got} != model {model[:2]}")
+        headers = list(model[0][3])
+        if any(o[0] == "set" and o[1] == 4 and o[2] == cell for o in ops):
+            fails.append(f"input{i}: the pin now copies the value (update OPEN-4 and the model)")
+        if not any(o[0] == "set" and o[1] == 4 and o[2] == far.input_word(i) and o[3] == cell for o in ops):
+            fails.append(f"input{i}: input word not set to the receiver cell 0x{cell:x}")
+        rows.append({"input": i, "dsp": "3->4", "cell": f"0x{cell:04x}", "header": f"0x{model[0][3][-1]:08x}",
+                     "list": f"0x{la:04x}", "lab_value_copy": list(model[2][:4])})
+        ops2 = rack.connect(src, 0, near, i)
+        wired[id(near)] += ops2
+        if near.inputs[i] != src.seg_mod + src.cls.off_async_out(0) or any(o[0] == "data" for o in ops2) \
+                or reimpl_check.async_wire_ops(3, src.seg_mod, 0, 3, 0, 0, V) != []:
+            fails.append(f"input{i}: same-DSP wire not to SRC.seg_mod + 5 (0x{near.inputs[i]:x})")
+        rows.append({"input": i, "dsp": "3->3", "address": f"0x{near.inputs[i]:04x}"})
+    # DST's seg_sync after the wires = the reimplementation linked to the same addresses
+    for mod, lops, dsp in ((far, fops, 4), (near, nops, 3)):
+        code = [o for o in lops if o[0] == "code"][0]
+        data = [o for o in lops if o[0] == "data"][0]
+        want = reimpl_check.link_image(dst_module, pm_base=code[2], dm_base=data[2], dsp=dsp, inputs=dict(mod.inputs),
+                                       driver=pin_driver(), shared=[])      # no output shared: own words
+        words = apply_patches(code[2], [int.from_bytes(code[3][k:k + 6], "big") for k in range(0, len(code[3]), 6)],
+                              lops + wired[id(mod)])
+        if [f"{w:012x}" for w in words] != want["seg_sync"]["words"]:
+            fails.append(f"DSP{dsp}: DST seg_sync after the wires differs from link_image")
+        if want["input_kinds"] != {f"input{i}": "sync" if mod.cls.pads[i].sync else "async" for i in range(mod.cls.numIn)}:
+            fails.append("input kinds differ")
+    for i in async_in:
+        ops = rack.disconnect(far, i) + rack.disconnect(near, i)
+        for o in ops:
+            if op_shape(o) not in op_shapes():
+                fails.append(f"op of an unrecorded shape {op_shape(o)}")
+    if not any(o[0] == "set" and o[2] == src.seg_mod + 6 and o[3] == 0 for o in ops):
+        fails.append("the last disconnect does not clear the export word")
+    rack.unload(near)
+    rack.unload(far)
+    if {k: (rack.dsp[k].pm.blocks(), rack.dsp[k].dm.blocks()) for k in (3, 4)} != heaps0:
+        fails.append("heaps not back after disconnect and unload")
+    rep = {"schema": "lab.module.upstream_asyncwire.v1", "upstream": upstream_label(), "pin": ACTIVE["pin"],
+           "rows": rows, "agrees_with_reimplementation": not fails, "failures": fails}
+    json.dump(rep, sys.stdout, indent=1)
+    sys.stdout.write("\n")
+    return 1 if fails else 0
+
+
 def mode_sweep(root: str, encode_cli: str, work: str) -> int:
     """External disassembler check of encoder output (sharc_dis = Python port of MAME's tables)."""
     # Generate the kernel listings first: the audit hook (installed later) forbids subprocesses.
@@ -787,6 +891,9 @@ def main(argv=None) -> int:
     if argv[:1] == ["kmod"] and len(argv) >= 3:
         install_guard()
         return mode_kmod(root, argv[1], argv[2], argv[3:])
+    if argv[:1] == ["asyncwire"] and len(argv) == 4:
+        install_guard()
+        return mode_asyncwire(root, argv[1], argv[2], argv[3])
     if argv[:1] == ["bus"] and len(argv) == 3:
         install_guard()
         return mode_bus(root, argv[1], argv[2])
