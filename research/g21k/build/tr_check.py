@@ -399,7 +399,7 @@ def build(text, pm_addr, labels):
     if t in stk:
         return (0x17 << 40) | (1 << stk[t])  # Type 20: 000 10111 LPU LPO SPU SPO PPU PPO FC
     m = fm(r"BIT(SET|CLR|TGL|TST|XOR)(\w+?)(0X[0-9A-F]+)", t)
-    if m:  # Type 18: 000 10100 BOP(39:37) SREG(36:32) DATA
+    if m:  # Type 18: 000 10100 BOP(39:37) bit 36 blank SREG(35:32) DATA (TR p. A-72)
         bop = {"SET": 0, "CLR": 1, "TGL": 2, "TST": 4, "XOR": 5}[m.group(1)]
         u = ureg(m.group(2))
         if u & 0xF0 != 0x70:

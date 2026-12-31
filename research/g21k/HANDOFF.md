@@ -481,3 +481,67 @@ None. Owner questions Q1–Q4 are in LICENSE-REVIEW.md.
 - **Blockers:** none.
 - **Next check:** the coordinator reruns `v16sz_compare.py` after merging lab/assembler; `research.g21k.v16sz.compare`
   then runs in every gate.
+
+## D-053 MODE1 load, BIT SET/CLR MODE1 (contract v0.17, coordinator): OBS/TEST, 2026-12-31
+
+- **Base.** `git merge --ff-only main` fast-forwarded lab/g21k to main `af5c506` (D-053).
+- **Inputs:** AGENTS.md, D-053, D-051 (v16sz as the template), `include/lab/DOMAIN_V17.md` s.1; TR p. A-19 (BOP, SREG),
+  pp. A-24…A-26 (universal register codes, Table A-9), p. A-63 (Type 14), pp. A-71/A-72 (Type 18; the A-72 figure was
+  also checked on the rendered page).
+- **g21k:** as D-051 (route-2 build `<projects>/sharc-lab-external/g21k/runall/build-m32`, image
+  `sharc-lab-g21k-multilib:1`, `--rm --network none`, no pull). Nothing written into `sharc-lab-external/`.
+- **Paths changed** (all under `research/g21k/`):
+  - new: `build/gen_v17mode1.py`, `fixtures/v17mode1/*.s` (33 one-line probes), `build/assemble_v17mode1.sh`,
+    `build/v17mode1_tsv.py`, `build/v17mode1_compare.py`, `tests/check_v17mode1.py`;
+  - output: **`fixtures/v17_mode1_words.tsv`** (columns `id kind text status warnings message word type bop b36 reg
+    reg_name imm tr_word tr_agree`; `kind` pos 10 / enc 12 / ref 3 / neg 8);
+  - edited: `CMakeLists.txt` (`research.g21k.v17mode1.{probes,fields,compare}`), `build/run_all.sh`,
+    `build/tr_check.py` (comment only: SREG 35:32, bit 36 blank), BUILD.md, REPORT.md, TEST-RESULTS.md (R23), this file.
+- **Commands:**
+  - `research/g21k/build/assemble_v17mode1.sh <projects>/sharc-lab-external/g21k/runall/build-m32 <fresh dir>` twice:
+    "same";
+  - `python3 -B -I research/g21k/tests/check_v17mode1.py . {probes|fields|compare} [LAB_ASM]`;
+  - hand mutations: one word bit changed in the table → `fields` fails naming the row and field; a mock lab-asm with
+    one wrong word / accepting the neg rows → `compare` fails naming the rows; refusing the enc rows → passes;
+  - `LAB_JOBS=24 bash scripts/test.sh` (Debug): **100% passed, 0 failed out of 746**; new skip
+    `research.g21k.v17mode1.compare` (77, lab-asm has no `--contract 17` yet). A fresh Release build (CC/CXX gcc-13,
+    `-DCMAKE_BUILD_TYPE=Release`, scratch tree): 0 compiler warnings, ctest 746/746 passed, same skips.
+- **Words (OBS of asm21k, 0 warnings, 0 relocations, 33/33 equal the `tr_check.py` TR word):**
+
+  | text | word |
+  |---|---|
+  | `MODE1 = DM(0xC106);` (also `MODE1=DM(0xC106);`) | `107b0000c106` |
+  | `MODE1 = DM(0x0);` / `DM(0x0000C010)` / `DM(0x12345678)` / `DM(0xFFFFFFFF)` | `107b00000000` / `107b0000c010` / `107b12345678` / `107bffffffff` |
+  | `BIT SET MODE1 0x00010000;` (also `0x10000`) | `140b00010000` |
+  | `BIT CLR MODE1 0x00010000;` (also `0x10000`) | `142b00010000` |
+  | `BIT SET MODE1 m;`, m = 0, 1, 0x1000, 0x14FC, 0x80000000, 0xA5A5A5A5, 0xFFFFFFFF | `140b` ‖ m |
+  | `BIT CLR MODE1 m;`, m = 0, 1, 0x14FC, 0x5A5A5A5A, 0xFFFFFFFF | `142b` ‖ m |
+  | ref `DM(0xC106) = MODE1;` / `DM(0x0)` / `DM(0xFFFFFFFF)` | `117b0000c106` / `117b00000000` / `117bffffffff` |
+  | neg `BIT TGL MODE1 0x00010000;` | `144b00010000` |
+  | neg `BIT TST MODE1 0x00010000;` | `148b00010000` |
+  | neg `BIT XOR MODE1 0x00010000;` | `14ab00010000` |
+  | neg `BIT SET MODE2 0x00010000;` / `BIT CLR MODE2 0x00010000;` | `140a00010000` / `142a00010000` |
+  | neg `MODE1 = DM(0xC106, I7);` (Type 15) | `ae7b0000c106` |
+  | neg `MODE1 = 0x00010000;` (Type 17) | `0f7b00010000` |
+  | neg `MODE1 = PM(0xC106);` (Type 14, G 1) | `127b0000c106` |
+
+- **SREG and BOP.** asm21k writes bits 39:32 as `bop << 5 | sreg & 0xF` (`asm/assemble.c` `instr_type20`): BOP 39:37,
+  bit 36 = 0, SREG 35:32. **MODE1 SREG = 0xB** (MODE2 0xA). **BOP Set 000, Clear 001** (Toggle 010, Test 100, XOR 101).
+  The encoding is independent of the mask.
+- **TR agreement: no disagreement.** TR p. A-19 BOP codes are the same five values. The rendered A-72 figure has BOP
+  39:37, an unlabelled bit 36, SREG 35:32 and DATA 31:0. TR p. A-19 gives SREG as "0–15 (see Universal Register
+  Codes on page A-24)"; MODE1 is column 0111, row 1011 of Table A-9 (p. A-26; UREG 0x7B, the v0.11 code), so the
+  SREG is its low nibble 0xB. That nibble rule is a reading of the TR (it has no separate SREG table), and asm21k
+  agrees with it here and for ASTAT 0xC and STKY 0xE (R1). Type 14 load: G 0, D 0 (read), UREG 0x7B, TR p. A-63.
+- **`compare` (lab-asm).** `research.g21k.v17mode1.compare` gets `$<TARGET_FILE:lab-asm>` and runs
+  `lab-asm --contract 17 --format words -` on every row: pos and ref must give asm21k's word; enc may be refused (the
+  DOMAIN_V17 s.2 mask rule is an execution rule) but if accepted must give asm21k's word; neg must be refused. **It
+  skips (77) with "lab-asm does not accept --contract 17 yet" while lab-asm answers `--contract 17` with a usage
+  error**, which is the case on main `af5c506`. It runs by itself once the assembler lane's `--contract 17` is merged.
+- **Evidence:** OBS/TEST of asm21k (words, two fresh runs); DOC: TR field positions and codes. No execution is
+  evidenced (effect latency and RND32 rounding are DOMAIN_V17 s.3 / HV-rnd32-*).
+- **Uncertainty:** only route 2 was run. The SREG nibble rule is a reading, not a sentence of the TR (see above).
+- **Blockers:** none.
+- **Next check:** after lab/assembler with `--contract 17` is merged, the coordinator confirms
+  `research.g21k.v17mode1.compare` passes rather than skips. The decoder lane can use the neg rows as `unsupported`
+  fixtures and the pos/enc rows as `bit_set_mode1` / `bit_clr_mode1` / `mode1_load_abs` words.

@@ -78,3 +78,19 @@ foreach(_c IN ITEMS probes fixture fields compare)
                    ${PROJECT_SOURCE_DIR} ${_c})
   set_tests_properties(research.g21k.v16sz.${_c} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
+# D-053 contract v0.17 MODE1 forms (include/lab/DOMAIN_V17.md s.1): asm21k OBS words (fixtures/v17_mode1_words.tsv
+# over fixtures/v17mode1/*.s). The tests never run asm21k. `compare` runs lab-asm --contract 17 on every row and
+# skips (77) while lab-asm does not accept --contract 17 (or the lab-asm target is not part of this build).
+set(_v17_lab_asm "")
+if(TARGET lab-asm)
+  set(_v17_lab_asm $<TARGET_FILE:lab-asm>)
+endif()
+foreach(_c IN ITEMS probes fields compare)
+  set(_v17_args ${PROJECT_SOURCE_DIR} ${_c})
+  if(_c STREQUAL "compare" AND _v17_lab_asm)
+    list(APPEND _v17_args ${_v17_lab_asm})
+  endif()
+  add_test(NAME research.g21k.v17mode1.${_c}
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_v17mode1.py ${_v17_args})
+  set_tests_properties(research.g21k.v17mode1.${_c} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()

@@ -669,6 +669,26 @@ TEST: two fresh runs, byte-identical.
 **Offline CTests** (`tests/check_v16sz.py`): `research.g21k.v16sz.{probes,fixture,fields,compare}`; `fixture` exits 77
 without `LAB_G21K_BUILD`, `compare` exits 77 unless `$LAB_V16SZ_TABLE` or `assembler/V16_SZ_WORDS.tsv` exists.
 
+### R23. D-053 contract v0.17 MODE1 forms through route 2 (main `af5c506`, 2026-12-31)
+
+**Repro:** `research/g21k/build/assemble_v17mode1.sh <route-2 build> <fresh out dir>` (also in `run_all.sh`):
+`gen_v17mode1.py --check`, `reloc_table.sh … fixtures/v17mode1` (no link), `v17mode1_tsv.py`, then a byte comparison
+with `fixtures/v17_mode1_words.tsv`.
+
+TEST: two fresh runs, byte-identical.
+
+- 33 one-line probes (10 pos, 12 enc, 3 ref, 8 neg): 33/33 assembled, 0 warnings, 0 relocations, 33/33 equal the
+  `tr_check.py` TR word.
+- `MODE1 = DM(a)` → `107b` ‖ a; `BIT SET MODE1 m` → `140b` ‖ m; `BIT CLR MODE1 m` → `142b` ‖ m for all 16 BIT rows;
+  `DM(a) = MODE1` → `117b` ‖ a (as R19).
+- Type 18: BOP 39:37 (Set 000, Clear 001, Toggle 010, Test 100, XOR 101), bit 36 = 0, SREG 35:32 (MODE1 0xB,
+  MODE2 0xA). Agrees with TR pp. A-19, A-24…A-26, A-71/A-72.
+
+**Offline CTests** (`tests/check_v17mode1.py`, never run asm21k): `research.g21k.v17mode1.{probes,fields,compare}`.
+`fields` re-derives every field from the word bits and the text; `compare` runs `lab-asm --contract 17` on every row
+(pos/ref: equal word; enc: equal word if accepted; neg: must be refused) and exits 77 while lab-asm rejects
+`--contract 17` as a usage error.
+
 ## Uncertainties
 
 - U1. TR figures were read from pdftotext layout, not rendered pages. Field positions agree with g21k and with the earlier rendered-page derivations (GAIN.md), but Type 6 DATAEX (bits 30:27) and Type 19 I (34:32) were inferred from text column alignment. Their agreement with g21k is TEST; their TR reading is HYP.
