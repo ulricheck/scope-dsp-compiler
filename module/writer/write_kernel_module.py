@@ -31,7 +31,12 @@ G4-A2 (s.7), G4-A3 (s.8) and G4-A4 (s.9), D-031. Field evidence: module/WRITER.m
 - seg_name: module short/long name, then short/long name per pad (from the .abi).
 - syncCycles = max(flow_model bound, seg_sync length) (cycles/flow_model.py).
 
+- --output-pairs (WRITER.md s.8.5, module/OUTPUT-PAIRS.md): with 2 or more sync outputs each output
+  owns a 2-word pair: 2 nS declared outputs, _out<j> = seg_mod word 5 + 2j, the odd declared outputs
+  are the pairs' second words (`<name>_w2`, never written as outputs of their own). Off: unchanged bytes.
+
 Usage: write_kernel_module.py OBJ.json KERNEL.abi OUT.dsp [--json FACTS] [--trip WORD=N ...]
+       [--instance NAME] [--output-pairs]
 Exit 0 ok, 1 refused (diagnostic on stderr, nothing written).
 """
 from __future__ import annotations
@@ -70,6 +75,7 @@ OBJ_KEYS = ["schema", "section", "space", "entry", "words", "relocs", "externs"]
 FIELD = {2: (0xFFFFFF, 24), 3: (0xFFFFFFFF, 32)}
 MODULE_FLAGS = 0
 ASYNC_CYCLES = 0
+PAIR_SUFFIX = "_w2"                                   # s.8.5: name of an output pair's second word
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 U32_RE = re.compile(r"0[xX][0-9a-fA-F]+|[0-9]+")    # decimal or 0x hex, as sharc-kc's parse_u32 takes them
 MAX_SPILL = 256                                      # IR-SUBSET-V13.md s.2
@@ -197,12 +203,20 @@ def check_spill_area(spill: tuple[int, int], slots: list[dict], where: str, what
             raise KmodError(f"{where}: the {what} area overlaps a slot word ({s['name']}) ({ref})")
 
 
-def layout(abi: dict) -> dict:
-    """Pads, outputs and private offsets (MODULE-PACKAGING.md s.2 / s.4)."""
+def layout(abi: dict, pairs: bool = False) -> dict:
+    """Pads, outputs and private offsets (MODULE-PACKAGING.md s.2 / s.4).
+
+    pairs (WRITER.md s.8.5, module/OUTPUT-PAIRS.md): with 2 or more sync outputs, the module declares
+    2 nS sync outputs; output j is declared output 2j at seg_mod word 5 + 2j and owns the pair
+    5 + 2j, 5 + 2j + 1 (written with I7), declared output 2j + 1 is its unwritten second word. The
+    driver places declared output k at 5 + 2nA + k (pin pulsar_modules.py:296-297), so no two
+    outputs share a word. With fewer than 2 outputs nothing changes (no overlap exists)."""
     pads = [s for s in abi["slots"] if s["kind"] in PAD_KINDS]
     outs = [s for s in abi["slots"] if s["kind"] == "sync_out"]
     n_in, n_s = len(pads), len(outs)
-    priv_base = 6 + n_s + n_in
+    pairs = pairs and n_s >= 2
+    n_decl = 2 * n_s if pairs else n_s
+    priv_base = 6 + n_decl + n_in
     priv, off = [], 0
     for s in abi["slots"]:
         if s["kind"] not in PRIV_KINDS:
@@ -210,7 +224,8 @@ def layout(abi: dict) -> dict:
         size = s["len"] + 1 if s["kind"] == "circ" else s["len"]
         priv.append(dict(s, off=off, size=size))
         off += size
-    return {"pads": pads, "outs": outs, "nIn": n_in, "nS": n_s, "priv_base": priv_base,
+    return {"pads": pads, "outs": outs, "nIn": n_in, "nS": n_s, "nS_decl": n_decl, "pairs": pairs,
+            "out_word": [5 + (2 * j if pairs else j) for j in range(n_s)], "priv_base": priv_base,
             "priv": priv, "priv_size": off}
 
 
@@ -425,9 +440,10 @@ def table_symbols(abi: dict, lay: dict, instance: str | None, fixed: list[str]) 
 
 
 def build(obj: dict, abi: dict, trips: dict[int, int] | None = None,
-          instance: str | None = None) -> tuple[bytes, dict]:
-    lay = layout(abi)
+          instance: str | None = None, pairs: bool = False) -> tuple[bytes, dict]:
+    lay = layout(abi, pairs)
     n_in, n_s, pb = lay["nIn"], lay["nS"], lay["priv_base"]
+    n_d, ow = lay["nS_decl"], lay["out_word"]
     words, n = list(obj["words"]), len(obj["words"])
     for r in obj["relocs"]:
         check_site(r, words[r["word"]], lay, n, abi.get("local") is not None)
@@ -436,7 +452,7 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None,
     slot_words = lay["priv_size"]
     priv_size = slot_words + len(scratch) if local_off is None else local_off + abi["local"]
     value = {"sync": 0, "_priv": pb}
-    value.update({f"_out{j}": 5 + j for j in range(n_s)})
+    value.update({f"_out{j}": ow[j] for j in range(n_s)})
     sync_relocs = []
     for r in obj["relocs"]:
         if r["symbol"] in value:                      # defined: field = sym.value + addend
@@ -452,18 +468,21 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None,
     sync_cycles = max(cyc["sync_cycles"], n)
     # seg_mod
     mod = [0] * (pb + priv_size)                     # scratch words: 0 (G4-A4); local words: 0 (V15 s.3)
-    mod_relocs = [C.Reloc(2, "sync", 4)] + [C.Reloc(6 + n_s + i, f"input{i}", 4) for i in range(n_in)]
+    mod_relocs = [C.Reloc(2, "sync", 4)] + [C.Reloc(6 + n_d + i, f"input{i}", 4) for i in range(n_in)]
     for p in lay["priv"]:
         if p["kind"] == "circ":
             ptr = pb + p["off"] + p["len"]
             mod[ptr] = pb + p["off"]                 # _priv.value + buffer offset (G4-4)
             mod_relocs.append(C.Reloc(ptr, "_priv", 4))
     # seg_desc, seg_name
-    desc = [n_in, 0, n_s, sync_cycles, ASYNC_CYCLES, MODULE_FLAGS]
+    desc = [n_in, 0, n_d, sync_cycles, ASYNC_CYCLES, MODULE_FLAGS]
     names = [f"lab_{abi['kernel']}"[:31], f"SHARC Lab {abi['kernel']} kernel (original, sharc-kc)"]
     for s in lay["pads"] + lay["outs"]:
         desc += list((ASYNC_DESC if s["kind"] == "async_in" else PAD_DESC)[s["type"]])
         names += [s["name"], f"{s['name']} ({s['kind']} {s['type']})"]
+        if lay["pairs"] and s["kind"] == "sync_out":    # s.8.5: the pair's second word, never wired
+            desc += list(PAD_DESC[s["type"]])
+            names += [f"{s['name']}{PAIR_SUFFIX}", f"{s['name']} 2nd word (unused)"]
     sections = [
         C.Section("seg_sync", "PM", words, sync_relocs),
         C.Section("seg_mod", "DM", mod, mod_relocs),
@@ -472,7 +491,7 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None,
     ]
     symbols = [C.Symbol(f"input{i}") for i in range(n_in)] + [C.Symbol("ret_sync")]
     symbols.append(C.Symbol("sync", 0, "seg_sync", C.C_STAT))
-    symbols += [C.Symbol(f"_out{j}", 5 + j, "seg_mod", C.C_STAT) for j in range(n_s)]
+    symbols += [C.Symbol(f"_out{j}", ow[j], "seg_mod", C.C_STAT) for j in range(n_s)]
     if priv_size:
         symbols.append(C.Symbol("_priv", pb, "seg_mod", C.C_STAT))
     tables = table_symbols(abi, lay, instance, [s.name for s in symbols])
@@ -484,14 +503,15 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None,
         "sha256": hashlib.sha256(data).hexdigest(),
         "size": len(data),
         "names": names,
-        "numIn": n_in, "numAsyncOut": 0, "numSyncOut": n_s,
+        "numIn": n_in, "numAsyncOut": 0, "numSyncOut": n_d, **({"output_pairs": True} if lay["pairs"] else {}),
         "syncCycles": sync_cycles, "syncCycles_model": cyc["sync_cycles"], "seg_sync_words": n,
         "sections": {s.name: {"space": s.space, "words": len(s.words), "nreloc": len(s.relocs)} for s in sections},
         "layout": {
             "inputs": {f"input{i}": {"pad": i, "slot": s["name"], "kind": s["kind"], "type": s["type"],
                                      "pad_type": f"0x{(ASYNC_DESC if s['kind'] == 'async_in' else PAD_DESC)[s['type']][0]:08x}",
-                                     "seg_mod_word": 6 + n_s + i} for i, s in enumerate(lay["pads"])},
-            "outputs": {f"_out{j}": {"slot": s["name"], "type": s["type"], "seg_mod_word": 5 + j}
+                                     "seg_mod_word": 6 + n_d + i} for i, s in enumerate(lay["pads"])},
+            "outputs": {f"_out{j}": {"slot": s["name"], "type": s["type"], "seg_mod_word": ow[j],
+                                     **({"out_pad": 2 * j} if lay["pairs"] else {})}
                         for j, s in enumerate(lay["outs"])},
             "priv_base": pb, "priv_size": priv_size, "slot_words": slot_words,
             "scratch": [{"off": k, "seg_mod_word": pb + k} for k in scratch],
@@ -526,11 +546,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json")
     ap.add_argument("--trip", action="append", default=[], metavar="WORD=N",
                     help="upper trip/pass bound for the LCNTR = ureg or DO UNTIL cond loop at word WORD (HYP-C2)")
+    ap.add_argument("--output-pairs", action="store_true",
+                    help="give each of 2 or more sync outputs its own 2-word pair (WRITER.md s.8.5)")
     ap.add_argument("--instance", help="instance name for the param_array symbols <instance>.<slot> "
                     "(default: the kernel name, WRITER.md s.8.4)")
     a = ap.parse_args(argv)
     try:
-        data, facts = build(read_obj(a.obj), parse_abi(a.abi), parse_trips(a.trip), a.instance)
+        data, facts = build(read_obj(a.obj), parse_abi(a.abi), parse_trips(a.trip), a.instance, a.output_pairs)
     except (KmodError, C.WriterError, flow_model.FlowError, OSError, ValueError, KeyError, TypeError) as e:
         print(f"write_kernel_module: {e}", file=sys.stderr)
         return 1

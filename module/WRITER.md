@@ -378,3 +378,24 @@ Validation (TEST, every listed kernel):
   - `module.loader.tables_fork[_old]`: the pin's module_set_value at two placements.
   - `module.loader.tables_exec[_fork]`: lab::v17 bit-exact with host C, with the table written through
     module_set_value.
+
+### 8.5 Sync output pairs (`--output-pairs`, module/OUTPUT-PAIRS.md)
+
+- **Problem.** The driver places declared sync output k at seg_mod `5 + 2nA + k` (fork pulsar_modules.py:296-297).
+  Code writes it as `DM(_out<k>, I7)`, so outputs k and k + 1 share word `5 + k + 1`. A same-DSP reader that runs
+  before the writer sees a neighbour's value every other sample (OUTPUT-PAIRS.md s.1).
+- **Flag.** `--output-pairs` applies to kernels with 2 or more sync outputs and changes the layout as follows:
+  - the declared nS is 2 nS in seg_desc;
+  - `_out<j>` is STAT seg_mod `5 + 2j`, i.e. declared output 2j;
+  - declared output 2j + 1 is the pair's second word: pad `<name>_w2`, long name `<name> 2nd word (unused)`, the
+    same pad type;
+  - the input words start at `6 + 2nS`, and `_priv` starts at `6 + 2nS + nIn`.
+- **Facts.** `numSyncOut` is 2 nS, `output_pairs: true`, and `layout.outputs._out<j>.out_pad` is 2j.
+- **Unchanged cases.** Without the flag, or with fewer than 2 outputs, the bytes are unchanged.
+- **Reader.** It recognises the layout when there are 2 or more `_out<j>`, at `out_lo + 2j`, with
+  numSyncOut = 2 × count. It checks the `_w2` names and pad types. With `--abi` it expands the outputs with their
+  `_w2` pads.
+- TEST:
+  - `module.writer.outpairs`;
+  - `module.writer.outpairs.negative` (4 reader refusals);
+  - `module.loader.outpairs_graph[_old]`: 30 graphs built with the pin's Rack and run on lab::v17.
