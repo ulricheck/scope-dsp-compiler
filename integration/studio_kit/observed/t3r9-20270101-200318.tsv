@@ -1,0 +1,38 @@
+# SHARC Lab T3 round 9, card run 2027-01-01 20:03 (OBS). Owner's studio PC, Pulsar II DSP 3, driver f13e583. Kit 4cd940bb…, lab_commit 7c1a0bc.
+# columns: step, module, tag, ok, got words (hex, per output; each peek repeated, all equal)
+t3	r9_asyncgain.dsp	g0	True	c0b8b8de,3f19b782
+t3	r9_asyncgain.dsp	g1	True	4091e961,40c77dc6
+t3	r9_asyncgain.dsp	g2	True	3e6361a8,3ec48dfa
+t3	r9_asyncgain.dsp	g3	True	3e22d2aa,bf8a0d42
+t3	r9_asyncgain.dsp	g4	True	40964e52,bd1048f0
+t3	r9_asyncgain.dsp	g5	True	c081986f,40abc48f
+t3	r9_asyncgain.dsp	g6	True	3e249a0a,bf118643
+t3	r9_asyncgain.dsp	g7	True	4085e98c,c07c7c66
+t3	r9_kasync.dsp	k0	True	00000000,00000000,00000000
+t3	r9_kasync.dsp	k1	True	80000000,ffffffff,3f800000
+t3	r9_kasync.dsp	k2	True	00000000,80000000,bf800000
+t3	r9_kasync.dsp	k3	True	00000000,00f80000,7f7fffff
+t3	r9_kasync.dsp	k4	True	1585f655,74c2a92b,9c749091
+t3	r9_kasync.dsp	k5	True	0d63be59,2d4ec735,8b64d570
+t3	r9_kasync.dsp	k6	True	64610d6a,fad0137b,f575f7f2
+t3	r9_kasync.dsp	k7	True	bd07dc06,2f793919,46777a31
+# M1 (record only, D-055; meaning HYP) baseline, DSP 3 empty: DM 0xc40d words ['ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8'], signed [-88, -88, -88, -88, -88, -88, -88, -88], min -88, max -88; header syncCycles sum 0
+# M1 (record only, D-055; meaning HYP) async after loading r9_kasync.dsp: DM 0xc40d words ['ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8'], signed [-88, -88, -88, -88, -88, -88, -88, -88], min -88, max -88; change from baseline +0 to +0; header syncCycles sum 10
+# c1 r9_kasync.dsp: before the sets, outputs [['53152ed0', '53152ed0'], ['f3885897', 'f3885897'], ['d01cf912', 'd01cf912']], expected ['53152ed0', 'f3885897', 'd01cf912']
+# c1 r9_kasync.dsp: after the sets, outputs [['253aea0b', '253aea0b'], ['62d94ee1', '62d94ee1'], ['5e06b780', '5e06b780']], expected ['253aea0b', '62d94ee1', '5e06b780']
+# c1 r9_kasync.dsp: 47 words per async pad in 3 batches (144 sets, 0.94 ms min, 1.16 ms median, 1.50 ms max per set; two traced changes at least 132 samples apart); 62016 output samples traced (3 of 3 batches traced whole), 0 foreign (torn) words, 0 times an older word back, 0 set words no sample showed (recorded)
+# M1 (record only, D-055; meaning HYP) async after loading r9_asyncgain.dsp: DM 0xc40d words ['ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8'], signed [-88, -88, -88, -88, -88, -88, -88, -88], min -88, max -88; change from baseline +0 to +0; header syncCycles sum 17
+# c1f r9_asyncgain.dsp: before the sets, outputs [['3fffbed3', '3fffbed3'], ['bfcc73f3', 'bfcc73f3']], expected ['3fffbed3', 'bfcc73f3']
+# c1f r9_asyncgain.dsp: after the sets, outputs [['40770c46', '40770c46'], ['c0454db6', 'c0454db6']], expected ['40770c46', 'c0454db6']
+# c1f r9_asyncgain.dsp: 31 words per async pad in 2 batches (32 sets, 0.23 ms min, 1.07 ms median, 1.32 ms max per set; two traced changes at least 12 samples apart); 19968 output samples traced (2 of 2 batches traced whole), 0 foreign (torn) words, 0 times an older word back, 0 set words no sample showed (recorded)
+# M1 (record only, D-055; meaning HYP) async after loading r9_midiclk.dsp: DM 0xc40d words ['ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8'], signed [-88, -88, -88, -88, -88, -88, -88, -88], min -88, max -88; change from baseline +0 to +0; header syncCycles sum 32
+# c3 r9_midiclk.dsp div 2147483647 (full rate): after the start message pulse [0, 0] ticks [0, 0], expected 0 and 0
+# c3 r9_midiclk.dsp div 2147483647 (full rate): after 64 clock messages ticks [64, 64] pulse [0, 0], expected 64 and 0; 0 pulses from the batch peeks (expected 0); traced 64 steps, 0 pulses (expected 64 and 0), 4 of 4 batches traced whole
+# c3 r9_midiclk.dsp div 4 (full rate): after the start message pulse [0, 0] ticks [0, 0], expected 0 and 0
+# c3 r9_midiclk.dsp div 4 (full rate): after 32 clock messages ticks [0, 0] pulse [0, 0], expected 0 and 0; 8 pulses from the batch peeks (expected 8); traced 32 steps, 8 pulses (expected 32 and 8), 11 of 11 batches traced whole
+# c3 r9_midiclk.dsp div 2147483647 (paced, at least 10 ms between sets): after the start message pulse [0, 0] ticks [0, 0], expected 0 and 0
+# c3 r9_midiclk.dsp div 2147483647 (paced, at least 10 ms between sets): after 16 clock messages ticks [16, 16] pulse [0, 0], expected 16 and 0; 0 pulses from the batch peeks (expected 0); traced 16 steps, 0 pulses (expected 16 and 0), 16 of 16 batches traced whole; sets at least 640 samples apart (trace positions, min 640), word first seen 81 to 130 samples from the trace position read after each reply (negative: before it)
+# c3 r9_midiclk.dsp: 115 MIDI messages set (115 sets, 0.18 ms min, 1.09 ms median, 1.47 ms max per set; two traced changes at least 8 samples apart), none lost in the peeks and the traces
+# M1 (record only, D-055; meaning HYP) baseline, DSP 3 empty: DM 0xc40d words ['ffffffb4', 'ffffffb4', 'ffffffb4', 'ffffffb4', 'ffffffb4', 'ffffffb4', 'ffffffb4', 'ffffffb4'], signed [-76, -76, -76, -76, -76, -76, -76, -76], min -76, max -76; header syncCycles sum 0
+# M1 (record only, D-055; meaning HYP) t3 after loading r9_asyncgain.dsp: DM 0xc40d words ['ffffffaa', 'ffffffaa', 'ffffffaa', 'ffffffaa', 'ffffffaa', 'ffffffaa', 'ffffffaa', 'ffffffaa'], signed [-86, -86, -86, -86, -86, -86, -86, -86], min -86, max -86; change from baseline -10 to -10; header syncCycles sum 17
+# M1 (record only, D-055; meaning HYP) t3 after loading r9_kasync.dsp: DM 0xc40d words ['ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8', 'ffffffa8'], signed [-88, -88, -88, -88, -88, -88, -88, -88], min -88, max -88; change from baseline -12 to -12; header syncCycles sum 10

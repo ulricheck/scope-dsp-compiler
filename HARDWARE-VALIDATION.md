@@ -627,3 +627,54 @@ or the .dsp files.
   repeating their checks on both cards before they drop the MIX1 copies.
 - **Factory parts** such as MAXMIN keep the MIX1 copy, because `connect(slot=True)` costs bus words.
 
+## T3 round 9 (D-054, async_in phase 1; M1 D-055), run 2027-01-01 20:03 (OBS)
+
+The owner ran kit sha256 4cd940bb54a04931a3c2294f659c72df2b8732bf14e2885f9103f9a037fc62cd, lab_commit 7c1a0bc, on
+DSP 3 only. Results archive sha256 a0f7e3e9ada3b8ea477b1a844f9a854fc74d5c05247016d77e08cc173b245c2b, unpacked into a new
+directory outside the repository. The observed words and summary lines are in
+`integration/studio_kit/observed/t3r9-20270101-200318.tsv`.
+
+- **Steps.** Preflight, T0, T3, async and cleanup all gave RESULT PASS. The driver was the same as in round 8:
+  the running pulsard equals f13e583 in all 8 files.
+- **T3: an async_in read from a host-written cell.** kasync and asyncgain, 16 of 16 rows equal.
+  - The rows use Type 14 `DM(input<i>)` reads of one-word async cells.
+  - asyncgain uses IEEE single rounding, with RND32 set per module as in round 8.
+- **C1 (HYP-A2): a host `set` of an async_in word reaches the module whole.**
+  - kasync: 144 sets, 47 words on each of 3 pads; 62016 output samples traced, with all 3 batches traced whole.
+  - asyncgain: 32 sets on its float pad; 19968 samples, with 2 of 2 batches traced whole.
+  - Torn words: 0. Returns to an older word: 0. Set words no sample showed: 0.
+  - The words include the edges 0x80000000 and 0x7FFFFFFF.
+  - Set replies took 0.2 to 1.5 ms. A tear shorter than one sample would be seen only with a probability of about
+    its duration / 22.7 µs per set.
+- **C2 is narrowed to what C1 shows.** A one-word async cell reads correctly on even and odd samples, because the
+  Type 14 read does not use I7. The wired param-versus-async_in comparison (HYP-A1) waits for a source module with
+  an async output.
+- **C3: midiclk on host-set MIDI words, bit 31 toggling.**
+  - Full rate at div 0x7FFFFFFF: 64 clocks, ticks 64, 0 pulses.
+  - Full rate at div 4: 32 clocks, ticks 0, 8 pulses.
+  - Paced, at least 10 ms apart: 16 clocks, ticks 16. Sets were at least 640 samples apart, and each word was
+    first seen 81 to 130 samples after the trace position read after its reply.
+  - None of the 115 messages was lost, in the peeks or in the traces. This holds at the rates tried; the host,
+    not a MIDI source module, set the words.
+- **Independent recheck.** The coordinator recomputed every check from the repository's `t3r9_model.py`,
+  `rows.tsv` and `async.tsv` at 7c1a0bc, not the kit's copy.
+  - T3: 16 of 16 rows equal, every peek steady.
+  - C1: every one of the 62016 + 19968 traced channel samples is a model output of a sequence step, no channel
+    goes back, and each channel ends at the last step.
+- **M1: the DM 0xC40D (`_tcount`) word, record only.**
+
+  | state | word (signed) | header syncCycles on DSP 3 |
+  |---|---|---|
+  | T3 baseline, DSP 3 empty | −76 | 0 |
+  | after loading asyncgain | −86 | 17 |
+  | after loading kasync (asyncgain unloaded) | −88 | 10 |
+  | async step, all states (kasync, asyncgain, midiclk loaded in turn) | −88 | 10, 17, 32 |
+
+  - The word is live and nonzero, and it only ever became more negative. This fits a high-water mark of minus
+    the longest chain time since boot (fork docs/dsp_boot_analysis.md:553-560), not a per-state measurement.
+  - It did not move when midiclk (32 header cycles) was loaded, so without a reset it cannot give per-module
+    costs.
+  - M2 (D-055: clear the word, then re-read) is what can turn it into a measurement. The units (timer 0 ticks)
+    are not established; only differences are meaningful. Evidence class HYP.
+- **Not tested:** C4 (the cross-DSP async wire; excluded, needs the owner's permission), C5, async_out (phase 2).
+

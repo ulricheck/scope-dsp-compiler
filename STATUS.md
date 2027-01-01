@@ -1737,3 +1737,28 @@ Merged through `integration/g2` into main at this commit.
   - the `v0.1.0` tag (owner, 2026-12-31: after round 8);
   - round 9: async_in card checks C1–C3; C4 cross-DSP only with the owner's permission;
   - the host write path for param_array tables (module lane and driver question).
+
+## 2027-01-01 (evening): round 9 on the card; round 10 next
+
+- **Pushed:** 7c1a0bc, with round 9 kit code, M1, D-054, D-055 and the Ctrl-C hook fix; gate 825/825, scan clean.
+  v0.1.0 (61e9512) is tagged.
+- **Round 9 (OBS, 20:03).** The kit (4cd940bb…) was released after two review passes (S1/S2, then clean).
+  - All steps PASS.
+  - T3: 16/16 async_in rows.
+  - C1: 0 torn words in 82k traced samples, and never an older word back.
+  - C3: 115 host MIDI messages, none lost, including the paced control.
+  - The coordinator's independent recheck matches.
+  - M1: `_tcount` reads −76, then −86, then −88 and stays there. It behaves as a high-water mark since boot, so
+    M2 (clear, then re-read) is needed for per-module cost.
+  - The record is in HARDWARE-VALIDATION.md.
+- **Also on main:**
+  - param_array C_EXT symbols `<instance>.<slot>`, with N in the facts, checked against the pin's
+    module_set_value. The answer was sent to the VCV developer.
+- **Lane branches not merged yet:**
+  - module bf1a1db: `--output-pairs`, which stops the same-DSP neighbour alternation (MAXMIN), offline TEST.
+  - graph 0b4d512: GRAPH-SEMANTICS.md, OVERHEAD.md and FUSION-V0.md (design).
+- **VCV developer:**
+  - strip1/strip2 are bit-exact on both of their cards with v0.1.0 (third party).
+  - They will adopt `--output-pairs` after our card check.
+  - They agree with offline graph fusion driven by a JSON graph from their planner.
+- **Next, round 10 (D-055):** the output-pairs card check (OUTPUT-PAIRS.md §6) plus M2, on DSP 3.
