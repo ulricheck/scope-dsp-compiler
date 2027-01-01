@@ -181,6 +181,41 @@ if(TARGET lab-asm)
                      --exec $<TARGET_FILE:module_kernel_exec_v17>)
     set_tests_properties(module.loader.mode1_exec PROPERTIES TIMEOUT 600)
   endif()
+  # Host-writable param_array tables (module/TABLES.md, WRITER.md s.8.4): one C_EXT seg_mod symbol
+  # <instance>.<slot> per param_array, written with ModuleSetValue; the IR-SUBSET-V18 table kernels
+  add_executable(module_table_host tests/table_host.cpp)
+  target_include_directories(module_table_host PRIVATE ${PROJECT_SOURCE_DIR}/experimental/llvm-sharc/kernels
+                             ${PROJECT_SOURCE_DIR}/experimental/llvm-sharc/tables)
+  target_compile_options(module_table_host PRIVATE ${LAB_MODULE_WARNINGS} -ffp-contract=off -fno-fast-math)
+  target_compile_features(module_table_host PRIVATE cxx_std_20)
+  foreach(_c IN ITEMS build negative)
+    add_test(NAME module.writer.tables.${_c}
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_tables.py ${_c} --asm $<TARGET_FILE:lab-asm>
+                     --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_writer.tables.${_c})
+    set_tests_properties(module.writer.tables.${_c} PROPERTIES TIMEOUT 300)
+  endforeach()
+  add_test(NAME module.loader.tables_fork
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_tables.py fork --asm $<TARGET_FILE:lab-asm>
+                   --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_loader.tables_fork
+                   --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin f13e583)
+  add_test(NAME module.loader.tables_fork_old
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_tables.py fork --asm $<TARGET_FILE:lab-asm>
+                   --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_loader.tables_fork_old
+                   --sndpulsar "${LAB_SNDPULSAR_FORK_DIR_OLD}" --pin 6a1f116)
+  set_tests_properties(module.loader.tables_fork module.loader.tables_fork_old PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+  if(TARGET module_kernel_exec_v17)
+    add_test(NAME module.loader.tables_exec
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_tables.py exec --asm $<TARGET_FILE:lab-asm>
+                     --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_loader.tables_exec
+                     --exec $<TARGET_FILE:module_kernel_exec_v17> --host $<TARGET_FILE:module_table_host>)
+    add_test(NAME module.loader.tables_exec_fork
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_tables.py exec --asm $<TARGET_FILE:lab-asm>
+                     --root ${PROJECT_SOURCE_DIR} --work ${_mod_out}/t_loader.tables_exec_fork
+                     --exec $<TARGET_FILE:module_kernel_exec_v17> --host $<TARGET_FILE:module_table_host>
+                     --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin f13e583 --vectors 8 --fork)
+    set_tests_properties(module.loader.tables_exec module.loader.tables_exec_fork PROPERTIES
+                         SKIP_RETURN_CODE 77 TIMEOUT 600)
+  endif()
   # Flow cycle model on the probe-only forms P1-P5 (D-040, include/lab/PROBE-EXT.md), via lab-asm --probe-ext
   foreach(_c IN ITEMS modify forms dot reject mutation)
     add_test(NAME module.cycles.probeext.${_c}

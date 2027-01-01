@@ -460,10 +460,25 @@ def place(heap: FirstFit, n: int, want: int | None, what: str) -> int:
     return a
 
 
+def module_set_value(obj: "Obj", base: dict, name: str, index: int, value: int) -> list:
+    """ModuleSetValue as the pin models it (f13e583 pulsar_modules.py:911-920, _find_sym :199-204):
+    the first symbol named exactly `name` with storage class C_EXT (2); it must be defined (scnum > 0)
+    in a DM section that is placed; the address is section base + (value - vaddr) + index, in DM words.
+    There is no bounds check: any index gives an address (module/TABLES.md). One plain SetValue."""
+    sym = next((s for s in obj.symbols if s["name"] == name and s["sclass"] == 2), None)
+    if sym is None or sym["scnum"] <= 0:
+        raise LoaderReject(f"no EXT symbol {name}")
+    sec = obj.sections[sym["scnum"] - 1]
+    if sec["space"] != "DM" or base.get(sec["name"][:8], -1) < 0:
+        raise LoaderReject(f"{name} is not in a loaded DM section")
+    return ["set", f"0x{base[sec['name'][:8]] + sym['value'] - sec['vaddr'] + index:04x}", f"0x{value & 0xFFFFFFFF:08x}"]
+
+
 def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None,
                inputs: dict[int, int] | None = None, dsp: int = os_stub.DSP_INDEX,
                shared: list[int] | None = None, driver: str | None = None, rate: int = DEFAULT_RATE,
-               pc_window: int = DEFAULT_PC_WINDOW, used: int = 0, values: dict[int, int] | None = None) -> dict:
+               pc_window: int = DEFAULT_PC_WINDOW, used: int = 0, values: dict[int, int] | None = None,
+               tables: list[tuple[str, int, int]] | None = None) -> dict:
     """Load host-only at a placement, link inputs, allocate sync-out slots; return the image.
 
     Same semantics as check() (pulsar_modules.py _allocate :496-533, relocate :437-485, link_input
@@ -476,7 +491,10 @@ def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None
     (_map_syncout, 739a2a6 :515-521, f13e583 :516-522). None (default) = every output, the worst case.
 
     `driver`: the sync-block model, DRIVERS (default DEFAULT_DRIVER = f13e583). It changes the slot
-    addresses and the capacity only (module/SYNC-SLOTS.md)."""
+    addresses and the capacity only (module/SYNC-SLOTS.md).
+
+    `tables`: (symbol, index, value) host writes through module_set_value after the load, in order
+    (module/TABLES.md); each is listed in `table_ops` and, if it lands in seg_mod, written there."""
     with open(path, "rb") as fh:
         data = fh.read()
     obj = Obj(data)
@@ -566,7 +584,7 @@ def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None
             return slots[addr - lo], addr - lo
         return addr, None
 
-    modb = relocate_section(obj, obj.seg("seg_mod"), base, lookup, map_syncout, sites)
+    modb = bytearray(relocate_section(obj, obj.seg("seg_mod"), base, lookup, map_syncout, sites))
     sync = relocate_section(obj, obj.seg("seg_sync"), base, lookup, map_syncout, sites)
     if not sites.get(("seg_sync", "ret_sync")):
         raise LoaderReject("seg_sync has no ret_sync relocation: the chain could not be patched")
@@ -574,6 +592,11 @@ def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None
     entry = base["seg_sync"] + (entry_sym["value"] if entry_sym and entry_sym["scnum"] > 0 else 0)
     priv = next((s for s in obj.symbols if s["name"] == "_priv" and s["scnum"] > 0), None)
     nmod = size["seg_mod"]
+    table_ops = [module_set_value(obj, base, n, e, v) for n, e, v in (tables or [])]
+    for _, ad, v in table_ops:
+        k = int(ad, 16) - base["seg_mod"]
+        if 0 <= k < nmod:
+            modb[5 * k:5 * k + 4] = int(v, 16).to_bytes(4, "big")
     return {
         "schema": "lab.module.image.v1",
         "module": os.path.basename(path),
@@ -587,6 +610,7 @@ def link_image(path: str, pm_base: int | None = None, dm_base: int | None = None
         "inputs": {f"input{i}": f"0x{inputs.get(i, os_syms['_null']):04x}" for i in range(num_in)},
         "input_kinds": {f"input{i}": "sync" if pad_is_sync(pad_types[i]) else "async" for i in range(num_in)},
         "value_ops": value_ops,
+        "table_ops": table_ops,
         "outputs": {f"_out{j}": f"0x{slots[j]:04x}" for j in range(num_s)},
         "private": {"base": f"0x{base['seg_mod'] + priv['value']:04x}" if priv else None,
                     "words": nmod - priv["value"] if priv else 0},

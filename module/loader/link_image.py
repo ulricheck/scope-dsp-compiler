@@ -6,7 +6,7 @@
                   [--loader reimpl|upstream|both] [--sndpulsar DIR] [--pin NAME] [--work DIR]
                   [--abi KERNEL.abi] [--shared-outputs all|none|J,K,...]
                   [--driver f13e583|739a2a6] [--rate HZ] [--pc-window N|stereo|bridge16|bridge64|glide]
-                  [--used N] [--value inputN=V ...]
+                  [--used N] [--value inputN=V ...] [--table NAME=V0,V1,... | NAME[E]=V ...]
 
 MAP.json is {"input0": "0xC100", ...} (inputN -> DM address of the source sync slot);
 --input adds or overrides entries. An unlinked input reads `_null` (DOC-3P).
@@ -33,6 +33,12 @@ a module gets at most min(block capacity, bus_words(rate) - 1 - pc_window - used
 the DSP heap after the load, 1 word and one `set` for an async pad (type & 0xC000 == 0), 2 words and
 `both` (f13e583) or two `set` (739a2a6) for a sync pad; the input is linked to the cell. The image
 lists `input_kinds` (sync/async per pad) and `value_ops` (module/ASYNC-PADS.md phase 1).
+
+--table NAME=V0,V1,... writes a param_array table after the load as the host would, through
+module_set_value (f13e583 pulsar_modules.py:911-920): NAME is the module's defined C_EXT DM symbol
+(the writer's `<instance>.<slot>`, WRITER.md s.8.4), value e goes to section base + (value - vaddr) + e.
+NAME[E]=V writes one index E (no bounds check, as in the pin). The image lists `table_ops`
+(module/TABLES.md).
 
 Output (schema lab.module.image.v1): the relocated and linked seg_sync words with
 their PM base, the seg_mod base and initial contents (input words linked, private
@@ -135,6 +141,24 @@ def parse_values(items: list[str]) -> dict[int, int]:
     return out
 
 
+def parse_tables(items: list[str]) -> list[tuple[str, int, int]]:
+    """--table NAME=V0,V1,... (index 0, 1, ...) or NAME[E]=V (one index): module_set_value writes."""
+    out = []
+    for item in items:
+        k, sep, v = item.partition("=")
+        m = re.fullmatch(r"([A-Za-z_]\w*\.[A-Za-z_]\w*|[A-Za-z_]\w*)(?:\[(-?\d+)\])?", k, re.ASCII)
+        if not sep or not m or not v:
+            raise ValueError(f"--table {item!r} is not NAME=V0,V1,... or NAME[E]=V")
+        vals = [int(x, 0) & 0xFFFFFFFF for x in v.split(",")]
+        if m.group(2) is not None:
+            if len(vals) != 1:
+                raise ValueError(f"--table {item!r}: one value with an index")
+            out.append((m.group(1), int(m.group(2)), vals[0]))
+        else:
+            out += [(m.group(1), e, x) for e, x in enumerate(vals)]
+    return out
+
+
 def run_upstream(root: str, module: str, kw: dict, work: str | None, pin: str | None = None) -> dict:
     import upstream_harness as H
     why = H.verify_checkout(root, pin)
@@ -171,13 +195,15 @@ def main(argv=None) -> int:
     ap.add_argument("--pc-window", default=str(reimpl_check.DEFAULT_PC_WINDOW))
     ap.add_argument("--used", type=int, default=0)
     ap.add_argument("--value", action="append", default=[], metavar="inputN=V")
+    ap.add_argument("--table", action="append", default=[], metavar="NAME=V0,V1,...")
     a = ap.parse_args(argv)
     try:
         pcw = reimpl_check.PC_WINDOW.get(a.pc_window)
         pcw = int(a.pc_window, 0) if pcw is None else pcw
         bus_kw = {"rate": a.rate, "pc_window": pcw, "used": a.used}
         kw = {"pm_base": a.pm_base, "dm_base": a.dm_base, "inputs": parse_map(a), "dsp": a.dsp,
-              "shared": reimpl_check.parse_shared(a.shared_outputs), "values": parse_values(a.value)}
+              "shared": reimpl_check.parse_shared(a.shared_outputs), "values": parse_values(a.value),
+              "tables": parse_tables(a.table)}
     except (ValueError, OSError) as e:
         print(f"link_image: {e}", file=sys.stderr)
         return 2

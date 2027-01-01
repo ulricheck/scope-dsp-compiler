@@ -221,7 +221,7 @@ params d, step routed through scratch words `_priv + 17`, `+ 18`; 1730 bytes, sy
 | item | value | evidence |
 |---|---|---|
 | input | lab.obj.v1: keys in order, schema/section/space, 12-digit words, relocs sorted, field = addend in the field width, signed addend range (Q-G4-7), `externs` = referenced names sorted (Q-G4-8) | MODULE-PACKAGING §3, §6 |
-| symbols | imports EXT scnum 0: `input0..input<nIn-1>`, `ret_sync`. Defined STAT: `sync` seg_sync 0; `_out<j>` seg_mod 5 + j; `_priv` seg_mod 6 + nS + nIn (only with private words) | §4 (DOC-3P loader facts §1) |
+| symbols | imports EXT scnum 0: `input0..input<nIn-1>`, `ret_sync`. Defined STAT: `sync` seg_sync 0; `_out<j>` seg_mod 5 + j; `_priv` seg_mod 6 + nS + nIn (only with private words). Defined EXT: `<instance>.<slot>` per param_array (s.8.4) | §4 (DOC-3P loader facts §1) |
 | seg_sync | object words. Defined-symbol fields are rewritten to `sym.value + addend` (sync: the internal offset; `_out<j>`: 5 + j; `_priv`: 6 + nS + nIn + k). Import fields stay = addend (0) | §1, FORMAT §4 |
 | allowed sites | `ret_sync`: t2 Type 8 JUMP; `sync`: t2 Type 8, 0 ≤ k < n; `inputN`: t3 0xAE (read via I7), k = 0, N < nIn; `_out<j>`: t3 0xAE/0xAF, k = 0, j < nS; `_priv`: t3 Type 14 (0x10/0x11) or Type 17 into I/B, 0 ≤ k < §2 layout; k ≥ layout (scratch): Type 14 only. Anything else is refused | §2, §3, §9 |
 | scratch words (G4-A4) | `_priv` offsets past the §2 layout. They must be exactly layout, layout + 1, … (no gap: an offset that leaves an unreferenced word between it and the layout is refused), every reference is Type 14, and each word has at least one Type 14 store (0x11) and one Type 14 load (0x10). Whether the load targets a DAG register and the store precedes it on every path is not checked (instruction selection; the value is the same) | §9 |
@@ -237,7 +237,7 @@ Own test sources (all slot kinds between them; `module.kmod.build` checks the co
 | kernel | slots | control flow | bytes | syncCycles | sha256 (pinned) |
 |---|---|---|---|---|---|
 | kscalar | sync_in, param, state, sync_out | 2-word loop ×4, non-delayed conditional PC-relative jump | 1156 | 21 | `2c81f067…5a570f51` |
-| karrays | sync_in, param_array 4, circ 4, state_array 3, sync_out f32 + i32 | circ via B0/L0/I0, Type 3/4 streams, loop ×4, non-delayed CALL/RTS, absolute internal `IF GE JUMP` (t2 → sync) | 1366 | 46 | `04cc872d…5fe8b8` |
+| karrays | sync_in, param_array 4, circ 4, state_array 3, sync_out f32 + i32 | circ via B0/L0/I0, Type 3/4 streams, loop ×4, non-delayed CALL/RTS, absolute internal `IF GE JUMP` (t2 → sync) | 1394 | 46 | `4e89a33e…042ea1` (1366, `04cc872d…5fe8b8` before the s.8.4 table symbol `karrays.c`) |
 | kregloop | sync_in, param i32, sync_out | `LCNTR = R1` guarded to 1..255 (trip 7=255), Type 9 with ELSE | 1117 | 269 | `dd7d5094…89d2f843` |
 | kroute | sync_in, 2 routed params i32 (d → M0, s → M1 via scratch `_priv + 10`, `+ 11`), param f32, circ 8, state, sync_out | straight line; routed M used as circ modify (Type 3), 3 DAG stalls | 1611 | 25 | `349f3757…93ec6f0d` |
 | labmode1 (T2b, D-033; `kernels/labmode1.s`) | sync_out i32 `mode1` only | `DM(_out0, I7) = MODE1;` (contract v0.11 mode1_store, Type 15 UREG 0x7B, word `af7b00000000` + type-3 `_out0`), `JUMP ret_sync (DB); NOP; NOP;` | 823 | 5 | `ed85a348…bacc34ad4` |
@@ -337,3 +337,44 @@ Validation (TEST, every listed kernel):
   R15 loads accepted; 4 refused `.abi` lines; 1 reader refusal), `module.loader.async_exec` (two placements on
   lab::v16; each cell is a single readable word, so an I7 read faults; I7 0/1), and
   `module.loader.async_{value,wire}_fork[_old]` (loader model against f13e583 / 6a1f116).
+
+### 8.4 Host-writable tables (param_array symbols, module/TABLES.md)
+
+- **Symbol.** Each param_array slot gets one defined symbol `<instance>.<slot>`: storage class C_EXT (2), section
+  seg_mod, value `priv_base + off` (the array's first private word, seg_mod vaddr 0), type 0, no aux entry.
+  `instance` is the kernel name unless `--instance NAME` is given. Both parts are C identifiers
+  (`[A-Za-z_][A-Za-z0-9_]*`), joined by one `.`. No identifier contains a dot, so a name never collides with
+  `input<i>`, `ret_sync`, `sync`, `_out<j>` or `_priv`. It also stays unique when one module later holds several
+  kernel instances: each instance gets its own prefix. Kernels without a param_array keep their bytes.
+  karrays changes (1366 to 1394 bytes: one symbol entry and `karrays.c` in the string table).
+- **Why C_EXT.** The pin's ModuleSetValue takes the first symbol with the exact name and class C_EXT. The symbol must
+  be defined in a DM section that is loaded. The address is `section base + (value − vaddr) + index`. No module
+  can link against it: the loader resolves imports against the OS and libraries only. DOC-3P: fork
+  pulsar_modules.py:199-204 and :911-920, docs/module_loading.md §1.1, §2 and §5.
+- **Native name match.** Fork docs/module_loading.md §1.1 says: "Names of 8 characters or fewer are compared with
+  `strncmp(8)`". So a stored name of exactly 8 characters also matches any longer query that starts with it. The
+  writer refuses a module in which one symbol starts with another symbol's 8-character name. An example is
+  `--instance ret_sync`, which gives `ret_sync.table`. The reader refuses it too. The pin itself compares exact
+  names.
+- **N.** N is in the facts JSON: `layout.tables[] = {symbol, slot, type, off, n, seg_mod_word}`, plus
+  `layout.instance`. The reader with `--abi` reports the same under `tables[].n`. The file has no field that the
+  pin reads and that could hold N. The pin reads each symbol's name, value, scnum, sclass and numaux, and skips
+  the aux entries unread (sc_decode.py:142-153). So N is not written into the .dsp.
+- **Element e.** Element e is DM word `seg_mod + priv_base + off + e`, one 32-bit word per index (index is not
+  scaled). The kernel only reads it (IR-SUBSET-V18 §3). Within a sample, a write between two reads can mix old and
+  new elements.
+- **Reader.** A defined symbol with a dot in its name must be C_EXT, in seg_mod, and on a private word. With
+  `--abi`, there is exactly one such symbol per param_array, at `_priv + off`, and all of them share one instance.
+- **Local area and MODE1 word (fix).** When no Type 17 points into the local area, the area now starts right after
+  the MODE1 save word (IR-SUBSET-V16 s.3: the save word precedes the local area). Before this fix, ptable's Type 14
+  transfer word `_priv + 17` was taken for a scratch word, and the module was refused. Without a MODE1 word, the
+  old rule still applies. seq3 therefore still gets one spare private word (transfer word 18 is counted as
+  scratch, and the local area is word 19). That costs nothing, but the size is one word too large. See
+  TABLES.md, uncertainty.
+- TEST:
+  - `module.writer.tables.build`: ptable, seq3, chordstep and karrays, checking facts, the reader with and
+    without `--abi`, `--instance` and determinism. No table symbol without a param_array.
+  - `module.writer.tables.negative`: 6 writer refusals, 4 reader refusals, 1 accepted rename, two tables.
+  - `module.loader.tables_fork[_old]`: the pin's module_set_value at two placements.
+  - `module.loader.tables_exec[_fork]`: lab::v17 bit-exact with host C, with the table written through
+    module_set_value.
