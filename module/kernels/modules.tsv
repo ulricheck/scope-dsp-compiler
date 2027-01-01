@@ -4,7 +4,7 @@
 # pin: sha256 of the .dsp (own sources only; "-" = determinism checked, hash not pinned).
 # name	source	abi	trips	pin	note
 kscalar	module/kernels/kmod/kscalar.s	module/kernels/kmod/kscalar.abi	-	2c81f0671eaa321f850c63cd6eac030359d0a4a1a00fbc936a6fe74f5a570f51	own test source
-karrays	module/kernels/kmod/karrays.s	module/kernels/kmod/karrays.abi	-	04cc872d6db3c9b84374a7ea41f5fba6f01d82d9796bc0ffeb67c5e3659fe8b8	own test source
+karrays	module/kernels/kmod/karrays.s	module/kernels/kmod/karrays.abi	-	4e89a33e0e904dc405b79b0c1d01d7cc8af6d864f13b51d9a69463a2dc042ea1	own test source
 kregloop	module/kernels/kmod/kregloop.s	module/kernels/kmod/kregloop.abi	7=255	dd7d5094eae3f36f8c00f055a47583a1ed75c7374027ff0a131bf39489d2f843	own test source
 kroute	module/kernels/kmod/kroute.s	module/kernels/kmod/kroute.abi	-	349f375754e0753c5012f6fa8b32dc5c1aa522553f7078d4fa0fb12793ec6f0d	own test source (G4-A4 routed params d, s into M0, M1)
 labmode1	module/kernels/labmode1.s	module/kernels/labmode1.abi	-	ed85a348f8da3ed8f9666df1985088f9f3981f79d16bf0968054f4ebacc34ad4	own T2b source (D-033, HV-mode1bits): DM(_out0, I7) = MODE1, contract v0.11

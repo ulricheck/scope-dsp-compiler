@@ -17,7 +17,8 @@ each must be 0, referenced only by Type 14 DM(_priv + k), written and read, and 
 scratch words must follow the layout without a gap (facts private.scratch).
 IR-SUBSET-V15 s.3: an .abi `local <addr> <N>` line makes the last N private words a local
 area (0, referenced only by Type 14 or Type 17 I/B = _priv + k, gaps allowed; it starts at the
-lowest Type 17 offset past the layout, or after the last referenced word; facts private.local).
+lowest Type 17 offset past the layout, else after the MODE1 save word, else after the last
+referenced word; facts private.local).
 IR-SUBSET-V16 s.3: a Type 14 MODE1 access to _priv + k needs an .abi `mode1save` line; k is the
 last scratch word, written once by DM(_priv + k) = MODE1 and read by MODE1 = DM(_priv + k)
 (facts private.mode1save).
@@ -232,16 +233,31 @@ class Reader:
             self.err("seg_mod size differs from 6 + 2nA + nS + nIn and there is no _priv region")
         f["private"] = {"base": priv_lo, "words": max(priv_n, 0)}
         out_lo = 5 + 2 * n_a
+        self.tables = []
         for sy in self.syms:
             if sy["scnum"] <= 0 or sy["name"] in ("sync", "_priv"):
                 continue
+            if re.fullmatch(r"[A-Za-z_]\w*\.[A-Za-z_]\w*", sy["name"], re.ASCII):
+                # WRITER.md s.8.4: a param_array table symbol <instance>.<slot>, C_EXT in seg_mod, private
+                if sy["scnum"] != mod["index"] or sy["sclass"] != 2 or not priv_lo <= sy["value"] < priv_lo + priv_n:
+                    self.err(f"table symbol {sy['name']} must be a C_EXT seg_mod symbol on a private word")
+                self.tables.append((sy["name"], sy["value"]))
+                continue
             m = re.fullmatch(r"_out(\d*)", sy["name"])
             if m is None:
-                self.err(f"defined symbol {sy['name']} is not sync, _out<j> or _priv")
+                self.err(f"defined symbol {sy['name']} is not sync, _out<j>, _priv or <instance>.<slot>")
                 continue
             j = int(m.group(1)) if m.group(1) else 0
             if sy["scnum"] != mod["index"] or sy["value"] != out_lo + j or j >= n_s:
                 self.err(f"{sy['name']} must mark seg_mod sync-out word {out_lo + j} (j < numSyncOut)")
+        names = [sy["name"] for sy in self.syms]
+        for a in names:
+            if len(a) == 8 and any(b != a and b.startswith(a) for b in names):
+                self.err(f"symbol {a} is a prefix of another symbol: the native 8-character match is ambiguous")
+        if len(set(names)) != len(names):
+            self.err("duplicate symbol names")
+        if self.tables:
+            f["tables"] = [{"symbol": n, "seg_mod_word": v, "off": v - priv_lo} for n, v in self.tables]
         # pads (FORMAT.md 8.2; HYP-P3 ranges for f32)
         # async inputs (module/ASYNC-PADS.md phase 1): 0x0001 int, 0x0002 float, 0x000E MIDI (inputs only)
         async_in = set()
@@ -389,11 +405,12 @@ class Reader:
         slots.sort()
         pads = [s for s in slots if s[2] in ("sync_in", "param", "async_in")]
         outs = [s for s in slots if s[2] == "sync_out"]
-        size, ptrs, off = 0, {}, 0
+        size, ptrs, off, arrays = 0, {}, 0, []
         for s in slots:
             if s[2] == "state":
                 off += 1
             elif s[2] in ("state_array", "param_array"):
+                arrays.append((s, off))
                 off += s[4][0]
             elif s[2] == "circ":
                 ptrs[str(off + s[4][0])] = off
@@ -413,7 +430,8 @@ class Reader:
             lo = words - local_n
             past = [(o, t) for _, t, o in sites if o >= size]
             t17 = [o for o, t in past if t == 0x0F]
-            want_lo = min(t17) if t17 else max([o + 1 for o, _ in past], default=size)
+            m1s = [o for _, _, o in getattr(self, "mode1_sites", []) if o >= size]
+            want_lo = min(t17) if t17 else (max(m1s) + 1 if m1s else max([o + 1 for o, _ in past], default=size))
             if lo < size or lo != want_lo:
                 self.err(f"abi: local area of {local_n} words at private word {lo}, expected at {want_lo} "
                          f"(slot layout {size} words)")
@@ -445,6 +463,20 @@ class Reader:
                     len([1 for _, _, o in sites if o == m1[0]]) != len(self.mode1_sites):
                 self.err(f"abi: the MODE1 save word {m1[0]} is not written once and read by MODE1 forms only")
             f["private"]["mode1save"] = m1[0]
+        # WRITER.md s.8.4: one <instance>.<slot> symbol per param_array, at _priv + off, N = its length
+        want_t = {s[1]: (po, s[4][0]) for s, po in arrays if s[2] == "param_array"}
+        got_t = getattr(self, "tables", [])
+        insts = {n.split(".")[0] for n, _ in got_t}
+        if len(insts) > 1:
+            self.err(f"abi: table symbols of several instances {sorted(insts)}")
+        if sorted(n.split(".", 1)[1] for n, _ in got_t) != sorted(want_t):
+            self.err(f"abi: table symbols {sorted(n for n, _ in got_t)}, param_arrays {sorted(want_t)}")
+        for t in f.get("tables", []):
+            slot = t["symbol"].split(".", 1)[1]
+            if slot in want_t:
+                if t["off"] != want_t[slot][0]:
+                    self.err(f"abi: {t['symbol']} at _priv + {t['off']}, param_array {slot} at _priv + {want_t[slot][0]}")
+                t["n"] = want_t[slot][1]
         f["private"]["slot_words"] = size
         f["private"]["scratch"] = scratch
         if f.get("private", {}).get("pointers", {}) != ptrs:

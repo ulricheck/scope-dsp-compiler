@@ -305,7 +305,7 @@ def studio_span(pm) -> dict:
 
 
 def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=None, inputs=None,
-                   dsp: int = 1, shared=None, values=None) -> tuple[dict, dict]:
+                   dsp: int = 1, shared=None, values=None, tables=None) -> tuple[dict, dict]:
     """Upstream host-only load at a placement + link_input + alloc_sync_output; the same image
     fields as reimpl_check.link_image. Returns (image, extra) where extra holds ops and heap facts.
     shared: outputs that get a slot (None = all, ascending); the others keep their own word."""
@@ -342,6 +342,10 @@ def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=
         cops += sops
     slots = [mod.sync_slots[j] if mod.sync_slots[j] >= 0 else mod.seg_mod + mod.cls.off_sync_out(j)
              for j in range(mod.cls.numSyncOut)]
+    tops = []
+    for name, e, v in tables or []:                 # the pin's own PlutoDsp.module_set_value (module/TABLES.md)
+        tops += pm.Rack.module_set_value(None, mod, name, v & 0xFFFFFFFF, e)
+    cops += tops
     sync_addr, sync_bytes = code[0][2], code[0][3]
     words = [int.from_bytes(sync_bytes[i:i + 6], "big") for i in range(0, len(sync_bytes), 6)]
     words = apply_patches(sync_addr, words, ops + cops)
@@ -362,6 +366,7 @@ def upstream_image(pm, module: str, stub: str, work: str, pm_base=None, dm_base=
         "inputs": {f"input{i}": f"0x{mod.inputs.get(i, d.sym('_null')):04x}" for i in range(mod.cls.numIn)},
         "input_kinds": {f"input{i}": "sync" if mod.cls.pads[i].sync else "async" for i in range(mod.cls.numIn)},
         "value_ops": vops,
+        "table_ops": [[o[0], f"0x{o[2]:04x}", f"0x{o[3]:08x}"] for o in tops],
         "outputs": {f"_out{j}": f"0x{slots[j]:04x}" for j in range(len(slots))},
         "private": {"base": f"0x{mod_addr + priv.value:04x}" if priv else None,
                     "words": len(mod_words) - priv.value if priv else 0},
@@ -814,6 +819,84 @@ def mode_asyncwire(root: str, src_module: str, dst_module: str, work: str) -> in
     return 1 if fails else 0
 
 
+def mode_tables(root: str, module: str, work: str, name: str, n: int, dm_bases: list[int]) -> int:
+    """param_array host writes through the pin's PlutoDsp.module_set_value (module/TABLES.md):
+    at each placement (first fit, then each DM base) every index 0..n-1 of NAME, and the indices
+    -1, n and n + 1 (no bounds check expected), compared with reimpl_check.module_set_value; name
+    lookups that must fail; a reload at another placement (no replay of earlier writes in the pin)."""
+    sys.path.insert(0, HERE)
+    import reimpl_check
+    _, pm, _ = import_upstream(root)
+    os.makedirs(work, exist_ok=True)
+    stub = os.path.join(work, "os_stub.21k")
+    build_os_stub(stub)
+    with open(module, "rb") as fh:
+        robj = reimpl_check.Obj(fh.read())
+    fails, places = [], []
+    empty = tempfile.mkdtemp(prefix="nolib_", dir=work)
+    for want in [None] + dm_bases:
+        d = pm.PlutoDsp(stub, 1, dsp_dir=empty, **studio_span(pm))
+        fill = [(d.dm, a) for a in _reserve_below(d.dm, want)]
+        mod, ops = d.load(module)
+        for h, a in fill:
+            h.free(a)
+        base = mod.base["seg_mod"]
+        rbase = {"seg_mod": base, "seg_sync": mod.base.get("seg_sync", -1)}
+        got = {}
+        for e in list(range(n)) + [-1, n, n + 1]:
+            o = pm.Rack.module_set_value(None, mod, name, 0x3F800000 + e, e)
+            if len(o) != 1 or o[0][0] != "set" or o[0][1] != 1 or o[0][3] != 0x3F800000 + e:
+                fails.append(f"index {e}: pin ops {o}")
+                continue
+            ref = reimpl_check.module_set_value(robj, rbase, name, e, 0x3F800000 + e)
+            if ref[1] != f"0x{o[0][2]:04x}":
+                fails.append(f"dm_base {base:#x} index {e}: pin {o[0][2]:#x}, reimplementation {ref[1]}")
+            got[e] = o[0][2]
+        refused = {}
+        for bad in ("_priv", "input0", "sync", name.upper(), name[:8], name + "x", "nosuch.sym"):
+            try:
+                pm.Rack.module_set_value(None, mod, bad, 1, 0)
+                refused[bad] = None
+            except pm.LinkError as ex:
+                refused[bad] = str(ex)
+            try:
+                reimpl_check.module_set_value(robj, rbase, bad, 0, 1)
+                ours = None
+            except reimpl_check.LoaderReject as ex:
+                ours = str(ex)
+            if (refused[bad] is None) != (ours is None):
+                fails.append(f"lookup {bad!r}: pin {refused[bad]!r}, reimplementation {ours!r}")
+        places.append({"dm_base_requested": None if want is None else f"0x{want:04x}", "seg_mod": f"0x{base:04x}",
+                       "seg_mod_words": len([o for o in ops if o[0] == "data"][0][3]),
+                       "addr": {str(e): f"0x{a:04x}" for e, a in got.items()}, "lookups": refused,
+                       "label": pm.Rack.module_set_value(None, mod, name, 0, 0)[0][4]})
+        d.unload(mod)
+    # reload: load, write, unload, load again; the pin's load ops must carry the file values only
+    d = pm.PlutoDsp(stub, 1, dsp_dir=empty, **studio_span(pm))
+    mod, ops1 = d.load(module)
+    wops = pm.Rack.module_set_value(None, mod, name, 0x12345678, 0)
+    d.unload(mod)
+    keep = d.dm.alloc(7)                                   # move the next first fit
+    mod2, ops2 = d.load(module)
+    replay = [o for o in ops2 if o[0] == "set" and o[3] == 0x12345678]
+    data1 = [o for o in ops1 if o[0] == "data"][0][3]
+    data2 = [o for o in ops2 if o[0] == "data"][0][3]
+    moved = mod2.base["seg_mod"] != mod.base["seg_mod"]
+    w2 = pm.Rack.module_set_value(None, mod2, name, 0x12345678, 0)[0][2]
+    if not moved or w2 - mod2.base["seg_mod"] != wops[0][2] - mod.base["seg_mod"]:
+        fails.append("reload: the table did not move with seg_mod")
+    d.dm.free(keep)
+    rep = {"schema": "lab.module.upstream_tables.v1", "upstream": upstream_label(), "pin": ACTIVE["pin"],
+           "module": os.path.basename(module), "symbol": name, "n": n, "placements": places,
+           "reload": {"seg_mod": [f"0x{mod.base['seg_mod']:04x}", f"0x{mod2.base['seg_mod']:04x}"],
+                      "addr0": [f"0x{wops[0][2]:04x}", f"0x{w2:04x}"], "replayed": bool(replay),
+                      "upload_same_as_first": data1 == data2},
+           "agrees_with_reimplementation": not fails, "failures": fails}
+    json.dump(rep, sys.stdout, indent=1)
+    sys.stdout.write("\n")
+    return 1 if fails else 0
+
+
 def mode_sweep(root: str, encode_cli: str, work: str) -> int:
     """External disassembler check of encoder output (sharc_dis = Python port of MAME's tables)."""
     # Generate the kernel listings first: the audit hook (installed later) forbids subprocesses.
@@ -900,6 +983,9 @@ def main(argv=None) -> int:
     if argv[:1] == ["rack"] and len(argv) == 3:
         install_guard()
         return mode_rack(root, argv[1], argv[2])
+    if argv[:1] == ["tables"] and len(argv) >= 5:
+        install_guard()
+        return mode_tables(root, argv[1], argv[2], argv[3], int(argv[4], 0), [int(x, 0) for x in argv[5:]])
     if argv[:1] == ["sweep"] and len(argv) == 3:
         return mode_sweep(root, argv[1], argv[2])
     if argv[:1] == ["disasm"]:
@@ -909,7 +995,7 @@ def main(argv=None) -> int:
             print(f"{w}  {dis.decode(0, int(w, 16)).text.strip()}")
         return 0
     print("usage: upstream_harness.py [--sndpulsar=DIR] [--pin=ff06f21|6a1f116|f13e583] link MODULE WORK | kmod MODULE WORK [opts] | "
-          "sweep ENCODE_CLI WORK | disasm W...",
+          "tables MODULE WORK NAME N [DM_BASE...] | sweep ENCODE_CLI WORK | disasm W...",
           file=sys.stderr)
     return 2
 

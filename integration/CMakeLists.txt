@@ -753,3 +753,37 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v17prob
                    "${_fork_tools}" $<TARGET_FILE:integration_v17probe> ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r8_guards)
   set_tests_properties(integration.studio_kit.t3r8.guards PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
+
+# T3 kit round 9 (async_in, module/ASYNC-PADS.md phase 1; DSP 3 only, no cross-DSP wire): t3 rows of kasync and
+# asyncgain against t3r9_model and lab::v17 with 1-word async cells, and the async step: C1 (a host `set` of an
+# async_in word reaches the module whole: every traced sample is a whole word of the sequence, in order) and C3 (no
+# host MIDI message lost through midiclk: peeked counts and traced ticks/pulse). The rehearsal runs the mock with a
+# trace ring (MOCK_RING); .negative corrupts every peeked word; .tear lets every async set show one half-new word (C1
+# must name torn words, C3 still passes); .drop loses every 5th async set (C3 must show the lost messages); .sigint
+# sends Ctrl-C at 10 points of t3 and of async with slow replies (RESULT FAIL, DSP 3 empty, as round 8's B1 rule); the
+# guards test the model, the committed rows and plan, the judging functions and the builder's stops on mutated inputs.
+if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v17probe AND TARGET lab_module_encode)
+  foreach(_v IN ITEMS rehearsal rehearsal.negative rehearsal.tear rehearsal.drop rehearsal.sigint)
+    set(_flag "")
+    if(_v STREQUAL "rehearsal.negative")
+      set(_flag "--corrupt")
+    elseif(_v STREQUAL "rehearsal.tear")
+      set(_flag "--tear-async")
+    elseif(_v STREQUAL "rehearsal.drop")
+      set(_flag "--drop")
+    elseif(_v STREQUAL "rehearsal.sigint")
+      set(_flag "--sigint")
+    endif()
+    add_test(NAME integration.studio_kit.t3r9.${_v}
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
+                     $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                     "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r9_${_v}
+                     --t3 $<TARGET_FILE:integration_v17probe> t3r9 ${_flag})
+    set_tests_properties(integration.studio_kit.t3r9.${_v} PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+  endforeach()
+  add_test(NAME integration.studio_kit.t3r9.guards
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r9_guards.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                   "${_fork_tools}" $<TARGET_FILE:integration_v17probe> ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r9_guards)
+  set_tests_properties(integration.studio_kit.t3r9.guards PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()

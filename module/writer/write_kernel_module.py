@@ -307,7 +307,8 @@ def private_words(obj: dict, lay: dict, local: int | None) -> tuple[list[int], i
     (IR-SUBSET-V15.md s.3) the local area starts at the lowest offset past the layout that a
     Type 17 `B/I = _priv + k` references (the first DAG-addressed array; sharc-kc lays the
     arrays out from local_off = slot words + scratch + spill words), or right after the last
-    referenced offset if no Type 17 points past the layout. The words before it are scratch
+    referenced offset if no Type 17 points past the layout (right after the MODE1 save word if
+    there is one, IR-SUBSET-V16 s.3). The words before it are scratch
     words; the area is `local` words long, and every _priv offset at or past its start must lie
     inside it. Words reached only through DAG registers (Types 3, 4, 15) are not referenced by
     a relocation, so the area is sized from the .abi, not from the object."""
@@ -316,7 +317,13 @@ def private_words(obj: dict, lay: dict, local: int | None) -> tuple[list[int], i
     if local is None:
         return scratch_words(obj, lay), None
     t17 = [k for k, top in past if top == 0x0F]
-    start = min(t17) if t17 else max([k + 1 for k, _ in past], default=lay["priv_size"])
+    # IR-SUBSET-V16 s.3: the MODE1 save word is the last word before the local area, so with no
+    # Type 17 into the area it bounds the area from below (a Type 14 local word, such as the V18
+    # table-index transfer word, is otherwise indistinguishable from a scratch word).
+    m1 = [r["addend"] for r in obj["relocs"] if r["symbol"] == "_priv" and r["addend"] >= lay["priv_size"]
+          and obj["words"][r["word"]] >> 40 in (T14_LOAD, T14_STORE)
+          and (obj["words"][r["word"]] >> 32) & 0xFF == UREG_MODE1]
+    start = min(t17) if t17 else (max(m1) + 1 if m1 else max([k + 1 for k, _ in past], default=lay["priv_size"]))
     for k, _ in past:
         if k >= start + local:
             raise KmodError(f"_priv + {k} is past the local area (_priv + {start}, {local} words of the .abi `local` "
@@ -389,7 +396,36 @@ def mode1_word(obj: dict, lay: dict, scratch: list[int], has_line: bool) -> int 
     return k
 
 
-def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[bytes, dict]:
+def table_symbols(abi: dict, lay: dict, instance: str | None, fixed: list[str]) -> list[dict]:
+    """WRITER.md s.8.4: one defined C_EXT seg_mod symbol per param_array, `<instance>.<slot>`
+    (instance = the kernel name by default), at the array's first private word _priv + off, so a
+    host can write element e with the pin's module_set_value(mod, name, value, e).
+
+    Names are C identifiers joined by one '.', which no identifier contains, so the rule stays
+    unique when one module later holds several kernel instances. The native lookup compares a
+    stored name of 8 characters or fewer with strncmp(8) (fork docs/module_loading.md s.1.1), so a
+    stored name of exactly 8 characters also matches any query that starts with it: no symbol of
+    the module may start with another symbol's 8-character name."""
+    inst = abi["kernel"] if instance is None else instance
+    if not NAME_RE.match(inst):
+        raise KmodError(f"bad instance name {inst!r} (a C identifier, WRITER.md s.8.4)")
+    out = [{"symbol": f"{inst}.{p['name']}", "slot": p["name"], "type": p["type"], "off": p["off"],
+            "n": p["len"], "seg_mod_word": lay["priv_base"] + p["off"]}
+           for p in lay["priv"] if p["kind"] == "param_array"]
+    names = fixed + [t["symbol"] for t in out]
+    if len(set(names)) != len(names):
+        raise KmodError(f"duplicate symbol names {sorted(n for n in set(names) if names.count(n) > 1)} "
+                        "(WRITER.md s.8.4)")
+    for a in names:
+        for b in names:
+            if a != b and len(a) == 8 and b.startswith(a):
+                raise KmodError(f"symbol {b} starts with the 8-character symbol {a}: the native 8-character "
+                                "name match cannot tell them apart (WRITER.md s.8.4)")
+    return out
+
+
+def build(obj: dict, abi: dict, trips: dict[int, int] | None = None,
+          instance: str | None = None) -> tuple[bytes, dict]:
     lay = layout(abi)
     n_in, n_s, pb = lay["nIn"], lay["nS"], lay["priv_base"]
     words, n = list(obj["words"]), len(obj["words"])
@@ -439,6 +475,8 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
     symbols += [C.Symbol(f"_out{j}", 5 + j, "seg_mod", C.C_STAT) for j in range(n_s)]
     if priv_size:
         symbols.append(C.Symbol("_priv", pb, "seg_mod", C.C_STAT))
+    tables = table_symbols(abi, lay, instance, [s.name for s in symbols])
+    symbols += [C.Symbol(t["symbol"], t["seg_mod_word"], "seg_mod", C.C_EXT) for t in tables]
     data = C.build(sections, symbols, flags=0, timdat=0)
     facts = {
         "schema": "lab.module.kfacts.v1",
@@ -460,6 +498,7 @@ def build(obj: dict, abi: dict, trips: dict[int, int] | None = None) -> tuple[by
             **({"mode1save": {"off": m1, "seg_mod_word": pb + m1}} if m1 is not None else {}),
             **({"local": {"off": local_off, "words": abi["local"], "seg_mod_word": pb + local_off}}
                if local_off is not None else {}),
+            **({"tables": tables, "instance": abi["kernel"] if instance is None else instance} if tables else {}),
             "private": [{"slot": p["name"], "kind": p["kind"], "type": p["type"], "off": p["off"], "size": p["size"]}
                         for p in lay["priv"]],
         },
@@ -487,9 +526,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json")
     ap.add_argument("--trip", action="append", default=[], metavar="WORD=N",
                     help="upper trip/pass bound for the LCNTR = ureg or DO UNTIL cond loop at word WORD (HYP-C2)")
+    ap.add_argument("--instance", help="instance name for the param_array symbols <instance>.<slot> "
+                    "(default: the kernel name, WRITER.md s.8.4)")
     a = ap.parse_args(argv)
     try:
-        data, facts = build(read_obj(a.obj), parse_abi(a.abi), parse_trips(a.trip))
+        data, facts = build(read_obj(a.obj), parse_abi(a.abi), parse_trips(a.trip), a.instance)
     except (KmodError, C.WriterError, flow_model.FlowError, OSError, ValueError, KeyError, TypeError) as e:
         print(f"write_kernel_module: {e}", file=sys.stderr)
         return 1

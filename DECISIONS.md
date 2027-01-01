@@ -1081,3 +1081,24 @@ record:
 - The record holds their sha256 and the check results only.
 - They go into the public repository only if their author grants a licence compatible with REUSE.toml.
 - own_check.py is read, not run; any check of ours is run with python3 -I on a copy.
+
+## D-054: async_in phase 1, round 9, host tables, graph study (owner, 2026-12-31 and 2027-01-01)
+
+- **async_in phase 1** (owner: "start async_in after RND32").
+  - sharc-kc IR-SUBSET-V17: one Type 14 `DM(input<i>)` load per sample, never I7.
+  - Writer, reader and loader model, with pad types 0x0001, 0x0002 and 0x000E.
+  - async_out is phase 2 and not scheduled; the VCV developer does not need it now.
+- **Round 9 (owner: "start round 9")** runs on DSP 3 only.
+  - C1: a host-written async word never tears.
+  - C3: midiclk on host-set MIDI words; no message lost at the rates tried.
+  - C2 is narrowed to C1, because there is no original async source module yet.
+  - C4, the cross-DSP async wire, is excluded until the owner explicitly permits it.
+- **Host-written tables** follow the VCV developer's proposal (2027-01-01).
+  - A param_array stays in `_priv`, and the writer emits a defined C_EXT symbol `<instance>.<slot>` at its first word.
+  - N is in the facts JSON.
+  - The daemon command, its bounds check and the rewrite after reload are on their side.
+  - The naming scheme is chosen to stay unique under later module fusion.
+- **Graph compilation** (owner: "consider longer term goals like graph compilation/optimization").
+  - A study lane, lab/graph: graph/GRAPH-SEMANTICS.md (proposal) and a per-module overhead table from the flow model.
+  - No fusion code until the semantics are agreed.
+  - The VCV developer has been asked for their view.

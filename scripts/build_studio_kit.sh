@@ -4,6 +4,9 @@
 #   LAB_SNDPULSAR_FORK_DIR=<clone>      (default: ../sharc-lab-external/studio/fork-f13e583, the round 7 pin)
 #   LAB_SNDPULSAR_FORK_DIR_OLD=<clone>  (default: ../sharc-lab-external/studio/fork-739a2a6, the pin of the kits up to
 #                                        round 6, which rebuild as recorded)
+# With --t3r9 it builds the T3 round 9 kit (async_in, module/ASYNC-PADS.md phase 1; DSP 3 only) into
+# build-studio-kit-draft/ (never into build-studio-kit/kit: the coordinator copies the same tarball there after the
+# review).
 # With --t3r8 it builds the T3 round 8 kit (D-053, per-module RND32) into build-studio-kit-draft/ (never into
 # build-studio-kit/kit: the coordinator copies the same tarball there after the review).
 # With --t3r7 it builds the T3 round 7 kit (D-052) into build-studio-kit-draft/; the released copy is in
@@ -33,10 +36,11 @@ T2B=""; T3=""
 [[ ${1:-} == --t3r6 ]] && T3=t3r6
 [[ ${1:-} == --t3r7 ]] && T3=t3r7
 [[ ${1:-} == --t3r8 ]] && T3=t3r8
+[[ ${1:-} == --t3r9 ]] && T3=t3r9
 B=build-studio-kit
 OUT="$B/kit"; TOOLS="$LAB_SNDPULSAR_FORK_DIR_OLD/tools"; PROBE=integration_v11probe
 if [[ $T3 == t3r7 ]]; then OUT=build-studio-kit-draft; TOOLS="$LAB_SNDPULSAR_FORK_DIR/tools"; PROBE=integration_v16probe; fi
-if [[ $T3 == t3r8 ]]; then OUT=build-studio-kit-draft; TOOLS="$LAB_SNDPULSAR_FORK_DIR/tools"; PROBE=integration_v17probe; fi
+if [[ $T3 == t3r8 || $T3 == t3r9 ]]; then OUT=build-studio-kit-draft; TOOLS="$LAB_SNDPULSAR_FORK_DIR/tools"; PROBE=integration_v17probe; fi
 # Clean rebuild, but keep files someone else put in $B/kit (e.g. a results tarball copied back from STUDIOPC):
 # remove the build tree and only the kits and work files this script makes.
 if [[ -d "$B" ]]; then
