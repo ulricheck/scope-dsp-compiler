@@ -233,6 +233,23 @@ class Reader:
             self.err("seg_mod size differs from 6 + 2nA + nS + nIn and there is no _priv region")
         f["private"] = {"base": priv_lo, "words": max(priv_n, 0)}
         out_lo = 5 + 2 * n_a
+        # WRITER.md s.8.5: output pairs. 2 or more _out<j> at out_lo + 2j and 2 x as many declared sync
+        # outputs; each odd declared output is the pair's second word (name <name>_w2, same pad type).
+        outsyms = sorted((s for s in self.syms if re.fullmatch(r"_out\d+", s["name"]) and s["scnum"] > 0),
+                         key=lambda s: int(s["name"][4:]))
+        stride = 1
+        if len(outsyms) >= 2 and n_s == 2 * len(outsyms) and \
+                all(s["name"] == f"_out{j}" and s["value"] == out_lo + 2 * j for j, s in enumerate(outsyms)):
+            stride = 2
+            f["output_pairs"] = True
+            pnames, pdesc = f.get("names", []), f.get("pads", [])
+            for j in range(len(outsyms)):
+                p0, p1 = n_in + n_a + 2 * j, n_in + n_a + 2 * j + 1
+                if 3 + 2 * p1 < len(pnames) and pnames[2 + 2 * p1] != pnames[2 + 2 * p0] + "_w2":
+                    self.err(f"output pair {j}: declared output {2 * j + 1} is not named {pnames[2 + 2 * p0]}_w2")
+                if p1 < len(pdesc) and pdesc[p1] != pdesc[p0]:
+                    self.err(f"output pair {j}: the second word's pad type differs")
+        self.out_stride = stride
         self.tables = []
         for sy in self.syms:
             if sy["scnum"] <= 0 or sy["name"] in ("sync", "_priv"):
@@ -248,8 +265,8 @@ class Reader:
                 self.err(f"defined symbol {sy['name']} is not sync, _out<j>, _priv or <instance>.<slot>")
                 continue
             j = int(m.group(1)) if m.group(1) else 0
-            if sy["scnum"] != mod["index"] or sy["value"] != out_lo + j or j >= n_s:
-                self.err(f"{sy['name']} must mark seg_mod sync-out word {out_lo + j} (j < numSyncOut)")
+            if sy["scnum"] != mod["index"] or sy["value"] != out_lo + stride * j or stride * j >= n_s:
+                self.err(f"{sy['name']} must mark seg_mod sync-out word {out_lo + stride * j} (j < numSyncOut)")
         names = [sy["name"] for sy in self.syms]
         for a in names:
             if len(a) == 8 and any(b != a and b.startswith(a) for b in names):
@@ -418,6 +435,8 @@ class Reader:
             elif s[2] not in ("sync_in", "param", "async_in", "sync_out"):
                 self.err(f"abi: unknown slot kind {s[2]}")
         size = off
+        if f.get("output_pairs"):                 # s.8.5: each output is followed by its second word
+            outs = [x for s in outs for x in (s, (s[0], s[1] + "_w2", s[2], s[3], s[4]))]
         if (f.get("numIn"), f.get("numSyncOut")) != (len(pads), len(outs)):
             self.err(f"abi: {len(pads)} pads / {len(outs)} outputs, module {f.get('numIn')} / {f.get('numSyncOut')}")
         words = f.get("private", {}).get("words", 0)

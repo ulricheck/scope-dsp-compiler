@@ -1,5 +1,72 @@
 # HANDOFF: module lane
 
+## Sync output pairs (VCV developer: a reader before a multi-output part sees a neighbour)
+
+- Branch `lab/module` on main `3437ef0`. Paths changed (only `module/`):
+  - `writer/write_kernel_module.py`: `--output-pairs`, facts `output_pairs` and `out_pad`;
+  - `writer/read_module.py`: pair layout checks;
+  - `loader/upstream_harness.py`: new mode `chain SPEC WORK`, with the pin's Rack load, set_in_pad and connect;
+    it prints per-DSP memory, the chain entry and exit, and per module its addresses;
+  - new `kernels/kmod/kout2.{s,abi}`, `kout3.{s,abi}` and `kread.{s,abi}` (test-only, not in modules.tsv);
+  - new `tests/test_outpairs.py`, `CMakeLists.txt`, `WRITER.md` s.8.5, new `OUTPUT-PAIRS.md`, this file.
+- **Finding.** The layout is decided by the .dsp, through the declared nS and `_out<j>`. The driver only
+  computes `5 + 2nA + k` (pulsar_modules.py:296-297). All modules in the chain share one I7 per sample (OS
+  08183-08187). Output k writes `5 + k + I7`, so neighbours share a word. Slots are 2-word pairs (:743) and never
+  overlap. See OUTPUT-PAIRS.md s.1.
+- **Design.** `--output-pairs` gives each output its own pair. The module declares 2 nS outputs, output j is
+  declared output 2j at `5 + 2j`, and each odd declared output is a never-wired `<name>_w2` pad. The default is
+  off, so every existing module is byte-identical. A kernel with one output is byte-identical even with the flag.
+  **Recommended:** the flag, not a contract minor, because it is packaging only. Make it the default for 2 or
+  more outputs after the card check.
+- **TEST** (new CTest names for g4p.sh): `module.writer.outpairs`, `module.writer.outpairs.negative`,
+  `module.loader.outpairs_graph`, `module.loader.outpairs_graph_old`.
+  - The graph tests ran 30 graphs of 12 samples on lab::v17 on both pins. With the default layout and the reader
+    before the writer, the reader sees neighbour values on alternate samples, exactly as predicted. With pairs,
+    and on the slot path, it sees its own output with delay 2. With the reader after the writer, delay 0.
+    Cross-DSP, only the wired output gets a slot.
+  - Hand mutation: reverting the layout to 5 + j fails all four tests.
+- Build/test: `LAB_JOBS=24` with both fork dirs and LAB_SNDPULSAR_DIR set.
+  - Debug: `bash scripts/test.sh` on a clean build/. 828 tests, 0 failed, 3 skipped (research.g21k.*.fixture), no
+    warnings.
+  - Release (gcc-13, scratch tree, `ctest --parallel 24`, run after the Debug suite): 827 passed and 1 failed,
+    `integration.studio_kit.t3r9.rehearsal.sigint`. That is a kit test; nothing of it changed here. It passed when
+    run on its own (144 s).
+  - Its t3r8 sibling did the same in the last task. The sigint rehearsals look timing-sensitive under
+    `--parallel 24`. No warnings.
+- **Evidence:** DOC-3P for the OS I7 code and the driver arithmetic. TEST for the offline graphs. OBS (third
+  party) for MAXMIN. HYP: that Sim2k and the SCOPE UI accept the unwritten `_w2` pads, and the card result.
+- **Daemon alternative** (the developer's side, not edited; OUTPUT-PAIRS.md s.4): either `connect(slot=True)` for
+  a reader before a writer with 2 or more outputs (costs a slot and a bus word), or a new `alloc_local_output`
+  that gives each output a 2-word DM cell. Either would also fix factory parts such as MAXMIN.
+- **Card check proposal:** OUTPUT-PAIRS.md s.6 (DSP 3 only, kout3 plus kread, runs A, B and C). Do not run yet.
+- **Blockers:** none.
+
+### Answer for the VCV developer (output layout)
+
+- **Our writer decides it, so no daemon change is needed.**
+  - The driver places declared sync output k at seg_mod `5 + 2nA + k` (pulsar_modules.py:296-297), and the code
+    writes it with `DM(_out<k>, I7)`.
+  - The OS sets one I7 = wclk & 1 for the whole chain in each sample (OS 08183-08187).
+  - Output k therefore writes words `5 + k` and `5 + k + 1` on alternate samples, and neighbouring outputs share
+    a word. A same-DSP reader that runs first reads a word the neighbour wrote in the previous sample. That is
+    your MAXMIN result.
+  - Sync-block slots are 2-word pairs (pulsar_modules.py:743), so readers on other DSPs or the PC are not
+    affected.
+- **Our fix: `write_kernel_module.py --output-pairs`.** It applies to modules with 2 or more outputs.
+  - The module declares 2 nS outputs. Our output j is declared output **2j**, which owns words `5 + 2j` and
+    `5 + 2j + 1`.
+  - Each odd declared output is a pad named `<name>_w2`. **Never wire or share it.**
+  - The facts JSON gives the pad to wire as `layout.outputs._out<j>.out_pad`.
+  - A reader then sees only its own output: delay 0 after the part, 2 before it.
+  - This holds across DSPs too, and no slot or bus word is spent.
+  - Tested offline with your fork's own loader and connect, on lab::v17. It has not been run on the card yet;
+    a DSP 3 check is planned.
+  - With it, you can drop the MIX1 behind our parts' outputs. Factory parts such as MAXMIN keep the overlap.
+- **For factory parts**, your daemon could do either of these:
+  - call `Rack.connect(..., slot=True)` when the reader runs before a part with 2 or more outputs on the same DSP.
+    It works today, but costs a sync-block slot and a bus word per output;
+  - add a private 2-word cell per output, as `alloc_sync_output` does but from the DM heap.
+
 ## Host-writable param_array tables (VCV developer's proposal): EXT symbol per table
 
 - Branch `lab/module` on main `61e9512` (v0.1.0). Paths changed (only `module/`):

@@ -1,0 +1,9 @@
+# SHARC Lab module lane test kernel (original): a counter and three sync outputs (module/OUTPUT-PAIRS.md).
+kernel kout3
+code_base 0x9000
+ret_sync 0x8192
+slot 0 d   param    i32 0xC300
+slot 1 c   state    i32 0xC200
+slot 2 y0  sync_out i32 0xC104
+slot 3 y1  sync_out i32 0xC106
+slot 4 y2  sync_out i32 0xC108

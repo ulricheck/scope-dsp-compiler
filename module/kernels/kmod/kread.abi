@@ -1,0 +1,6 @@
+# SHARC Lab module lane test kernel (original): y = x (module/OUTPUT-PAIRS.md).
+kernel kread
+code_base 0x9000
+ret_sync 0x8192
+slot 0 x   sync_in  i32 0xC100
+slot 1 y   sync_out i32 0xC104

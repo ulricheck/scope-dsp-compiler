@@ -897,6 +897,78 @@ def mode_tables(root: str, module: str, work: str, name: str, n: int, dm_bases: 
     return 1 if fails else 0
 
 
+def mode_chain(root: str, spec_path: str, work: str) -> int:
+    """A small graph on the studio path (module/OUTPUT-PAIRS.md), built only with the pin's own code:
+    Rack(board=PULSAR2) over the synthetic OS stub, Rack.load in the spec's order (= chain order on each
+    DSP, PlutoDsp._activate pulsar_modules.py:659-680), Rack.set_in_pad for host values, Rack.connect for
+    wires (slot=True forces the sync-block slot path on one DSP, :819-823). Prints per DSP the memory the
+    ops leave behind (code, data, set, both, patch applied in order), the chain entry (_firstsync), the
+    exit (ret_sync) and per module its placement, input words and declared output addresses.
+    spec: {"modules": [{"path", "dsp", "values": {"<in>": V}}], "wires": [[src, out_pad, dst, in_pad, slot]]}"""
+    import shutil
+    sys.path.insert(0, HERE)
+    _, pm, _ = import_upstream(root)
+    if not hasattr(pm, "boards"):
+        print("SKIP: this pin has no pulsar_boards / Rack(board=)", file=sys.stderr)
+        return SKIP
+    with open(spec_path, encoding="utf-8") as fh:
+        spec = json.load(fh)
+    os.makedirs(work, exist_ok=True)
+    stub = os.path.join(work, "os_stub.21k")
+    build_os_stub(stub)
+    rackdir = tempfile.mkdtemp(prefix="rack_", dir=work)
+    for d in range(pm.boards.PULSAR2.num_dsp):
+        shutil.copyfile(stub, pm.boards.PULSAR2.os_image(rackdir, d))
+    rack = pm.Rack(rackdir, board=pm.boards.PULSAR2)
+    ops, mods = [], []
+    for m in spec["modules"]:
+        mod, o = rack.load(m["path"], int(m["dsp"]))
+        mods.append(mod)
+        ops += o
+    for k, m in enumerate(spec["modules"]):
+        for i, v in sorted(m.get("values", {}).items(), key=lambda kv: int(kv[0])):
+            ops += rack.set_in_pad(mods[k], int(i), int(v) & 0xFFFFFFFF)
+    for src, out_pad, dst, in_pad, slot in spec.get("wires", []):
+        ops += rack.connect(mods[src], out_pad, mods[dst], in_pad, slot=bool(slot))
+    mem = {}
+    for o in ops:
+        if op_shape(o) not in op_shapes():
+            raise RuntimeError(f"op of an unrecorded shape {op_shape(o)}")
+        pmw, dmw = mem.setdefault(o[1], ({}, {}))
+        if o[0] == "code":
+            for k in range(0, len(o[3]), 6):
+                pmw[o[2] + k // 6] = int.from_bytes(o[3][k:k + 6], "big")
+        elif o[0] == "data":
+            for k, v in enumerate(o[3]):
+                dmw[o[2] + k] = v
+        elif o[0] == "set":
+            dmw[o[2]] = o[3]
+        elif o[0] == "both":
+            dmw[o[2]] = dmw[o[2] + 1] = o[3]
+        elif o[0] == "patch":
+            for a in o[2]:
+                pmw[a] = (pmw[a] & ~0xFFFF) | (o[3] & 0xFFFF)
+    out = {}
+    for dsp, (pmw, dmw) in sorted(mem.items()):
+        d = rack.dsp[dsp]
+        out[str(dsp)] = {
+            "pm": {f"{a:x}": f"{w:012x}" for a, w in sorted(pmw.items())},
+            "dm": {f"{a:x}": f"{v:08x}" for a, v in sorted(dmw.items())},
+            "entry": f"{dmw[d.sym('_firstsync')]:x}", "ret_sync": f"{d.sym('ret_sync'):x}",
+            "null": f"{d.sym('_null'):x}", "chain": [m.name for m in d.modules]}
+    rep = {"schema": "lab.module.upstream_chain.v1", "upstream": upstream_label(), "pin": ACTIVE["pin"],
+           "dsps": out,
+           "modules": [{"name": m.name, "dsp": m.dsp, "seg_mod": f"{m.seg_mod:x}", "entry": f"{m.entry:x}",
+                        "inputs": {str(i): f"{m.inputs.get(i, rack.dsp[m.dsp].sym('_null')):x}" for i in range(m.cls.numIn)},
+                        "outputs": [f"{rack.dsp[m.dsp]._map_syncout(m, m.seg_mod + m.cls.off_sync_out(j))[0]:x}"
+                                    for j in range(m.cls.numSyncOut)],
+                        "sync_slots": [f"{x:x}" if x >= 0 else None for x in m.sync_slots]} for m in mods],
+           "sysmsg": [[o[1], o[2], o[3], o[4]] for o in ops if o[0] == "sysmsg"]}
+    json.dump(rep, sys.stdout, indent=1)
+    sys.stdout.write("\n")
+    return 0
+
+
 def mode_sweep(root: str, encode_cli: str, work: str) -> int:
     """External disassembler check of encoder output (sharc_dis = Python port of MAME's tables)."""
     # Generate the kernel listings first: the audit hook (installed later) forbids subprocesses.
@@ -983,6 +1055,9 @@ def main(argv=None) -> int:
     if argv[:1] == ["rack"] and len(argv) == 3:
         install_guard()
         return mode_rack(root, argv[1], argv[2])
+    if argv[:1] == ["chain"] and len(argv) == 3:
+        install_guard()
+        return mode_chain(root, argv[1], argv[2])
     if argv[:1] == ["tables"] and len(argv) >= 5:
         install_guard()
         return mode_tables(root, argv[1], argv[2], argv[3], int(argv[4], 0), [int(x, 0) for x in argv[5:]])
@@ -995,7 +1070,7 @@ def main(argv=None) -> int:
             print(f"{w}  {dis.decode(0, int(w, 16)).text.strip()}")
         return 0
     print("usage: upstream_harness.py [--sndpulsar=DIR] [--pin=ff06f21|6a1f116|f13e583] link MODULE WORK | kmod MODULE WORK [opts] | "
-          "tables MODULE WORK NAME N [DM_BASE...] | sweep ENCODE_CLI WORK | disasm W...",
+          "tables MODULE WORK NAME N [DM_BASE...] | chain SPEC.json WORK | sweep ENCODE_CLI WORK | disasm W...",
           file=sys.stderr)
     return 2
 

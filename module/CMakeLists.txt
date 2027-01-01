@@ -216,6 +216,27 @@ if(TARGET lab-asm)
     set_tests_properties(module.loader.tables_exec module.loader.tables_exec_fork PROPERTIES
                          SKIP_RETURN_CODE 77 TIMEOUT 600)
   endif()
+  # Sync output pairs (module/OUTPUT-PAIRS.md, WRITER.md s.8.5): --output-pairs gives each of 2+ outputs a
+  # 2-word pair; graph: reader before/after a 2- and 3-output writer on one DSP, built with the pin's Rack
+  add_test(NAME module.writer.outpairs
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_outpairs.py build --asm $<TARGET_FILE:lab-asm>
+                   --work ${_mod_out}/t_writer.outpairs)
+  add_test(NAME module.writer.outpairs.negative
+           COMMAND ${_mod_py} ${_mod_dir}/tests/test_outpairs.py negative --asm $<TARGET_FILE:lab-asm>
+                   --work ${_mod_out}/t_writer.outpairs.negative)
+  set_tests_properties(module.writer.outpairs module.writer.outpairs.negative PROPERTIES TIMEOUT 300)
+  if(TARGET module_kernel_exec_v17)
+    add_test(NAME module.loader.outpairs_graph
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_outpairs.py graph --asm $<TARGET_FILE:lab-asm>
+                     --work ${_mod_out}/t_loader.outpairs_graph --exec $<TARGET_FILE:module_kernel_exec_v17>
+                     --sndpulsar "${LAB_SNDPULSAR_FORK_DIR}" --pin f13e583)
+    add_test(NAME module.loader.outpairs_graph_old
+             COMMAND ${_mod_py} ${_mod_dir}/tests/test_outpairs.py graph --asm $<TARGET_FILE:lab-asm>
+                     --work ${_mod_out}/t_loader.outpairs_graph_old --exec $<TARGET_FILE:module_kernel_exec_v17>
+                     --sndpulsar "${LAB_SNDPULSAR_FORK_DIR_OLD}" --pin 6a1f116)
+    set_tests_properties(module.loader.outpairs_graph module.loader.outpairs_graph_old PROPERTIES
+                         SKIP_RETURN_CODE 77 TIMEOUT 900)
+  endif()
   # Flow cycle model on the probe-only forms P1-P5 (D-040, include/lab/PROBE-EXT.md), via lab-asm --probe-ext
   foreach(_c IN ITEMS modify forms dot reject mutation)
     add_test(NAME module.cycles.probeext.${_c}
