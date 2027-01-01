@@ -578,3 +578,41 @@ The kit was the same, 298d4f43…, and the driver check was the same: pid 931 be
 - **Latency**
   - Forward: 2 samples, DSP 3's output → DSP 4's reader → its output. This is trace-relative and assumes both traces share the same capture phase (HYP).
   - Round trip: 4 samples, DSP 3 → DSP 4 → DSP 3, both ends on DSP 3, in one timebase (OBS). That gives 2 samples per hop, consistent with the forward lag.
+
+## T3 round 8 (D-053, RND32 per module), run 2027-01-01 17:27 (OBS)
+
+The owner ran kit sha256 1d53905211aa01e2c11cdd84a018f518d954bac7320290cad2692afeacb9eda0, lab_commit 861ea06, on
+DSP 3 only. Results archive sha256 b9080fcb4fb857f23fed1c0a5813a4daca7dafa31ec21318607d2b098ac66111, unpacked into a new
+directory outside the repository. The observed words are in
+`integration/studio_kit/observed/t3r8-20270101-172719.tsv`.
+
+- **Steps.** Preflight, T0, T3, rnd32 and cleanup all gave RESULT PASS.
+- **Driver.** The running pulsard (behind /run/pulsard.sock, tools /usr/local/lib/vos-cards/tools) equals the pin
+  f13e583 in all 8 files and has the set fix. The studio checkout is at 99ea928, the fork's `integration` head; its
+  8 pinned files equal f13e583 too.
+- **T3.** 11 modules, one at a time, 93 of 93 rows equal.
+  - **HV-rnd32-switch confirmed.** The contract 17 float kernels gave the host IEEE single words (M24) in every row:
+    gain_f32, modesel, clip_knee, decay_nest, shaper2, drumsw and the spilled stress13 (8 outputs).
+  - **The contract 16 controls** (gain_f32, modesel) gave the card's RND32 = 0 words (M32), as predicted.
+  - In all 49 rows where the two roundings give different words, the card's word is the predicted one and never the
+    other rounding's.
+  - The V15 kernels chordtab and median5 are exact (14 rows).
+  - **Independent recheck.** The coordinator recomputed every row from the repository's `t3r8_model.py` and
+    `rows.tsv` at 861ea06, not the kit's copy: 93 of 93 equal, 49 of 49 rounding-distinguishing rows on the predicted
+    side, and every peek steady.
+- **rnd32 chain.** Five modules were loaded together on DSP 3: gain17, gain16, modesel17, modesel16 and the MODE1
+  read-back module.
+  - **Run order.** `_firstsync` moved to r8_gain17's entry at the first load and stayed there, so the chain runs in
+    load order on the card (OBS).
+  - 4 of 4 chain rows are equal.
+  - **The trace.** Over 8896 samples all 7 outputs equal their expected words in every sample. No no-restore word
+    appeared, and the traced MODE1 is 000014fc.
+  - **HV-rnd32-restore confirmed.** A contract 16 module that runs right after a contract 17 one keeps the card's
+    rounding, and MODE1 is back to 0x14FC at the end of the chain.
+  - **HV-rnd32-nest** is recorded only. RTI restores MODE1 for IRQ, timer and VIRPT interrupts (UM p. 3-48), so the
+    trace cannot show a nested case.
+- **Cycles.** DSP 3's cycle count rose by 149, the sum of the modules' header syncCycles. This is the header value
+  the driver counts, not a measurement, so HYP-C5 (BIT SET costs 1 cycle) stays open.
+- **Not tested in this round:** stateful float kernels (biquad, fir8), the V12 chooser/mul_const, wavelut,
+  arp8/chord4/shift16, the DOMAIN_V16 §5 items and async_in (round 9).
+

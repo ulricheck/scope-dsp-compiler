@@ -1703,3 +1703,37 @@ Merged through `integration/g2` into main at this commit.
        §2), plus a way for the host to write it;
     3. the v0.1.0 release.
   - They offer the quantizer source, `.abi`, `.dsp` and check script if the owner agrees.
+
+## 2027-01-01: v0.17 to round 8, v0.1.0
+
+- **Pushed** 8e5644b (contract v0.17, all five lanes plus integration, 769/769), a143eeb (810/810) and 861ea06
+  (812/812). The scan was clean each time.
+- **Contract v0.17 (D-053):** MODE1 save/set/restore forms; only RND32 may change; a settling slot after each MODE1 write.
+  - The oracle corpus lab.v17ops.v1 has 2128 rows, 2363 programs and 44 words.
+  - Rulings R17-1..R17-6.
+  - `integration.v17.ops` checks every row, program and word against the real decoder, machine and assembler.
+- **Compiler:**
+  - **IR-SUBSET-V16:** per-module RND32 under `--contract 17`, `.abi mode1save`; 26 of 49 kernels get the sequence.
+  - **IR-SUBSET-V17:** `async_in` phase 1, one Type 14 load per sample, never I7.
+  - **IR-SUBSET-V18:** a run-time table index with a proven range. `urem` by a non-power of two is refused. V15
+    locals now need the same proof.
+- **Module lane:**
+  - the bus-full model, equal to f13e583 in 96 cases;
+  - ASYNC-PADS.md (design);
+  - `mode1save` and Type 18 in the writer and flow model (HYP-C5);
+  - `async_in` in the writer, reader and loader model, with the cross-DSP wire compared with the pin.
+- **Decoder:** OPEN-1. A Type 14 load with an input relocation decodes the same for every address
+  (`decoder.v17.type14_reloc`).
+- **VCV quantizer files accepted (D-053).** Kept outside the repository, hashes only. Rebuilt byte for byte at
+  0987713; their .dsp and ours equal the host on lab::v16 in 1600 runs each.
+- **Round 8, run 2027-01-01 17:27 (OBS).**
+  - The kit (1d539052…, lab_commit 861ea06) was released after three review passes (S1–S3, then B1).
+  - All steps PASS. T3 93/93, with the 49 rounding-distinguishing rows all on the predicted side.
+  - The rnd32 chain is 4/4, with 8896 trace samples clean and MODE1 back to 0x14FC. Load order = run order was
+    observed through `_firstsync`.
+  - HV-rnd32-switch and HV-rnd32-restore are confirmed; HV-rnd32-nest is recorded only; HYP-C5 stays open.
+  - The record is in HARDWARE-VALIDATION.md.
+- **Next:**
+  - the `v0.1.0` tag (owner, 2026-12-31: after round 8);
+  - round 9: async_in card checks C1–C3; C4 cross-DSP only with the owner's permission;
+  - the host write path for param_array tables (module lane and driver question).
