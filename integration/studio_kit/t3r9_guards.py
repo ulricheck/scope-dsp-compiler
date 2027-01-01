@@ -20,6 +20,9 @@ import sys
 import tempfile
 
 root, labasm, encode, v10, fork, v17, work = sys.argv[1:8]
+if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
+    print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
+    sys.exit(77)
 here = os.path.join(root, "integration/studio_kit")
 fails = 0
 sys.path.insert(0, here)
@@ -117,6 +120,12 @@ f, fa = K.midi_trace_judge([1] * 3 + [2] * 3 + [3] * 3, [0] * 9, 0x7FFFFFFF, 0, 
 check("midi.uncovered_ok", not f, str(f))
 f, fa = K.midi_trace_judge([0] * 3 + [1] * 3 + [2] * 3 + [3] * 3, [0] * 11 + [7], 0x7FFFFFFF, 0, 3, 3, P, True)
 check("midi.foreign_pulse", fa["bad_pulses"] == 1 and f, str(f))
+check("walk.min_gap", K.async_walk_judge([0x10] * 5 + [0x20] * 3 + [0x30] * 7 + [0x40] * 5, S, 0, 3, True)[1]["min_gap"] == 3)
+check("midi.min_gap", K.midi_trace_judge(tk, pl, 4, 0, 5, 1, P, True)[1]["min_gap"] == 3)
+check("batch.from_set_time", K.batch_steps([0.010] * 20, 3, 0.1, 16) == 10 and K.batch_steps([0.001], 1, 0.1, 16) == 16 and
+      K.batch_steps([0.2], 3, 0.1, 16) == 1 and K.batch_steps([], 1, 0.1, 16) == 1 and
+      K.batch_steps([0.001] * 30 + [0.05], 1, 0.1, 16) == 6, "a batch stays within %.1f s" % K.BATCH_SECONDS)
+check("batch.ring", K.BATCH_SECONDS < 0x7000 / 48000.0, "the ring holds 0x7000 samples")
 check("midi.ticks_rule", [K.midi_ticks(t, 4) for t in (0, 1, 2, 3)] == [1, 2, 3, 0] and K.midi_ticks(5, 1) == 0)
 # ---------------------------------------------------------------- part 4: builder guards
 d9 = os.path.join(here, "t3r9")

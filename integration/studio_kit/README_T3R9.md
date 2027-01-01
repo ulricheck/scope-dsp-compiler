@@ -41,8 +41,13 @@ For r9_kasync, then r9_asyncgain:
 1. The kit loads the module and wires every output to the `trace` node. It sets the fixed pads and the first word of
    every async pad, waits, and peeks the outputs.
 2. It then sets each async pad to a sequence of words (kasync: 47 more per pad for a, m, g; asyncgain: 31 more for
-   g). It sets them as fast as pulsard answers, in batches of 16 steps. The outputs are traced around every batch.
-   The card records every sample; pulsard's ring holds about 0.65 s.
+   g). It sets them as fast as pulsard answers, in batches, and reads the trace around every batch.
+   - **Trace coverage.** The trace node writes every sample of the wired outputs into pulsard's ring, which holds the
+     last 0x7000 samples, about 0.65 s at 44.1 kHz (fork f13e583 `tools/pulsar_delay.py:28`). The kit reads the ring
+     after each batch. It sizes each batch from the slowest of the last 16 set replies, so that the sets and the
+     0.1 s settle time stay within 0.4 s (at most 16 steps, at least 1).
+   - If a batch is still not covered whole, the step is **partly judged** and fails. The summary line shows how many
+     batches were traced whole.
 3. **Judged in every traced sample** (`async_walk_judge`):
    - Every sample must be a whole word of the sequence: y = x + a, mo = m, go = g, or asyncgain's oa and ob for
      that g. Any other word is a torn or foreign word.
@@ -50,29 +55,60 @@ For r9_kasync, then r9_asyncgain:
    - When the trace covers the whole batch, it must start at the word before the batch.
    - It must end at the last word set.
 
-   A set word that no sample showed is recorded, not judged.
+   A set word that no sample showed is recorded, not judged. So is the sample position of every change (`log.jsonl`)
+   and the fewest samples between two traced changes (the summary line).
 4. **How the sequences make a tear visible.** Each set word differs from the one before in every byte (asyncgain's
    floats: in both 16-bit halves). The builder proves for every consecutive pair that no byte or half mix of the
-   two words gives an expected output word, so a torn word can never pass as a whole one.
+   two words gives an expected output word, so a torn word can never pass as a whole one. The a and m sequences hold
+   the edge words 0x80000000 and 0x7FFFFFFF (a: steps 20, 21; m: steps 33, 34, the other order).
 5. The outputs are peeked again after the last batch.
 
 The trace covers both sample parities. C1 therefore also shows that the Type 14 read of a 1-word cell gives the
 value in every sample, even and odd.
 
+**What C1 can miss.** The module reads each async word once per sample. A half-written word that lasts less than one
+sample shows only if the module's read falls inside it: for a set, the chance is about the time the word is torn
+divided by one sample period (22.7 µs at 44.1 kHz). A pass therefore rules out tears that last a sample or more, and
+makes short tears unlikely only in proportion to the number of sets (about 180 here). The pin writes an async value
+with one `set` op of one word (`pulsar_modules.py:896-902`), so the lab expects no torn word at all.
+
+**Departures from module/ASYNC-PADS.md §7 C1.** The kit uses plain `set`, one pad per request, not `set_many`. It
+is the path the pin's `set_in_pad` takes for both, and one word per request makes each change traceable. The words
+are seeded random words with every byte different from the word before, plus the two edge words, not a listed
+sequence.
+
 ### C3: no host MIDI message is lost on its way to an async_in pad
 
 r9_midiclk (sharc-kc's MIDI-clock divider) reads a `midi` async_in word, in which a changed bit 31 marks a new
 message, and a `div` async_in i32.
-1. **div = 0x7FFFFFFF.** The kit sets a start message (0xFA) and then 64 clock messages (0xF8), toggling bit 31
-   each time, as fast as pulsard answers. `ticks` must be 0 after the start and 64 at the end (peeked: the exact
-   count).
-2. **div = 4.** A start and 32 clocks. `ticks` must end at 0, and the trace must show 8 one-sample pulses.
-3. **Judged in every traced sample** (`midi_trace_judge`):
-   - Every change of `ticks` must be one clock step.
-   - A pulse (1.0) must appear exactly in the sample where the count wraps to 0, and nowhere else.
-   - When the trace covers the whole batch, it must show one step per message set.
 
-The summary prints the time per `set` (median and maximum). The result holds **at the rates tried**.
+**A `set` reply does not mean the DSP applied the word.** In the pin, `set` ends in `fifo_send` (fork f13e583
+`tools/pulsar_loader.py:451-467`): it writes the word into the card's command FIFO, moves the write pointer and
+returns. If the card drains several queued messages within one sample, two clock messages toggle bit 31 twice before
+midiclk runs, and the module sees no change. **A C3 count failure at full rate is therefore ambiguous:** the driver's
+queue or the pad. The paced phase tells them apart.
+
+1. **Phase A, full rate, div = 0x7FFFFFFF.** The kit sets a start message (0xFA) and then 64 clock messages (0xF8),
+   toggling bit 31 each time, as fast as pulsard answers. `ticks` must be 0 after the start and 64 at the end.
+2. **Phase B, full rate, div = 4.** A start and 32 clocks. `ticks` must end at 0, with 8 one-sample pulses.
+3. **Phase P, paced, div = 0x7FFFFFFF.** A start and 16 clocks, one at a time: the kit reads the trace position
+   before and after each set and waits at least 10 ms (`--pace`) before the next. Each clock must show as exactly one
+   step in its own trace. The summary prints how many samples apart the sets were (from the trace positions), and
+   where each word was first seen relative to the position read after the reply.
+4. **Judged in every batch.**
+   - **Peeks.** `ticks` is peeked after every batch and must equal the expected count. A batch is shorter than div
+     (at most 3 clocks in phase B), so a lost message always changes the count. The number of wraps, and with it the
+     pulse count, is therefore judged from the peeks alone, whatever the trace covers.
+   - **Traces** (`midi_trace_judge`). Every change of `ticks` must be one clock step. A pulse (1.0) must appear
+     exactly in the sample where the count wraps to 0, and nowhere else. When the trace covers the whole batch, it
+     must show one step per message set. A batch not traced whole makes the phase partly judged, and it fails.
+5. **Summary.** One of:
+   - none lost in the peeks and the traces;
+   - **lost at full rate, none when paced**: the driver's message queue, ambiguous for the pad (a finding, FAIL);
+   - **lost when paced**: the pad or the kernel (FAIL).
+
+The summary prints the time per `set` (min, median, max) and the fewest samples between two traced changes. The
+result holds **at the rates tried**.
 
 ## What this round does not test, and why
 
@@ -105,7 +141,7 @@ The summary prints the time per `set` (median and maximum). The result holds **a
   or stores ASTAT or STKY.
 - **Control flow.** Forward branches only (midiclk); no loops, no calls.
 - **No audio.** Nothing is wired to an audio output; outputs go to the `trace` node only.
-- **Host load.** The async step sends about 280 `set` requests, one after the other, each answered before the next.
+- **Host load.** The async step sends about 300 `set` requests, one after the other, each answered before the next.
 
 Operator **sharc-lab-verification01**. The kit contains no snd-pulsar code, and the kit compiles nothing on the host.
 
@@ -166,8 +202,9 @@ As in the earlier T3 kits:
 
 - **Run order.** Stop at the first `RESULT FAIL` from preflight or T0. Run T3 and async to the end, then `cleanup`
   and `collect`.
-- **Duration** (an estimate, not measured). T3 runs 16 rows with a 0.1 s settle each. async sends about 280 sets
-  and reads 14 traces. Expect well under 10 minutes.
+- **Duration** (an estimate, not measured). T3 runs 16 rows with a 0.1 s settle each. async sends about 300 sets
+  and reads a trace after each batch (batches of 1 to 16 steps, from the measured set time). Expect well under 10
+  minutes.
 - **Any judged row or sample that differs is a finding.** Report it; do not rerun.
 - **Bring back** the `sharc-lab-studio-results-*.tar.gz` file. The async step saves every trace in
   `async-trace.json`.

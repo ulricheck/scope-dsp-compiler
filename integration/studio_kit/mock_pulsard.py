@@ -36,6 +36,10 @@ RECORD_MAX), `trace` with `since` returns the ring from there, and a `set` runs 
 the write and 3 after it (the DSP runs while the kit sets pads one after the other), so a trace sees the words the kit set. MOCK_TEAR_ASYNC=1 (negative
 control): a `set` that changes an async_in word first runs one sample with the low half new and the high half old.
 MOCK_DROP=N (negative control): every Nth `set` of an async_in pad is answered but not written (a lost message).
+MOCK_COALESCE=1 (review S1): a `set` of an async_in pad that already has a value is answered and held in a queue, as
+the pin's fifo_send posts a word and returns (pulsar_loader.py:451-467); a second such `set` in a row is applied
+together with the held one in the same sample, and any other request applies a held one first. Sets sent back to back
+thus reach the module two at a time; a set followed by another request (the paced phase's trace reads) arrives alone.
 Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
 """
 import json
@@ -187,9 +191,27 @@ def simulate(count):
     return rec, last
 
 
+def write_set(n, i, slot, value):
+    n["values"][str(i)] = (slot, value)
+
+
+def flush_queue():
+    """MOCK_COALESCE: apply the held set, then the DSP runs."""
+    q = state.get("queue")
+    if q:
+        state["queue"] = []
+        simulate(1)  # as a plain set: the DSP runs a sample with the words as they were
+        for args in q:
+            write_set(*args)
+        simulate(3)
+
+
 def handle(req):
     c = req["cmd"]
     d3 = state["dsps"]
+    coalesce = os.environ.get("MOCK_COALESCE") == "1" and RING and state["trace"]
+    if coalesce and c != "set":
+        flush_queue()
     if c == "status":
         return {"board": "mock", "rate": 44100, "dsps": d3,
                 "nodes": [dict(id=k, kind=v["kind"], **({"dsp": v["dsp"], "title": v.get("title")} if v["kind"] == "module" else {}))
@@ -280,6 +302,13 @@ def handle(req):
             slot = state["valslot"]
             state["valslot"] += 2
         old = n["values"].get(str(i), (None, None))[1]
+        if coalesce and is_async(n, i) and old is not None:
+            state.setdefault("queue", []).append((n, i, slot, int(req["value"]) & 0xFFFFFFFF))
+            if len(state["queue"]) >= 2:
+                flush_queue()  # two posted words drained in one sample
+            return {}
+        if coalesce:
+            flush_queue()
         if RING and state["trace"]:
             simulate(1)  # the request takes time: the DSP runs a sample with the word as it was
         if is_async(n, i) and os.environ.get("MOCK_DROP"):

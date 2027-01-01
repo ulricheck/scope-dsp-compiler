@@ -833,7 +833,8 @@ def r9_async_plan(ex, mr, work):
     if m["pads"] != ["midi", "div"] or m["outputs"] != ["pulse", "ticks"] or m["pad_kinds"] != ["async_in", "async_in"]:
         raise SystemExit("c3: midiclk pads/outputs %s %s %s" % (m["pads"], m["outputs"], m["pad_kinds"]))
     cfg = {a: int(b, 0) for a, b in (x.split("=") for x in c3[2].split(","))}  # decimal counts, 0x for hex
-    phases = [{"div": cfg["div_a"], "n": cfg["na"]}, {"div": cfg["div_b"], "n": cfg["nb"]}]
+    phases = [{"div": cfg["div_a"], "n": cfg["na"]}, {"div": cfg["div_b"], "n": cfg["nb"]},
+              {"div": cfg["div_p"], "n": cfg["np"], "paced": True}]  # p: the paced control (review S1)
     # lab::v17 and the model over the whole host sequence, each word held for two samples (I7 0, 1), state carried
     st, mem, cur, midi = {"last": 0, "count": 0}, None, 0, 0
     img = mr.image(str(dsp), 2)
@@ -859,7 +860,8 @@ def r9_async_plan(ex, mr, work):
         ph["pulses"] = pulses
         ph["ticks_after_start"] = 0
     if phases[0]["ticks_end"] != phases[0]["n"] or phases[0]["pulses"] or \
-            phases[1]["pulses"] != phases[1]["n"] // phases[1]["div"] or phases[1]["ticks_end"] != phases[1]["n"] % phases[1]["div"]:
+            phases[1]["pulses"] != phases[1]["n"] // phases[1]["div"] or phases[1]["ticks_end"] != phases[1]["n"] % phases[1]["div"] or \
+            phases[2]["ticks_end"] != phases[2]["n"] or phases[2]["pulses"] or phases[1]["div"] < 2:
         raise SystemExit("c3: unexpected phase results %s" % phases)
     plan["c3"] = {"module": c3[1] + ".dsp", "midi_pad": 0, "div_pad": 1, "pulse_word": M.F32_ONE, "phases": phases,
                   "clock": M.CLOCK, "start": M.START}

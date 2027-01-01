@@ -20,6 +20,9 @@ import subprocess
 import sys
 
 root, labasm, encode, v10, fork, v17, work = sys.argv[1:8]
+if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
+    print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
+    sys.exit(77)
 here = os.path.join(root, "integration/studio_kit")
 fails = 0
 sys.path.insert(0, here)

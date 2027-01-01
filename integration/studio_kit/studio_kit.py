@@ -1394,10 +1394,10 @@ def async_walk_judge(data, seq, start, end, covered):
     showed) are recorded, not judged. Returns (failures, facts)."""
     idx = {w: k for k, w in enumerate(seq)}
     fails, facts = [], {"samples": len(data), "foreign": 0, "back": 0, "skipped": 0, "first": None, "last": None,
-                        "foreign_words": []}
+                        "foreign_words": [], "min_gap": None, "changes": []}
     if len(data) < 2:
         return ["trace too short (%d samples)" % len(data)], facts
-    prev = None
+    prev, tch = None, None
     for t, w in enumerate(data):
         k = idx.get(w)
         if k is None:
@@ -1407,11 +1407,15 @@ def async_walk_judge(data, seq, start, end, covered):
             continue
         if facts["first"] is None:
             facts["first"] = k
-        if prev is not None:
+        if prev is not None and k != prev:
             if k < prev:
                 facts["back"] += 1
             elif k > prev + 1:
                 facts["skipped"] += k - prev - 1
+            if tch is not None and (facts["min_gap"] is None or t - tch < facts["min_gap"]):
+                facts["min_gap"] = t - tch  # samples between two changes the module showed
+            tch = t
+            facts["changes"].append([t, k])  # the sample position of each change (ASYNC-PADS.md §7 C1)
         prev = k
     facts["last"] = prev
     if facts["foreign"]:
@@ -1438,7 +1442,8 @@ def midi_trace_judge(ticks, pulse, div, t0, n, t1, pulse_word, covered):
     sample where the count wraps to 0 and nowhere else (so it lasts one sample), pulse is 0 otherwise. When the trace
     covers the whole batch, it must start at t0, show n steps and end at t1; otherwise at most n steps, ending at t1.
     Returns (failures, facts)."""
-    fails, facts = [], {"samples": len(ticks), "steps": 0, "pulses": 0, "bad_steps": 0, "bad_pulses": 0}
+    fails, facts = [], {"samples": len(ticks), "steps": 0, "pulses": 0, "bad_steps": 0, "bad_pulses": 0, "min_gap": None,
+                        "step_at": []}
     if len(ticks) < 2 or len(pulse) != len(ticks):
         return ["trace too short or channels of different length (%d, %d)" % (len(ticks), len(pulse))], facts
     for t in range(len(ticks)):
@@ -1446,6 +1451,9 @@ def midi_trace_judge(ticks, pulse, div, t0, n, t1, pulse_word, covered):
         step = t > 0 and ticks[t] != ticks[t - 1]
         if step:
             facts["steps"] += 1
+            if facts["step_at"] and (facts["min_gap"] is None or t - facts["step_at"][-1] < facts["min_gap"]):
+                facts["min_gap"] = t - facts["step_at"][-1]
+            facts["step_at"].append(t)
             if ticks[t] != midi_ticks(ticks[t - 1], div):
                 facts["bad_steps"] += 1
         wrap = step and ticks[t] == 0 and ticks[t] == midi_ticks(ticks[t - 1], div)
@@ -1528,11 +1536,34 @@ def timed_set(d, times, nid, pad, value):
     times.append(time.monotonic() - t)
 
 
-def set_stats(times):
+def set_stats(times, gap=None):
+    """The time per `set` reply (min, median, max), and `gap`: the fewest samples between two words the module showed
+    one after the other in a trace (a `set` reply only means pulsard posted the word, README C3)."""
     if not times:
         return "no sets"
     s = sorted(times)
-    return "%d sets, %.2f ms median, %.2f ms max per set" % (len(s), 1000 * s[len(s) // 2], 1000 * s[-1])
+    return "%d sets, %.2f ms min, %.2f ms median, %.2f ms max per set; %s" % (
+        len(s), 1000 * s[0], 1000 * s[len(s) // 2], 1000 * s[-1],
+        "no two changes traced" if gap is None else "two traced changes at least %d samples apart" % gap)
+
+
+BATCH_SECONDS = 0.4  # a traced batch must fit pulsard's ring: 0x7000 samples, about 0.65 s at 44.1 kHz
+
+
+def batch_steps(times, per_step, settle, cap, budget=BATCH_SECONDS):
+    """Round 9 (review S2): how many steps of `per_step` sets the next batch may have so that the sets and the settle
+    time stay within `budget` seconds, from the slowest of the last 16 set replies (at least 1, at most cap)."""
+    if not times:
+        return 1
+    t = max(times[-16:])
+    if t <= 0:
+        return cap
+    return max(1, min(cap, int((budget - settle) / (per_step * t))))
+
+
+def min_gap(*gaps):
+    g = [x for x in gaps if x is not None]
+    return min(g) if g else None
 
 
 def cmd_async(a):
@@ -1542,7 +1573,14 @@ def cmd_async(a):
     outputs are traced; every traced sample must be a whole word of the sequence, in order (async_walk_judge); the
     outputs are also peeked before and after. C3: midiclk; the host sets its MIDI pad to a start message and then clock
     messages, bit 31 toggled by every message, as fast as pulsard answers; ticks is peeked (the exact count) and
-    traced with pulse (midi_trace_judge), for a large div (every message counted) and for div 4 (one pulse per 4)."""
+    traced with pulse (midi_trace_judge), for a large div (every message counted) and for div 4 (one pulse per 4).
+    Review S1: a `set` reply means pulsard posted the word (fifo_send), not that the DSP applied it, so a third, paced
+    phase sets one clock at a time, at least --pace apart, reading the trace position before and after each; the summary
+    tells "lost at full rate, none when paced" (the driver's queue: ambiguous for the pad) from "lost when paced" (the
+    pad or the kernel). S2: each batch is sized from the measured set times to stay within BATCH_SECONDS (pulsard's ring
+    holds 0x7000 samples); a batch the trace did not cover whole leaves the step partly judged, and it fails. N2: the
+    count is peeked after every batch, and a batch is shorter than div, so every message and every wrap (pulse) is
+    judged from the peeks whatever the trace covers. N3: the traces are saved also when a step is aborted."""
     run = Run("async")
     if not check_kit(run):
         return run.close()
@@ -1573,13 +1611,15 @@ def cmd_async(a):
         c = p[key]
         name = c["module"]
         seq, want = c["seq"], c["want"]
+        npads = len(c["async"])
 
         def body(nid, slots, chans):
-            times, res = [], {"batches": 0, "samples": 0, "foreign": 0, "back": 0, "skipped": 0, "uncovered": 0}
+            times, res = [], {"batches": 0, "samples": 0, "foreign": 0, "back": 0, "skipped": 0, "uncovered": 0,
+                              "min_gap": None}
             for pad, v in c["fixed"]:
                 d.req(cmd="set", id=nid, value=v, **{"in": pad})
             for i, pad in enumerate(c["async"]):
-                d.req(cmd="set", id=nid, value=seq[0][i], **{"in": pad})
+                timed_set(d, times, nid, pad, seq[0][i])
             time.sleep(a.settle)
             got = peek_outs(d, slots)
             ok0 = got == [[w, w] for w in want[0]]
@@ -1587,8 +1627,9 @@ def cmd_async(a):
                     ["%08x" % w for w in want[0]]), fail=not ok0)
             prev, fails = 0, []
             traces[key] = []
-            for b0 in range(1, len(seq), B):
-                ks = list(range(b0, min(b0 + B, len(seq))))
+            b0 = 1
+            while b0 < len(seq):
+                ks = list(range(b0, min(b0 + batch_steps(times, npads, a.settle, B), len(seq))))
                 pos = d.req(cmd="trace", **{"in": chans})["to"]
                 for k in ks:
                     for i, pad in enumerate(c["async"]):
@@ -1607,8 +1648,10 @@ def cmd_async(a):
                     for x in ("foreign", "back", "skipped"):
                         res[x] += facts[x]
                     res["samples"] += facts["samples"]
+                    res["min_gap"] = min_gap(res["min_gap"], facts["min_gap"])
                     fails += ["batch %d-%d output %s: %s" % (prev, ks[-1], ex["modules"][name]["outputs"][j], y) for y in f]
                 prev = ks[-1]
+                b0 = ks[-1] + 1
             got = peek_outs(d, slots)
             ok1 = got == [[w, w] for w in want[-1]]
             run.say("%s %s: after the sets, outputs %s, expected %s" % (key, name, [["%08x" % x for x in g] for g in got],
@@ -1617,11 +1660,15 @@ def cmd_async(a):
                 run.say("%s %s: %s" % (key, name, f), fail=True)
             if len(fails) > 12:
                 run.say("%s %s: %d more failures in log.jsonl" % (key, name, len(fails) - 12), fail=True)
-            run.say("%s %s: %d words per async pad in %d batches (%s); %d output samples traced (%d batches not covered "
+            if res["uncovered"]:
+                run.say("%s %s: partly judged: %d of %d batches not traced whole (pulsard's ring overran)" % (
+                    key, name, res["uncovered"], res["batches"]), fail=True)
+            run.say("%s %s: %d words per async pad in %d batches (%s); %d output samples traced (%d of %d batches traced "
                     "whole), %d foreign (torn) words, %d times an older word back, %d set words no sample showed "
-                    "(recorded)" % (key, name, len(seq) - 1, res["batches"], set_stats(times), res["samples"],
-                                    res["uncovered"], res["foreign"], res["back"], res["skipped"]),
-                    fail=bool(fails) or not ok0 or not ok1)
+                    "(recorded)" % (key, name, len(seq) - 1, res["batches"], set_stats(times, res["min_gap"]),
+                                    res["samples"], res["batches"] - res["uncovered"], res["batches"], res["foreign"],
+                                    res["back"], res["skipped"]),
+                    fail=bool(fails) or not ok0 or not ok1 or bool(res["uncovered"]))
             run.event("async_check", check=key, module=name, result=res, set_seconds=times)
         return async_module(run, d, a, ex, name, base3, base_ids, body)
 
@@ -1630,59 +1677,114 @@ def cmd_async(a):
         name = c["module"]
 
         def body(nid, slots, chans):
-            times, cur, fails, msgs = [], 0, [], 0
+            times, cur, msgs, lost = [], 0, 0, {"full": [], "paced": []}
             traces["c3"] = []
+            gap_all = None
             for ph in c["phases"]:
-                div = ph["div"]
+                div, paced = ph["div"], bool(ph.get("paced"))
+                kind = "paced" if paced else "full"
+                label = "div %d (%s)" % (div, "paced, at least %g ms between sets" % (1000 * a.pace) if paced else "full rate")
+                pf = []
                 d.req(cmd="set", id=nid, value=div, **{"in": c["div_pad"]})
                 cur = (cur ^ 0x80000000) & 0x80000000
                 timed_set(d, times, nid, c["midi_pad"], cur | c["start"])
                 time.sleep(a.settle)
                 g = peek_outs(d, slots)
                 ok = g == [[0, 0], [ph["ticks_after_start"]] * 2]
-                run.say("c3 %s div %d: after the start message pulse %s ticks %s, expected 0 and %d" % (
-                    name, div, g[0], g[1], ph["ticks_after_start"]), fail=not ok)
-                t, steps_seen, pulses, unc = ph["ticks_after_start"], 0, 0, 0
-                for b0 in range(0, ph["n"], B):
-                    nb = min(B, ph["n"] - b0)
-                    t1 = t
+                run.say("c3 %s %s: after the start message pulse %s ticks %s, expected 0 and %d" % (
+                    name, label, g[0], g[1], ph["ticks_after_start"]), fail=not ok)
+                if not ok:
+                    pf.append("start message not seen")
+                t, k, steps_seen, pulses, peek_pulses, unc, nbat = ph["ticks_after_start"], 0, 0, 0, 0, 0, 0
+                gaps, lags, pos1_prev, gap = [], [], None, None
+                while k < ph["n"]:
+                    # N2: a batch shorter than div, with the count peeked after it, gives every message (and so every
+                    # wrap, every pulse) from the peeks alone, whatever the trace covers
+                    nb = 1 if paced else batch_steps(times, 1, a.settle, B)
+                    nb = min(nb, ph["n"] - k, max(1, div - 1))
+                    t1, wraps = t, 0
                     for _ in range(nb):
                         t1 = midi_ticks(t1, div)
+                        wraps += t1 == 0
                     pos = d.req(cmd="trace", **{"in": chans})["to"]
-                    for _ in range(nb):
+                    if paced:
+                        if pos1_prev is not None:
+                            gaps.append(pos - pos1_prev)
                         cur = (cur ^ 0x80000000) & 0x80000000
                         timed_set(d, times, nid, c["midi_pad"], cur | c["clock"])
                         msgs += 1
-                    time.sleep(a.settle)
+                        pos1_prev = d.req(cmd="trace", **{"in": chans})["to"]
+                        time.sleep(a.pace)
+                    else:
+                        for _ in range(nb):
+                            cur = (cur ^ 0x80000000) & 0x80000000
+                            timed_set(d, times, nid, c["midi_pad"], cur | c["clock"])
+                            msgs += 1
+                        time.sleep(a.settle)
                     rep = d.req(cmd="trace", since=pos, **{"in": chans})
                     data = trace_words(rep)
                     covered = rep["from"] <= pos
                     unc += not covered
-                    traces["c3"].append({"from": rep["from"], "to": rep["to"], "pos": pos, "div": div, "data": data})
+                    nbat += 1
+                    traces["c3"].append({"from": rep["from"], "to": rep["to"], "pos": pos, "div": div, "paced": paced,
+                                         "data": data})
                     f, facts = midi_trace_judge(data[1], data[0], div, t, nb, t1, c["pulse_word"], covered)
-                    run.event("midi_batch", div=div, t0=t, t1=t1, n=nb, covered=covered, facts=facts, fails=f)
+                    pk = peek_outs(d, [slots[1]])[0]
+                    if pk != [t1, t1]:
+                        f.append("ticks peeked %s after the batch, want %d" % (pk, t1))
+                    else:
+                        peek_pulses += wraps
+                    if paced and covered and facts["step_at"]:
+                        lags.append(rep["from"] + facts["step_at"][0] - pos1_prev)
+                    gap = min_gap(gap, facts["min_gap"])
+                    run.event("midi_batch", div=div, paced=paced, t0=t, t1=t1, n=nb, covered=covered, peek=pk,
+                              facts=facts, fails=f)
                     steps_seen += facts["steps"]
                     pulses += facts["pulses"]
-                    fails += ["div %d messages %d-%d: %s" % (div, b0, b0 + nb - 1, y) for y in f]
-                    t = t1
+                    pf += ["%s messages %d-%d: %s" % (label, k, k + nb - 1, y) for y in f]
+                    t, k = t1, k + nb
                 g = peek_outs(d, slots)
                 ok = g == [[0, 0], [ph["ticks_end"]] * 2]
-                run.say("c3 %s div %d: after %d clock messages ticks %s pulse %s, expected %d and 0; traced %d steps, %d "
-                        "pulses (expected %d and %d when every batch is covered, %d not covered)" % (
-                            name, div, ph["n"], g[1], g[0], ph["ticks_end"], steps_seen, pulses, ph["n"], ph["pulses"], unc),
-                        fail=not ok or (not unc and (steps_seen != ph["n"] or pulses != ph["pulses"])))
-            for f in fails[:12]:
-                run.say("c3 %s: %s" % (name, f), fail=True)
-            run.say("c3 %s: %d MIDI messages set (%s)%s" % (name, msgs + len(c["phases"]), set_stats(times),
-                                                            "" if fails else ", none lost in the peeks and the traces"),
-                    fail=bool(fails))
-            run.event("midi_check", set_seconds=times, fails=fails)
+                okp = peek_pulses == ph["pulses"]
+                okt = not unc and steps_seen == ph["n"] and pulses == ph["pulses"]
+                if unc:
+                    pf.append("partly judged: %d of %d batches not traced whole (pulsard's ring overran)" % (unc, nbat))
+                if not ok or not okp or not okt:
+                    pf.append("counts wrong")
+                gap_all = min_gap(gap_all, gap)
+                extra = ""
+                if paced:
+                    extra = "; sets %s samples apart (trace positions, min %s), word first seen %s samples from the trace position read after each reply (negative: before it)" % (
+                        "at least %d" % min(gaps) if gaps else "-", min(gaps) if gaps else "-",
+                        "%d to %d" % (min(lags), max(lags)) if lags else "-")
+                run.say("c3 %s %s: after %d clock messages ticks %s pulse %s, expected %d and 0; %d pulses from the "
+                        "batch peeks (expected %d); traced %d steps, %d pulses (expected %d and %d), %d of %d batches "
+                        "traced whole%s" % (name, label, ph["n"], g[1], g[0], ph["ticks_end"], peek_pulses, ph["pulses"],
+                                            steps_seen, pulses, ph["n"], ph["pulses"], nbat - unc, nbat, extra),
+                        fail=bool(pf))
+                for f in pf[:8]:
+                    run.say("c3 %s: %s" % (name, f), fail=True)
+                lost[kind] += pf
+            n_all = msgs + len(c["phases"])
+            if not lost["full"] and not lost["paced"]:
+                run.say("c3 %s: %d MIDI messages set (%s), none lost in the peeks and the traces" % (
+                    name, n_all, set_stats(times, gap_all)))
+            elif not lost["paced"]:
+                run.say("c3 %s: %d MIDI messages set (%s); lost at full rate, none when paced: ambiguous, the driver's "
+                        "message queue may apply several sets in one sample (a set reply does not mean the DSP applied "
+                        "the word, README C3)" % (name, n_all, set_stats(times, gap_all)), fail=True)
+            else:
+                run.say("c3 %s: %d MIDI messages set (%s); lost when paced: the pad or the kernel" % (
+                    name, n_all, set_stats(times, gap_all)), fail=True)
+            run.event("midi_check", set_seconds=times, lost=lost)
         return async_module(run, d, a, ex, name, base3, base_ids, body)
-    for step in (lambda: c1("c1"), lambda: c1("c1f"), c3):
-        if not step():
-            run.say("DSP3 not back to baseline after unload: abort; run `restore`", fail=True)
-            break
-    run.save("async-trace.json", traces)
+    try:
+        for step in (lambda: c1("c1"), lambda: c1("c1f"), c3):
+            if not step():
+                run.say("DSP3 not back to baseline after unload: abort; run `restore`", fail=True)
+                break
+    finally:
+        run.save("async-trace.json", traces)  # also when a step is aborted (review N3)
     run.save("final-status.json", d.req(cmd="status"))
     return run.close()
 
@@ -1727,6 +1829,7 @@ def main():
     ap.add_argument("--dsp-dir", default=os.environ.get("PULSAR_DSP_DIR"), help="pulsard's DSP directory (puls2os*.21k)")
     ap.add_argument("--wait", type=float, default=10.0, help="t1: seconds after load/unload")
     ap.add_argument("--settle", type=float, default=0.1, help="t2: seconds after setting inputs")
+    ap.add_argument("--pace", type=float, default=0.01, help="async: seconds between two sets of C3's paced phase")
     ap.add_argument("--window", type=float, default=0.2, help="xdsp, rnd32: seconds of trace to judge")
     a = ap.parse_args()
     if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async") and not a.tools:

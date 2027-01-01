@@ -35,6 +35,12 @@ With --sigint (MOCK_SLOW=0.3: load and unload replies come late) t3 and rnd32 ea
 its time T), then 10 times with Ctrl-C (once, or twice 0.2 s apart) at 3 % to 90 % of T. Every interrupted trial must
 have been signalled before the step ended and must end with "aborted by Ctrl-C", a non-zero rc, RESULT FAIL (never
 PASS) and DSP 3 empty (review S1, B1).
+Round 9 (t3r9, async_in): the steps are preflight, t0, t3, async, cleanup, collect, with the mock's trace ring
+(MOCK_RING=1). C1 (both modules, every batch traced whole, no torn word) and C3 (none lost) must pass. --corrupt: the
+C1 before/after peeks and the three C3 count peeks must fail. --tear-async: C1 must report torn words, C3 must pass.
+--drop (every 5th async set lost): all three C3 phases must fail, named "lost when paced". --coalesce (back-to-back
+sets reach the module two at a time, MOCK_COALESCE=1): the two full-rate C3 phases must fail and be named ambiguous,
+the paced phase must pass, C1 must pass. --sigint: as round 8, over t3 and async.
 """
 import os
 import re
@@ -56,6 +62,7 @@ sigint = "--sigint" in sys.argv
 reorder = "--reorder" in sys.argv
 tear_async = "--tear-async" in sys.argv
 drop = "--drop" in sys.argv
+coalesce = "--coalesce" in sys.argv
 if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
     print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
     sys.exit(77)
@@ -129,6 +136,7 @@ env["MOCK_RING"] = "1" if r9 else "0"
 env["MOCK_TEAR_ASYNC"] = "1" if tear_async else "0"
 if drop:
     env["MOCK_DROP"] = "5"
+env["MOCK_COALESCE"] = "1" if coalesce else "0"
 if sigint:
     env["MOCK_SLOW"] = "0.3"
 mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.py"), root, t2b or t3 or probe, sock, dspdir,
@@ -271,9 +279,22 @@ if r9 and tear_async:
     sys.exit(0 if ok else 1)
 if r9 and drop:
     # every 5th async set is answered but never written: C3's peeked count must show the lost messages
-    lost = re.findall(r"^FAIL c3 \S+ div \d+: after \d+ clock messages ticks", outs["async"], re.M)
-    ok = rc["async"] != 0 and len(lost) == 2
-    print("drop control: C3 phases with a wrong count %d of 2" % len(lost))
+    lost = re.findall(r"^FAIL c3 \S+ div \d+ \([^)]*\): after \d+ clock messages ticks", outs["async"], re.M)
+    okp = re.search(r"^FAIL c3 \S+: \d+ MIDI messages set .*; lost when paced: the pad or the kernel", outs["async"], re.M)
+    ok = rc["async"] != 0 and len(lost) == 3 and bool(okp)
+    print("drop control: C3 phases with a wrong count %d of 3, named lost when paced %s" % (len(lost), bool(okp)))
+    sys.exit(0 if ok else 1)
+if r9 and coalesce:
+    # back-to-back sets reach midiclk two at a time (bit 31 toggled twice in one sample): the full-rate phases must fail
+    # and be named ambiguous, the paced phase must pass; C1 still passes (two different pads, or a skipped word)
+    full = re.findall(r"^FAIL c3 \S+ div \d+ \(full rate\): after \d+ clock messages", outs["async"], re.M)
+    paced = re.findall(r"^c3 \S+ div \d+ \(paced[^)]*\): after \d+ clock messages", outs["async"], re.M)
+    amb = re.search(r"^FAIL c3 \S+: \d+ MIDI messages set .*; lost at full rate, none when paced: ambiguous", outs["async"], re.M)
+    c1 = re.findall(r"^(c1f?) \S+\.dsp: \d+ words per async pad", outs["async"], re.M)
+    ok = rc["t3"] == 0 and rc["async"] != 0 and len(full) == 2 and len(paced) == 1 and bool(amb) and \
+        sorted(c1) == ["c1", "c1f"] and not re.search(r"^FAIL c1", outs["async"], re.M)
+    print("coalesce control: full-rate phases failed %d of 2, paced passed %d of 1, named ambiguous %s, C1 passed %s" % (
+        len(full), len(paced), bool(amb), sorted(c1)))
     sys.exit(0 if ok else 1)
 if corrupt and t3:
     # every peeked output word has bit 0 flipped: each module with judged rows must fail t3, the tear and the
@@ -286,7 +307,7 @@ if corrupt and t3:
     if r9:
         # peeked words are corrupt (traces are not): the C1 before/after peeks and the C3 count peeks must fail
         okr = rc["async"] != 0 and len(re.findall(r"^FAIL c1f? \S+: (?:before|after) the sets", outs["async"], re.M)) == 4 \
-            and len(re.findall(r"^FAIL c3 \S+ div \d+: after \d+ clock messages", outs["async"], re.M)) == 2
+            and len(re.findall(r"^FAIL c3 \S+ div \d+ \([^)]*\): after \d+ clock messages", outs["async"], re.M)) == 3
         print("negative control async: every C1 and C3 peek failed: %s" % bool(okr))
         ok = ok and bool(okr)
     if r8:
@@ -354,9 +375,9 @@ if t3:
         print("rnd32: %s/%s chain rows, %s traced samples (mock)" % (m.group(1), m.group(2), mt.group(1)))
     if r9:
         m1 = re.findall(r"^(c1f?) (\S+\.dsp): (\d+) words per async pad in (\d+) batches .*?; (\d+) output samples traced "
-                        r"\((\d+) batches not covered whole\), 0 foreign \(torn\) words, 0 times", outs["async"], re.M)
+                        r"\((\d+) of (\d+) batches traced whole\), 0 foreign \(torn\) words, 0 times", outs["async"], re.M)
         m3 = re.search(r"^c3 \S+: (\d+) MIDI messages set .*none lost in the peeks and the traces", outs["async"], re.M)
-        if {x[0] for x in m1} != {"c1", "c1f"} or any(x[5] != "0" for x in m1) or not m3 or "RESULT PASS" not in outs["async"]:
+        if {x[0] for x in m1} != {"c1", "c1f"} or any(x[5] != x[6] for x in m1) or not m3 or "RESULT PASS" not in outs["async"]:
             print("FAIL async rehearsal: C1 (both modules, every batch covered, no torn word) and C3 must pass", m1)
             sys.exit(1)
         if "running driver: pulsard pid %d behind " % mock.pid not in outs["preflight"]:

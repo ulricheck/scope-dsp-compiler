@@ -80,15 +80,22 @@ def half_mixes(old, new):
     return {(new & 0xFFFF) | (old & 0xFFFF0000), (old & 0xFFFF) | (new & 0xFFFF0000)} - {old, new}
 
 
-def word_seq(rng, n, ok=lambda w: True):
-    """n distinct words, each differing from the one before in every byte (so both halves differ)."""
+def word_seq(rng, n, ok=lambda w: True, at=None):
+    """n distinct words, each differing from the one before in every byte (so both halves differ). `at` maps a step
+    to a word it must hold (the edge words 0x80000000 and 0x7FFFFFFF, review N1); the random words around it must
+    differ from it in every byte too."""
+    at = at or {}
+
+    def differ(u, v):
+        return all(((u ^ v) >> (8 * b)) & 0xFF for b in range(4))
     out = []
     while len(out) < n:
-        w = rng.getrandbits(32)
-        if w in out or not ok(w):
+        k = len(out)
+        w = at[k] if k in at else rng.getrandbits(32)
+        if k not in at and (w in out or w in at.values() or not ok(w) or k + 1 in at and not differ(w, at[k + 1])):
             continue
-        if out and any(((w ^ out[-1]) >> (8 * b)) & 0xFF == 0 for b in range(4)):
-            continue
+        if out and not differ(w, out[-1]):
+            raise SystemExit("word_seq: fixed word %08x at step %d shares a byte with the word before" % (w, k))
         out.append(w)
     return out
 
