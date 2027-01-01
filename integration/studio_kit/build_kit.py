@@ -76,7 +76,7 @@ V16 = T3 and T3DIR in LATE
 # Round 8 (D-053) judges on lab::v17 (argv[8] = integration_v17probe, sz unknown at entry as in round 7): MODE1 forms,
 # the settling rule, and MODE1 and SET reported after every sample.
 R8 = T3 and T3DIR == "t3r8"
-# Round 9 (async_in, module/ASYNC-PADS.md phase 1, owner 2027-01-01): lab::v17 as in round 8; static rows against
+# Round 9 (async_in, module/ASYNC-PADS.md phase 1, D-054): lab::v17 as in round 8; static rows against
 # t3r9_model, and the async step plan (C1 whole words, C3 no lost MIDI message) on DSP 3 only.
 R9 = T3 and T3DIR == "t3r9"
 JUDGE = "lab::v17" if (R8 or R9) else "lab::v16" if V16 else "lab::v11"
@@ -874,7 +874,7 @@ def main():
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
     mt = modules_tsv()
-    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049", "t3r7": "D-052", "t3r8": "D-053", "t3r9": "ASYNC-PADS phase 1 (owner 2027-01-01)"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
+    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049", "t3r7": "D-052", "t3r8": "D-053", "t3r9": "D-054"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
           "fork_pin": ({"commit": "unpinned (offline replay only)", "files": {}} if str(fork_tools) == "-" else
                        {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}})}
