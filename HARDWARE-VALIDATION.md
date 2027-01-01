@@ -616,3 +616,14 @@ directory outside the repository. The observed words are in
 - **Not tested in this round:** stateful float kernels (biquad, fir8), the V12 chooser/mul_const, wavelut,
   arp8/chord4/shift16, the DOMAIN_V16 §5 items and async_in (round 9).
 
+## Third-party runs: strip1 and strip2 with v0.1.0 (VCV developer, reported 2027-01-01; OBS, third party)
+
+Reported by the VCV-on-SCOPE developer from their own cards and driver. The lab has not seen the logs, the sources
+or the .dsp files.
+- **Result:** strip1 and strip2, built with lab v0.1.0 (61e9512), are bit-exact on both of their cards at 68 and
+  56 cycles.
+- **Output overlap:** they confirm that the lab's explanation (module/OUTPUT-PAIRS.md §1) matches their driver
+  code. They will use `--output-pairs` once the lab's DSP 3 card check has passed, rebuilding all their parts and
+  repeating their checks on both cards before they drop the MIX1 copies.
+- **Factory parts** such as MAXMIN keep the MIX1 copy, because `connect(slot=True)` costs bus words.
+
