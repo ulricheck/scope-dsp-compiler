@@ -1125,3 +1125,8 @@ Owner: "yes, add the M1 peek to round 9, 2: yes allow m2".
     - only differences between runs are interpreted, since the value includes OS entry and bus-token wait.
 - **Missed-sample measurement** (the wclk comparison at DM 0xC400 under overload) is not covered by this decision.
   It still needs the owner's explicit OK.
+- **Round 10 combines the two** (owner, 2027-01-01: "combine output-pairs and M2 in round 10").
+  - The module/OUTPUT-PAIRS.md §6 card check (DSP 3: a lab reader loaded before a 3-output lab writer, with the
+    default layout, `--output-pairs`, and reader-after as a control).
+  - M2 as above.
+  - `--output-pairs` reaches main and the VCV developer only after round 10 has passed on the card.
