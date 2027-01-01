@@ -64,10 +64,15 @@ class Run:
         prev = sys.excepthook
 
         def hook(t, v, tb):  # an unexpected error (e.g. no write access to the DSP dir) ends up in the results
-            import traceback
-            self.event("exception", error="".join(traceback.format_exception(t, v, tb)))
+            # a further Ctrl-C (the second of two presses) must not cut this short: the RESULT line must be written
+            try:
+                signal.signal(signal.SIGINT, signal.SIG_IGN)
+            except ValueError:  # not the main thread
+                pass
             self.say("aborted by %s" % ("Ctrl-C" if t is KeyboardInterrupt else "an error: %r" % v), fail=True)
             self.say("after Ctrl-C or any traceback: run `restore`, then reset the card")
+            import traceback
+            self.event("exception", error="".join(traceback.format_exception(t, v, tb)))
             prev(t, v, tb)
             self.close()
         sys.excepthook = hook

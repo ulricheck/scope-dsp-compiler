@@ -127,6 +127,30 @@ check("batch.from_set_time", K.batch_steps([0.010] * 20, 3, 0.1, 16) == 10 and K
       K.batch_steps([0.001] * 30 + [0.05], 1, 0.1, 16) == 6, "a batch stays within %.1f s" % K.BATCH_SECONDS)
 check("batch.ring", K.BATCH_SECONDS < 0x7000 / 48000.0, "the ring holds 0x7000 samples")
 check("midi.ticks_rule", [K.midi_ticks(t, 4) for t in (0, 1, 2, 3)] == [1, 2, 3, 0] and K.midi_ticks(5, 1) == 0)
+# a second Ctrl-C while the exception hook of the first runs (gate failure of t3r8.rehearsal.sigint, 2027-01-01): the
+# hook must still write "aborted by Ctrl-C" and RESULT FAIL. The child is a copy of studio_kit.py in its own directory;
+# a second SIGINT is sent from inside the hook's traceback formatting.
+with tempfile.TemporaryDirectory() as td:
+    import shutil
+    shutil.copy(os.path.join(here, "studio_kit.py"), td)
+    child = os.path.join(td, "child.py")
+    open(child, "w").write(
+        "import os, signal, sys, traceback\n"
+        "sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n"
+        "import studio_kit as K\n"
+        "run = K.Run('hook')\n"
+        "real = traceback.format_exception\n"
+        "def fmt(*a, **k):\n"
+        "    os.kill(os.getpid(), signal.SIGINT)\n"
+        "    return real(*a, **k)\n"
+        "traceback.format_exception = fmt\n"
+        "print(run.dir, flush=True)\n"
+        "raise KeyboardInterrupt\n")
+    cp = subprocess.run([sys.executable, "-B", "-I", child], capture_output=True, text=True, timeout=60)
+    rdir = cp.stdout.splitlines()[0] if cp.stdout else ""
+    summ = open(os.path.join(rdir, "summary.txt")).read() if rdir and os.path.exists(os.path.join(rdir, "summary.txt")) else ""
+    check("sigint.second_press_in_hook", "aborted by Ctrl-C" in summ and "RESULT FAIL" in summ and cp.returncode != 0,
+          "rc %d, summary %r" % (cp.returncode, summ[-120:]))
 # ---------------------------------------------------------------- part 4: builder guards
 d9 = os.path.join(here, "t3r9")
 rows, plan = (open(os.path.join(d9, f)).read() for f in ("rows.tsv", "async.tsv"))
