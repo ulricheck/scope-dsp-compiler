@@ -36,6 +36,8 @@ RECORD_MAX), `trace` with `since` returns the ring from there, and a `set` runs 
 the write and 3 after it (the DSP runs while the kit sets pads one after the other), so a trace sees the words the kit set. MOCK_TEAR_ASYNC=1 (negative
 control): a `set` that changes an async_in word first runs one sample with the low half new and the high half old.
 MOCK_DROP=N (negative control): every Nth `set` of an async_in pad is answered but not written (a lost message).
+A peek of DM 0xC40D (round 9 M1, D-055) returns a plausible _tcount: the lowest of -(140 + DSP cycles + 0..8) over
+all its peeks, a negative high-water mark that never goes back (no test judges it).
 MOCK_COALESCE=1 (review S1): a `set` of an async_in pad that already has a value is answered and held in a queue, as
 the pin's fifo_send posts a word and returns (pulsar_loader.py:451-467); a second such `set` in a row is applied
 together with the held one in the same sample, and any other request applies a held one first. Sets sent back to back
@@ -44,6 +46,7 @@ Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
 """
 import json
 import os
+import random
 import socketserver
 import subprocess
 import sys
@@ -67,6 +70,7 @@ state = {"dsps": [{"dsp": d, "modules": 0, "cycles": 0, "budget": 1020, "pm_free
          "firstsync": RET, "valslot": 0xD800, "clock": 0, "xb": {}, "trace": {}, "vmap": {}}
 VSLOTS = os.environ.get("MOCK_VSLOTS") == "1"
 RING = os.environ.get("MOCK_RING") == "1"
+M1_RNG = random.Random(55)  # the _tcount jitter (round 9 M1): seeded, reproducible
 RECORD_MAX = 0x7000
 state["ring"], state["async_sets"] = [], 0
 
@@ -352,6 +356,15 @@ def handle(req):
                 slot = vslot(n, j)
             return {"words": [{"dsp": n["dsp"], "addr": slot, "value": 0}]}
         addr, cnt = int(req["addr"]), int(req.get("count", 1))
+        if addr == 0xC40D:  # round 9 M1: the OS word _tcount, a high-water mark of the chain time (HYP), kept negative
+            dd = int(req["dsp"])
+            x = next(e for e in state["dsps"] if e["dsp"] == dd)
+            now = -(140 + x["cycles"] + M1_RNG.randrange(0, 9))  # OS overhead + the modules' header cycles + jitter
+            tc = state.setdefault("tcount", {})
+            tc[dd] = min(tc.get(dd, 0), now)
+            state.setdefault("m1_peeks", 0)
+            state["m1_peeks"] += 1
+            return {"words": [{"dsp": dd, "addr": addr, "value": tc[dd] & 0xFFFFFFFF}]}
         mods = [n for n in state["nodes"].values() if n["kind"] == "module" and n["dsp"] == int(req["dsp"])]
         if VSLOTS and (int(req["dsp"]), addr & ~1) in state["vmap"]:
             nid, real = state["vmap"][(int(req["dsp"]), addr & ~1)]

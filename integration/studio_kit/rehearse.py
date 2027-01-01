@@ -384,6 +384,29 @@ if t3:
             print("FAIL rehearsal: preflight did not check the (fake) running pulsard")
             sys.exit(1)
         print("async: %s; c3 %s MIDI messages (mock)" % (["%s %s samples" % (x[0], x[4]) for x in m1], m3.group(1)))
+        # M1 (D-055): record only, read only. Every request between m1_begin and m1_end must be a peek of DSP 3 DM
+        # 0xC40D; t3 and async each record the baseline and one state per module load; no M1 line is a failure
+        import glob
+        import json as _j
+        for step, want in (("t3", 1 + len(ex["t2"])), ("async", 4)):
+            logs = sorted(glob.glob(os.path.join(kit, "results", step + "-*", "log.jsonl")))
+            states, bad, inside = 0, [], False
+            for line in open(logs[-1]):
+                e = _j.loads(line)
+                if e["kind"] == "m1_begin":
+                    inside = True
+                elif e["kind"] == "m1_end":
+                    inside, states = False, states + 1
+                elif inside and e["kind"] == "request":
+                    r = e["req"]
+                    if r != {"cmd": "peek", "dsp": 3, "addr": 0xC40D, "count": 1}:
+                        bad.append(r)
+            lines = re.findall(r"^(FAIL )?M1 \(record only, D-055; meaning HYP\) .*header syncCycles sum \d+$", outs[step], re.M)
+            if states != want or bad or len(lines) != want or any(lines):
+                print("FAIL M1 %s: %d states (want %d), other requests %s, %d summary lines, failures %d" % (
+                    step, states, want, bad[:3], len(lines), sum(1 for x in lines if x)))
+                sys.exit(1)
+            print("M1 %s: %d states recorded, only peeks of DSP 3 DM 0xC40D, never a failure" % (step, states))
     print("PASS rehearsal: preflight, t0, t3 (%d probe modules), cleanup, collect" % len(ex["t2"]))
     sys.exit(0)
 print("PASS rehearsal: %s (17 kernels), cleanup, collect" % ("preflight, t0, mode1, t2" if t2b else "preflight, t0, t1, t2"))

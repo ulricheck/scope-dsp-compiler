@@ -1023,6 +1023,10 @@ def main():
         ex["chain"] = chain_plan(ex, mr)
     if R9:
         ex["async"] = r9_async_plan(ex, mr, work)
+        ex["m1"] = {"addr": 0xC40D, "symbol": "_tcount", "reads": 8, "spacing_s": 0.025,
+                    "decision": "D-055 (record only; meaning HYP)",
+                    "source": "fork f13e583 docs/dsp_boot_analysis.md:553-560 (ret_sync), :697 (_tcount), :310 (timer 0), "
+                              ":120 (IRQ1 zeroes TCOUNT0), :416-417 (GetValue reads DM(a))"}
     if T3DIR in LATE and str(fork_tools) != "-":
         ex["driver_check"] = "running"  # studio_kit.py: the running pulsard's tools must equal the pin (D-052, B1)
     if OVERRIDE_ROWS or OVERRIDE_MODEL or OVERRIDE_MODULES or OVERRIDE_ASYNC:

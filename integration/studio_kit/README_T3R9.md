@@ -110,6 +110,30 @@ queue or the pad. The paced phase tells them apart.
 The summary prints the time per `set` (min, median, max) and the fewest samples between two traced changes. The
 result holds **at the rates tried**.
 
+## M1: the OS word `_tcount` (record only, D-055; meaning HYP)
+
+**What it is.** The OS on each DSP keeps a word `_tcount` at DM 0xC40D. Timer 0 runs freely and the sample
+interrupt zeroes it. At the end of the module chain (`ret_sync`), the OS stores `MIN(-TCOUNT0, _tcount)` into that
+word. So the word may hold minus the longest time the chain has taken so far. (Fork f13e583
+`docs/dsp_boot_analysis.md`: `:120` IRQ1 zeroes TCOUNT0, `:310` timer 0, `:553-560` `ret_sync`, `:697` the word.)
+
+**What the kit does.** T3 and async read the word with the same `peek` they use for every other word. That peek is
+a GetValue message: the OS reads DM(a) and answers (`:416-417`). **Nothing is written.** They read it 8 times,
+25 ms apart:
+- at the baseline, with DSP 3 empty;
+- after each module load.
+
+The summary prints a line `M1 (record only, D-055; meaning HYP) <state>` for each state, with:
+- the raw words and their signed values, min and max;
+- the change from the baseline;
+- the modules' header syncCycles sum (pulsard's DSP 3 cycles), for comparison.
+
+**What it is not.** It is not a measurement of module cost, and it is **not judged**: it never fails and never
+changes RESULT. Whether the word means a chain time is HYP. The kit does not reset the word (that is M2, a later
+round). The word is a high-water mark of everything since boot, so it only shows a load that is longer than any
+before it. A word that stays 0 is a possible result: if TCOUNT0 counts down from 0, -TCOUNT0 is positive and MIN
+keeps the 0 the word starts with. The card run decides which; graph/OVERHEAD.md §4 says how the lab reads it.
+
 ## What this round does not test, and why
 
 - **C2, HYP-A1 (a sync-read `param` wired from an async source reads the value, then the export word).** This needs

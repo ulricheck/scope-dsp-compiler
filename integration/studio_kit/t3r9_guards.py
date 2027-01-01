@@ -151,6 +151,46 @@ with tempfile.TemporaryDirectory() as td:
     summ = open(os.path.join(rdir, "summary.txt")).read() if rdir and os.path.exists(os.path.join(rdir, "summary.txt")) else ""
     check("sigint.second_press_in_hook", "aborted by Ctrl-C" in summ and "RESULT FAIL" in summ and cp.returncode != 0,
           "rc %d, summary %r" % (cp.returncode, summ[-120:]))
+# M1 (D-055): record only and read only. With a fake daemon: exactly 8 peeks of DSP 3 DM 0xC40D, nothing else, no
+# failure line, signed values returned; a failing peek is recorded, not judged; a kit without "m1" sends nothing.
+
+
+class FakeRun:
+    def __init__(self):
+        self.lines, self.events = [], []
+
+    def say(self, msg, fail=False):
+        self.lines.append((fail, msg))
+
+    def event(self, kind, **kv):
+        self.events.append(kind)
+
+
+class FakeD:
+    def __init__(self, fail=False):
+        self.reqs, self.fail = [], fail
+
+    def req(self, **r):
+        self.reqs.append(r)
+        if self.fail:
+            raise K.DaemonError("peek: timeout")
+        return {"words": [{"dsp": 3, "addr": 0xC40D, "value": 0xFFFFFE00}]}
+
+
+fr, fd = FakeRun(), FakeD()
+sv = K.m1_record(fr, fd, {"m1": {"addr": 0xC40D}}, "baseline", 0, n=8, spacing=0)
+check("m1.read_only", fd.reqs == [{"cmd": "peek", "dsp": 3, "addr": 0xC40D, "count": 1}] * 8, str(fd.reqs[:2]))
+check("m1.record_only", sv == [-512] * 8 and fr.lines and not any(f for f, _ in fr.lines) and
+      fr.lines[0][1].startswith("M1 (record only, D-055; meaning HYP) baseline: DM 0xc40d words ['fffffe00'"), fr.lines[0][1][:100])
+fr2 = FakeRun()
+K.m1_record(fr2, fd, {"m1": {"addr": 0xC40D}}, "after", 17, base=[-500], n=2, spacing=0)
+check("m1.change", "change from baseline -12 to -12; header syncCycles sum 17" in fr2.lines[0][1], fr2.lines[0][1][-70:])
+fr3, fd3 = FakeRun(), FakeD(fail=True)
+check("m1.peek_error_not_judged", K.m1_record(fr3, fd3, {"m1": {"addr": 0xC40D}}, "x", 0, n=8, spacing=0) is None and
+      len(fd3.reqs) == 1 and not any(f for f, _ in fr3.lines))
+fd4 = FakeD()
+check("m1.off_without_plan", K.m1_record(FakeRun(), fd4, {}, "x", 0) is None and not fd4.reqs)
+check("m1.signed", K.signed32(0xFFFFFFFF) == -1 and K.signed32(0x7FFFFFFF) == 0x7FFFFFFF and K.signed32(0x80000000) == -(1 << 31))
 # ---------------------------------------------------------------- part 4: builder guards
 d9 = os.path.join(here, "t3r9")
 rows, plan = (open(os.path.join(d9, f)).read() for f in ("rows.tsv", "async.tsv"))

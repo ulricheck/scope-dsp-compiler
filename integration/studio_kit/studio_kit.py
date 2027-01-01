@@ -820,6 +820,43 @@ def baseline(run, d):
     return st, d3
 
 
+M1_ADDR = 0xC40D  # the OS word _tcount (fork f13e583 docs/dsp_boot_analysis.md:553-560, :697; D-055)
+M1_LABEL = "M1 (record only, D-055; meaning HYP)"
+
+
+def signed32(w):
+    w &= 0xFFFFFFFF
+    return w - (1 << 32) if w & 0x80000000 else w
+
+
+def m1_record(run, d, ex, state, cycles, base=None, n=8, spacing=0.025):
+    """Round 9 M1 (D-055): read DSP 3's OS word _tcount (DM 0xC40D) n times, `spacing` seconds apart, with the same
+    `peek` the kit uses for every other word (a GetValue: the OS reads DM(a) and acks). Nothing is written. ret_sync
+    keeps _tcount = MIN(-TCOUNT0, _tcount), TCOUNT0 being timer 0, zeroed at each sample interrupt (pin notes
+    above); that it holds minus the longest chain time is HYP. Record only: never a failure, never changes RESULT.
+    Prints the raw words, their signed values, min/max, the change from `base` (the baseline's signed values) and
+    the modules' header syncCycles sum (pulsard's DSP 3 cycles) next to it. Returns the signed values (or None)."""
+    if not ex.get("m1"):
+        return None
+    run.event("m1_begin", state=state)
+    words = []
+    try:
+        for k in range(n):
+            if k:
+                time.sleep(spacing)
+            words.append(d.req(cmd="peek", dsp=DSP, addr=M1_ADDR, count=1)["words"][0]["value"] & 0xFFFFFFFF)
+    except DaemonError as e:
+        run.event("m1_end", state=state, error=str(e))
+        run.say("%s %s: peek of DM 0x%04x failed (%s); recorded, not judged" % (M1_LABEL, state, M1_ADDR, e))
+        return None
+    run.event("m1_end", state=state, words=words, cycles=cycles)
+    sv = [signed32(w) for w in words]
+    ch = "" if not base else "; change from baseline %+d to %+d" % (min(sv) - max(base), max(sv) - min(base))
+    run.say("%s %s: DM 0x%04x words %s, signed %s, min %d, max %d%s; header syncCycles sum %d" % (
+        M1_LABEL, state, M1_ADDR, ["%08x" % w for w in words], sv, min(sv), max(sv), ch, cycles))
+    return sv
+
+
 def alive(d):
     w1 = d.word(0, sym="wclk")
     time.sleep(0.2)
@@ -902,6 +939,7 @@ def cmd_t2(a):
     confirm(run, "copy %d kernel modules into %s and run them one at a time on DSP 3 (outputs to trace only)" % (
         len(kernels) + (1 if tear else 0), a.dsp_dir))
     install(run, a, kernels + ([tear["module"]] if tear else []))
+    m1base = m1_record(run, d, ex, "baseline, DSP 3 empty", base3["cycles"])
     for name in kernels:
         m, rows = ex["modules"][name], ex["t2"][name]
         nid, wired = None, []
@@ -911,6 +949,7 @@ def cmd_t2(a):
             s1 = d.dsp()
             if s1["cycles"] - base3["cycles"] != m["syncCycles"]:
                 run.say("%s: DSP3 cycles +%d, expected +%d" % (name, s1["cycles"] - base3["cycles"], m["syncCycles"]), fail=True)
+            m1_record(run, d, ex, "t3 after loading %s" % name, s1["cycles"], m1base)
             local = [d.req(cmd="peek", id=nid, pad="so", index=j)["words"][0]["addr"] for j in range(m["numSyncOut"])]
             if trace:
                 for j in range(m["numSyncOut"]):
@@ -1488,7 +1527,7 @@ def trace_words(rep):
     return data
 
 
-def async_module(run, d, a, ex, name, base3, base_ids, body):
+def async_module(run, d, a, ex, name, base3, base_ids, body, m1base=None):
     """Round 9: load one module on DSP 3, wire every output to the trace (outputs move to sync slots), run body(nid,
     slots, chans), then disconnect, unload and check DSP 3 is back at its baseline (Ctrl-C held as in t3). Returns
     whether DSP 3 is back at its baseline."""
@@ -1500,6 +1539,7 @@ def async_module(run, d, a, ex, name, base3, base_ids, body):
         s1 = d.dsp()
         if s1["cycles"] - base3["cycles"] != m["syncCycles"]:
             run.say("%s: DSP3 cycles +%d, expected +%d" % (name, s1["cycles"] - base3["cycles"], m["syncCycles"]), fail=True)
+        m1_record(run, d, ex, "async after loading %s" % name, s1["cycles"], m1base)
         local = [d.req(cmd="peek", id=nid, pad="so", index=j)["words"][0]["addr"] for j in range(m["numSyncOut"])]
         for j in range(m["numSyncOut"]):
             d.req(cmd="connect", src=nid, out=j, dst="trace", **{"in": j})
@@ -1609,6 +1649,7 @@ def cmd_async(a):
     confirm(run, "copy %d modules into %s and run them one at a time on DSP 3; the kit sets their async pads many "
                  "times while their outputs go to the trace only" % (len(names), a.dsp_dir))
     install(run, a, names)
+    m1base = m1_record(run, d, ex, "baseline, DSP 3 empty", base3["cycles"])
     B = p["batch"]
     traces = {}
 
@@ -1675,7 +1716,7 @@ def cmd_async(a):
                                     res["back"], res["skipped"]),
                     fail=bool(fails) or not ok0 or not ok1 or bool(res["uncovered"]))
             run.event("async_check", check=key, module=name, result=res, set_seconds=times)
-        return async_module(run, d, a, ex, name, base3, base_ids, body)
+        return async_module(run, d, a, ex, name, base3, base_ids, body, m1base)
 
     def c3():
         c = p["c3"]
@@ -1782,7 +1823,7 @@ def cmd_async(a):
                 run.say("c3 %s: %d MIDI messages set (%s); lost when paced: the pad or the kernel" % (
                     name, n_all, set_stats(times, gap_all)), fail=True)
             run.event("midi_check", set_seconds=times, lost=lost)
-        return async_module(run, d, a, ex, name, base3, base_ids, body)
+        return async_module(run, d, a, ex, name, base3, base_ids, body, m1base)
     try:
         for step in (lambda: c1("c1"), lambda: c1("c1f"), c3):
             if not step():
