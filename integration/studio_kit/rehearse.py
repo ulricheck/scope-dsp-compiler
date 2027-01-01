@@ -54,6 +54,8 @@ wrongmode = "--wrongmode" in sys.argv
 leak = "--leak" in sys.argv
 sigint = "--sigint" in sys.argv
 reorder = "--reorder" in sys.argv
+tear_async = "--tear-async" in sys.argv
+drop = "--drop" in sys.argv
 if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
     print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
     sys.exit(77)
@@ -116,12 +118,17 @@ if t3:
     env["MOCK_MODE1"], env["MOCK_TOLERANT"] = "000014fc", "1"
 xdsp = t3 and t3dir == "t3r7"
 r8 = t3 and t3dir == "t3r8"
-env["MOCK_DRIVER"] = "f13e583" if xdsp or r8 else "739a2a6"  # the kit's driver pin (build_kit.FORK_COMMIT)
-if xdsp or r8:
+r9 = t3 and t3dir == "t3r9"
+env["MOCK_DRIVER"] = "f13e583" if xdsp or r8 or r9 else "739a2a6"  # the kit's driver pin (build_kit.FORK_COMMIT)
+if xdsp or r8 or r9:
     env["MOCK_EXTRA"] = "UNK=100000"
 env["MOCK_LEAK"] = "1" if leak else "0"
 env["MOCK_REORDER"] = "1" if reorder else "0"
-env["MOCK_VSLOTS"] = "1" if r8 else "0"
+env["MOCK_VSLOTS"] = "1" if r8 or r9 else "0"
+env["MOCK_RING"] = "1" if r9 else "0"
+env["MOCK_TEAR_ASYNC"] = "1" if tear_async else "0"
+if drop:
+    env["MOCK_DROP"] = "5"
 if sigint:
     env["MOCK_SLOW"] = "0.3"
 mock = subprocess.Popen([sys.executable, "-B", os.path.join(here, "mock_pulsard.py"), root, t2b or t3 or probe, sock, dspdir,
@@ -142,11 +149,14 @@ try:
     if r8:
         steps = (("preflight", []), ("t0", []), ("t3", ["--settle", "0"]), ("rnd32", ["--settle", "0", "--window", "0"]),
                  ("cleanup", []), ("collect", []))
+    if r9:
+        steps = (("preflight", []), ("t0", []), ("t3", ["--settle", "0"]), ("async", ["--settle", "0"]),
+                 ("cleanup", []), ("collect", []))
     if sigint:
         steps = (("preflight", []), ("t0", []))
     for step, extra in steps:
         a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir]
-        if step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32"):
+        if step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async"):
             a += ["--tools", fork]
         if step == "collect":
             a = a[:4]
@@ -167,7 +177,7 @@ try:
                     buf += c.recv(65536)
             return next(d for d in _j.loads(buf)["dsps"] if d["dsp"] == 3)["modules"]
         trials = []
-        for step in ("t3", "rnd32"):
+        for step in ("t3", "async") if r9 else ("t3", "rnd32"):
             a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir, "--tools",
                  fork, "--settle", "0", "--window", "0"]
             t0_ = time.time()
@@ -250,6 +260,21 @@ if leak:
     print("leak control: t3 rc %d; rnd32 named the no-restore words on %d/%d (row, module) pairs, %d other failures, "
           "trace flagged %s" % (rc["t3"], len(named & need), len(need), len(other), bool(okt)))
     sys.exit(0 if ok else 1)
+if r9 and tear_async:
+    # every async set first shows one half-new word: each C1 output channel must report foreign (torn) words; C3's MIDI
+    # words differ only in their high half (a half mix is the old word), so C3 must still pass
+    torn = re.findall(r"^FAIL (c1f?) (\S+\.dsp): \d+ words per async pad .*?, (\d+) foreign", outs["async"], re.M)
+    okc3 = re.search(r"^c3 \S+: \d+ MIDI messages set .*none lost", outs["async"], re.M)
+    ok = rc["t3"] == 0 and rc["async"] != 0 and {t[0] for t in torn} == {"c1", "c1f"} and all(int(t[2]) > 0 for t in torn) \
+        and bool(okc3)
+    print("tear control: C1 checks with torn words %s, C3 still passes %s" % (torn, bool(okc3)))
+    sys.exit(0 if ok else 1)
+if r9 and drop:
+    # every 5th async set is answered but never written: C3's peeked count must show the lost messages
+    lost = re.findall(r"^FAIL c3 \S+ div \d+: after \d+ clock messages ticks", outs["async"], re.M)
+    ok = rc["async"] != 0 and len(lost) == 2
+    print("drop control: C3 phases with a wrong count %d of 2" % len(lost))
+    sys.exit(0 if ok else 1)
 if corrupt and t3:
     # every peeked output word has bit 0 flipped: each module with judged rows must fail t3, the tear and the
     # cross-DSP constant peeks must show it, and xdsp must not print its success line
@@ -258,6 +283,12 @@ if corrupt and t3:
     need = {m for m, rows in ex["t2"].items() if any(r["out"] is not None for r in rows)}
     bad = set(re.findall(r"^FAIL (\w+\.dsp)", outs["t3"], re.M))
     ok = rc["t3"] != 0 and need <= bad and rc["t0"] == 0
+    if r9:
+        # peeked words are corrupt (traces are not): the C1 before/after peeks and the C3 count peeks must fail
+        okr = rc["async"] != 0 and len(re.findall(r"^FAIL c1f? \S+: (?:before|after) the sets", outs["async"], re.M)) == 4 \
+            and len(re.findall(r"^FAIL c3 \S+ div \d+: after \d+ clock messages", outs["async"], re.M)) == 2
+        print("negative control async: every C1 and C3 peek failed: %s" % bool(okr))
+        ok = ok and bool(okr)
     if r8:
         # the mock corrupts peeked words only (not traces): every chain row must fail
         okr = rc["rnd32"] != 0 and re.search(r"^rnd32: 0/(\d+) chain rows equal", outs["rnd32"], re.M)
@@ -321,6 +352,17 @@ if t3:
             print("FAIL rehearsal: preflight did not check the (fake) running pulsard")
             sys.exit(1)
         print("rnd32: %s/%s chain rows, %s traced samples (mock)" % (m.group(1), m.group(2), mt.group(1)))
+    if r9:
+        m1 = re.findall(r"^(c1f?) (\S+\.dsp): (\d+) words per async pad in (\d+) batches .*?; (\d+) output samples traced "
+                        r"\((\d+) batches not covered whole\), 0 foreign \(torn\) words, 0 times", outs["async"], re.M)
+        m3 = re.search(r"^c3 \S+: (\d+) MIDI messages set .*none lost in the peeks and the traces", outs["async"], re.M)
+        if {x[0] for x in m1} != {"c1", "c1f"} or any(x[5] != "0" for x in m1) or not m3 or "RESULT PASS" not in outs["async"]:
+            print("FAIL async rehearsal: C1 (both modules, every batch covered, no torn word) and C3 must pass", m1)
+            sys.exit(1)
+        if "running driver: pulsard pid %d behind " % mock.pid not in outs["preflight"]:
+            print("FAIL rehearsal: preflight did not check the (fake) running pulsard")
+            sys.exit(1)
+        print("async: %s; c3 %s MIDI messages (mock)" % (["%s %s samples" % (x[0], x[4]) for x in m1], m3.group(1)))
     print("PASS rehearsal: preflight, t0, t3 (%d probe modules), cleanup, collect" % len(ex["t2"]))
     sys.exit(0)
 print("PASS rehearsal: %s (17 kernels), cleanup, collect" % ("preflight, t0, mode1, t2" if t2b else "preflight, t0, t1, t2"))

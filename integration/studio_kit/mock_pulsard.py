@@ -29,6 +29,13 @@ MOCK_VSLOTS=1 (round 8): the lab loader links every module on its own, so module
 get the same slot addresses. The mock then hands each output wired to `trace` its own slot of the DSP's block
 (lowest free even word from base + 4, freed on unload), reports that address, and maps a peek of it back to the
 module's own output word.
+Round 9 (async_in): an async_in pad (seg_desc type & 0xC000 == 0) gets a 1-word value, as the pin's set_in_pad gives
+it (fork f13e583 pulsar_modules.py:896-902); the word after it holds the value's complement, so an I7 read of it would
+show. MOCK_RING=1: every simulated sample of a traced output goes into a ring (at most 0x7000 samples, as pulsard's
+RECORD_MAX), `trace` with `since` returns the ring from there, and a `set` runs every loaded module one sample before
+the write and 3 after it (the DSP runs while the kit sets pads one after the other), so a trace sees the words the kit set. MOCK_TEAR_ASYNC=1 (negative
+control): a `set` that changes an async_in word first runs one sample with the low half new and the high half old.
+MOCK_DROP=N (negative control): every Nth `set` of an async_in pad is answered but not written (a lost message).
 Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
 """
 import json
@@ -55,6 +62,14 @@ state = {"dsps": [{"dsp": d, "modules": 0, "cycles": 0, "budget": 1020, "pm_free
          "nodes": {"trace": {"id": "trace", "kind": "trace"}}, "next": 1, "pm": 0x8200, "dm": 0xC520,
          "firstsync": RET, "valslot": 0xD800, "clock": 0, "xb": {}, "trace": {}, "vmap": {}}
 VSLOTS = os.environ.get("MOCK_VSLOTS") == "1"
+RING = os.environ.get("MOCK_RING") == "1"
+RECORD_MAX = 0x7000
+state["ring"], state["async_sets"] = [], 0
+
+
+def is_async(n, i):
+    t = n.get("ptypes", [])
+    return int(i) < len(t) and int(t[int(i)], 16) & 0xC000 == 0
 
 
 def vslot(n, j):
@@ -103,7 +118,9 @@ def run_samples(n, i7s=(0, 1), xb=None, mode1=None):
         if v is None:  # a cross-DSP input: the slot words as the last transfer brought them
             dm[slot], dm[slot + 1] = (xb or state["xb"]).get(slot, 0), (xb or state["xb"]).get(slot + 1, 0)
         else:
-            dm[slot], dm[slot + 1] = v, v
+            dm[slot], dm[slot + 1] = v, (v ^ 0xFFFFFFFF if is_async(n, i) else v)
+    for a, v in n.get("tornw", {}).items():  # MOCK_TEAR_ASYNC: this sample sees a half-new word
+        dm[a] = v
     for a, v in n.get("torn", {}).items():
         dm[a + 1] = v
     dm[NULL], dm[NULL + 1] = 0, 0
@@ -157,9 +174,14 @@ def simulate(count):
                 a = int(img["outputs"]["_out%d" % j], 16)
                 if BLOCK[0] <= a < BLOCK[1]:
                     nxt[a], nxt[a + 1] = dm.get(a, 0), dm.get(a + 1, 0)
+        row = {}
         for ch, (nid, out) in state["trace"].items():
             a = int(image(state["nodes"][nid])["outputs"]["_out%d" % out], 16)
             rec[ch].append(last[nid].get(a + i7, 0) & 0xFFFFFFFF)
+            row[ch] = rec[ch][-1]
+        if RING:
+            state["ring"].append((state["clock"], row))
+            del state["ring"][:-RECORD_MAX]
         state["xb"] = nxt
         state["clock"] += 1
     return rec, last
@@ -187,7 +209,7 @@ def handle(req):
         pm0 = state["pm"] + sum(m["pmw"] for m in modules() if m["dsp"] == d)
         n = {"id": nid, "kind": "module", "path": path, "dsp": d, "pm": pm0, "dm": state["dm"], "values": {},
              "pmw": f["sections"][0]["size"] // 6, "dmw": f["sections"][1]["size"] // 5, "cyc": f["syncCycles"],
-             "title": req.get("name")}
+             "title": req.get("name"), "ptypes": [p["type"] for p in f.get("pads", [])][:f.get("numIn", 0)]}
         state["nodes"][nid] = n
         x = d3[d]
         x["modules"] += 1
@@ -244,6 +266,10 @@ def handle(req):
         rec, _ = simulate(int(os.environ.get("MOCK_TRACE_SAMPLES", "96")))
         import base64
         import struct
+        if RING:  # the card's ring: every sample since `since` (at most RECORD_MAX)
+            rows = [r for c_, r in state["ring"] if c_ >= int(req["since"])]
+            start = state["clock"] - len(rows)
+            rec = {ch: [r.get(ch, 0) for r in rows] for ch in chans if ch in state["trace"]}
         return {"from": start, "to": state["clock"], "data": [
             base64.b64encode(struct.pack("<%dI" % len(rec[ch]), *rec[ch])).decode() if ch in rec else None for ch in chans]}
     if c == "set":
@@ -254,7 +280,21 @@ def handle(req):
             slot = state["valslot"]
             state["valslot"] += 2
         old = n["values"].get(str(i), (None, None))[1]
+        if RING and state["trace"]:
+            simulate(1)  # the request takes time: the DSP runs a sample with the word as it was
+        if is_async(n, i) and os.environ.get("MOCK_DROP"):
+            state["async_sets"] += 1
+            if state["async_sets"] % int(os.environ["MOCK_DROP"]) == 0 and old is not None:
+                return {}  # answered, never written (negative control)
         n["values"][str(i)] = (slot, int(req["value"]) & 0xFFFFFFFF)
+        new = n["values"][str(i)][1]
+        if RING and state["trace"]:
+            if os.environ.get("MOCK_TEAR_ASYNC") == "1" and is_async(n, i) and old is not None and old != new:
+                n["tornw"] = {slot: (new & 0xFFFF) | (old & 0xFFFF0000)}
+                simulate(1)
+                n.pop("tornw")
+            simulate(3)
+            return {}
         if os.environ.get("MOCK_TEAR") == "1" and old is not None and old != n["values"][str(i)][1]:
             n["torn"] = {slot: old}
             try:

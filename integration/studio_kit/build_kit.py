@@ -44,6 +44,8 @@ CONTRACT16 = set()  # T3 modules assembled with lab-asm --contract 16 (D-052: BT
 CONTRACT17 = set()  # T3 modules assembled with lab-asm --contract 17 (D-053: sharc-kc's per-module RND32 sequence)
 MODEL = {}  # round 8 (D-053): module -> (t3r8_model kernel, rnd32 of its expected words, control?)
 CHAINONLY = set()  # round 8: modules loaded only by the rnd32 chain step (no T3 rows)
+ASYNCONLY = set()  # round 9: modules loaded only by the async step (no T3 rows)
+R9MODEL = {}  # round 9: module -> t3r9_model kernel
 STEADY = set()  # T3 modules judged on steady-state outputs, the same from every start state (D-052, steady_rows)
 XDSP = {}  # T3 cross-DSP modules (D-052): name -> DSP; run by the kit's xdsp step, not by t3
 TEAR = set()  # T3 set-tear probe (D-052): recorded by the t3 step after the rows, never judged
@@ -53,9 +55,10 @@ ASTAT = {}  # T3 modules: indices of outputs that store ASTAT (studio_kit.halves
 # builder checks the rows and stops with status 3 before writing any kit.
 OVERRIDE_ROWS, OVERRIDE_MODEL = os.environ.get("LAB_KIT_TEST_ROWS"), os.environ.get("LAB_KIT_TEST_MODEL_DIR")
 OVERRIDE_MODULES = os.environ.get("LAB_KIT_TEST_MODULES")
+OVERRIDE_ASYNC = os.environ.get("LAB_KIT_TEST_ASYNC")  # round 9: another t3r9/async.tsv (t3r9_guards.py)
 if OVERRIDE_MODEL:  # load them now under their module names, so every later `import t3r6_model` gets this copy
     import importlib.util
-    for _m in ("t3r6_model", "t3r7_model", "t3r8_model"):
+    for _m in ("t3r6_model", "t3r7_model", "t3r8_model", "t3r9_model"):
         if os.path.exists(os.path.join(OVERRIDE_MODEL, _m + ".py")):
             _spec = importlib.util.spec_from_file_location(_m, os.path.join(OVERRIDE_MODEL, _m + ".py"))
             sys.modules[_m] = importlib.util.module_from_spec(_spec)
@@ -68,11 +71,15 @@ T3DIR = (sys.argv[9] if len(sys.argv) > 9 else "t3") if T3 else None  # integrat
 V11PROBE = Path(sys.argv[8]) if (T2B or T3) else None
 # Round 7 (D-052) judges on lab::v16: argv[8] is then integration_v16probe, run with sz unknown at entry (UNK bit 20),
 # so a module that reads SZ before its own BTST stops (unsupported_state) instead of reading a guessed flag.
-V16 = T3 and T3DIR in ("t3r7", "t3r8")
+LATE = ("t3r7", "t3r8", "t3r9")  # rounds on the f13e583 pin with the running-driver check (D-052, D-053, round 9)
+V16 = T3 and T3DIR in LATE
 # Round 8 (D-053) judges on lab::v17 (argv[8] = integration_v17probe, sz unknown at entry as in round 7): MODE1 forms,
 # the settling rule, and MODE1 and SET reported after every sample.
 R8 = T3 and T3DIR == "t3r8"
-JUDGE = "lab::v17" if R8 else "lab::v16" if V16 else "lab::v11"
+# Round 9 (async_in, module/ASYNC-PADS.md phase 1, owner 2027-01-01): lab::v17 as in round 8; static rows against
+# t3r9_model, and the async step plan (C1 whole words, C3 no lost MIDI message) on DSP 3 only.
+R9 = T3 and T3DIR == "t3r9"
+JUDGE = "lab::v17" if (R8 or R9) else "lab::v16" if V16 else "lab::v11"
 MODE1_CARD = 0x000014FC  # lab::v11::mode1_pulsar2 (D-034, OBS T2b)
 sys.path.insert(0, str(root / "integration"))
 from g3v10 import Probe  # noqa: E402
@@ -86,12 +93,12 @@ ROWS_PER = 8
 # Driver pin per kit. Round 7 (D-052, owner decision 2026-12-31): f13e583, set writes both halves at once, sync blocks
 # 0x40 apart. Rounds <= 6 and the T2/T2b kits rebuild as recorded: 739a2a6 (T2b preflight, 2026-12-28; 6a1f116 under
 # D-032), with FORK_TOOLS from that checkout and the lab loader's 739a2a6 slot model (link_image.py --driver).
-FORK_COMMIT = "f13e583" if T3DIR in ("t3r7", "t3r8") else "739a2a6"
+FORK_COMMIT = "f13e583" if T3DIR in LATE else "739a2a6"
 DRIVER = FORK_COMMIT
 PIN_FILES = ("pulsar_modules.py", "sc_decode.py", "pulsar_boards.py", "pulsard.py", "pulsarctl.py", "sharc_dis.py")
 # Round 7 also pins the files pulsard imports for `set` (pulsar_loader.py: set_both, the fix) and pulsar_delay.py, and
 # its preflight checks the running pulsard's own tools directory against the pin (expected.json "driver_check").
-if T3DIR in ("t3r7", "t3r8"):  # round 8 keeps the round 7 pin and checks (D-053)
+if T3DIR in LATE:  # rounds 8 and 9 keep the round 7 pin and checks (D-053)
     PIN_FILES += ("pulsar_loader.py", "pulsar_delay.py")
 py = sys.executable
 
@@ -640,6 +647,225 @@ def chain_plan(ex, mr):
                        "%08x and nothing settling after every module; outputs = T3 rows = t3r8_model" % (JUDGE, MODE1_CARD)}
 
 
+def r9_table(name):
+    """t3r9/<name>.tsv lines, split at tabs (comments and blank lines dropped)."""
+    p = root / "integration/studio_kit" / T3DIR / name
+    if name == "rows.tsv" and OVERRIDE_ROWS:
+        p = Path(OVERRIDE_ROWS)
+    if name == "async.tsv" and OVERRIDE_ASYNC:
+        p = Path(OVERRIDE_ASYNC)
+    return [l.split("\t") for l in p.read_text().splitlines() if l.strip() and not l.startswith("#")]
+
+
+def r9_words(txt):
+    return {a: int(b, 16) for a, b in (x.split("=") for x in txt.split(","))}
+
+
+def r9_v17(mr, dsp, names, ins, apads, starts=1, tag=""):
+    """The packaged module on lab::v17 at the card's MODE1, from its own private words and from `starts` - 1 seeded
+    random private states, three 2-sample steps each; async_in pads get a 1-word value (v11run async_pads). The
+    outputs must be the same from every start, equal in both halves, and MODE1 0x000014FC with nothing settling after
+    every sample. Returns the output words."""
+    priv = mr.priv(str(dsp), len(names))
+    nwords = int(mr.image(str(dsp), len(names)).get("private", {}).get("words", 0)) if priv is not None else 0
+    rng = random.Random("t3r9:%s:%s" % (dsp.name, tag))
+    seen = set()
+    for mem in [None] + [{priv + j: rng.getrandbits(32) for j in range(nwords)} for _ in range(starts - 1 if nwords else 0)]:
+        for _ in range(3):
+            st, o, mem = mr.step(str(dsp), [ins[n] for n in names], MODE1_CARD, mem, async_pads=apads)
+            if st != "ok":
+                raise SystemExit("r9 %s %s: %s %s" % (dsp.name, tag, JUDGE, st))
+            if mr.seen != [(MODE1_CARD, 0)] * 2:
+                raise SystemExit("r9 %s %s: MODE1/SET after the samples %s, want 0x%08x and 0" % (dsp.name, tag, mr.seen,
+                                                                                               MODE1_CARD))
+        if any(h[0] != h[1] for h in o):
+            raise SystemExit("r9 %s %s: the two halves differ %s" % (dsp.name, tag, o))
+        seen.add(tuple(h[0] for h in o))
+    if len(seen) != 1:
+        raise SystemExit("r9 %s %s: the outputs depend on the start state (%d outcomes)" % (dsp.name, tag, len(seen)))
+    return list(seen.pop())
+
+
+def r9_mode1_words(k, obj):
+    """A --contract 17 float module (asyncgain) must hold sharc-kc's MODE1 sequence; kasync and midiclk none."""
+    has = {n: any(w.startswith(v) for w in obj["words"]) for n, v in MODE1_WORDS.items()}
+    flt = R9MODEL.get(k) == "asyncgain"
+    if flt and not all(has.values()):
+        raise SystemExit("r9 %s: a --contract 17 float module without the MODE1 sequence %s" % (k, has))
+    if not flt and any(has.values()):
+        raise SystemExit("r9 %s: MODE1 words in a module without float arithmetic %s" % (k, has))
+
+
+def r9_rows(k, dsp, pads, outs, mr, obj):
+    """Round 9 t3 rows (async_in). Every row is judged; its expected words come from two independent sources that
+    must agree: t3r9_model (from the source) and the packaged module on lab::v17 with 1-word async cells."""
+    import t3r9_model
+    r9_mode1_words(k, obj)
+    kern = R9MODEL[k]
+    names = [p["slot"] for p in pads]
+    onames = [v["slot"] for _, v in outs]
+    apads = tuple(i for i, p in enumerate(pads) if p["kind"] == "async_in")
+    if not apads:
+        raise SystemExit("r9 %s: no async_in pad" % k)
+    rows = []
+    for m, tag, txt, lab in r9_table("rows.tsv"):
+        if m != k:
+            continue
+        ins = r9_words(txt)
+        if sorted(ins) != sorted(names):
+            raise SystemExit("r9 %s %s: pads %s, module has %s" % (k, tag, sorted(ins), names))
+        try:
+            want = t3r9_model.expect(kern, ins)
+        except t3r9_model.Domain as e:
+            raise SystemExit("r9 %s %s: outside the model's domain: %s" % (k, tag, e))
+        if sorted(want) != sorted(onames):
+            raise SystemExit("r9 %s %s: model outputs %s, module %s" % (k, tag, sorted(want), onames))
+        got = r9_v17(mr, dsp, names, ins, apads, starts=17, tag=tag)
+        if got != [want[n] for n in onames]:
+            raise SystemExit("r9 %s %s: %s %s, model %s" % (k, tag, JUDGE, ["%08x" % w for w in got],
+                             ["%08x" % want[n] for n in onames]))
+        rows.append((tag, {n: "%08x" % ins[n] for n in names}, {n: "%08x" % want[n] for n in onames},
+                     "%s; %s at MODE1 %08x (1-word async cells) = t3r9_model" % (lab, JUDGE, MODE1_CARD)))
+    if not rows:
+        raise SystemExit("r9 %s: no rows" % k)
+    return rows
+
+
+def pin_value_ops(dsp, pads, work):
+    """The pin's own set_in_pad for every pad (module/loader/link_image.py --loader both, the fork at FORK_COMMIT run
+    by the module lane's harness under -I; the lab's re-implementation must give the same image): a sync pad gets a
+    2-word cell written by one `both`, an async_in pad a 1-word cell written by one `set` (fork f13e583
+    pulsar_modules.py:888-902). Returns [[op, cell], ...] in pad order."""
+    if str(fork_tools) == "-":
+        return None
+    work.mkdir(parents=True, exist_ok=True)
+    a = [py, "-I", "-B", root / "module/loader/link_image.py", dsp, "--dsp", "3", "--loader", "both",
+         "--sndpulsar", fork_tools.parent, "--pin", FORK_COMMIT, "--work", work]
+    for i in range(len(pads)):
+        a += ["--value", "input%d=0x%x" % (i, 0x1000 + i)]
+    img = json.loads(sh(*a))
+    ops = img["value_ops"]
+    kinds = ["set" if p["kind"] == "async_in" else "both" for p in pads]
+    if [o[0] for o in ops] != kinds or [int(o[2], 16) for o in ops] != [0x1000 + i for i in range(len(pads))]:
+        raise SystemExit("%s: the pin's set_in_pad gives %s, want one %s per pad" % (dsp.name, ops, kinds))
+    return [[o[0], o[1]] for o in ops]
+
+
+def r9_async_plan(ex, mr, work):
+    """The async step (README_T3R9.md): C1 and C1f trace a module's outputs while the host sets its async_in pads
+    many times (kasync: every output is an async word or x + it; asyncgain: oa, ob from the async g), C3 counts MIDI
+    messages through midiclk. Every expected word is checked on lab::v17 (the packaged module, 1-word async cells) and
+    equals t3r9_model; every consecutive pair of set words is proven tear-safe (t3r9_model.tear_safe)."""
+    import t3r9_model as M
+    tab = r9_table("async.tsv")
+    plan = {"batch": 16, "checked": "%s at MODE1 %08x, 1-word async cells = t3r9_model" % (JUDGE, MODE1_CARD)}
+
+    def mod(name):
+        m = ex["modules"][name + ".dsp"]
+        return m, KIT / "modules" / (name + ".dsp")
+    # C1: kasync
+    (c1,) = [r for r in tab if r[0] == "c1"]
+    m, dsp = mod(c1[1])
+    fixed = r9_words(c1[2])
+    seq = [r9_words(r[3]) for r in tab if r[0] == "c1seq"]
+    if [int(r[2]) for r in tab if r[0] == "c1seq"] != list(range(len(seq))):
+        raise SystemExit("c1: steps out of order")
+    apads = tuple(i for i, k in enumerate(m["pad_kinds"]) if k == "async_in")
+    aslots = [m["pads"][i] for i in apads]
+    want = []
+    for k, s in enumerate(seq):
+        ins = dict(fixed, **s)
+        w = M.expect("kasync", ins)
+        got = r9_v17(mr, dsp, m["pads"], ins, apads, tag="c1:%d" % k)
+        if got != [w[n] for n in m["outputs"]]:
+            raise SystemExit("c1 %d: %s %s, model %s" % (k, JUDGE, got, w))
+        want.append(got)
+    for j, n in enumerate(m["outputs"]):
+        col = [w[j] for w in want]
+        if len(set(col)) != len(col):
+            raise SystemExit("c1: output %s repeats a word" % n)
+    for p in aslots:
+        col = [s[p] for s in seq]
+        same = [k for k in range(1, len(col)) if any(((col[k] ^ col[k - 1]) >> (8 * b)) & 0xFF == 0 for b in range(4))]
+        if same:
+            raise SystemExit("c1 pad %s: steps %s do not differ from the word before in every byte" % (p, same[:4]))
+        probs = M.tear_safe(col, lambda v, p=p: [M.expect("kasync", dict(fixed, **dict(seq[0], **{p: v})))[n]
+                                                 for n in m["outputs"] if (n == "y" and p == "a") or
+                                                 (n == "mo" and p == "m") or (n == "go" and p == "g")])
+        if probs:
+            raise SystemExit("c1 pad %s: not tear-safe: %s" % (p, probs[:3]))
+    plan["c1"] = {"module": c1[1] + ".dsp", "fixed": [[m["pads"].index(p), v] for p, v in fixed.items()],
+                  "async": [m["pads"].index(p) for p in aslots],
+                  "seq": [[s[p] for p in aslots] for s in seq], "want": want}
+    # C1f: asyncgain
+    (c1f,) = [r for r in tab if r[0] == "c1f"]
+    m, dsp = mod(c1f[1])
+    fixed = r9_words(c1f[2])
+    gs = [r9_words(r[3])["g"] for r in tab if r[0] == "c1fseq"]
+    apads = tuple(i for i, k in enumerate(m["pad_kinds"]) if k == "async_in")
+    if [m["pads"][i] for i in apads] != ["g"]:
+        raise SystemExit("c1f: the async pad must be g, got %s" % [m["pads"][i] for i in apads])
+
+    def outs(v):
+        o = M.expect("asyncgain", dict(fixed, g=v))
+        return [o[n] for n in m["outputs"]]
+    want = []
+    for k, g in enumerate(gs):
+        ins = dict(fixed, g=g)
+        got = r9_v17(mr, dsp, m["pads"], ins, apads, tag="c1f:%d" % k)
+        if got != outs(g):
+            raise SystemExit("c1f %d: %s %s, model %s" % (k, JUDGE, got, outs(g)))
+        want.append(got)
+    for j in range(len(m["outputs"])):
+        if len(set(w[j] for w in want)) != len(want):
+            raise SystemExit("c1f: output %d repeats a word" % j)
+    same = [k for k in range(1, len(gs)) if not (gs[k] ^ gs[k - 1]) & 0xFFFF or not (gs[k] ^ gs[k - 1]) >> 16]
+    if same:
+        raise SystemExit("c1f: steps %s do not differ from the word before in both halves" % same[:4])
+    probs = M.tear_safe(gs, outs)
+    if probs:
+        raise SystemExit("c1f: not tear-safe: %s" % probs[:3])
+    plan["c1f"] = {"module": c1f[1] + ".dsp", "fixed": [[m["pads"].index(p), v] for p, v in fixed.items()],
+                   "async": [m["pads"].index("g")], "seq": [[g] for g in gs], "want": want}
+    # C3: midiclk. The host's words: a start message, then n clock messages; every message toggles bit 31.
+    (c3,) = [r for r in tab if r[0] == "c3"]
+    m, dsp = mod(c3[1])
+    if m["pads"] != ["midi", "div"] or m["outputs"] != ["pulse", "ticks"] or m["pad_kinds"] != ["async_in", "async_in"]:
+        raise SystemExit("c3: midiclk pads/outputs %s %s %s" % (m["pads"], m["outputs"], m["pad_kinds"]))
+    cfg = {a: int(b, 0) for a, b in (x.split("=") for x in c3[2].split(","))}  # decimal counts, 0x for hex
+    phases = [{"div": cfg["div_a"], "n": cfg["na"]}, {"div": cfg["div_b"], "n": cfg["nb"]}]
+    # lab::v17 and the model over the whole host sequence, each word held for two samples (I7 0, 1), state carried
+    st, mem, cur, midi = {"last": 0, "count": 0}, None, 0, 0
+    img = mr.image(str(dsp), 2)
+    oaddr = [int(img["outputs"]["_out%d" % j], 16) for j in range(2)]
+    for ph in phases:
+        msgs = [M.START] + [M.CLOCK] * ph["n"]
+        pulses = 0
+        for t, status in enumerate(msgs):
+            cur = (cur ^ M.BIT31) & M.BIT31
+            midi = cur | status
+            for i7 in (0, 1):
+                s2, mem_ = mr.step(str(dsp), [midi, ph["div"]], MODE1_CARD, mem, i7s=(i7,), async_pads=(0, 1))[0::2]
+                if s2 != "ok" or mr.seen != [(MODE1_CARD, 0)]:
+                    raise SystemExit("c3: %s %s, MODE1/SET %s" % (JUDGE, s2, mr.seen))
+                mem = mem_
+                st, p, tk = M.midiclk_sample(st, midi, ph["div"])
+                got = [mem.get(oaddr[0] + i7, 0), mem.get(oaddr[1] + i7, 0)]
+                if got != [p, tk]:
+                    raise SystemExit("c3 div %x message %d sample %d: %s %s, model %s" % (
+                        ph["div"], t, i7, JUDGE, ["%08x" % x for x in got], ["%08x" % p, "%08x" % tk]))
+                pulses += p != 0
+        ph["ticks_end"] = st["count"]
+        ph["pulses"] = pulses
+        ph["ticks_after_start"] = 0
+    if phases[0]["ticks_end"] != phases[0]["n"] or phases[0]["pulses"] or \
+            phases[1]["pulses"] != phases[1]["n"] // phases[1]["div"] or phases[1]["ticks_end"] != phases[1]["n"] % phases[1]["div"]:
+        raise SystemExit("c3: unexpected phase results %s" % phases)
+    plan["c3"] = {"module": c3[1] + ".dsp", "midi_pad": 0, "div_pad": 1, "pulse_word": M.F32_ONE, "phases": phases,
+                  "clock": M.CLOCK, "start": M.START}
+    return plan
+
+
 def main():
     check_fork_commit()
     if KIT.exists():
@@ -648,7 +874,7 @@ def main():
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
     mt = modules_tsv()
-    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049", "t3r7": "D-052", "t3r8": "D-053"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
+    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049", "t3r7": "D-052", "t3r8": "D-053", "t3r9": "ASYNC-PADS phase 1 (owner 2027-01-01)"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
           "fork_pin": ({"commit": "unpinned (offline replay only)", "files": {}} if str(fork_tools) == "-" else
                        {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}})}
@@ -706,10 +932,14 @@ def main():
         TEAR.update(l[0] for l in lines if "tear" in l[1:])
         CONTRACT17.update(l[0] for l in lines if "contract17" in l[1:])
         CHAINONLY.update(l[0] for l in lines if "chainonly" in l[1:])
-        MODEL.update({l[0]: (t[6:], next(int(u[6:]) for u in l[1:] if u.startswith("rnd32=")), "control" in l[1:])
-                      for l in lines for t in l[1:] if t.startswith("model=")})
-        if (CONTRACT17 or MODEL or CHAINONLY) and not R8:
-            raise SystemExit("contract17 / model / chainonly modules belong in a lab::v17 round (t3r8)")
+        if R9:
+            R9MODEL.update({l[0]: t[6:] for l in lines for t in l[1:] if t.startswith("model=")})
+            ASYNCONLY.update(l[0] for l in lines if "asynconly" in l[1:])
+        else:
+            MODEL.update({l[0]: (t[6:], next(int(u[6:]) for u in l[1:] if u.startswith("rnd32=")), "control" in l[1:])
+                          for l in lines for t in l[1:] if t.startswith("model=")})
+        if (MODEL or CHAINONLY) and not R8 or CONTRACT17 and not (R8 or R9) or (R9MODEL or ASYNCONLY) and not R9:
+            raise SystemExit("contract17 / model / chainonly modules belong in a lab::v17 round (t3r8, t3r9 for contract17 and asynconly)")
         ASTAT.update({l[0]: [int(j) for j in t[6:].split(",")] for l in lines for t in l[1:] if t.startswith("astat=")})
         if (CONTRACT16 or XDSP) and not V16:
             raise SystemExit("contract16 / xdsp modules belong in a lab::v16 round (t3r7)")
@@ -744,8 +974,10 @@ def main():
         slots = abi(root / abip)
         pads = sorted(facts["layout"]["inputs"].values(), key=lambda v: v["pad"])
         outs = sorted(facts["layout"]["outputs"].items(), key=lambda x: int(x[0][4:]))
-        if T3 and (k in XDSP or k in TEAR or k in CHAINONLY):
+        if T3 and (k in XDSP or k in TEAR or k in CHAINONLY or k in ASYNCONLY):
             rows = None
+        elif R9:
+            rows = r9_rows(k, KIT / "modules" / name, pads, outs, mr, obj)
         elif R8:
             rows = r8_rows(k, KIT / "modules" / name, pads, outs, mr, obj)
         elif T3 and k in STEADY:
@@ -768,11 +1000,15 @@ def main():
             ex["t2"][name] = [{"tag": t, "in": [int(ins[p["slot"]], 16) for p in pads],
                                "out": None if o is None else [int(o[v["slot"]], 16) for _, v in outs], "source": srcn}
                               for t, ins, o, srcn in rows]
+        if R9:
+            ex.setdefault("value_ops", {})[name] = pin_value_ops(KIT / "modules" / name, pads, work / f"{k}.pin")
         ex["modules"][name] = {"sha256": sha(KIT / "modules" / name), "kernel": k, "numIn": len(pads), "numSyncOut": len(outs),
                                "syncCycles": facts["syncCycles"], "pm_words": len(obj["words"]),
                                "dm_words": facts["sections"]["seg_mod"]["words"],
                                "exit_sites": [r["word"] for r in obj["relocs"] if r["symbol"] == "ret_sync"],
                                "title": f"Lab {k}", "pads": [p["slot"] for p in pads], "outputs": [v["slot"] for _, v in outs]}
+        if R9:
+            ex["modules"][name]["pad_kinds"] = [p["kind"] for p in pads]
         if T3 and k in ASTAT:
             ex["modules"][name]["astat_outputs"] = ASTAT[k]
         if T3 and k in XDSP:
@@ -783,9 +1019,11 @@ def main():
         ex["tear"] = tear_plan(ex, mr)
     if R8:
         ex["chain"] = chain_plan(ex, mr)
-    if T3DIR in ("t3r7", "t3r8") and str(fork_tools) != "-":
+    if R9:
+        ex["async"] = r9_async_plan(ex, mr, work)
+    if T3DIR in LATE and str(fork_tools) != "-":
         ex["driver_check"] = "running"  # studio_kit.py: the running pulsard's tools must equal the pin (D-052, B1)
-    if OVERRIDE_ROWS or OVERRIDE_MODEL or OVERRIDE_MODULES:
+    if OVERRIDE_ROWS or OVERRIDE_MODEL or OVERRIDE_MODULES or OVERRIDE_ASYNC:
         print("test override (LAB_KIT_TEST_*): rows checked, %d rows; no kit written" % sum(len(r) for r in ex["t2"].values()))
         sys.exit(3)
     (KIT / "expected.json").write_text(json.dumps(ex, indent=1, sort_keys=True) + "\n")

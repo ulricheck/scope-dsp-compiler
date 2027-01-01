@@ -1,0 +1,3 @@
+r9_kasync model=kasync src=module/kernels/kmod/kasync.s abi=module/kernels/kmod/kasync.abi
+r9_asyncgain contract17 model=asyncgain src=experimental/llvm-sharc/expected/v17/module/asyncgain.s17 abi=experimental/llvm-sharc/async/asyncgain.abi
+r9_midiclk contract17 asynconly src=experimental/llvm-sharc/expected/v17/module/midiclk.s17 abi=experimental/llvm-sharc/async/midiclk.abi

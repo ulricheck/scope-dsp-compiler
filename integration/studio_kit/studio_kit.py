@@ -12,12 +12,13 @@ process and, for the word comparison, imports it from the tools directory the op
   python3 studio_kit.py mode1     --tools DIR [--dsp-dir DIR]     T2b kits only: MODE1 read-back module on DSP 3
   python3 studio_kit.py xdsp      --tools DIR [--dsp-dir DIR]     kits with a cross-DSP plan only (D-052): DSP 3 -> DSP 4
   python3 studio_kit.py rnd32     --tools DIR [--dsp-dir DIR]     kits with a MODE1 chain only (D-053): modules in order on DSP 3
+  python3 studio_kit.py async     --tools DIR [--dsp-dir DIR]     kits with an async plan only (round 9): async_in pads on DSP 3
   python3 studio_kit.py cleanup   [--dsp-dir DIR]                 remove the kit's .dsp copies from the DSP dir
   python3 studio_kit.py restore                                   load_project of the saved baseline
   python3 studio_kit.py collect                                   results/ -> one tarball to bring back
 
 Every step writes into results/<step>-<time>/ (log.jsonl of every request and reply, summary.txt).
-t1, t2, mode1, rnd32, cleanup and restore ask for the confirmation phrase "sharc-lab-verification01 DSP3"; xdsp asks for
+t1, t2, mode1, rnd32, async, cleanup and restore ask for the confirmation phrase "sharc-lab-verification01 DSP3"; xdsp asks for
 "sharc-lab-verification01 DSP3 DSP4".
 See README.md for the procedure, the abort criteria and the restore procedure.
 """
@@ -1383,6 +1384,309 @@ def cmd_rnd32(a):
     return run.close()
 
 
+def async_walk_judge(data, seq, start, end, covered):
+    """Round 9 C1: one traced output channel while the host set an async_in pad, against `seq`, the expected output
+    word for each set word in the order they were set (all distinct; a byte or half mix of two consecutive set words
+    never gives one of them, t3r9_model.tear_safe). The batch set seq[start + 1 .. end]; before it the module showed
+    seq[start]. Every sample must be a word of seq (otherwise a torn or foreign word), the index must never go back
+    (new, old, new), the first sample must not be older than seq[start] (and must be it when the trace covers the
+    whole batch), and the last sample must be seq[end] (the last set word, whole). Skipped words (a set word no sample
+    showed) are recorded, not judged. Returns (failures, facts)."""
+    idx = {w: k for k, w in enumerate(seq)}
+    fails, facts = [], {"samples": len(data), "foreign": 0, "back": 0, "skipped": 0, "first": None, "last": None,
+                        "foreign_words": []}
+    if len(data) < 2:
+        return ["trace too short (%d samples)" % len(data)], facts
+    prev = None
+    for t, w in enumerate(data):
+        k = idx.get(w)
+        if k is None:
+            facts["foreign"] += 1
+            if len(facts["foreign_words"]) < 4:
+                facts["foreign_words"].append([t, "%08x" % w])
+            continue
+        if facts["first"] is None:
+            facts["first"] = k
+        if prev is not None:
+            if k < prev:
+                facts["back"] += 1
+            elif k > prev + 1:
+                facts["skipped"] += k - prev - 1
+        prev = k
+    facts["last"] = prev
+    if facts["foreign"]:
+        fails.append("%d samples are no word the host set (torn or foreign), first %s" % (
+            facts["foreign"], facts["foreign_words"]))
+    if facts["back"]:
+        fails.append("%d times an older word came back (new, old, new)" % facts["back"])
+    if facts["first"] is not None and (facts["first"] < start or covered and facts["first"] != start):
+        fails.append("first sample shows set word %d, expected %d" % (facts["first"], start))
+    if prev != end:
+        fails.append("last sample shows set word %s, expected the last one set (%d)" % (prev, end))
+    return fails, facts
+
+
+def midi_ticks(t, div):
+    """midiclk's count after one more clock message (t3r9_model.midiclk_sample)."""
+    t += 1
+    return 0 if t >= div or div <= 1 else t
+
+
+def midi_trace_judge(ticks, pulse, div, t0, n, t1, pulse_word, covered):
+    """Round 9 C3: midiclk's traced ticks and pulse while the host sent n clock messages (the count t0 before, t1 after
+    them). Every change of ticks must be one clock step (midi_ticks), a pulse (pulse_word) must come exactly in the
+    sample where the count wraps to 0 and nowhere else (so it lasts one sample), pulse is 0 otherwise. When the trace
+    covers the whole batch, it must start at t0, show n steps and end at t1; otherwise at most n steps, ending at t1.
+    Returns (failures, facts)."""
+    fails, facts = [], {"samples": len(ticks), "steps": 0, "pulses": 0, "bad_steps": 0, "bad_pulses": 0}
+    if len(ticks) < 2 or len(pulse) != len(ticks):
+        return ["trace too short or channels of different length (%d, %d)" % (len(ticks), len(pulse))], facts
+    for t in range(len(ticks)):
+        p = pulse[t]
+        step = t > 0 and ticks[t] != ticks[t - 1]
+        if step:
+            facts["steps"] += 1
+            if ticks[t] != midi_ticks(ticks[t - 1], div):
+                facts["bad_steps"] += 1
+        wrap = step and ticks[t] == 0 and ticks[t] == midi_ticks(ticks[t - 1], div)
+        if p not in (0, pulse_word) or (p == pulse_word) != wrap:
+            facts["bad_pulses"] += 1
+        facts["pulses"] += p == pulse_word
+    if facts["bad_steps"]:
+        fails.append("%d changes of ticks are not one clock message" % facts["bad_steps"])
+    if facts["bad_pulses"]:
+        fails.append("%d samples with a pulse where the count does not wrap, or no pulse where it does" % facts["bad_pulses"])
+    if covered and (ticks[0] != t0 or facts["steps"] != n):
+        fails.append("the trace covers the batch but starts at %d (want %d) with %d steps (want %d)" % (
+            ticks[0], t0, facts["steps"], n))
+    if facts["steps"] > n:
+        fails.append("%d steps for %d messages" % (facts["steps"], n))
+    if ticks[-1] != t1:
+        fails.append("ticks end at %d, want %d" % (ticks[-1], t1))
+    return fails, facts
+
+
+def trace_words(rep):
+    import base64
+    data = []
+    for raw in rep["data"]:
+        b = base64.b64decode(raw) if raw else b""
+        data.append(list(struct.unpack("<%dI" % (len(b) // 4), b)))
+    return data
+
+
+def async_module(run, d, a, ex, name, base3, base_ids, body):
+    """Round 9: load one module on DSP 3, wire every output to the trace (outputs move to sync slots), run body(nid,
+    slots, chans), then disconnect, unload and check DSP 3 is back at its baseline (Ctrl-C held as in t3). Returns
+    whether DSP 3 is back at its baseline."""
+    m = ex["modules"][name]
+    nid, wired = None, []
+    try:
+        with HoldSigint():
+            nid = d.req(cmd="load", file=name, dsp=DSP, name=m["title"])["id"]
+        s1 = d.dsp()
+        if s1["cycles"] - base3["cycles"] != m["syncCycles"]:
+            run.say("%s: DSP3 cycles +%d, expected +%d" % (name, s1["cycles"] - base3["cycles"], m["syncCycles"]), fail=True)
+        local = [d.req(cmd="peek", id=nid, pad="so", index=j)["words"][0]["addr"] for j in range(m["numSyncOut"])]
+        for j in range(m["numSyncOut"]):
+            d.req(cmd="connect", src=nid, out=j, dst="trace", **{"in": j})
+            wired.append(j)
+        slots = [d.req(cmd="peek", id=nid, pad="so", index=j)["words"][0]["addr"] for j in range(m["numSyncOut"])]
+        if any(sl == lo or sl % 2 for sl, lo in zip(slots, local)) or len(set(slots)) != len(slots):
+            run.say("%s: outputs not moved to sync slots (local %s, after connect %s): not judged" % (
+                name, local, slots), fail=True)
+        else:
+            run.event("slots", module=name, local=local, slots=slots)
+            body(nid, slots, list(range(m["numSyncOut"])))
+        if not alive(d):
+            run.say("wclk stopped: abort", fail=True)
+    except DaemonError as e:
+        run.say("%s: %s" % (name, e), fail=True)
+    finally:
+        with HoldSigint(final=True):
+            for j in wired:
+                try:
+                    d.req(cmd="disconnect", dst="trace", **{"in": j})
+                except DaemonError as e:
+                    run.say("disconnect trace %d: %s" % (j, e), fail=True)
+            if nid:
+                try:
+                    d.req(cmd="unload", id=nid)
+                except DaemonError as e:
+                    run.say("unload %s: %s" % (name, e), fail=True)
+            back = back_to_baseline(run, d, base_ids, base3)
+    return back
+
+
+def peek_outs(d, slots):
+    return [[w["value"] & 0xFFFFFFFF for w in d.req(cmd="peek", dsp=DSP, addr=sl, count=2)["words"]] for sl in slots]
+
+
+def timed_set(d, times, nid, pad, value):
+    t = time.monotonic()
+    d.req(cmd="set", id=nid, value=value, **{"in": pad})
+    times.append(time.monotonic() - t)
+
+
+def set_stats(times):
+    if not times:
+        return "no sets"
+    s = sorted(times)
+    return "%d sets, %.2f ms median, %.2f ms max per set" % (len(s), 1000 * s[len(s) // 2], 1000 * s[-1])
+
+
+def cmd_async(a):
+    """Round 9 (async_in, module/ASYNC-PADS.md phase 1, C1 and C3; DSP 3 only, no cross-DSP wire). C1: kasync and
+    asyncgain, one at a time; the host sets each async_in pad to a sequence of words (each differing from the one
+    before in every byte, or in both halves for asyncgain's floats) as fast as pulsard answers, in batches, while the
+    outputs are traced; every traced sample must be a whole word of the sequence, in order (async_walk_judge); the
+    outputs are also peeked before and after. C3: midiclk; the host sets its MIDI pad to a start message and then clock
+    messages, bit 31 toggled by every message, as fast as pulsard answers; ticks is peeked (the exact count) and
+    traced with pulse (midi_trace_judge), for a large div (every message counted) and for div 4 (one pulse per 4)."""
+    run = Run("async")
+    if not check_kit(run):
+        return run.close()
+    ex = expected()
+    if "async" not in ex:
+        run.say("this kit has no async plan", fail=True)
+        return run.close()
+    p = ex["async"]
+    d = Daemon(run)
+    st, base3 = baseline(run, d)
+    base_ids = {n["id"] for n in st["nodes"]}
+    if not any(n["id"] == "trace" for n in st["nodes"]):
+        run.say("no trace node (driver without signal traces): not run", fail=True)
+        return run.close()
+    why = board_check(st.get("board")) if ex.get("driver_check") == "running" else None
+    why = why or (running_driver(run, a, st.get("board")) if ex.get("driver_check") == "running" else None)
+    if why:
+        run.say("%s; async not run (see README, install)" % why, fail=True)
+        return run.close()
+    names = [p[k]["module"] for k in ("c1", "c1f", "c3")]
+    confirm(run, "copy %d modules into %s and run them one at a time on DSP 3; the kit sets their async pads many "
+                 "times while their outputs go to the trace only" % (len(names), a.dsp_dir))
+    install(run, a, names)
+    B = p["batch"]
+    traces = {}
+
+    def c1(key):
+        c = p[key]
+        name = c["module"]
+        seq, want = c["seq"], c["want"]
+
+        def body(nid, slots, chans):
+            times, res = [], {"batches": 0, "samples": 0, "foreign": 0, "back": 0, "skipped": 0, "uncovered": 0}
+            for pad, v in c["fixed"]:
+                d.req(cmd="set", id=nid, value=v, **{"in": pad})
+            for i, pad in enumerate(c["async"]):
+                d.req(cmd="set", id=nid, value=seq[0][i], **{"in": pad})
+            time.sleep(a.settle)
+            got = peek_outs(d, slots)
+            ok0 = got == [[w, w] for w in want[0]]
+            run.say("%s %s: before the sets, outputs %s, expected %s" % (key, name, [["%08x" % x for x in g] for g in got],
+                    ["%08x" % w for w in want[0]]), fail=not ok0)
+            prev, fails = 0, []
+            traces[key] = []
+            for b0 in range(1, len(seq), B):
+                ks = list(range(b0, min(b0 + B, len(seq))))
+                pos = d.req(cmd="trace", **{"in": chans})["to"]
+                for k in ks:
+                    for i, pad in enumerate(c["async"]):
+                        timed_set(d, times, nid, pad, seq[k][i])
+                time.sleep(a.settle)
+                rep = d.req(cmd="trace", since=pos, **{"in": chans})
+                data = trace_words(rep)
+                covered = rep["from"] <= pos
+                res["batches"] += 1
+                res["uncovered"] += not covered
+                traces[key].append({"from": rep["from"], "to": rep["to"], "pos": pos, "steps": [prev, ks[-1]], "data": data})
+                for j in chans:
+                    f, facts = async_walk_judge(data[j], [w[j] for w in want], prev, ks[-1], covered)
+                    run.event("async_batch", check=key, module=name, output=j, steps=[prev, ks[-1]], covered=covered,
+                              facts=facts, fails=f)
+                    for x in ("foreign", "back", "skipped"):
+                        res[x] += facts[x]
+                    res["samples"] += facts["samples"]
+                    fails += ["batch %d-%d output %s: %s" % (prev, ks[-1], ex["modules"][name]["outputs"][j], y) for y in f]
+                prev = ks[-1]
+            got = peek_outs(d, slots)
+            ok1 = got == [[w, w] for w in want[-1]]
+            run.say("%s %s: after the sets, outputs %s, expected %s" % (key, name, [["%08x" % x for x in g] for g in got],
+                    ["%08x" % w for w in want[-1]]), fail=not ok1)
+            for f in fails[:12]:
+                run.say("%s %s: %s" % (key, name, f), fail=True)
+            if len(fails) > 12:
+                run.say("%s %s: %d more failures in log.jsonl" % (key, name, len(fails) - 12), fail=True)
+            run.say("%s %s: %d words per async pad in %d batches (%s); %d output samples traced (%d batches not covered "
+                    "whole), %d foreign (torn) words, %d times an older word back, %d set words no sample showed "
+                    "(recorded)" % (key, name, len(seq) - 1, res["batches"], set_stats(times), res["samples"],
+                                    res["uncovered"], res["foreign"], res["back"], res["skipped"]),
+                    fail=bool(fails) or not ok0 or not ok1)
+            run.event("async_check", check=key, module=name, result=res, set_seconds=times)
+        return async_module(run, d, a, ex, name, base3, base_ids, body)
+
+    def c3():
+        c = p["c3"]
+        name = c["module"]
+
+        def body(nid, slots, chans):
+            times, cur, fails, msgs = [], 0, [], 0
+            traces["c3"] = []
+            for ph in c["phases"]:
+                div = ph["div"]
+                d.req(cmd="set", id=nid, value=div, **{"in": c["div_pad"]})
+                cur = (cur ^ 0x80000000) & 0x80000000
+                timed_set(d, times, nid, c["midi_pad"], cur | c["start"])
+                time.sleep(a.settle)
+                g = peek_outs(d, slots)
+                ok = g == [[0, 0], [ph["ticks_after_start"]] * 2]
+                run.say("c3 %s div %d: after the start message pulse %s ticks %s, expected 0 and %d" % (
+                    name, div, g[0], g[1], ph["ticks_after_start"]), fail=not ok)
+                t, steps_seen, pulses, unc = ph["ticks_after_start"], 0, 0, 0
+                for b0 in range(0, ph["n"], B):
+                    nb = min(B, ph["n"] - b0)
+                    t1 = t
+                    for _ in range(nb):
+                        t1 = midi_ticks(t1, div)
+                    pos = d.req(cmd="trace", **{"in": chans})["to"]
+                    for _ in range(nb):
+                        cur = (cur ^ 0x80000000) & 0x80000000
+                        timed_set(d, times, nid, c["midi_pad"], cur | c["clock"])
+                        msgs += 1
+                    time.sleep(a.settle)
+                    rep = d.req(cmd="trace", since=pos, **{"in": chans})
+                    data = trace_words(rep)
+                    covered = rep["from"] <= pos
+                    unc += not covered
+                    traces["c3"].append({"from": rep["from"], "to": rep["to"], "pos": pos, "div": div, "data": data})
+                    f, facts = midi_trace_judge(data[1], data[0], div, t, nb, t1, c["pulse_word"], covered)
+                    run.event("midi_batch", div=div, t0=t, t1=t1, n=nb, covered=covered, facts=facts, fails=f)
+                    steps_seen += facts["steps"]
+                    pulses += facts["pulses"]
+                    fails += ["div %d messages %d-%d: %s" % (div, b0, b0 + nb - 1, y) for y in f]
+                    t = t1
+                g = peek_outs(d, slots)
+                ok = g == [[0, 0], [ph["ticks_end"]] * 2]
+                run.say("c3 %s div %d: after %d clock messages ticks %s pulse %s, expected %d and 0; traced %d steps, %d "
+                        "pulses (expected %d and %d when every batch is covered, %d not covered)" % (
+                            name, div, ph["n"], g[1], g[0], ph["ticks_end"], steps_seen, pulses, ph["n"], ph["pulses"], unc),
+                        fail=not ok or (not unc and (steps_seen != ph["n"] or pulses != ph["pulses"])))
+            for f in fails[:12]:
+                run.say("c3 %s: %s" % (name, f), fail=True)
+            run.say("c3 %s: %d MIDI messages set (%s)%s" % (name, msgs + len(c["phases"]), set_stats(times),
+                                                            "" if fails else ", none lost in the peeks and the traces"),
+                    fail=bool(fails))
+            run.event("midi_check", set_seconds=times, fails=fails)
+        return async_module(run, d, a, ex, name, base3, base_ids, body)
+    for step in (lambda: c1("c1"), lambda: c1("c1f"), c3):
+        if not step():
+            run.say("DSP3 not back to baseline after unload: abort; run `restore`", fail=True)
+            break
+    run.save("async-trace.json", traces)
+    run.save("final-status.json", d.req(cmd="status"))
+    return run.close()
+
+
 def cmd_cleanup(a):
     run = Run("cleanup")
     confirm(run, "remove the kit's .dsp copies from %s" % a.dsp_dir)
@@ -1417,20 +1721,21 @@ def cmd_collect(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "cleanup", "restore",
-                                     "collect"))
+    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "cleanup",
+                                     "restore", "collect"))
     ap.add_argument("--tools", help="snd-pulsar tools directory (pulsar_modules.py, pulsard.py)")
     ap.add_argument("--dsp-dir", default=os.environ.get("PULSAR_DSP_DIR"), help="pulsard's DSP directory (puls2os*.21k)")
     ap.add_argument("--wait", type=float, default=10.0, help="t1: seconds after load/unload")
     ap.add_argument("--settle", type=float, default=0.1, help="t2: seconds after setting inputs")
     ap.add_argument("--window", type=float, default=0.2, help="xdsp, rnd32: seconds of trace to judge")
     a = ap.parse_args()
-    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32") and not a.tools:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async") and not a.tools:
         ap.error("--tools is required")
-    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "cleanup") and not a.dsp_dir:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "cleanup") and not a.dsp_dir:
         ap.error("--dsp-dir (or PULSAR_DSP_DIR) is required")
     return {"preflight": cmd_preflight, "t0": cmd_t0, "t1": cmd_t1, "t2": cmd_t2, "t3": cmd_t2, "cleanup": cmd_cleanup,
-            "restore": cmd_restore, "collect": cmd_collect, "mode1": cmd_mode1, "xdsp": cmd_xdsp, "rnd32": cmd_rnd32}[a.step](a)
+            "restore": cmd_restore, "collect": cmd_collect, "mode1": cmd_mode1, "xdsp": cmd_xdsp, "rnd32": cmd_rnd32,
+            "async": cmd_async}[a.step](a)
 
 
 if __name__ == "__main__":

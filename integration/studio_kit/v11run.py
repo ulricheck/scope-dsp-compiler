@@ -10,6 +10,7 @@ step(path, ins, mode1, mem) runs the same two samples starting from mem, the dat
 as a module that stays loaded keeps them (D-049, stateful sequences). mode1 None omits the MODE1 key (lab::v10).
 ModuleRunner(..., extra="UNK=100000") adds state keys to every run (D-052: with the v16 probe, sz unknown at entry,
 so a module that reads SZ before its own BTST stops with unsupported_state).
+step(..., async_pads=(i, ...)) gives those pads a 1-word value (round 9, async_in).
 step(..., i7s=(i7,)) runs one sample only (D-053: the rnd32 chain runs the modules of one DSP sample by sample, each
 with the MODE1 the module before it left); after a step, .seen lists (MODE1, SET) after each sample (v17 probe).
 driver= picks the lab loader's sync-block model (link_image.py --driver): "739a2a6" (default; the rounds <= 6 and T2b
@@ -44,7 +45,10 @@ class ModuleRunner:
         st, outs, _ = self.step(path, ins, mode1, None)
         return st, outs
 
-    def step(self, path, ins, mode1, mem, i7s=(0, 1)):
+    def step(self, path, ins, mode1, mem, i7s=(0, 1), async_pads=()):
+        """async_pads (round 9): indices of async_in pads. Their value is one word (pulsard's set_in_pad: a 1-word
+        cell, fork f13e583 pulsar_modules.py:896-902); the word after it gets the value's complement, so a module that
+        read such a pad with I7 (the odd sample) would see a wrong word."""
         img = self.image(path, len(ins))
         self.seen = []  # per sample run: (MODE1, SET) after it, when the probe prints them (v17probe, D-053)
         pm = int(img["seg_sync"]["base"], 16)
@@ -53,6 +57,8 @@ class ModuleRunner:
             dm.update(mem)
         for i, v in enumerate(ins):
             dm[VAL + 2 * i] = dm[VAL + 2 * i + 1] = v
+            if i in async_pads:
+                dm[VAL + 2 * i + 1] = v ^ 0xFFFFFFFF
         for i7 in i7s:
             t = ["pc=%x stop=%x max=200000%s I7=%x L7=0 pm:%x=000000000000 region:c000:dfff:rw%s"
                  % (pm, RET, "" if mode1 is None else " MODE1=%08x" % mode1, i7, RET, " " + self.extra if self.extra else "")]
