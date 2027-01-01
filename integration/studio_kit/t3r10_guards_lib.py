@@ -3,7 +3,7 @@ pairs step, list every request the step must not send.
 
 Allowed: status, save_project, peek, trace, load (only the kit's pairs modules, DSP 3), unload, connect, disconnect,
 and `set` of the writer's pad 0 (d) to the plan's value. A connect must be writer -> reader on the plan's pad (never
-a _w2 pad, never another pad) or reader output 0 -> trace. Nothing else: no set_many, set_param, load_project, reset,
+a _w2 pad, never another pad) or reader output 0 -> trace. A disconnect must name the trace or a node the step loaded. Nothing else: no set_many, set_param, load_project, reset,
 export, load_device, clock, load_preset, set_gui, and no write to any DSP address (the pin has no such command).
 """
 READ_ONLY = {"status", "save_project", "peek", "trace"}
@@ -39,6 +39,9 @@ def request_problems(events, ex):
             f = node_file.get(r.get("id"))
             if f not in writers or r.get("in") != p["d_pad"] or r.get("value") != p["d"]:
                 bad.append(("set", r))
+        elif c == "disconnect":  # review N2: only the trace and nodes this step loaded
+            if r.get("dst") != "trace" and r.get("dst") not in node_file:
+                bad.append(("disconnect of a node the step did not load", r))
         elif c == "connect":
             src, dst = node_file.get(r.get("src")), r.get("dst")
             if src in writers:

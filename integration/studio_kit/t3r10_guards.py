@@ -96,6 +96,7 @@ check("pad.plan_default", not refused("v", 1, 1))
 check("pad.w2", refused("w", 3, 3), "y1_w2 refused even when named by the plan")
 check("pad.w2_all", all(refused("w", p, p) for p in (1, 3, 5)))
 check("pad.other", refused("w", 4, 2) and refused("v", 2, 1) and refused("v", 7, 7))
+check("pad.not_y1", refused("w", -1, 2) and refused("v", 0, 1), "the facts' y1 pad must equal the plan's")
 
 # ---------------------------------------------------------------- part 4: request guard
 PX = {"pairs": {"reader_before": "rb.dsp", "reader_after": "ra.dsp", "d": 1, "d_pad": 0,
@@ -127,6 +128,7 @@ BAD = {"w2_pad": rq(cmd="connect", src="n2", out=3, dst="n1", **{"in": 0}),
        "set_many": rq(cmd="set_many", values=[]), "set_param": rq(cmd="set_param", device="x", value=1),
        "load_project": rq(cmd="load_project", project={}), "reset": rq(cmd="reset"),
        "load_dsp4": rq(cmd="load", file="w.dsp", dsp=4), "load_other": rq(cmd="load", file="x.dsp", dsp=3),
+       "disconnect_foreign": rq(cmd="disconnect", dst="n9", **{"in": 0}),
        "peek_dsp4": rq(cmd="peek", dsp=4, addr=0xC40D, count=1), "export": rq(cmd="export", id="n2")}
 for k, r in BAD.items():
     got = G.request_problems(CLEAN + [r], PX)

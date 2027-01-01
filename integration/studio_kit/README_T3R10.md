@@ -48,8 +48,9 @@ Two runs, one after the other, both on DSP 3: **run A** with r10_kout3 and **run
 5. **Trace.** Traces 100000 consecutive samples of both readers (`--pairs-samples`), reading pulsard's ring every
    0.3 s. The ring holds 0x7000 samples, so a gap is seen. Only samples after a gap are judged, and a run with fewer
    than 100000 contiguous samples is partly judged, which fails.
-6. **Clean up.** Disconnects and unloads everything the run loaded. DSP 3 must be back at its baseline before the
-   next run.
+6. **Clean up.** Disconnects and unloads everything the run loaded, also after a failed check, an error or Ctrl-C.
+   Run B starts only if DSP 3 is back at its baseline after run A. Otherwise the step prints `DSP3 not at baseline:
+   run restore`, stops before run B and ends with `RESULT FAIL`.
 
 ### Judged in every traced sample (`pairs_judge`)
 
@@ -102,9 +103,13 @@ address.** The pinned pulsard (fork f13e583) has no command that writes one DM w
   address the daemon picks.
 - `set_param` writes device parameters.
 - `load_project` and `reset` touch every DSP.
+- The pin's loader library has a `Board.set_value(dsp, addr, val)` (`tools/pulsar_loader.py:502`, a SetValue
+  message). It is reachable only by opening the card outside the daemon. The loader's command line (`:1160`) has no
+  write command. The lab does not use it.
 
-The lab does not invent a path. M1 (the read-only peek of round 9) is not repeated here. M2 needs either a one-word
-DM write command in the daemon, or the owner's decision to drop it.
+The lab does not invent a path. M1 (the read-only peek of round 9) is not repeated here. **M2 is planned for round
+11 (D-055).** It will use the VCV developer's coming `poke` command, which takes only DM 0xC40D and the value 0, after
+round 10 is done on f13e583.
 
 ## What this round does not test
 

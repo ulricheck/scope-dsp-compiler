@@ -45,6 +45,8 @@ writer left them, this sample if it ran before, the sample before if it runs aft
 So a reader before a multi-output writer sees its neighbours' words with the default layout and its own 2-sample-old
 word with pairs, from the modules' own code. A `peek` of {id, pad: in} gives the address the input points at.
 MOCK_PAIRS_BREAK=1 (negative control): a wired same-DSP input reads the writer's I7 = 0 word in both samples.
+MOCK_PREMISE_BREAK=1 (review S1): a `peek` of {id, pad: in} gives the null word, so the wiring premise fails;
+MOCK_REFUSE_UNLOAD=FILE: every unload of a module loaded from FILE is refused, so DSP 3 never gets back to baseline.
 Timing (round 9 review NIT-2): a `set` in the mock takes effect after one simulated sample; on the card round 9 saw a
 set word first 81 to 130 samples after the trace position read after the reply. Nothing judges the mock's timing.
 MOCK_COALESCE=1 (review S1): a `set` of an async_in pad that already has a value is answered and held in a queue, as
@@ -275,6 +277,8 @@ def handle(req):
             time.sleep(float(os.environ["MOCK_SLOW"]))
         return {"id": nid}
     if c == "unload":
+        if os.path.basename(state["nodes"][req["id"]].get("path", "")) == os.environ.get("MOCK_REFUSE_UNLOAD"):
+            raise RuntimeError("mock: unload refused (MOCK_REFUSE_UNLOAD)")
         n = state["nodes"].pop(req["id"])
         state["vmap"] = {k: v for k, v in state["vmap"].items() if v[0] != n["id"]}
         x = d3[n["dsp"]]
@@ -382,6 +386,8 @@ def handle(req):
             j = int(req.get("index", 0))
             if req.get("pad") == "in":  # round 10: the input's pointer (the address it reads)
                 slot = n["values"].get(str(j), (NULL, None))[0]
+                if os.environ.get("MOCK_PREMISE_BREAK") == "1":
+                    slot = NULL
                 return {"words": [{"dsp": n["dsp"], "addr": int(image(n)["seg_mod"]["base"], 16) + 6 + j, "value": slot}]}
             img = image(n)
             slot = int(img["outputs"]["_out%d" % j], 16) if j in n.get("wired", ()) else int(img["seg_mod"]["base"], 16) + 5 + j

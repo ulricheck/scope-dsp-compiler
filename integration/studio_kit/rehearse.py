@@ -44,7 +44,9 @@ the paced phase must pass, C1 must pass. --sigint: as round 8, over t3 and async
 Round 10 (t3r10, output pairs, D-055): the steps are preflight, t0, pairs, cleanup, collect (MOCK_DMALLOC=1: same-DSP
 wires read the writer's own words). Run A (default layout) must alternate, run B (pairs) must show only its own
 output, and the request guard (t3r10_guards_lib.request_problems) must find nothing. --corrupt: MOCK_PAIRS_BREAK=1,
-both runs must fail. --sigint: Ctrl-C at 10 points of the pairs step.
+both runs must fail. --sigint: Ctrl-C at 10 points of the pairs step. --premise-abort (review S1): run A's
+wiring premise fails and its writer's unload is refused; the step must stop before run B with "DSP3 not at baseline:
+run restore" and RESULT FAIL, and load no run B module.
 """
 import os
 import re
@@ -67,6 +69,7 @@ reorder = "--reorder" in sys.argv
 tear_async = "--tear-async" in sys.argv
 drop = "--drop" in sys.argv
 coalesce = "--coalesce" in sys.argv
+premise_abort = "--premise-abort" in sys.argv
 if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
     print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
     sys.exit(77)
@@ -141,6 +144,8 @@ env["MOCK_RING"] = "1" if r9 or r10 else "0"
 env["MOCK_DMALLOC"] = "1" if r10 else "0"
 if r10:
     env["MOCK_TOLERANT"] = "0"  # a module that stops must be an error here (no T3 rows outside a contract)
+if r10 and premise_abort:  # review S1: run A's premise fails and its writer cannot be unloaded
+    env["MOCK_PREMISE_BREAK"], env["MOCK_REFUSE_UNLOAD"] = "1", "r10_kout3.dsp"
 if r10 and corrupt:  # round 10 negative control: break the alternation pattern, not the peeked words
     env["MOCK_CORRUPT"], env["MOCK_PAIRS_BREAK"] = "0", "1"
 env["MOCK_TEAR_ASYNC"] = "1" if tear_async else "0"
@@ -309,6 +314,19 @@ if r9 and coalesce:
         sorted(c1) == ["c1", "c1f"] and not re.search(r"^FAIL c1", outs["async"], re.M)
     print("coalesce control: full-rate phases failed %d of 2, paced passed %d of 1, named ambiguous %s, C1 passed %s" % (
         len(full), len(paced), bool(amb), sorted(c1)))
+    sys.exit(0 if ok else 1)
+if r10 and premise_abort:
+    # the step must stop before run B: DSP3 not at baseline, RESULT FAIL, and no run B module loaded
+    import glob
+    import json as _j
+    log = sorted(glob.glob(os.path.join(kit, "results", "pairs-*", "log.jsonl")))[-1]
+    loads = [e["req"]["file"] for e in map(_j.loads, open(log)) if e["kind"] == "request" and e["req"]["cmd"] == "load"]
+    out = outs["pairs"]
+    ok = rc["pairs"] != 0 and "DSP3 not at baseline: run restore" in out and "abort before run B" in out and \
+        re.search(r"^(FAIL )?RESULT FAIL", out, re.M) is not None and \
+        loads == ["r10_kread_before.dsp", "r10_kout3.dsp", "r10_kread_after.dsp"] and "pairs B" not in out
+    print("premise_abort control: loads %s, abort before run B %s, RESULT FAIL %s" % (
+        loads, "abort before run B" in out, bool(re.search(r"RESULT FAIL", out))))
     sys.exit(0 if ok else 1)
 if r10 and corrupt:
     # the mock's same-DSP wires read the writer's I7 = 0 word in both samples: no run may pass its judgement

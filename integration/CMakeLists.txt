@@ -797,13 +797,16 @@ endif()
 # the neighbours' words) and with --output-pairs (run B: only its own output, 2 samples old); the reader after is run C
 # (2c). The rehearsal runs the mock with same-DSP wires (MOCK_DMALLOC) and checks every request the step sends;
 # .negative makes every wired read see the writer's I7 = 0 word (both runs must fail); .sigint sends Ctrl-C at 10
-# points of the pairs step; the guards test the model against s.6, pairs_judge, pair_pad, the request guard and the
+# points of the pairs step; .premise_abort breaks run A's wiring premise and refuses its writer's unload (the step must
+# stop before run B: DSP3 not at baseline, RESULT FAIL, no run B module loaded; review S1); the guards test the model against s.6, pairs_judge, pair_pad, the request guard and the
 # builder's stops on mutated inputs.
 if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v17probe AND TARGET lab_module_encode)
-  foreach(_v IN ITEMS rehearsal rehearsal.negative rehearsal.sigint)
+  foreach(_v IN ITEMS rehearsal rehearsal.negative rehearsal.sigint rehearsal.premise_abort)
     set(_flag "")
     if(_v STREQUAL "rehearsal.negative")
       set(_flag "--corrupt")
+    elseif(_v STREQUAL "rehearsal.premise_abort")
+      set(_flag "--premise-abort")
     elseif(_v STREQUAL "rehearsal.sigint")
       set(_flag "--sigint")
     endif()

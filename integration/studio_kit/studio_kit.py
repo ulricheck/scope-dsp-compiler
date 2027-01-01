@@ -1940,8 +1940,11 @@ def cmd_pairs(a):
     traces = {}
     try:
         for r in p["runs"]:
+            # review S1: the next run starts only on a DSP 3 back at its baseline
             if not pairs_graph(run, d, a, ex, p, r, base3, base_ids, want, traces):
-                run.say("DSP3 not back to baseline after run %s: abort; run `restore`" % r["key"], fail=True)
+                left = [x["key"] for x in p["runs"][p["runs"].index(r) + 1:]]
+                run.say("DSP3 not back to baseline after run %s: abort%s; run `restore`" % (
+                    r["key"], " before run %s" % ", ".join(left) if left else ""), fail=True)
                 break
     finally:
         run.save("pairs-trace.json", traces)
@@ -1955,66 +1958,48 @@ def pairs_graph(run, d, a, ex, p, r, base3, base_ids, want, traces):
     order = [p["reader_before"], w, p["reader_after"]]
     nids, wires, traced = [], [], []
     first0 = d.word(DSP, sym="_firstsync")
+    okw = False
     try:
-        first = []
-        for name in order:
-            with HoldSigint():
-                nids.append(d.req(cmd="load", file=name, dsp=DSP, name=ex["modules"][name]["title"])["id"])
-            first.append(d.word(DSP, sym="_firstsync"))
-        nb, nw, na = nids
-        okf = first[0] != first0 and all(f == first[0] for f in first)
-        run.event("pairs_firstsync", run=key, baseline=first0, after_each_load=first)
-        run.say("pairs %s: _firstsync 0x%04x before, 0x%04x after loading %s, %s: the reader before kout3 runs first%s" % (
-            key, first0, first[0], order[0], "unchanged after the later loads" if okf else "CHANGED %s" % [
-                "0x%04x" % f for f in first], "" if okf else " NOT shown"), fail=not okf)
-        got = d.dsp()["cycles"] - base3["cycles"]
-        cyc = sum(ex["modules"][n]["syncCycles"] for n in order)
-        run.say("pairs %s: DSP3 cycles +%d, expected +%d" % (key, got, cyc), fail=got != cyc)
-        d.req(cmd="set", id=nw, value=p["d"], **{"in": p["d_pad"]})
-        pad = pair_pad(ex, w, r["out_pad"], r["out_pad"])
-        local = d.req(cmd="peek", id=nw, pad="so", index=pad)["words"][0]["addr"]
-        for dst in (nb, na):
-            d.req(cmd="connect", src=nw, out=pad, dst=dst, **{"in": 0})
-            wires.append(dst)
-        for ch, src in enumerate((nb, na)):
-            d.req(cmd="connect", src=src, out=0, dst="trace", **{"in": ch})
-            traced.append(ch)
-        still = d.req(cmd="peek", id=nw, pad="so", index=pad)["words"][0]["addr"]
-        ins = [d.req(cmd="peek", id=x, pad="in", index=0)["words"][0]["value"] & 0xFFFF for x in (nb, na)]
-        okw = still == local and ins == [local, local]
-        run.event("pairs_wiring", run=key, local=local, after=still, reader_inputs=ins)
-        run.say("pairs %s: kout3 output pad %d (%s) at 0x%04x, %s; reader inputs %s%s" % (
-            key, pad, ex["modules"][w]["out_pad_names"][pad], local, "still local" if still == local else
-            "MOVED to 0x%04x" % still, ["0x%04x" % x for x in ins], "" if okw else
-            ": not the graph of OUTPUT-PAIRS.md s.6, not judged"), fail=not okw)
-        if not okw:
-            return True
-        time.sleep(a.settle)
-        pos = d.req(cmd="trace", **{"in": [0, 1]})["to"]
-        data, uncovered, t_end = [[], []], 0, time.monotonic() + max(30.0, want / 2000.0)
-        while len(data[0]) < want and time.monotonic() < t_end:
-            time.sleep(0.3)
-            rep = d.req(cmd="trace", since=pos, **{"in": [0, 1]})
-            got_w = trace_words(rep)
-            if rep["from"] > pos:
-                uncovered += 1
-                data = [[], []]  # not contiguous: judge only what follows
-            data = [data[0] + got_w[0], data[1] + got_w[1]]
-            pos = rep["to"]
-        traces[key] = {"layout": layout, "samples": len(data[0]), "before": data[0][:4096], "after": data[1][:4096]}
-        f, facts = pairs_judge(data[0], data[1], layout, p["d"])
-        if len(data[0]) < want:
-            f.append("partly judged: %d of %d samples traced contiguously" % (len(data[0]), want))
-        run.event("pairs_judge", run=key, layout=layout, facts=facts, fails=f, uncovered=uncovered)
-        for x in f[:6]:
-            run.say("pairs %s: %s" % (key, x), fail=True)
-        what = {"default": "the reader before kout3 alternates between the neighbours' words in every sample (run A)",
-                "pairs": "the reader before kout3 sees only its own output, 2 samples old (run B)"}[layout]
-        run.say("pairs %s (%s layout): %d samples traced; %s%s; the reader after kout3 is 2c with delay 0 (run C)%s" % (
-            key, layout, facts["samples"], what, "" if not f else " NOT shown",
-            "" if facts["parity"] is None else ", neighbour y0 on samples of parity %d" % facts["parity"]), fail=bool(f))
-        if not alive(d):
-            run.say("wclk stopped: abort", fail=True)
+        try:
+            first = []
+            for name in order:
+                with HoldSigint():
+                    nids.append(d.req(cmd="load", file=name, dsp=DSP, name=ex["modules"][name]["title"])["id"])
+                first.append(d.word(DSP, sym="_firstsync"))
+            nb, nw, na = nids
+            okf = first[0] != first0 and all(f == first[0] for f in first)
+            run.event("pairs_firstsync", run=key, baseline=first0, after_each_load=first)
+            run.say("pairs %s: _firstsync 0x%04x before, 0x%04x after loading %s, %s: the reader before kout3 runs first%s" % (
+                key, first0, first[0], order[0], "unchanged after the later loads" if okf else "CHANGED %s" % [
+                    "0x%04x" % f for f in first], "" if okf else " NOT shown"), fail=not okf)
+            got = d.dsp()["cycles"] - base3["cycles"]
+            cyc = sum(ex["modules"][n]["syncCycles"] for n in order)
+            run.say("pairs %s: DSP3 cycles +%d, expected +%d" % (key, got, cyc), fail=got != cyc)
+            d.req(cmd="set", id=nw, value=p["d"], **{"in": p["d_pad"]})
+            # review N1: the plan's pad against the pad the module's own facts name y1 (out_pad_names, from read_module)
+            names = ex["modules"][w].get("out_pad_names") or []
+            pad = pair_pad(ex, w, names.index("y1") if "y1" in names else -1, r["out_pad"])
+            local = d.req(cmd="peek", id=nw, pad="so", index=pad)["words"][0]["addr"]
+            for dst in (nb, na):
+                d.req(cmd="connect", src=nw, out=pad, dst=dst, **{"in": 0})
+                wires.append(dst)
+            for ch, src in enumerate((nb, na)):
+                d.req(cmd="connect", src=src, out=0, dst="trace", **{"in": ch})
+                traced.append(ch)
+            still = d.req(cmd="peek", id=nw, pad="so", index=pad)["words"][0]["addr"]
+            ins = [d.req(cmd="peek", id=x, pad="in", index=0)["words"][0]["value"] & 0xFFFF for x in (nb, na)]
+            okw = still == local and ins == [local, local]
+            run.event("pairs_wiring", run=key, local=local, after=still, reader_inputs=ins)
+            run.say("pairs %s: kout3 output pad %d (%s) at 0x%04x, %s; reader inputs %s%s" % (
+                key, pad, ex["modules"][w]["out_pad_names"][pad], local, "still local" if still == local else
+                "MOVED to 0x%04x" % still, ["0x%04x" % x for x in ins], "" if okw else
+                ": not the graph of OUTPUT-PAIRS.md s.6, not judged"), fail=not okw)
+            # review S1: no early return here, the cleanup's result below must reach cmd_pairs
+        except (DaemonError, ValueError) as e:
+            run.say("pairs %s: %s" % (key, e), fail=True)
+            okw = False
+        if okw:
+            pairs_trace(run, d, a, p, r, want, traces)
     except (DaemonError, ValueError) as e:
         run.say("pairs %s: %s" % (key, e), fail=True)
     finally:
@@ -2036,6 +2021,37 @@ def pairs_graph(run, d, a, ex, p, r, base3, base_ids, want, traces):
                     run.say("unload %s: %s" % (nid, e), fail=True)
             back = back_to_baseline(run, d, base_ids, base3)
     return back
+
+
+def pairs_trace(run, d, a, p, r, want, traces):
+    """One run's trace and judgement (see cmd_pairs)."""
+    key, layout = r["key"], r["layout"]
+    time.sleep(a.settle)
+    pos = d.req(cmd="trace", **{"in": [0, 1]})["to"]
+    data, uncovered, t_end = [[], []], 0, time.monotonic() + max(30.0, want / 2000.0)
+    while len(data[0]) < want and time.monotonic() < t_end:
+        time.sleep(0.3)
+        rep = d.req(cmd="trace", since=pos, **{"in": [0, 1]})
+        got_w = trace_words(rep)
+        if rep["from"] > pos:
+            uncovered += 1
+            data = [[], []]  # not contiguous: judge only what follows
+        data = [data[0] + got_w[0], data[1] + got_w[1]]
+        pos = rep["to"]
+    traces[key] = {"layout": layout, "samples": len(data[0]), "before": data[0][:4096], "after": data[1][:4096]}
+    f, facts = pairs_judge(data[0], data[1], layout, p["d"])
+    if len(data[0]) < want:
+        f.append("partly judged: %d of %d samples traced contiguously" % (len(data[0]), want))
+    run.event("pairs_judge", run=key, layout=layout, facts=facts, fails=f, uncovered=uncovered)
+    for x in f[:6]:
+        run.say("pairs %s: %s" % (key, x), fail=True)
+    what = {"default": "the reader before kout3 alternates between the neighbours' words in every sample (run A)",
+            "pairs": "the reader before kout3 sees only its own output, 2 samples old (run B)"}[layout]
+    run.say("pairs %s (%s layout): %d samples traced; %s%s; the reader after kout3 is 2c with delay 0 (run C)%s" % (
+        key, layout, facts["samples"], what, "" if not f else " NOT shown",
+        "" if facts["parity"] is None else ", neighbour y0 on samples of parity %d" % facts["parity"]), fail=bool(f))
+    if not alive(d):
+        run.say("wclk stopped: abort", fail=True)
 
 
 def cmd_cleanup(a):
