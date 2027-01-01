@@ -1,0 +1,4 @@
+r10_kout3 pairsonly src=module/kernels/kmod/kout3.s abi=module/kernels/kmod/kout3.abi
+r10_kout3p pairsonly outpairs src=module/kernels/kmod/kout3.s abi=module/kernels/kmod/kout3.abi
+r10_kread_after pairsonly src=module/kernels/kmod/kread.s abi=module/kernels/kmod/kread.abi
+r10_kread_before pairsonly src=module/kernels/kmod/kread.s abi=module/kernels/kmod/kread.abi

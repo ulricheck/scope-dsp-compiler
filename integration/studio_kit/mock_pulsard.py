@@ -38,6 +38,15 @@ control): a `set` that changes an async_in word first runs one sample with the l
 MOCK_DROP=N (negative control): every Nth `set` of an async_in pad is answered but not written (a lost message).
 A peek of DM 0xC40D (round 9 M1, D-055) returns a plausible _tcount: the lowest of -(140 + DSP cycles + 0..8) over
 all its peeks, a negative high-water mark that never goes back (no test judges it).
+Round 10 (output pairs, MOCK_DMALLOC=1): each module gets its own DM range after the modules already on its DSP (as
+the pin's first fit), and a same-DSP wire links the reader's input to the writer's own local output word
+(seg_mod + 5 + pad, no slot; only outputs wired to the trace are linked into slots): in every sample the reader reads the writer's words as the
+writer left them, this sample if it ran before, the sample before if it runs after (the chain runs in load order).
+So a reader before a multi-output writer sees its neighbours' words with the default layout and its own 2-sample-old
+word with pairs, from the modules' own code. A `peek` of {id, pad: in} gives the address the input points at.
+MOCK_PAIRS_BREAK=1 (negative control): a wired same-DSP input reads the writer's I7 = 0 word in both samples.
+Timing (round 9 review NIT-2): a `set` in the mock takes effect after one simulated sample; on the card round 9 saw a
+set word first 81 to 130 samples after the trace position read after the reply. Nothing judges the mock's timing.
 MOCK_COALESCE=1 (review S1): a `set` of an async_in pad that already has a value is answered and held in a queue, as
 the pin's fifo_send posts a word and returns (pulsar_loader.py:451-467); a second such `set` in a row is applied
 together with the held one in the same sample, and any other request applies a held one first. Sets sent back to back
@@ -70,6 +79,8 @@ state = {"dsps": [{"dsp": d, "modules": 0, "cycles": 0, "budget": 1020, "pm_free
          "firstsync": RET, "valslot": 0xD800, "clock": 0, "xb": {}, "trace": {}, "vmap": {}}
 VSLOTS = os.environ.get("MOCK_VSLOTS") == "1"
 RING = os.environ.get("MOCK_RING") == "1"
+DMALLOC = os.environ.get("MOCK_DMALLOC") == "1"  # round 10: see the docstring
+PAIRS_BREAK = os.environ.get("MOCK_PAIRS_BREAK") == "1"
 M1_RNG = random.Random(55)  # the _tcount jitter (round 9 M1): seeded, reproducible
 RECORD_MAX = 0x7000
 state["ring"], state["async_sets"] = [], 0
@@ -100,12 +111,13 @@ def facts(path):
 
 
 def image(n):
-    key = json.dumps(n["values"], sort_keys=True)
+    shared = ["--shared-outputs", ",".join(str(j) for j in sorted(n.get("wired", ()))) or "none"] if DMALLOC else []
+    key = json.dumps([n["values"], shared], sort_keys=True)
     if n.get("img_key") == key:
         return n["img"]
     a = [sys.executable, "-B", os.path.join(root, "module/loader/link_image.py"), n["path"], "--dsp", str(n["dsp"]),
          "--pm-base", hex(n["pm"]), "--dm-base", hex(n["dm"]), "--loader", "reimpl",
-         "--driver", os.environ.get("MOCK_DRIVER", "739a2a6"), "--work", os.path.join(work, n["id"])]
+         "--driver", os.environ.get("MOCK_DRIVER", "739a2a6"), "--work", os.path.join(work, n["id"]), *shared]
     os.makedirs(os.path.join(work, n["id"]), exist_ok=True)
     for i, (slot, _) in n["values"].items():
         a += ["--input", "input%s=%#x" % (i, slot)]
@@ -123,7 +135,9 @@ def run_samples(n, i7s=(0, 1), xb=None, mode1=None):
         dm[int(img["seg_mod"]["base"], 16) + j] = int(w, 16)
     dm.update(n.setdefault("mem", {}))  # what the module wrote in earlier runs (it stays loaded)
     for i, (slot, v) in n["values"].items():
-        if v is None:  # a cross-DSP input: the slot words as the last transfer brought them
+        if isinstance(v, list):  # round 10: a same-DSP wire, the writer's words as it left them
+            dm[slot], dm[slot + 1] = live_word(v[1], slot), live_word(v[1], slot + (0 if PAIRS_BREAK else 1))
+        elif v is None:  # a cross-DSP input: the slot words as the last transfer brought them
             dm[slot], dm[slot + 1] = (xb or state["xb"]).get(slot, 0), (xb or state["xb"]).get(slot + 1, 0)
         else:
             dm[slot], dm[slot + 1] = v, (v ^ 0xFFFFFFFF if is_async(n, i) else v)
@@ -151,6 +165,17 @@ def run_samples(n, i7s=(0, 1), xb=None, mode1=None):
         n["mem"].update({a: v for a, v in w.items() if dm.get(a) != v})  # only words the module changed
         dm.update(w)
     return dm
+
+
+
+
+def live_word(nid, addr):
+    """Round 10: a word of module nid's memory as the module left it (its image, then what it wrote since)."""
+    n = state["nodes"][nid]
+    img = image(n)
+    base = int(img["seg_mod"]["base"], 16)
+    init = int(img["seg_mod"]["words"][addr - base], 16) if 0 <= addr - base < len(img["seg_mod"]["words"]) else 0
+    return n.get("mem", {}).get(addr, init)
 
 
 def modules():
@@ -233,7 +258,8 @@ def handle(req):
         d = int(req["dsp"])
         # a module loaded while others stay on the DSP goes after them in PM (as first fit would put it)
         pm0 = state["pm"] + sum(m["pmw"] for m in modules() if m["dsp"] == d)
-        n = {"id": nid, "kind": "module", "path": path, "dsp": d, "pm": pm0, "dm": state["dm"], "values": {},
+        dm0 = state["dm"] + (sum(m["dmw"] for m in modules() if m["dsp"] == d) if DMALLOC else 0)
+        n = {"id": nid, "kind": "module", "path": path, "dsp": d, "pm": pm0, "dm": dm0, "values": {},
              "pmw": f["sections"][0]["size"] // 6, "dmw": f["sections"][1]["size"] // 5, "cyc": f["syncCycles"],
              "title": req.get("name"), "ptypes": [p["type"] for p in f.get("pads", [])][:f.get("numIn", 0)]}
         state["nodes"][nid] = n
@@ -270,7 +296,11 @@ def handle(req):
                 return {}
             sn, out = state["nodes"][req["src"]], int(req["out"])
             if sn["dsp"] == dn["dsp"]:
-                raise RuntimeError("mock: only cross-DSP module wiring")
+                if not DMALLOC:
+                    raise RuntimeError("mock: only cross-DSP module wiring")
+                # round 10: the writer's own local output word (no slot), read live (see the docstring)
+                dn["values"][str(i)] = (int(image(sn)["seg_mod"]["base"], 16) + 5 + out, ["wire", sn["id"]])
+                return {}
             sn.setdefault("wired", set()).add(out)
             dn["values"][str(i)] = (int(image(sn)["outputs"]["_out%d" % out], 16), None)
             return {}
@@ -350,6 +380,9 @@ def handle(req):
         if "id" in req:
             n = state["nodes"][req["id"]]
             j = int(req.get("index", 0))
+            if req.get("pad") == "in":  # round 10: the input's pointer (the address it reads)
+                slot = n["values"].get(str(j), (NULL, None))[0]
+                return {"words": [{"dsp": n["dsp"], "addr": int(image(n)["seg_mod"]["base"], 16) + 6 + j, "value": slot}]}
             img = image(n)
             slot = int(img["outputs"]["_out%d" % j], 16) if j in n.get("wired", ()) else int(img["seg_mod"]["base"], 16) + 5 + j
             if VSLOTS and j in n.get("wired", ()):

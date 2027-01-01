@@ -791,3 +791,32 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v17prob
                    "${_fork_tools}" $<TARGET_FILE:integration_v17probe> ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r9_guards)
   set_tests_properties(integration.studio_kit.t3r9.guards PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
+
+# T3 kit round 10 (output pairs, module/OUTPUT-PAIRS.md s.6, D-055; DSP 3 only, same-DSP wires only): the pairs step
+# loads a reader before and after kout3 on DSP 3, with the default layout (run A: the reader before alternates between
+# the neighbours' words) and with --output-pairs (run B: only its own output, 2 samples old); the reader after is run C
+# (2c). The rehearsal runs the mock with same-DSP wires (MOCK_DMALLOC) and checks every request the step sends;
+# .negative makes every wired read see the writer's I7 = 0 word (both runs must fail); .sigint sends Ctrl-C at 10
+# points of the pairs step; the guards test the model against s.6, pairs_judge, pair_pad, the request guard and the
+# builder's stops on mutated inputs.
+if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v17probe AND TARGET lab_module_encode)
+  foreach(_v IN ITEMS rehearsal rehearsal.negative rehearsal.sigint)
+    set(_flag "")
+    if(_v STREQUAL "rehearsal.negative")
+      set(_flag "--corrupt")
+    elseif(_v STREQUAL "rehearsal.sigint")
+      set(_flag "--sigint")
+    endif()
+    add_test(NAME integration.studio_kit.t3r10.${_v}
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
+                     $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                     "${_fork_tools}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r10_${_v}
+                     --t3 $<TARGET_FILE:integration_v17probe> t3r10 ${_flag})
+    set_tests_properties(integration.studio_kit.t3r10.${_v} PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+  endforeach()
+  add_test(NAME integration.studio_kit.t3r10.guards
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r10_guards.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                   "${_fork_tools}" $<TARGET_FILE:integration_v17probe> ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r10_guards)
+  set_tests_properties(integration.studio_kit.t3r10.guards PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()

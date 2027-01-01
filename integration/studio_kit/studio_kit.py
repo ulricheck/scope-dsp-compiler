@@ -1761,6 +1761,13 @@ def cmd_async(a):
                         msgs += 1
                         pos1_prev = d.req(cmd="trace", **{"in": chans})["to"]
                         time.sleep(a.pace)
+                        # round 9 review NIT-1: the reply is not the DSP applying the word (round 9 on the card saw it
+                        # 81 to 130 samples after the reply's position), so poll the ticks output until it shows the
+                        # message or PACED_LIMIT seconds pass, then read the trace, which then holds the step
+                        t_lim, polls = time.monotonic() + PACED_LIMIT, 1
+                        while peek_outs(d, [slots[1]])[0] != [t1, t1] and time.monotonic() < t_lim:
+                            time.sleep(0.005)
+                            polls += 1
                     else:
                         for _ in range(nb):
                             cur = (cur ^ 0x80000000) & 0x80000000
@@ -1784,7 +1791,7 @@ def cmd_async(a):
                         lags.append(rep["from"] + facts["step_at"][0] - pos1_prev)
                     gap = min_gap(gap, facts["min_gap"])
                     run.event("midi_batch", div=div, paced=paced, t0=t, t1=t1, n=nb, covered=covered, peek=pk,
-                              facts=facts, fails=f)
+                              facts=facts, fails=f, **({"polls": polls} if paced else {}))
                     steps_seen += facts["steps"]
                     pulses += facts["pulses"]
                     pf += ["%s messages %d-%d: %s" % (label, k, k + nb - 1, y) for y in f]
@@ -1835,6 +1842,202 @@ def cmd_async(a):
     return run.close()
 
 
+PACED_LIMIT = 0.5  # async C3 paced phase: seconds to poll for a set's word before judging (round 9 NIT-1)
+
+
+def pairs_judge(before, after, layout, d=1):
+    """Round 10 (module/OUTPUT-PAIRS.md s.6): judge every traced sample of the two readers of kout3's output 1.
+    `after` is the reader loaded after kout3 (run C, the control): 2c with c advancing by d each sample. `before` is
+    the reader loaded before kout3, judged against the after-reader's word of the same sample (c = after / 2):
+    - default layout (run A): every sample a neighbour's word from the sample before, c - d and 3 (c - d) in
+      alternate samples (one parity for the whole trace; which parity is I7 = 0 is recorded, not judged);
+    - pairs (run B): every sample the reader's own output from two samples before, 2 (c - 2d) = after - 4d.
+    Returns (failures, facts)."""
+    M = 0xFFFFFFFF
+    n = min(len(before), len(after))
+    fails, facts = [], {"samples": n, "after_bad": 0, "own": 0, "neighbour": 0, "parity": None, "first_bad": None}
+    if n < 4 or len(before) != len(after):
+        return ["trace too short or channels of different length (%d, %d)" % (len(before), len(after))], facts
+    for t in range(1, n):
+        if (after[t] - after[t - 1]) & M != 2 * d & M:
+            facts["after_bad"] += 1
+    if facts["after_bad"]:
+        fails.append("%d samples where the reader after kout3 (run C) does not advance by 2d: not 2c with delay 0" %
+                     facts["after_bad"])
+    own = [before[t] == (after[t] - 4 * d) & M for t in range(n)]
+    nb = [(before[t] == ((after[t] >> 1) - d) & M, before[t] == 3 * ((after[t] >> 1) - d) & M) for t in range(n)]
+    facts["own"] = sum(own)
+    if layout == "pairs":
+        bad = [t for t in range(n) if not own[t]]
+        facts["neighbour"] = sum(1 for t in range(n) if nb[t][0] or nb[t][1])
+        if bad:
+            facts["first_bad"] = [bad[0], "%08x" % before[bad[0]], "%08x" % after[bad[0]]]
+            fails.append("%d of %d samples of the reader before kout3 are not its own output 2 samples old (after - 4d), "
+                         "first at %d: %08x (after %08x); %d look like a neighbour's word" % (
+                             len(bad), n, bad[0], before[bad[0]], after[bad[0]], facts["neighbour"]))
+    elif layout == "default":
+        fit = [p for p in (0, 1) if all(nb[t][(t + p) & 1] for t in range(n))]
+        facts["neighbour"] = sum(1 for t in range(n) if nb[t][0] or nb[t][1])
+        if fit:
+            facts["parity"] = fit[0]
+        else:
+            best = max((0, 1), key=lambda p: sum(nb[t][(t + p) & 1] for t in range(n)))
+            bad = [t for t in range(n) if not nb[t][(t + best) & 1]]
+            facts["first_bad"] = [bad[0], "%08x" % before[bad[0]], "%08x" % after[bad[0]]]
+            fails.append("the reader before kout3 does not alternate between the neighbours' words c - d and 3 (c - d) in "
+                         "%d of %d samples, first at %d: %08x (after %08x); %d are its own output" % (
+                             len(bad), n, bad[0], before[bad[0]], after[bad[0]], facts["own"]))
+    else:
+        raise ValueError(layout)
+    return fails, facts
+
+
+def pair_pad(ex, writer, pad, plan_pad):
+    """Round 10: the writer output pad the kit may wire. Only the plan's pad, never a `_w2` pad (the second word of a
+    pair; module/OUTPUT-PAIRS.md s.2: wiring it gives a word no output writes). Raises ValueError otherwise."""
+    names = ex["modules"][writer].get("out_pad_names") or []
+    if pad != plan_pad or not 0 <= pad < len(names) or names[pad].endswith("_w2") or \
+            ex["modules"][writer].get("output_pairs") and pad % 2:
+        raise ValueError("%s: refusing to wire output pad %d (%s); the plan wires pad %d" % (
+            writer, pad, names[pad] if 0 <= pad < len(names) else "?", plan_pad))
+    return pad
+
+
+def cmd_pairs(a):
+    """Round 10 (D-055, module/OUTPUT-PAIRS.md s.6; DSP 3 only, same-DSP wires only). For run A (kout3, default
+    layout) and run B (kout3 --output-pairs), one after the other: load kread-before, kout3 and kread-after on DSP 3
+    in that order (pulsard runs them in load order: _firstsync must keep the first reader's entry), set kout3's d = 1,
+    wire kout3's output 1 (the plan's pad; never a _w2 pad) to both readers, and only the readers' outputs to the
+    trace. The premise is checked: both readers' inputs point at kout3's own local output word (no slot). Then every
+    sample of both readers is traced over --pairs-samples samples and judged (pairs_judge): run A must alternate
+    between the neighbours' words, run B must show only its own output, 2 samples old; the after-reader is run C, 2c
+    with delay 0, in both."""
+    run = Run("pairs")
+    if not check_kit(run):
+        return run.close()
+    ex = expected()
+    if "pairs" not in ex:
+        run.say("this kit has no pairs plan", fail=True)
+        return run.close()
+    p = ex["pairs"]
+    d = Daemon(run)
+    st, base3 = baseline(run, d)
+    base_ids = {n["id"] for n in st["nodes"]}
+    if not any(n["id"] == "trace" for n in st["nodes"]):
+        run.say("no trace node (driver without signal traces): not run", fail=True)
+        return run.close()
+    why = board_check(st.get("board")) if ex.get("driver_check") == "running" else None
+    why = why or (running_driver(run, a, st.get("board")) if ex.get("driver_check") == "running" else None)
+    if why:
+        run.say("%s; pairs not run (see README, install)" % why, fail=True)
+        return run.close()
+    names = [p["reader_before"], p["reader_after"]] + [r["writer"] for r in p["runs"]]
+    confirm(run, "copy %d modules into %s and run two graphs of three modules one after the other on DSP 3 (a reader "
+                 "before and after kout3, wired on DSP 3 only; the readers' outputs to the trace only)" % (
+                     len(names), a.dsp_dir))
+    install(run, a, names)
+    want = a.pairs_samples or p["samples"]
+    traces = {}
+    try:
+        for r in p["runs"]:
+            if not pairs_graph(run, d, a, ex, p, r, base3, base_ids, want, traces):
+                run.say("DSP3 not back to baseline after run %s: abort; run `restore`" % r["key"], fail=True)
+                break
+    finally:
+        run.save("pairs-trace.json", traces)
+    run.save("final-status.json", d.req(cmd="status"))
+    return run.close()
+
+
+def pairs_graph(run, d, a, ex, p, r, base3, base_ids, want, traces):
+    """One run of the pairs step (see cmd_pairs). Returns whether DSP 3 is back at its baseline."""
+    key, w, layout = r["key"], r["writer"], r["layout"]
+    order = [p["reader_before"], w, p["reader_after"]]
+    nids, wires, traced = [], [], []
+    first0 = d.word(DSP, sym="_firstsync")
+    try:
+        first = []
+        for name in order:
+            with HoldSigint():
+                nids.append(d.req(cmd="load", file=name, dsp=DSP, name=ex["modules"][name]["title"])["id"])
+            first.append(d.word(DSP, sym="_firstsync"))
+        nb, nw, na = nids
+        okf = first[0] != first0 and all(f == first[0] for f in first)
+        run.event("pairs_firstsync", run=key, baseline=first0, after_each_load=first)
+        run.say("pairs %s: _firstsync 0x%04x before, 0x%04x after loading %s, %s: the reader before kout3 runs first%s" % (
+            key, first0, first[0], order[0], "unchanged after the later loads" if okf else "CHANGED %s" % [
+                "0x%04x" % f for f in first], "" if okf else " NOT shown"), fail=not okf)
+        got = d.dsp()["cycles"] - base3["cycles"]
+        cyc = sum(ex["modules"][n]["syncCycles"] for n in order)
+        run.say("pairs %s: DSP3 cycles +%d, expected +%d" % (key, got, cyc), fail=got != cyc)
+        d.req(cmd="set", id=nw, value=p["d"], **{"in": p["d_pad"]})
+        pad = pair_pad(ex, w, r["out_pad"], r["out_pad"])
+        local = d.req(cmd="peek", id=nw, pad="so", index=pad)["words"][0]["addr"]
+        for dst in (nb, na):
+            d.req(cmd="connect", src=nw, out=pad, dst=dst, **{"in": 0})
+            wires.append(dst)
+        for ch, src in enumerate((nb, na)):
+            d.req(cmd="connect", src=src, out=0, dst="trace", **{"in": ch})
+            traced.append(ch)
+        still = d.req(cmd="peek", id=nw, pad="so", index=pad)["words"][0]["addr"]
+        ins = [d.req(cmd="peek", id=x, pad="in", index=0)["words"][0]["value"] & 0xFFFF for x in (nb, na)]
+        okw = still == local and ins == [local, local]
+        run.event("pairs_wiring", run=key, local=local, after=still, reader_inputs=ins)
+        run.say("pairs %s: kout3 output pad %d (%s) at 0x%04x, %s; reader inputs %s%s" % (
+            key, pad, ex["modules"][w]["out_pad_names"][pad], local, "still local" if still == local else
+            "MOVED to 0x%04x" % still, ["0x%04x" % x for x in ins], "" if okw else
+            ": not the graph of OUTPUT-PAIRS.md s.6, not judged"), fail=not okw)
+        if not okw:
+            return True
+        time.sleep(a.settle)
+        pos = d.req(cmd="trace", **{"in": [0, 1]})["to"]
+        data, uncovered, t_end = [[], []], 0, time.monotonic() + max(30.0, want / 2000.0)
+        while len(data[0]) < want and time.monotonic() < t_end:
+            time.sleep(0.3)
+            rep = d.req(cmd="trace", since=pos, **{"in": [0, 1]})
+            got_w = trace_words(rep)
+            if rep["from"] > pos:
+                uncovered += 1
+                data = [[], []]  # not contiguous: judge only what follows
+            data = [data[0] + got_w[0], data[1] + got_w[1]]
+            pos = rep["to"]
+        traces[key] = {"layout": layout, "samples": len(data[0]), "before": data[0][:4096], "after": data[1][:4096]}
+        f, facts = pairs_judge(data[0], data[1], layout, p["d"])
+        if len(data[0]) < want:
+            f.append("partly judged: %d of %d samples traced contiguously" % (len(data[0]), want))
+        run.event("pairs_judge", run=key, layout=layout, facts=facts, fails=f, uncovered=uncovered)
+        for x in f[:6]:
+            run.say("pairs %s: %s" % (key, x), fail=True)
+        what = {"default": "the reader before kout3 alternates between the neighbours' words in every sample (run A)",
+                "pairs": "the reader before kout3 sees only its own output, 2 samples old (run B)"}[layout]
+        run.say("pairs %s (%s layout): %d samples traced; %s%s; the reader after kout3 is 2c with delay 0 (run C)%s" % (
+            key, layout, facts["samples"], what, "" if not f else " NOT shown",
+            "" if facts["parity"] is None else ", neighbour y0 on samples of parity %d" % facts["parity"]), fail=bool(f))
+        if not alive(d):
+            run.say("wclk stopped: abort", fail=True)
+    except (DaemonError, ValueError) as e:
+        run.say("pairs %s: %s" % (key, e), fail=True)
+    finally:
+        with HoldSigint(final=True):
+            for ch in traced:
+                try:
+                    d.req(cmd="disconnect", dst="trace", **{"in": ch})
+                except DaemonError as e:
+                    run.say("disconnect trace %d: %s" % (ch, e), fail=True)
+            for dst in wires:
+                try:
+                    d.req(cmd="disconnect", dst=dst, **{"in": 0})
+                except DaemonError as e:
+                    run.say("disconnect %s: %s" % (dst, e), fail=True)
+            for nid in reversed(nids):
+                try:
+                    d.req(cmd="unload", id=nid)
+                except DaemonError as e:
+                    run.say("unload %s: %s" % (nid, e), fail=True)
+            back = back_to_baseline(run, d, base_ids, base3)
+    return back
+
+
 def cmd_cleanup(a):
     run = Run("cleanup")
     confirm(run, "remove the kit's .dsp copies from %s" % a.dsp_dir)
@@ -1869,22 +2072,23 @@ def cmd_collect(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "cleanup",
-                                     "restore", "collect"))
+    ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "pairs",
+                                     "cleanup", "restore", "collect"))
     ap.add_argument("--tools", help="snd-pulsar tools directory (pulsar_modules.py, pulsard.py)")
     ap.add_argument("--dsp-dir", default=os.environ.get("PULSAR_DSP_DIR"), help="pulsard's DSP directory (puls2os*.21k)")
     ap.add_argument("--wait", type=float, default=10.0, help="t1: seconds after load/unload")
     ap.add_argument("--settle", type=float, default=0.1, help="t2: seconds after setting inputs")
     ap.add_argument("--pace", type=float, default=0.01, help="async: seconds between two sets of C3's paced phase")
+    ap.add_argument("--pairs-samples", type=int, default=0, help="pairs: samples to trace per run (default: the kit's plan)")
     ap.add_argument("--window", type=float, default=0.2, help="xdsp, rnd32: seconds of trace to judge")
     a = ap.parse_args()
-    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async") and not a.tools:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "pairs") and not a.tools:
         ap.error("--tools is required")
-    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "cleanup") and not a.dsp_dir:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "pairs", "cleanup") and not a.dsp_dir:
         ap.error("--dsp-dir (or PULSAR_DSP_DIR) is required")
     return {"preflight": cmd_preflight, "t0": cmd_t0, "t1": cmd_t1, "t2": cmd_t2, "t3": cmd_t2, "cleanup": cmd_cleanup,
             "restore": cmd_restore, "collect": cmd_collect, "mode1": cmd_mode1, "xdsp": cmd_xdsp, "rnd32": cmd_rnd32,
-            "async": cmd_async}[a.step](a)
+            "async": cmd_async, "pairs": cmd_pairs}[a.step](a)
 
 
 if __name__ == "__main__":

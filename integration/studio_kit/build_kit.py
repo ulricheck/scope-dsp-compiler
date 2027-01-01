@@ -46,6 +46,8 @@ MODEL = {}  # round 8 (D-053): module -> (t3r8_model kernel, rnd32 of its expect
 CHAINONLY = set()  # round 8: modules loaded only by the rnd32 chain step (no T3 rows)
 ASYNCONLY = set()  # round 9: modules loaded only by the async step (no T3 rows)
 R9MODEL = {}  # round 9: module -> t3r9_model kernel
+PAIRSONLY = set()  # round 10: modules loaded only by the pairs step (no T3 rows)
+OUTPAIRS = set()  # round 10: modules written with write_kernel_module.py --output-pairs (module/OUTPUT-PAIRS.md)
 STEADY = set()  # T3 modules judged on steady-state outputs, the same from every start state (D-052, steady_rows)
 XDSP = {}  # T3 cross-DSP modules (D-052): name -> DSP; run by the kit's xdsp step, not by t3
 TEAR = set()  # T3 set-tear probe (D-052): recorded by the t3 step after the rows, never judged
@@ -58,7 +60,7 @@ OVERRIDE_MODULES = os.environ.get("LAB_KIT_TEST_MODULES")
 OVERRIDE_ASYNC = os.environ.get("LAB_KIT_TEST_ASYNC")  # round 9: another t3r9/async.tsv (t3r9_guards.py)
 if OVERRIDE_MODEL:  # load them now under their module names, so every later `import t3r6_model` gets this copy
     import importlib.util
-    for _m in ("t3r6_model", "t3r7_model", "t3r8_model", "t3r9_model"):
+    for _m in ("t3r6_model", "t3r7_model", "t3r8_model", "t3r9_model", "t3r10_model"):
         if os.path.exists(os.path.join(OVERRIDE_MODEL, _m + ".py")):
             _spec = importlib.util.spec_from_file_location(_m, os.path.join(OVERRIDE_MODEL, _m + ".py"))
             sys.modules[_m] = importlib.util.module_from_spec(_spec)
@@ -71,7 +73,7 @@ T3DIR = (sys.argv[9] if len(sys.argv) > 9 else "t3") if T3 else None  # integrat
 V11PROBE = Path(sys.argv[8]) if (T2B or T3) else None
 # Round 7 (D-052) judges on lab::v16: argv[8] is then integration_v16probe, run with sz unknown at entry (UNK bit 20),
 # so a module that reads SZ before its own BTST stops (unsupported_state) instead of reading a guessed flag.
-LATE = ("t3r7", "t3r8", "t3r9")  # rounds on the f13e583 pin with the running-driver check (D-052, D-053, round 9)
+LATE = ("t3r7", "t3r8", "t3r9", "t3r10")  # rounds on the f13e583 pin with the running-driver check (D-052, D-053, rounds 9, 10)
 V16 = T3 and T3DIR in LATE
 # Round 8 (D-053) judges on lab::v17 (argv[8] = integration_v17probe, sz unknown at entry as in round 7): MODE1 forms,
 # the settling rule, and MODE1 and SET reported after every sample.
@@ -79,7 +81,10 @@ R8 = T3 and T3DIR == "t3r8"
 # Round 9 (async_in, module/ASYNC-PADS.md phase 1, D-054): lab::v17 as in round 8; static rows against
 # t3r9_model, and the async step plan (C1 whole words, C3 no lost MIDI message) on DSP 3 only.
 R9 = T3 and T3DIR == "t3r9"
-JUDGE = "lab::v17" if (R8 or R9) else "lab::v16" if V16 else "lab::v11"
+# Round 10 (D-055, module/OUTPUT-PAIRS.md s.6): the pairs step, a reader before and after kout3 on DSP 3, with the
+# default layout and --output-pairs; expected sequences from t3r10_model and from the pin's Rack on lab::v17.
+R10 = T3 and T3DIR == "t3r10"
+JUDGE = "lab::v17" if (R8 or R9 or R10) else "lab::v16" if V16 else "lab::v11"
 MODE1_CARD = 0x000014FC  # lab::v11::mode1_pulsar2 (D-034, OBS T2b)
 sys.path.insert(0, str(root / "integration"))
 from g3v10 import Probe  # noqa: E402
@@ -868,6 +873,88 @@ def r9_async_plan(ex, mr, work):
     return plan
 
 
+def r10_module_facts(path, nin, pairs):
+    """Round 10: the declared sync output pads of a packaged module as the lab reader sees them (names, in pad order),
+    and whether it has the pair layout. read_module.py names: module, description, then (name, description) per pad,
+    inputs first."""
+    f = json.loads(sh(py, "-B", root / "module/writer/read_module.py", path))
+    if bool(f.get("output_pairs")) != pairs:
+        raise SystemExit("%s: output_pairs %s, expected %s" % (path.name, f.get("output_pairs"), pairs))
+    names = f["names"][2::2]
+    outs = names[nin:nin + f["numSyncOut"]]
+    if pairs and (len(outs) % 2 or any(not outs[2 * j + 1].endswith("_w2") or outs[2 * j + 1] != outs[2 * j] + "_w2"
+                                       for j in range(len(outs) // 2))):
+        raise SystemExit("%s: pair layout pads %s are not name, name_w2, ..." % (path.name, outs))
+    if not pairs and any(o.endswith("_w2") for o in outs):
+        raise SystemExit("%s: a _w2 pad without the pair layout: %s" % (path.name, outs))
+    return {"declared_sync_out": f["numSyncOut"], "out_pad_names": outs, "output_pairs": pairs}
+
+
+def r10_pairs_plan(ex, mr, work):
+    """Round 10 (D-055, module/OUTPUT-PAIRS.md s.6): for each layout, the graph the pairs step builds on DSP 3
+    (reader-before, kout3, reader-after, loaded in that order; both readers wired to kout3's output 1, pad 1 in the
+    default layout, pad 2 with pairs) is linked with the pin's own Rack.load / set_in_pad / connect
+    (module/loader/upstream_harness.py chain, fork f13e583) and run on lab::v17 sample by sample, the whole DSP 3 image
+    in one run per sample (I7 = n & 1, MODE1 0x14FC). The readers' words must equal t3r10_model in every sample,
+    and studio_kit.pairs_judge must pass them for that layout and refuse them for the other one."""
+    import t3r10_model as M
+    sys.path.insert(0, str(root / "integration/studio_kit"))
+    import studio_kit as K
+    if str(fork_tools) == "-":
+        raise SystemExit("t3r10: the pairs plan needs the fork checkout (the pin's Rack)")
+    d, n_sim = 1, 40
+    rb, ra = "r10_kread_before.dsp", "r10_kread_after.dsp"
+    plan = {"reader_before": rb, "reader_after": ra, "d": d, "d_pad": 0, "samples": 100000, "runs": [],
+            "checked": "%s on the pin's Rack (upstream_harness chain, f13e583), %d samples, = t3r10_model" % (JUDGE, n_sim)}
+    seqs = {}
+    for key, wname, layout in (("A", "r10_kout3.dsp", "default"), ("B", "r10_kout3p.dsp", "pairs")):
+        wm = ex["modules"][wname]
+        pad = 2 if layout == "pairs" else 1
+        if wm["out_pad_names"][pad] != "y1" or layout == "pairs" and pad % 2:
+            raise SystemExit("t3r10 %s: pad %d is %s, not y1" % (key, pad, wm["out_pad_names"][pad]))
+        spec = work / ("r10_%s.spec.json" % key)
+        spec.write_text(json.dumps({"modules": [{"path": str(KIT / "modules" / rb), "dsp": 3},
+                                                {"path": str(KIT / "modules" / wname), "dsp": 3, "values": {"0": d}},
+                                                {"path": str(KIT / "modules" / ra), "dsp": 3}],
+                                    "wires": [[1, pad, 0, 0, False], [1, pad, 2, 0, False]]}))
+        g = json.loads(sh(py, "-I", "-B", root / "module/loader/upstream_harness.py", "--sndpulsar=%s" % fork_tools.parent,
+                          "--pin=%s" % FORK_COMMIT, "chain", spec, work / ("r10_%s.h" % key)))
+        mb, mw, ma = g["modules"]
+        if not (mb["inputs"]["0"] == ma["inputs"]["0"] == mw["outputs"][pad]) or any(mw["sync_slots"]) or \
+                g["dsps"]["3"]["chain"] != [m["name"] for m in g["modules"]]:
+            raise SystemExit("t3r10 %s: the pin's graph is not as planned: %s" % (key, json.dumps(g["modules"])[:400]))
+        v = g["dsps"]["3"]
+        dm = {int(a, 16): int(w, 16) for a, w in v["dm"].items()}
+        for x in (int(v["null"], 16), int(v["null"], 16) + 1):
+            dm.setdefault(x, 0)
+        got_b, got_a = [], []
+        for n in range(n_sim):
+            t = ["pc=%s stop=%s max=200000 MODE1=%08x I7=%x L7=0 UNK=100000 pm:%s=000000000000 region:%x:%x:rw" % (
+                v["entry"], v["ret_sync"], MODE1_CARD, n & 1, v["ret_sync"], 0xC000, 0xDFFF)]
+            t += ["pm:%s=%s" % (a, w) for a, w in v["pm"].items()]
+            t += ["dm:%x=%x" % (a, w) for a, w in sorted(dm.items())]
+            head, kv = mr.pr.state("run " + " ".join(t))
+            if head["S"] != "ok":
+                raise SystemExit("t3r10 %s sample %d: %s %s" % (key, n, JUDGE, head))
+            dm.update({int(k_[3:], 16): w for k_, w in kv.items() if k_.startswith("dm:")})
+            got_b.append(dm[int(mb["outputs"][0], 16) + (n & 1)])
+            got_a.append(dm[int(ma["outputs"][0], 16) + (n & 1)])
+        want_b, want_a = M.sequences(n_sim, layout, d)
+        if got_b != want_b or got_a != want_a:
+            bad = next(n for n in range(n_sim) if (got_b[n], got_a[n]) != (want_b[n], want_a[n]))
+            raise SystemExit("t3r10 %s sample %d: %s before %08x after %08x, model %08x %08x" % (
+                key, bad, JUDGE, got_b[bad], got_a[bad], want_b[bad], want_a[bad]))
+        seqs[layout] = (got_b[4:], got_a[4:])
+        plan["runs"].append({"key": key, "writer": wname, "layout": layout, "out_pad": pad,
+                             "first": {"before": ["%08x" % x for x in got_b[:12]], "after": ["%08x" % x for x in got_a[:12]]},
+                             "pin_graph": {"reader_input": mb["inputs"]["0"], "writer_output": mw["outputs"][pad]}})
+    for layout, (b, a_) in seqs.items():
+        other = "pairs" if layout == "default" else "default"
+        if K.pairs_judge(b, a_, layout, d)[0] or not K.pairs_judge(b, a_, other, d)[0]:
+            raise SystemExit("t3r10: studio_kit.pairs_judge does not tell the %s layout from the %s one" % (layout, other))
+    return plan
+
+
 def main():
     check_fork_commit()
     if KIT.exists():
@@ -876,7 +963,7 @@ def main():
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
     mt = modules_tsv()
-    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049", "t3r7": "D-052", "t3r8": "D-053", "t3r9": "D-054"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
+    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049", "t3r7": "D-052", "t3r8": "D-053", "t3r9": "D-054", "t3r10": "D-055"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
           "fork_pin": ({"commit": "unpinned (offline replay only)", "files": {}} if str(fork_tools) == "-" else
                        {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}})}
@@ -937,9 +1024,14 @@ def main():
         if R9:
             R9MODEL.update({l[0]: t[6:] for l in lines for t in l[1:] if t.startswith("model=")})
             ASYNCONLY.update(l[0] for l in lines if "asynconly" in l[1:])
+        elif R10:
+            PAIRSONLY.update(l[0] for l in lines if "pairsonly" in l[1:])
+            OUTPAIRS.update(l[0] for l in lines if "outpairs" in l[1:])
         else:
             MODEL.update({l[0]: (t[6:], next(int(u[6:]) for u in l[1:] if u.startswith("rnd32=")), "control" in l[1:])
                           for l in lines for t in l[1:] if t.startswith("model=")})
+        if any("pairsonly" in l[1:] or "outpairs" in l[1:] for l in lines) and not R10:
+            raise SystemExit("pairsonly / outpairs modules belong in round 10 (t3r10)")
         if (MODEL or CHAINONLY) and not R8 or CONTRACT17 and not (R8 or R9) or (R9MODEL or ASYNCONLY) and not R9:
             raise SystemExit("contract17 / model / chainonly modules belong in a lab::v17 round (t3r8, t3r9 for contract17 and asynconly)")
         ASTAT.update({l[0]: [int(j) for j in t[6:].split(",")] for l in lines for t in l[1:] if t.startswith("astat=")})
@@ -970,13 +1062,13 @@ def main():
         targs = [] if trips == "-" else sum((["--trip", t] for t in trips.split(",")), [])
         name = f"{k}.dsp" if T3 else f"lab_{k}.dsp"
         sh(py, "-B", root / "module/writer/write_kernel_module.py", work / f"{k}.json", root / abip, KIT / "modules" / name,
-           "--json", work / f"{k}.facts.json", *targs)
+           "--json", work / f"{k}.facts.json", *targs, *(["--output-pairs"] if k in OUTPAIRS else []))
         facts = json.loads((work / f"{k}.facts.json").read_text())
         obj = json.loads((work / f"{k}.json").read_text())
         slots = abi(root / abip)
         pads = sorted(facts["layout"]["inputs"].values(), key=lambda v: v["pad"])
         outs = sorted(facts["layout"]["outputs"].items(), key=lambda x: int(x[0][4:]))
-        if T3 and (k in XDSP or k in TEAR or k in CHAINONLY or k in ASYNCONLY):
+        if T3 and (k in XDSP or k in TEAR or k in CHAINONLY or k in ASYNCONLY or k in PAIRSONLY):
             rows = None
         elif R9:
             rows = r9_rows(k, KIT / "modules" / name, pads, outs, mr, obj)
@@ -1011,6 +1103,8 @@ def main():
                                "title": f"Lab {k}", "pads": [p["slot"] for p in pads], "outputs": [v["slot"] for _, v in outs]}
         if R9:
             ex["modules"][name]["pad_kinds"] = [p["kind"] for p in pads]
+        if R10:
+            ex["modules"][name].update(r10_module_facts(KIT / "modules" / name, len(pads), k in OUTPAIRS))
         if T3 and k in ASTAT:
             ex["modules"][name]["astat_outputs"] = ASTAT[k]
         if T3 and k in XDSP:
@@ -1027,6 +1121,8 @@ def main():
                     "decision": "D-055 (record only; meaning HYP)",
                     "source": "fork f13e583 docs/dsp_boot_analysis.md:553-560 (ret_sync), :697 (_tcount), :310 (timer 0), "
                               ":120 (IRQ1 zeroes TCOUNT0), :416-417 (GetValue reads DM(a))"}
+    if R10:
+        ex["pairs"] = r10_pairs_plan(ex, mr, work)
     if T3DIR in LATE and str(fork_tools) != "-":
         ex["driver_check"] = "running"  # studio_kit.py: the running pulsard's tools must equal the pin (D-052, B1)
     if OVERRIDE_ROWS or OVERRIDE_MODEL or OVERRIDE_MODULES or OVERRIDE_ASYNC:

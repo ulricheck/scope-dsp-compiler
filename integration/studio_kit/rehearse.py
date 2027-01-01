@@ -41,6 +41,10 @@ C1 before/after peeks and the three C3 count peeks must fail. --tear-async: C1 m
 --drop (every 5th async set lost): all three C3 phases must fail, named "lost when paced". --coalesce (back-to-back
 sets reach the module two at a time, MOCK_COALESCE=1): the two full-rate C3 phases must fail and be named ambiguous,
 the paced phase must pass, C1 must pass. --sigint: as round 8, over t3 and async.
+Round 10 (t3r10, output pairs, D-055): the steps are preflight, t0, pairs, cleanup, collect (MOCK_DMALLOC=1: same-DSP
+wires read the writer's own words). Run A (default layout) must alternate, run B (pairs) must show only its own
+output, and the request guard (t3r10_guards_lib.request_problems) must find nothing. --corrupt: MOCK_PAIRS_BREAK=1,
+both runs must fail. --sigint: Ctrl-C at 10 points of the pairs step.
 """
 import os
 import re
@@ -126,13 +130,19 @@ if t3:
 xdsp = t3 and t3dir == "t3r7"
 r8 = t3 and t3dir == "t3r8"
 r9 = t3 and t3dir == "t3r9"
-env["MOCK_DRIVER"] = "f13e583" if xdsp or r8 or r9 else "739a2a6"  # the kit's driver pin (build_kit.FORK_COMMIT)
-if xdsp or r8 or r9:
+r10 = t3 and t3dir == "t3r10"
+env["MOCK_DRIVER"] = "f13e583" if xdsp or r8 or r9 or r10 else "739a2a6"  # the kit's driver pin (build_kit.FORK_COMMIT)
+if xdsp or r8 or r9 or r10:
     env["MOCK_EXTRA"] = "UNK=100000"
 env["MOCK_LEAK"] = "1" if leak else "0"
 env["MOCK_REORDER"] = "1" if reorder else "0"
-env["MOCK_VSLOTS"] = "1" if r8 or r9 else "0"
-env["MOCK_RING"] = "1" if r9 else "0"
+env["MOCK_VSLOTS"] = "1" if r8 or r9 or r10 else "0"
+env["MOCK_RING"] = "1" if r9 or r10 else "0"
+env["MOCK_DMALLOC"] = "1" if r10 else "0"
+if r10:
+    env["MOCK_TOLERANT"] = "0"  # a module that stops must be an error here (no T3 rows outside a contract)
+if r10 and corrupt:  # round 10 negative control: break the alternation pattern, not the peeked words
+    env["MOCK_CORRUPT"], env["MOCK_PAIRS_BREAK"] = "0", "1"
 env["MOCK_TEAR_ASYNC"] = "1" if tear_async else "0"
 if drop:
     env["MOCK_DROP"] = "5"
@@ -160,11 +170,14 @@ try:
     if r9:
         steps = (("preflight", []), ("t0", []), ("t3", ["--settle", "0"]), ("async", ["--settle", "0"]),
                  ("cleanup", []), ("collect", []))
+    if r10:
+        steps = (("preflight", []), ("t0", []), ("pairs", ["--settle", "0", "--pairs-samples", "300"]),
+                 ("cleanup", []), ("collect", []))
     if sigint:
         steps = (("preflight", []), ("t0", []))
     for step, extra in steps:
         a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir]
-        if step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async"):
+        if step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "pairs"):
             a += ["--tools", fork]
         if step == "collect":
             a = a[:4]
@@ -185,9 +198,10 @@ try:
                     buf += c.recv(65536)
             return next(d for d in _j.loads(buf)["dsps"] if d["dsp"] == 3)["modules"]
         trials = []
-        for step in ("t3", "async") if r9 else ("t3", "rnd32"):
+        sig_steps = ("pairs",) if r10 else ("t3", "async") if r9 else ("t3", "rnd32")
+        for step in sig_steps:
             a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir, "--tools",
-                 fork, "--settle", "0", "--window", "0"]
+                 fork, "--settle", "0", "--window", "0", "--pairs-samples", "300"]
             t0_ = time.time()
             p = subprocess.run(a, cwd=kit, env=env, capture_output=True, text=True)
             full = time.time() - t0_
@@ -248,9 +262,9 @@ if nomove:
     sys.exit(0 if ok else 1)
 if sigint:
     bad = [t for t in trials if not t[4]]
-    print("sigint control: %d trials (2 uninterrupted), %d landed before the end, %d bad" % (
-        len(trials), sum(1 for t in trials if t[3]), len(bad)))
-    sys.exit(0 if not bad and len(trials) == 22 and rc["cleanup"] == 0 else 1)
+    print("sigint control: %d trials (%d uninterrupted), %d landed before the end, %d bad" % (
+        len(trials), len(sig_steps), sum(1 for t in trials if t[3]), len(bad)))
+    sys.exit(0 if not bad and len(trials) == 11 * len(sig_steps) and rc["cleanup"] == 0 else 1)
 if reorder:
     okf = re.search(r"^FAIL _firstsync .* CHANGED .* NOT shown$", outs["rnd32"], re.M)
     ok = rc["t3"] == 0 and rc["rnd32"] != 0 and bool(okf)
@@ -296,6 +310,12 @@ if r9 and coalesce:
     print("coalesce control: full-rate phases failed %d of 2, paced passed %d of 1, named ambiguous %s, C1 passed %s" % (
         len(full), len(paced), bool(amb), sorted(c1)))
     sys.exit(0 if ok else 1)
+if r10 and corrupt:
+    # the mock's same-DSP wires read the writer's I7 = 0 word in both samples: no run may pass its judgement
+    judged = re.findall(r"^(FAIL )?pairs ([AB]) \((default|pairs) layout\): (\d+) samples traced", outs["pairs"], re.M)
+    ok = rc["pairs"] != 0 and len(judged) == 2 and all(j[0] for j in judged)
+    print("negative control pairs: runs judged %s, every one failed %s" % ([j[1] for j in judged], ok))
+    sys.exit(0 if ok else 1)
 if corrupt and t3:
     # every peeked output word has bit 0 flipped: each module with judged rows must fail t3, the tear and the
     # cross-DSP constant peeks must show it, and xdsp must not print its success line
@@ -333,6 +353,31 @@ pre_fail = [l for l in outs["preflight"].splitlines() if l.startswith("FAIL")]
 if any(rc[s] for s in rc if s != "preflight") or pre_fail:
     print("FAIL rehearsal", rc, pre_fail)
     sys.exit(1)
+if r10:
+    import glob
+    import json as _j
+    ex = _j.load(open(os.path.join(kit, "expected.json")))
+    judged = re.findall(r"^pairs ([AB]) \((default|pairs) layout\): (\d+) samples traced; (.*)$", outs["pairs"], re.M)
+    if [j[:2] for j in judged] != [("A", "default"), ("B", "pairs")] or any(int(j[2]) < 300 for j in judged) or \
+            "RESULT PASS" not in outs["pairs"] or "NOT" in outs["pairs"]:
+        print("FAIL pairs rehearsal: run A (alternates) and run B (own output only) must pass", judged)
+        sys.exit(1)
+    if "running driver: pulsard pid %d behind " % mock.pid not in outs["preflight"]:
+        print("FAIL rehearsal: preflight did not check the (fake) running pulsard")
+        sys.exit(1)
+    # request guard: the pairs step writes nothing but kout3's d (pad 0), wires kout3's plan pad only (never a _w2
+    # pad), and uses no other writing command (set_many, set_param, load_project, reset, export, load_device ...)
+    log = sorted(glob.glob(os.path.join(kit, "results", "pairs-*", "log.jsonl")))[-1]
+    sys.path.insert(0, here)
+    import t3r10_guards_lib as G
+    bad = G.request_problems([_j.loads(x) for x in open(log)], ex)
+    if bad:
+        print("FAIL pairs request guard: %s" % bad[:4])
+        sys.exit(1)
+    print("pairs: %s; request guard: only kout3's d set, only the plan's pads wired (mock)" % [
+        "%s %s %s samples" % j[:3] for j in judged])
+    print("PASS rehearsal: preflight, t0, pairs (2 runs), cleanup, collect")
+    sys.exit(0)
 if t3:
     import json as _j
     ex = _j.load(open(os.path.join(kit, "expected.json")))
