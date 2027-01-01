@@ -1,6 +1,7 @@
 # What a graph of lab modules computes on a Pulsar II (proposal v0)
 
-Graph lane, 2027-01-01, base 61e9512 (v0.1.0). Status: **proposal**. Nothing here is binding until the coordinator
+Graph lane, 2027-01-01, base 61e9512 (v0.1.0), main 3437ef0 merged; v0.1 of this file adds the VCV developer's
+latency observations and requirements R1–R3 (§3.1). Status: **proposal**. Nothing here is binding until the coordinator
 adopts it. It defines what a graph of sharc-kc modules computes, sample by sample, so that a later graph compiler
 can fuse kernels and be checked against that definition. Fusion itself is not implemented (graph/OVERHEAD.md only
 estimates it).
@@ -43,15 +44,29 @@ sample n); `x_i[n]` = the word input i of node B reads in sample n. For a pad re
 
 | id | rule | evidence |
 |---|---|---|
-| W1 | **Same DSP, A before B in run order (forward):** `x_i[n] = y_j[n]`, latency 0. A writes `P + p(n)` and B reads `P + p(n)` in the same sample, whether P is the local word or a slot. | DOC-3P `docs/module_loading.md` §4.3 ("within one word clock writer and reader use the same I7"); DOC-3P third-party card report (the VCV quantizer read by a following module on DSP 3: bit-exact, latency 0; HARDWARE-VALIDATION.md); lab card: not yet (Q1) |
-| W2 | **Same DSP, B before A, output with a slot (backward):** `x_i[n] = y_j[n − 2]`, latency **2**: B reads `P + p(n)`, last written by A in sample n − 2. For n < 2 it reads the load-time word (0). | HYP, derived from S2 and N3 (Q2) |
-| W3 | **Same DSP, B before A, output in the local area (the default for a same-DSP wire):** the area has nS + 1 words, so output j's odd half is output j+1's even half. B then reads, in even samples, `y_{j−1}[n − 1]` if j ≥ 1 (else `y_0[n − 2]`), and in odd samples `y_{j+1}[n − 1]` if j + 1 < nS (else `y_j[n − 2]`, the spare word). **For nS ≥ 2 a backward local wire reads another output's value every other sample.** For nS = 1 it is W2 (latency 2). | HYP, derived from DOC-3P `docs/module_loading.md` §4.3 ("output j's second half is output j+1's first half") and `pulsar_modules.py:516-521`, `:817-819` (Q2) |
+| W1 | **Same DSP, A before B in run order (forward):** `x_i[n] = y_j[n]`, latency 0. A writes `P + p(n)` and B reads `P + p(n)` in the same sample, whether P is the local word or a slot. | DOC-3P `docs/module_loading.md` §4.3 ("within one word clock writer and reader use the same I7"); DOC-3P third-party card report (the VCV quantizer read by a following module on DSP 3: bit-exact, latency 0; HARDWARE-VALIDATION.md); **DOC-3P, third-party OBS (VCV developer, 2027-01-01): "0 samples of delay when the reader runs after the source"**; lab card: not yet (Q1) |
+| W2 | **Same DSP, B before A, output with a slot (backward):** `x_i[n] = y_j[n − 2]`, latency **2**: B reads `P + p(n)`, last written by A in sample n − 2. For n < 2 it reads the load-time word (0). | HYP, derived from S2 and N3; **DOC-3P, third-party OBS (VCV developer, 2027-01-01): "2 when it runs before"**, agreeing with W2 and with W3 for nS = 1. Lab card: not yet (Q2) |
+| W3 | **Same DSP, B before A, output in the local area (the default for a same-DSP wire):** the area has nS + 1 words, so output j's odd half is output j+1's even half. B then reads, in even samples, `y_{j−1}[n − 1]` if j ≥ 1 (else `y_0[n − 2]`), and in odd samples `y_{j+1}[n − 1]` if j + 1 < nS (else `y_j[n − 2]`, the spare word). **For nS ≥ 2 a backward local wire reads another output's value every other sample.** For nS = 1 it is W2 (latency 2). | HYP, derived from DOC-3P `docs/module_loading.md` §4.3 ("output j's second half is output j+1's first half") and `pulsar_modules.py:516-521`, `:817-819`; **DOC-3P, third-party OBS (VCV developer, 2027-01-01): a same-DSP reader computed before a factory part with several outputs (MAXMIN) "gets its own output and the neighbour's in turn"**, which is W3. They now put a MIX1 (5 cycles) behind every output that leaves one of their parts. The address of output j is fixed by the daemon (`off_sync_out(j) = 5 + 2nA + j`, `pulsar_modules.py:296-297`), so a writer-only fix must change the layout itself (the module lane is studying it; one option is an unused pad between outputs). Lab card: not yet (Q2) |
 | W4 | **A module reading its own output** (a self-wire) is backward in the sense of W2/W3 if its code loads the input before it stores the output; sharc-kc loads all pads before it stores. | HYP (Q2) |
 | W5 | **Cross DSP (A on d, B on d′ ≠ d):** `x_i[n] = y_j[n − 2]` on a common word clock: A writes slot half `p(n)`; at the start of sample n + 1 the OS DMAs that half to every DSP (same address, IMEP = 2); B reads that half in sample n + 2. The latency does not depend on where A and B sit in their chains. | **OBS round 7** (round trip DSP 3 → 4 → 3 = 4 samples on one clock, 2 per hop; forward lag 2, trace-relative); position independence HYP from DOC-3P `dsp_boot_analysis.md:600-615` (Q3) |
 | W6 | **Slot values keep both halves:** after a steady input the two halves of a slot hold the same word. A reader never sees a half that was not written by the same output (slots are per output). | OBS T2 ("both slot halves always held the same word"), round 7 (8896 samples) |
 | W7 | **A feedback loop** closes only through a backward wire (W2, latency 2 with a slot) or a cross-DSP wire (W5, ≥ 2 per hop) or a kernel's own state (latency 1, e.g. `fb_comb`'s delay split, research/llvm/GRAPH-COMPILATION.md §5). There is no 1-sample wire. The fork orders SCOPE devices producers first and cuts loops at the FMS2A/FMA2S pair for this reason. | DOC-3P `scope_device.py:1661-1699`, CHANGES.md row 28; TEST (llvm_sharc.graph fb_comb) |
 
-## 4. Initial values and unwired inputs
+**Agreement of the two sources.** The fork reading (W1–W3) and the VCV developer's measurements agree on every
+case they both cover: latency 0 along the run order, 2 against it, and the output alternation of W3 for a part with
+several outputs. The third-party numbers are reports, not lab observations; Q1 and Q2 remain the lab's own checks.
+
+### 3.1 Requirements on a graph that is to be fused
+
+These are rules for the *graph author* (the VCV planner or a lab test), agreed with the VCV developer (2027-01-01,
+third party). A graph that breaks one is refused by the fusion tool (graph/FUSION-V0.md), never repaired silently.
+
+| id | requirement | why |
+|---|---|---|
+| R1 | **Latency 0 along the run order.** Every internal wire of a fused module is a same-sample wire (W1). The run order of the members is a topological order of the non-delay wires. | W1; the VCV parts rely on no wire delay and on no cross-DSP hop |
+| R2 | **An explicit delay in every loop.** A cycle of wires is legal only if it passes through a declared delay element of d ≥ 1 samples (a private state word per sample of delay). Nothing in a fused module may depend on W2/W3 for its delay. | W2, W3, W7 |
+| R3 | **Parallel paths stay aligned.** For every pair of paths from the same source (an external input, or a node output) that meet again (at a node, or at two external outputs declared as a group, e.g. dry and wet), the sums of the declared delays along them must be equal. Otherwise the fusion tool refuses, unless the graph asks for `align: "pad"`, in which case it inserts matching delay words on the shorter paths and reports each inserted delay. A few samples between dry and wet are audible as a comb filter | VCV developer; §6 |
+
 
 | id | rule | evidence |
 |---|---|---|
@@ -109,6 +124,7 @@ F must therefore:
 | E8 | write every observed output every sample with `DM(_out<j>, I7)`; an output of a member that nothing outside U reads may be dropped, and becomes observable again only by rebuilding F | N5, W6 |
 | E9 | never contain a cross-DSP wire: partition first, fuse per DSP, keep cut edges as slots (latency 2) | W5 |
 | E10 | declare a header syncCycles that bounds F's worst path (flow model), with the same length floor rule | S6 |
+| E11 | keep R1–R3: internal wires at latency 0, declared delays exactly, parallel paths equal (or matching delays inserted and reported) | §3.1 |
 
 **Latency changes that are allowed only when the compiler says so:** reordering the segment so that a backward wire
 becomes forward (latency 2 → 0), or replacing a 2-sample backward wire by a 1-sample state delay. Both change the
@@ -131,8 +147,8 @@ extra outcomes of W3 (which E4 refuses).
 
 | id | question | check (owner-run; DSP 3, DSP 4 only where named; no audio path) |
 |---|---|---|
-| Q1 | W1 on a lab kit (so far a third-party report) | A writes a per-sample counter, B (loaded after A on DSP 3) copies its input to an output; trace both; expect B = A in every sample |
-| Q2 | W2, W3, W4: backward and self wires | load B (copy, reads A.out1) before A (two outputs: counter c and constant K) on DSP 3. Local wire: expect B to alternate between `c[n−2]` and K-derived words as W3 predicts; then force a slot for A.out1 (wire it also to DSP 4) and expect `c[n−2]` in every sample; a self-wire of a 1-output counter: expect `c[n−2]` |
+| Q1 | W1 on a lab kit (so far the fork reading and two third-party reports) | A writes a per-sample counter, B (loaded after A on DSP 3) copies its input to an output; trace both; expect B = A in every sample |
+| Q2 | W2, W3, W4: backward and self wires (third-party OBS agrees with W2/W3) | load B (copy, reads A.out1) before A (two outputs: counter c and constant K) on DSP 3. Local wire: expect B to alternate between `c[n−2]` and K-derived words as W3 predicts; then force a slot for A.out1 (wire it also to DSP 4) and expect `c[n−2]` in every sample; a self-wire of a 1-output counter: expect `c[n−2]` |
 | Q3 | W5 position independence | repeat the round 7 round trip with the DSP 3 writer first and last in its chain, and with the DSP 4 reader first and last; expect 2 per hop in all four |
 | Q4 | the real cycle cost of a module (HYP-C1, HYP-C5, delay slots) | graph/OVERHEAD.md §4 M1–M3: peek the OS high-water mark `_tcount` (DM 0xC40D), then reset it and load calibration modules |
 | Q5 | S3: can an interrupt run inside a module (HV-rnd32-nest)? | read IRPTL/IMASK inside a long module and record any latch; not observable through MODE1 alone (RTI restores it) |

@@ -1,4 +1,34 @@
-# Graph lane handoff (study v0: graph semantics and per-module overhead)
+# Graph lane handoff (study v0.1: graph semantics, per-module overhead, fusion v0 design)
+
+## Round 2 (2027-01-01, after the VCV developer's reply)
+
+- **Base:** main 3437ef0 merged into lab/graph (merge bbd7c20, clean) on top of 31b94ae.
+- **Paths:** `graph/GRAPH-SEMANTICS.md` (third-party latency OBS beside the fork reading; requirements R1–R3; E11),
+  `graph/FUSION-V0.md` (new, design only), `graph/tools/fusion_sketch.py` (new), `graph/CMakeLists.txt`
+  (`graph.fusion.sketch`), `graph/kernels.tsv` and `graph/OVERHEAD.md` (v18/ptable packages now: 72 kernels).
+- **Agreement:** the VCV developer's measurements (0 samples after the source, 2 before; a multi-output part read
+  before it alternates with its neighbour, MAXMIN) agree with W1, W2 and W3 as read from the fork. Both are
+  third-party or derived; Q1/Q2 stay the lab's own card checks.
+- **Design choices (FUSION-V0.md §0):** offline JSON `lab.graph.v0` → one sharc-kc module through the existing
+  LLVM inline path; first target repeated instances, fully unrolled (a pad loop costs about 9 cycles per channel
+  against 4 unrolled, and needs two forms contract v0.17 refuses); flat `<instance>.<slot>` pads and C_EXT tables;
+  one MODE1 sequence, mixed roundings refused; budget report (cycles, PM, DM, outputs) and refusals; equivalence
+  with every topological load order of the unfused members (0-latency wires), not with orders that contain a
+  backward wire.
+- **Numbers (flow model):** mixer with N channels + sum, unrolled: 4N + 3 cycles at contract 16 (saves 42–49 %),
+  4N + 6 at contract 17 (saves 53–65 %); pointer loop about 9N + 7 (HYP, worse than unfused at N = 8).
+- **Measurement:** M1 (peek `_tcount`, read only) first; M2 needs the owner's OK (one write to an OS word); M3 needs
+  a probe form. The VCV idle count measures nothing as proposed (the background loop is paced by wclk); a spinning
+  variant works but needs phase-2 async code. Missed samples: owner's OK required, overload risk, last resort.
+- **Tests:** `graph.overhead.table`, `graph.overhead.sum`, `graph.fusion.sketch`: 3/3 in a scratch copy with
+  `graph` added to the root list (Debug). The root line below is unchanged.
+- **Module-lane blocker from round 1 resolved:** v18/ptable packages at 3437ef0 (793f8eb).
+- **`LAB_JOBS=24 bash scripts/test.sh` at bbd7c20 + this commit's graph files (graph/ not built):** 822/824 passed,
+  59 skipped, 2 failed: `integration.studio_kit.t3r8.guards` and the new `integration.studio_kit.t3r9.guards`, both with
+  "fork checkout . is not at the kit pin f13e583" because `LAB_SNDPULSAR_FORK_DIR` is unset (the round 1 defect; the
+  t3r9 guard copies it). Not caused by this lane; the fork was not run.
+
+## Round 1
 
 - **Branch / base:** lab/graph at 61e9512 (v0.1.0). The final commit ID is in the report to the coordinator.
 - **Paths written (only `graph/`):**

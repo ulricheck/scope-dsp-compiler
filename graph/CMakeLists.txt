@@ -12,5 +12,10 @@ if(TARGET lab-asm)
            COMMAND ${_graph_py} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_overhead.py
                    --root ${PROJECT_SOURCE_DIR} --lab-asm $<TARGET_FILE:lab-asm>
                    --work ${CMAKE_CURRENT_BINARY_DIR}/t_overhead_sum)
-  set_tests_properties(graph.overhead.table graph.overhead.sum PROPERTIES TIMEOUT 300)
+  add_test(NAME graph.fusion.sketch
+           COMMAND ${_graph_py} ${CMAKE_CURRENT_SOURCE_DIR}/tools/fusion_sketch.py
+                   --root ${PROJECT_SOURCE_DIR} --lab-asm $<TARGET_FILE:lab-asm>
+                   --work ${CMAKE_CURRENT_BINARY_DIR}/t_fusion_sketch
+                   --check ${CMAKE_CURRENT_SOURCE_DIR}/FUSION-V0.md)
+  set_tests_properties(graph.overhead.table graph.overhead.sum graph.fusion.sketch PROPERTIES TIMEOUT 300)
 endif()

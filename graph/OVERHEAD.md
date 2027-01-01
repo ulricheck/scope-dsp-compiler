@@ -1,6 +1,6 @@
 # Per-module overhead of the packaged lab kernels (graph lane, v0)
 
-Base 61e9512 (v0.1.0). Tool `graph/tools/overhead.py`, kernel list `graph/kernels.tsv`, chains `graph/chains.tsv`.
+Base 61e9512 (v0.1.0), main 3437ef0 merged. Tool `graph/tools/overhead.py`, kernel list `graph/kernels.tsv`, chains `graph/chains.tsv`.
 Tests `graph.overhead.table` (the three tables below regenerate byte for byte) and `graph.overhead.sum`
 (fixed + body = syncCycles for every kernel, plus hand-derived anchors). This is a study: nothing here changes a
 kernel, the writer or the flow model, and nothing is fused.
@@ -35,10 +35,9 @@ its instruction bits and its relocation:
 
 fixed = entry + exit + mode1 + lzero + in + out + dag; syncCycles = fixed + body + floor. Only the worst path is
 split, so a store that sits in two branches counts once. The kernel list is every module text that packages at
-61e9512: the 35 rows of module/kernels/modules.tsv, kasync, and the sharc-kc module goldens of V11–V18 (contract 16
-for `.s`, contract 17 for `.s17`). **v18/ptable does not package** (writer: "the MODE1 save word _priv + 16 is not
-the last word after the slot layout, scratch and spill words (scratch [16, 17])"; its one-word local area is reached
-only by Type 14, so the writer takes it for a scratch word; reported in graph/HANDOFF.md).
+3437ef0 (main, merged into lab/graph): the 35 rows of module/kernels/modules.tsv, kasync, and the sharc-kc module
+goldens of V11–V18 (contract 16 for `.s`, contract 17 for `.s17`), 72 kernels. v18/ptable packages since the module
+lane's table change (793f8eb); at 61e9512 the writer refused it.
 
 ## 2. Kernels
 
@@ -115,8 +114,9 @@ only by Type 14, so the writer takes it for a scratch word; reported in graph/HA
 | v17/asyncgain | 17 | 17 | 17 | 0 | 3 | 5 | 2 | 3 | 0 | 0 | **13** | 4 | 0 | 76 | 4/2 | 13 |
 | v17/midiclk | 17 | 32 | 32 | 0 | 1 | 2 | 2 | 0 | 0 | 0 | **5** | 24 | 3 | 16 | 2/2 | 12 |
 | v18/chordstep | 17 | 37 | 40 | 0 | 2 | 3 | 4 | 0 | 0 | 10 | **19** | 21 | 0 | 48 | 3/4 | 27 |
+| v18/ptable | 17 | 15 | 17 | 0 | 3 | 2 | 1 | 3 | 0 | 4 | **13** | 4 | 0 | 76 | 2/1 | 27 |
 | v18/seq3 | 17 | 37 | 41 | 0 | 1 | 3 | 2 | 0 | 0 | 9 | **15** | 26 | 0 | 37 | 3/2 | 31 |
-| **all 71** | | 3078 | 70006 | 44 | 95 | 286 | 221 | 33 | 18 | 182 | **879** | 68889 | 238 | | | |
+| **all 72** | | 3093 | 70023 | 44 | 98 | 288 | 222 | 36 | 18 | 186 | **892** | 68893 | 238 | | | |
 <!-- END overhead.py kernels -->
 
 `c` = lab-asm contract, `DM` = seg_mod words (what the loader takes from the DSP heap; T1 OBS: labnoop −6 DM,
@@ -126,8 +126,8 @@ only by Type 14, so the writer takes it for a scratch word; reported in graph/HA
 | group | kernels | boundary (entry + exit + mode1 + lzero) | I/O (in + out) | fixed | fixed / syncCycles, median |
 |---|---|---|---|---|---|
 | no MODE1 sequence | 60 | 1–4 (median 2) | 1–33 (median 5) | 3–47 (median 9) | 31 % |
-| contract 17 with the MODE1 sequence | 11 | 4–7 (median 6) | 2–27 (median 5) | 9–49 (median 11) | 38 % |
-| all | 71 | 1–7 (median 2) | 1–33 (median 5) | 3–49 (median 10) | 31 % |
+| contract 17 with the MODE1 sequence | 12 | 4–7 (median 6) | 2–27 (median 5) | 9–49 (median 11) | 42 % |
+| all | 72 | 1–7 (median 2) | 1–33 (median 5) | 3–49 (median 10) | 33 % |
 <!-- END overhead.py summary -->
 
 ### Findings (flow-model cycles)
@@ -136,7 +136,7 @@ only by Type 14, so the writer takes it for a scratch word; reported in graph/HA
   (1), up to 2 unfilled delay slots, the L = 0 restores, and the HYP-C1 entry stall (1) when the first word is an I7
   load. sharc-kc fills both exit slots in
   most kernels (a store and a compute), so the common case is 2 (jump + entry stall).
-- **Contract 17 adds 2–4 boundary cycles per module:** the three MODE1 words, and in 6 of the 11 kernels two NOP exit slots,
+- **Contract 17 adds 2–4 boundary cycles per module:** the three MODE1 words, and in 7 of the 12 kernels two NOP exit slots,
   because nothing float may follow the restore and the store already precedes the jump. The HYP-C1 entry stall
   goes away, because word 0 is now the Type 14 MODE1 save. Boundary per module: gain_f32 2 → 6, clip_knee 3 → 6,
   biquad 2 → 4; syncCycles gain_f32 6 → 10, clip_knee 18 → 22, biquad 24 → 26.
@@ -148,7 +148,7 @@ only by Type 14, so the writer takes it for a scratch word; reported in graph/HA
   modesel builds and 71/72 in drumsw (switch tables: many words, short worst path). In the round 8 rnd32 chain the
   floor is 67 of the 149 header cycles, more than all boundary costs together. Dropping it needs the writer option
   of roadmap item 2 (the daemon budgets the header).
-- **The fixed share is high for small kernels** (gain_f32 83 %, contract 17 90 %; median over all kernels 31 %) and
+- **The fixed share is high for small kernels** (gain_f32 83 %, contract 17 90 %; median over all kernels 33 %) and
   small for loop kernels (pow_n's 65,535-pass loop: 0 %).
 
 ## 3. Fusion estimate for chains

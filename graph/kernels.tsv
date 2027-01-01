@@ -72,5 +72,5 @@ v16/stress13	17	experimental/llvm-sharc/expected/v16/module/stress13.s17	experim
 v17/asyncgain	17	experimental/llvm-sharc/expected/v17/module/asyncgain.s17	experimental/llvm-sharc/async/asyncgain.abi	-
 v17/midiclk	17	experimental/llvm-sharc/expected/v17/module/midiclk.s17	experimental/llvm-sharc/async/midiclk.abi	-
 v18/chordstep	17	experimental/llvm-sharc/expected/v18/module/chordstep.s17	experimental/llvm-sharc/tables/chordstep.abi	-
-# v18/ptable is refused by the writer at 61e9512 (MODE1 save word not the last scratch word; graph/HANDOFF.md)
+v18/ptable	17	experimental/llvm-sharc/expected/v18/module/ptable.s17	experimental/llvm-sharc/tables/ptable.abi	-
 v18/seq3	17	experimental/llvm-sharc/expected/v18/module/seq3.s17	experimental/llvm-sharc/tables/seq3.abi	-
