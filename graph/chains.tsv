@@ -1,0 +1,7 @@
+# Chains for the fusion estimate (graph/tools/overhead.py). One DSP; instances in run (= load) order.
+# name	instances inst=key[:mode] (mode any|rnd0|rnd1; default rnd1 with a MODE1 sequence, else rnd0)	edges src.out>dst.in	outputs read outside the chain	note
+rnd32	g17=v16/gain_f32,g16=module/gain_f32,m17=v16/modesel,m16=v15/modesel,mode1=own/labmode1	-	-	round 8 rnd32 step as run: no wires between the modules, every output read by trace
+rnd32w	g17=v16/gain_f32,g16=module/gain_f32,m17=v16/modesel,m16=v15/modesel,mode1=own/labmode1	g17.out>g16.in	g17.out	the same with one internal wire g17.out > g16.in (g17.out also kept as an output)
+att_mix	a1=module/attenuverter,a2=module/attenuverter,m=module/mixer2	a1.out>m.a,a2.out>m.b	-	the LLVM-level fusion experiment (research/llvm/GRAPH-COMPILATION.md s.1, 11 instructions fused)
+fx17	f=v16/biquad,c=v16/clip_knee,v=v16/gain_f32	f.out>c.in,c.out>v.in	-	filter > soft clip > VCA, all contract 17 floats
+clk16	g=v11/gate_hyst:any,d=v11/clock_div:any,s=v12/step_seq:any	g.gate>d.clk,d.out>s.clk	-	gate > clock divider > sequencer, integer CV chain (contract 16)
