@@ -1102,3 +1102,26 @@ record:
   - A study lane, lab/graph: graph/GRAPH-SEMANTICS.md (proposal) and a per-module overhead table from the flow model.
   - No fusion code until the semantics are agreed.
   - The VCV developer has been asked for their view.
+
+## D-055: cycle measurement on the card, M1 and M2 (owner, 2027-01-01)
+
+Owner: "yes, add the M1 peek to round 9, 2: yes allow m2".
+
+- **M1 (round 9): read only.**
+  - What: peek DM 0xC40D (`_tcount`, per the fork's OS notes: timer 0 runs freely and is zeroed at each sample
+    interrupt; `ret_sync` keeps minus the longest chain time). DSP 3 only, through the daemon's existing peek
+    command; nothing is written.
+  - When: recorded at baseline (DSP 3 empty) and with each kit module loaded.
+  - Judging: not judged. It is a record for the graph lane's measurement study (graph/GRAPH-SEMANTICS.md,
+    FUSION-V0.md). The UM calls the timer register the OS writes read-only, so the meaning stays HYP until
+    the values are plausible.
+- **M2 (a later round, not round 9): allowed.**
+  - What: write one OS statistics word on DSP 3 (clear `_tcount`), then re-read it, to measure real module
+    costs and settle HYP-C5 (BIT SET is 1 cycle).
+  - Conditions:
+    - it needs its own kit, with an independent review and the usual "Ready to run" signal;
+    - DSP 3 only, reset before and after;
+    - only the one word named in the kit;
+    - only differences between runs are interpreted, since the value includes OS entry and bus-token wait.
+- **Missed-sample measurement** (the wclk comparison at DM 0xC400 under overload) is not covered by this decision.
+  It still needs the owner's explicit OK.
