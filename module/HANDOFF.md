@@ -1,5 +1,92 @@
 # HANDOFF: module lane
 
+## Host-writable param_array tables (VCV developer's proposal): EXT symbol per table
+
+- Branch `lab/module` on main `61e9512` (v0.1.0). Paths changed (only `module/`):
+  - `writer/write_kernel_module.py` (`table_symbols`, `--instance`, facts `layout.tables` / `instance`, local
+    area after the MODE1 word)
+  - `writer/read_module.py` (table symbols, `--abi` N, the same local-area rule)
+  - `loader/reimpl_check.py` (`module_set_value`, `link_image(tables=)`, image `table_ops`)
+  - `loader/link_image.py` (`--table`)
+  - `loader/upstream_harness.py` (`upstream_image(tables=)` through the pin's `Rack.module_set_value`; new mode
+    `tables MODULE WORK NAME N [DM_BASE...]`)
+  - new `tests/test_tables.py`, new `tests/table_host.cpp`, `CMakeLists.txt`
+  - `kernels/modules.tsv` (karrays pin), `WRITER.md` s.8 row, the karrays row and s.8.4, new `TABLES.md`, this file
+- **Emission:**
+  - One defined symbol `<instance>.<slot>` per param_array: C_EXT (2), seg_mod, value `priv_base + off`, type 0,
+    no aux entry. The instance defaults to the kernel name; `--instance NAME` overrides it.
+  - C identifiers joined by `.` never collide with existing names. The rule stays unique with several kernel
+    instances in one (fused) module.
+  - The writer refuses names that the native 8-character `strncmp` match cannot tell apart.
+  - N is in the facts JSON only (`layout.tables[].n`). The pin reads no symbol field that could hold it.
+  - Modules without a param_array keep their bytes. Of the pinned kmod hashes only **karrays** changes:
+    `04cc872d…5fe8b8` (1366 bytes) becomes `4e89a33e…042ea1` (1394 bytes). The cause is the new symbol entry
+    (18 bytes) plus `karrays.c\0` in the string table (10 bytes). Nothing else in the file moves.
+- **Fix found on the way:**
+  - ptable (the VCV example) was refused: "MODE1 save word _priv + 16 is not the last word". The writer took the
+    Type 14 transfer word 17 for a scratch word.
+  - The local area now starts after the MODE1 save word when no Type 17 points into it (IR-SUBSET-V16 s.3). The
+    reader applies the same rule.
+  - Earlier modules do not change. All the mode1 and local tests pass.
+- **TEST** (new CTest names for g4p.sh):
+  - `module.writer.tables.build`, `module.writer.tables.negative`
+  - `module.loader.tables_fork`, `module.loader.tables_fork_old` (skip 77 without the fork dirs)
+  - `module.loader.tables_exec`, `module.loader.tables_exec_fork` (skip 77 without the fork)
+  - Results are in TABLES.md s.2-3. Mutation check by hand: shifting the model's index by one fails both
+    `tables_fork` and `tables_exec`.
+- Build/test: `LAB_JOBS=24` with LAB_SNDPULSAR_FORK_DIR (f13e583), LAB_SNDPULSAR_FORK_DIR_OLD (739a2a6) and
+  LAB_SNDPULSAR_DIR set.
+  - Debug: `bash scripts/test.sh` on a clean build/. 818 tests, 0 failed, 3 skipped (research.g21k.*.fixture), no
+    warnings.
+  - Release (gcc-13, scratch tree, `--parallel 24`, run at the same time as the Debug suite): 817 passed and 1
+    failed, `integration.studio_kit.t3r8.rehearsal.sigint` (a kit test; nothing of it changed here). Run again on
+    its own it passed, in 224 s. It is a timing-sensitive kit test under double load. No warnings.
+- **Evidence:** TEST for the writer, the reader, the pin's lookup and address at two placements, and v17 versus
+  host C. DOC-3P for the native replay on reload and the native `strncmp(8)`. HYP: that Sim2k accepts a `.` in
+  the name (TABLES.md s.4, with a writer-only fallback).
+- **Uncertainty:** the `.` character on the real loader. seq3 carries one spare private word (TABLES.md s.4).
+- **Blockers:** none. **Next check:**
+  - the developer's daemon command writing a table to `ptable.table` on the card;
+  - then a reload, to see the native replay.
+
+### Answer for the VCV developer
+
+Line references are to the fork at f13e583.
+
+1. **The symbol resolves in seg_mod.** Each param_array has a symbol `<instance>.<slot>`, for example
+   `ptable.table` or `seq3.pattern`. The instance is the kernel name unless the module is written with
+   `--instance`. It is a defined C_EXT symbol in seg_mod at the array's first word.
+   - `module_set_value` (tools/pulsar_modules.py:911-920) finds it with `_find_sym(..., ext_only=True)`
+     (:199-204). That lookup takes the first exact, case-sensitive name match with storage class 2.
+   - It then checks that the section is DM and loaded, and writes `mod.base["seg_mod"] + sym.value - vaddr +
+     index`.
+   - Tested with the pin's own loader at two placements (seg_mod 0xC520 and 0xD601). Every index 0..N−1 landed
+     exactly on `_priv + off + e`.
+   - Other names are refused with `LinkError "no EXT symbol"`: `_priv`, `sync`, `input0`, wrong case, the first 8
+     characters of the name, and the name with an extra character.
+   - Module symbols are never linked across modules (:443-463; docs/module_loading.md:114), so the name cannot
+     clash with another module's.
+2. **N is in the `.json`.** Read `layout.tables[]` in the facts file: `symbol`, `slot`, `type` (f32/i32), `off`,
+   `n`, `seg_mod_word`. `read_module.py FILE --abi K.abi` also reports `tables[].n`.
+   - N is not in the `.dsp`. The pin reads no symbol field that could carry it: it skips aux entries
+     (tools/sc_decode.py:142-153).
+3. **Index semantics.** The index counts DM words. One element is one 32-bit word, and the index is not scaled.
+   The value is the raw 32-bit pattern (f32 bits for an f32 table) and goes out as one plain SetValue
+   (pulsar_loader.py:502-505).
+   - Old and new elements can mix within one sample, as you accepted. A single word never tears.
+4. **Bounds: the daemon must check.** `module_set_value` has no bounds check.
+   - Index N, −1 and N + 1 are accepted and go to the neighbouring words. At index N that is kernel state
+     (seq3 `rows[0]`) or the MODE1 save word (ptable). At index −1 it is an input pointer word (the address a pad
+     is read from).
+   - An address of 2^21 or more, or a negative one, spills into the DSP field of the SetValue header
+     (pulsar_loader.py:470-480, 502-505).
+   - Refuse any index outside `0 <= index < n`.
+5. **Reload: write the whole table again.** The pin does not replay earlier writes. A reload uploads the file's
+   seg_mod, so the table reads 0 until it is written, and `mod.base` moves.
+   - The native library remembers and replays ModuleSetValue values after a load (docs/module_loading.md:207,
+     :497; DOC-3P, not tested here).
+   - Writing the table again after every (re)load, as you planned, is correct with either behaviour.
+
 ## async_in pads, phase 1 (owner-approved): writer, reader, loader model
 
 - Branch `lab/module` on main `f9aec07` (contains decoder 43e76c8). The contract 17 commit was rebased onto it
