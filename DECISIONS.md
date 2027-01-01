@@ -1130,3 +1130,18 @@ Owner: "yes, add the M1 peek to round 9, 2: yes allow m2".
     default layout, `--output-pairs`, and reader-after as a control).
   - M2 as above.
   - `--output-pairs` reaches main and the VCV developer only after round 10 has passed on the card.
+- **M2 moves to round 11, on a new driver pin** (owner, 2027-01-01: "round 10 first, then M2 as round 11").
+  - The pinned f13e583 daemon has no one-word DM write (pulsard.py:1992-2052), so the round 10 kit writes no DSP
+    address.
+  - The VCV developer is adding `poke dsp=N addr=0xC40D value=0`, refusing any other address or value, about a
+    dozen lines in tools/pulsard.py plus tests/test_poke.py.
+  - They will send the commit hash once their tests pass, and keep f13e583 on the studio PC until the lab says
+    round 10 is done.
+  - Round 11 needs the pin moved to that commit (diff review as in round 7). The kit sends no poke except
+    `dsp=3 addr=0xC40D value=0`.
+  - Their notes on measuring:
+    - clear after loading, then wait, then read;
+    - a lost clear is possible, so clear again if the old mark remains;
+    - success shows as movement towards 0;
+    - the word covers the whole chain, so take the difference from an empty DSP;
+    - timer steps per header cycle are unverified and need calibration with a known-count module.
