@@ -1778,3 +1778,20 @@ Merged through `integration/g2` into main at this commit.
   - round 11 (M2) on the VCV developer's `poke` commit. The studio PC source checkout is already at 53ea7cdb
     (clear-high-water), which is not installed;
   - send the `--output-pairs` commit to the VCV developer after the push.
+
+## 2027-01-02 (later): round 11 (M2) on the card
+
+- **Pin moved to 53ea7cdb** (poke, reviewed; D-055 addendum). **Kit 152a8699…** was released after an
+  independent review with verdict "release as is".
+- **Round 11 (OBS, 11:01).**
+  - All steps PASS; the only writes were 17 exact DSP 3 / 0xC40D / 0 pokes, and DSP 3 ended empty.
+  - Measured module cost equals the header syncCycles, tick for tick, from 3 to 134 cycles.
+  - nop200 and nop400 cost about 42 cycles more than their headers: a stall somewhere above 134 cycles, HYP.
+  - HYP-C5 settled: BIT SET MODE1 costs 1 cycle. The RND32 sequence costs 4.
+  - The record is in HARDWARE-VALIDATION.md.
+- **Next:**
+  - ask the owner about pushing 7e01453 … this record;
+  - tell the VCV developer the poke results;
+  - find where the ~42-cycle step sets in (a finer nop ladder from 134 to 200), if the graph lane needs it for
+    budgets;
+  - the FUSION-V0 prototype.

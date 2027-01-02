@@ -708,3 +708,42 @@ new directory outside the repository. The record is `integration/studio_kit/obse
 - **What this supports (OBS):** `--output-pairs` removes the same-DSP neighbour alternation for a reader loaded before
   the writer. The cost is the documented delay of 2 samples, which matches the pin's R1/W-rule arithmetic.
   Cross-DSP wires and audio outputs were not tested.
+
+## T3 round 11 (D-055 M2, `_tcount` cleared by poke), run 2027-01-02 11:01 (OBS)
+
+The owner ran kit sha256 152a8699ac2c59feac7bbe962e60519b867e59453b4c2ab0482a71d924ff860d, lab_commit 0705b92, on
+DSP 3 only. Results archive sha256 066cd21ea1e1aaf87ba8cda46dac8a520dfb4ef477b5b44fbf3266d1956bb403, unpacked into a
+new directory outside the repository. The record is `integration/studio_kit/observed/t3r11-20270102-110141.tsv`.
+
+- **Steps.** Preflight, T0, m2 and cleanup all gave RESULT PASS.
+  - The running pulsard equals the new pin 53ea7cdb in all 8 files.
+  - DSP 3 was empty before and after: 0 modules, 0 cycles, the same PM and DM free.
+- **Writes, audited by the coordinator from log.jsonl.**
+  - 17 pokes, each exactly `{dsp: 3, addr: 0xC40D, value: 0}` with integer types.
+  - Apart from those, only status, save_project, peek, and 9 loads and 9 unloads on DSP 3.
+- **Mechanics.** The three judged states moved towards 0 after a single clear: nop200, nset64 and nop20. Every
+  read was steady, six equal words per state. An empty DSP 3 reads −69 both first and last.
+- **Values, in timer 0 ticks relative to an empty DSP 3 (OBS):**
+
+  | header syncCycles | 3 | 20 | 99 | 100 | 103 | 134 | 134 (BIT SET) | 200 | 400 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | ticks | 3 | 20 | 99 | 100 | 103 | 134 | ≤ 134 | 243 | ≤ 442 |
+
+  - "≤" marks states whose clear could not move the word, because their cost was not below the previous state's.
+    Their value is the minimum of the old mark and their own, so it only bounds their cost from above.
+  - **From 3 to 134 cycles, 1 tick = 1 header cycle, exactly**, in 6 states: labnoop, nop20, rnd0, nop100, rnd1,
+    nset64. This fits TCOUNT counting core-clock cycles (UM p. 3-53) and the header syncCycles being the cycles the
+    module really takes.
+  - **Above that the chain takes longer.** nop200 took 243 ticks, 43 over, after a clear that moved. nop400 took at
+    most 442, 42 over. A fixed stall of about 42 cycles once the chain passes somewhere between 134 and 200 cycles
+    fits both. It could be, for example, a wait for the bus token or a DMA event during the chain, which D-055 says
+    the value includes. That explanation is HYP and untested. The kit's linear fit (1.13 ticks per cycle) mixes the
+    two regions and should not be used.
+- **HYP-C5 settled (OBS, upper bound):** bset64, with 64 `BIT SET MODE1` instead of 64 NOPs, costs no more than
+  nset64's 134 ticks. Since no instruction takes less than a cycle, BIT SET MODE1 takes 1 cycle, as flow_model
+  assumes.
+- **RND32 sequence:** rnd1 − rnd0 = 4 ticks, equal to the flow model's 4 cycles for the save, BIT SET, restore and
+  settling NOP.
+- **Empty DSP 3:** the −69 ticks are the OS path of the chain (entry, `ret_sync`, the bus token), not a module.
+  Round 9's −76 to −88 were high-water marks since boot.
+- **Not tested:** other DSPs, cross-DSP chains, and where exactly between 134 and 200 cycles the step lies.

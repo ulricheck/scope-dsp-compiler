@@ -1,0 +1,16 @@
+# SHARC Lab T3 round 11 (M2), card run 2027-01-02 11:01 (OBS). Owner's studio PC, Pulsar II DSP 3, running driver 53ea7cdb (poke). Kit 152a8699…, lab_commit 0705b92.
+# The only write: poke dsp=3 addr=0xC40D value=0 (17 sent, audited in log.jsonl). Value = signed DM 0xC40D after the last clear, 6 reads each, all equal.
+# columns: state, module, header syncCycles, value, value - empty (ticks), clears, moved towards 0, judged
+base0	-	0	-69	0	1	True	False
+nop400	r11_nop400.dsp	400	-511	-442	4	False	False
+nop200	r11_nop200.dsp	200	-312	-243	1	True	True
+nset64	r11_nset64.dsp	134	-203	-134	1	True	True
+bset64	r11_bset64.dsp	134	-203	-134	4	False	False
+rnd1	r11_rnd1.dsp	103	-172	-103	1	True	False
+nop100	r11_nop100.dsp	100	-169	-100	1	True	False
+rnd0	r11_rnd0.dsp	99	-168	-99	1	True	False
+nop20	r11_nop20.dsp	20	-89	-20	1	True	True
+noop	labnoop.dsp	3	-72	-3	1	True	False
+base1	-	0	-69	0	1	True	False
+# kit fit (t3r11_fit.py, linear over all states): 1.1278 ticks per header cycle, intercept -3.35; BIT SET +0.000; RND32 rnd1-rnd0 +4 ticks.
+# coordinator reading: for 3..134 header cycles every value - empty equals the header cycles exactly (6 states); nop200 is +43 over it after a clear that moved; nop400 +42 (upper bound, no clear moved it).
