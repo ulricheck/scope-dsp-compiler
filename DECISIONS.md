@@ -1145,3 +1145,17 @@ Owner: "yes, add the M1 peek to round 9, 2: yes allow m2".
     - success shows as movement towards 0;
     - the word covers the whole chain, so take the difference from an empty DSP;
     - timer steps per header cycle are unverified and need calibration with a known-count module.
+- **Round 11 pin: 53ea7cdb** (fork origin/integration, "Merge feature/clear-high-water"; VCV developer, 2027-01-02).
+  - Reviewed against f13e583: only tools/pulsard.py (+15 lines), tests/test_poke.py (new) and CHANGES.md change.
+    The other 7 pinned tool files are identical.
+  - `Graph.poke` runs under the board lock. It refuses any address other than 0xC40D and any value other than 0,
+    then sends one `Board.set_value` message (pulsar_loader.py, the same message `set` uses for one half).
+  - It is not in MUTATING, which only means "autosave the project", so that is correct. `status` offers
+    `"poke": [0xC40D]`.
+  - The daemon accepts every DSP of the card, because the VCV developer wants to measure the others too. The lab
+    kit does not need a daemon-side limit: its own request guard refuses, before sending, any poke other than
+    `dsp=3 addr=0xC40D value=0`, and a kit test covers that. Measurements on the other DSPs are runs by the VCV
+    developer or the owner, outside this decision.
+  - Minor: `int()` in the handler accepts JSON true/false and floats. This is harmless here, because the address
+    and value are fixed. It is not yet on a card (simulated only). DOC-3P for the code, HYP for the effect on the
+    card until round 11.
