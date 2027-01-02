@@ -1,0 +1,5 @@
+# SHARC Lab T3 round 11 calibration module (original, t3r11_gen.py): no slots; one private word saves MODE1.
+kernel r11_rnd1
+code_base 0x9000
+ret_sync 0x8192
+mode1save 0xC3FF

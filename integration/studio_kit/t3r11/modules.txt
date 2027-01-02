@@ -1,0 +1,8 @@
+r11_nop400 m2only src=integration/studio_kit/t3r11/r11_nop400.s abi=integration/studio_kit/t3r11/r11_nop400.abi
+r11_nop200 m2only src=integration/studio_kit/t3r11/r11_nop200.s abi=integration/studio_kit/t3r11/r11_nop200.abi
+r11_nset64 m2only contract17 src=integration/studio_kit/t3r11/r11_nset64.s abi=integration/studio_kit/t3r11/r11_nset64.abi
+r11_bset64 m2only contract17 src=integration/studio_kit/t3r11/r11_bset64.s abi=integration/studio_kit/t3r11/r11_bset64.abi
+r11_rnd1 m2only contract17 src=integration/studio_kit/t3r11/r11_rnd1.s abi=integration/studio_kit/t3r11/r11_rnd1.abi
+r11_nop100 m2only src=integration/studio_kit/t3r11/r11_nop100.s abi=integration/studio_kit/t3r11/r11_nop100.abi
+r11_rnd0 m2only src=integration/studio_kit/t3r11/r11_rnd0.s abi=integration/studio_kit/t3r11/r11_rnd0.abi
+r11_nop20 m2only src=integration/studio_kit/t3r11/r11_nop20.s abi=integration/studio_kit/t3r11/r11_nop20.abi

@@ -369,6 +369,13 @@ set(_fork_tools_old "")
 if(LAB_SNDPULSAR_FORK_DIR_OLD)
   set(_fork_tools_old "${LAB_SNDPULSAR_FORK_DIR_OLD}/tools")
 endif()
+# Round 11 (D-055 M2) is pinned to 53ea7cdb (f13e583 plus `poke`): its rehearsals and guards take the tools of that
+# checkout (LAB_SNDPULSAR_FORK_DIR_R11) and skip (77) without it.
+set(LAB_SNDPULSAR_FORK_DIR_R11 "$ENV{LAB_SNDPULSAR_FORK_DIR_R11}" CACHE PATH "snd-pulsar fork checkout at 53ea7cdb (round 11 pin)")
+set(_fork_tools_r11 "")
+if(LAB_SNDPULSAR_FORK_DIR_R11)
+  set(_fork_tools_r11 "${LAB_SNDPULSAR_FORK_DIR_R11}/tools")
+endif()
 if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET lab_module_encode)
   foreach(_mode IN ITEMS "" corrupt nomove)
     if(_mode STREQUAL "")
@@ -822,4 +829,43 @@ if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v17prob
                    $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
                    "${_fork_tools}" $<TARGET_FILE:integration_v17probe> ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r10_guards)
   set_tests_properties(integration.studio_kit.t3r10.guards PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()
+
+# T3 kit round 11 (D-055 M2, driver pin 53ea7cdb; DSP 3 only): the m2 step loads calibration modules of known header
+# cycles one at a time on DSP 3, clears _tcount (DM 0xC40D) with the one poke the kit may send and reads it back. The
+# rehearsal runs the mock with poke (MOCK_POKE) and checks every request the step sends and the offline fit;
+# .negative loses every clear (the judged states must fail); .lost_clear loses every 2nd (must pass with retries);
+# .bset_extra charges one more cycle per BIT SET (must pass, the fit must show it); .nopoke is a daemon without poke
+# (preflight and m2 fail, nothing sent); .stuck refuses an unload (the step stops there); .sigint sends Ctrl-C at 10
+# points; the guards test the sources, the plan, the pre-send poke guard, the request guard, the clear loop, the fit
+# and the builder's stops on mutated inputs.
+if(TARGET lab-asm AND TARGET integration_v10probe AND TARGET integration_v17probe AND TARGET lab_module_encode)
+  foreach(_v IN ITEMS rehearsal rehearsal.negative rehearsal.lost_clear rehearsal.bset_extra rehearsal.nopoke
+                      rehearsal.stuck rehearsal.sigint)
+    set(_flag "")
+    if(_v STREQUAL "rehearsal.negative")
+      set(_flag "--corrupt")
+    elseif(_v STREQUAL "rehearsal.lost_clear")
+      set(_flag "--lost-clear")
+    elseif(_v STREQUAL "rehearsal.bset_extra")
+      set(_flag "--bset-extra")
+    elseif(_v STREQUAL "rehearsal.nopoke")
+      set(_flag "--nopoke")
+    elseif(_v STREQUAL "rehearsal.stuck")
+      set(_flag "--stuck")
+    elseif(_v STREQUAL "rehearsal.sigint")
+      set(_flag "--sigint")
+    endif()
+    add_test(NAME integration.studio_kit.t3r11.${_v}
+             COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/rehearse.py ${PROJECT_SOURCE_DIR}
+                     $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                     "${_fork_tools_r11}" ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r11_${_v}
+                     --t3 $<TARGET_FILE:integration_v17probe> t3r11 ${_flag})
+    set_tests_properties(integration.studio_kit.t3r11.${_v} PROPERTIES TIMEOUT 1200 SKIP_RETURN_CODE 77)
+  endforeach()
+  add_test(NAME integration.studio_kit.t3r11.guards
+           COMMAND ${Python3_EXECUTABLE} -B -I ${CMAKE_CURRENT_SOURCE_DIR}/studio_kit/t3r11_guards.py ${PROJECT_SOURCE_DIR}
+                   $<TARGET_FILE:lab-asm> $<TARGET_FILE:lab_module_encode> $<TARGET_FILE:integration_v10probe>
+                   "${_fork_tools_r11}" $<TARGET_FILE:integration_v17probe> ${CMAKE_CURRENT_BINARY_DIR}/studio_kit_t3r11_guards)
+  set_tests_properties(integration.studio_kit.t3r11.guards PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()

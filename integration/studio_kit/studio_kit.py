@@ -13,12 +13,14 @@ process and, for the word comparison, imports it from the tools directory the op
   python3 studio_kit.py xdsp      --tools DIR [--dsp-dir DIR]     kits with a cross-DSP plan only (D-052): DSP 3 -> DSP 4
   python3 studio_kit.py rnd32     --tools DIR [--dsp-dir DIR]     kits with a MODE1 chain only (D-053): modules in order on DSP 3
   python3 studio_kit.py async     --tools DIR [--dsp-dir DIR]     kits with an async plan only (round 9): async_in pads on DSP 3
+  python3 studio_kit.py pairs     --tools DIR [--dsp-dir DIR]     kits with a pairs plan only (round 10): output pairs on DSP 3
+  python3 studio_kit.py m2        --tools DIR [--dsp-dir DIR]     kits with an m2 plan only (round 11): clear and read _tcount
   python3 studio_kit.py cleanup   [--dsp-dir DIR]                 remove the kit's .dsp copies from the DSP dir
   python3 studio_kit.py restore                                   load_project of the saved baseline
   python3 studio_kit.py collect                                   results/ -> one tarball to bring back
 
 Every step writes into results/<step>-<time>/ (log.jsonl of every request and reply, summary.txt).
-t1, t2, mode1, rnd32, async, cleanup and restore ask for the confirmation phrase "sharc-lab-verification01 DSP3"; xdsp asks for
+t1, t2, mode1, rnd32, async, pairs, m2, cleanup and restore ask for the confirmation phrase "sharc-lab-verification01 DSP3"; xdsp asks for
 "sharc-lab-verification01 DSP3 DSP4".
 See README.md for the procedure, the abort criteria and the restore procedure.
 """
@@ -149,6 +151,11 @@ class Daemon:
         self.run = run
 
     def req(self, **r):
+        try:
+            request_guard(r)  # round 11: checked before anything is sent (and before the request is logged as sent)
+        except RequestRefused as e:
+            self.run.event("refused", req=r, error=str(e))
+            raise
         self.run.event("request", req=r)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(20)
@@ -177,6 +184,29 @@ class Daemon:
 
 class DaemonError(Exception):
     pass
+
+
+class RequestRefused(Exception):
+    """A request the kit must never send (round 11 guard). Not a DaemonError: nothing catches it as a daemon reply;
+    it aborts the step (cleanup still runs in the step's finally blocks)."""
+
+
+POKE_ADDR = 0xC40D  # _tcount (D-055 M2; fork 53ea7cdb Graph.poke refuses any other address and any other value)
+POKE_ONLY = {"cmd": "poke", "dsp": 3, "addr": POKE_ADDR, "value": 0}
+
+
+def request_guard(r, ex=None):
+    """Round 11 (D-055, addendum "Round 11 pin"): the only poke the kit may send is exactly POKE_ONLY: DSP 3, DM 0xC40D,
+    value 0, those four keys, plain ints (not bool, float or str), and only from a kit with an m2 plan. The pinned
+    daemon accepts a poke of 0xC40D on every DSP of the card; this guard is the kit's DSP 3 limit. Raises
+    RequestRefused before anything is sent."""
+    if r.get("cmd") != "poke":
+        return
+    if set(r) != set(POKE_ONLY) or any(type(r[k]) is not type(v) or r[k] != v for k, v in POKE_ONLY.items()):
+        raise RequestRefused("refusing to send %s: the only poke this kit sends is %s" % (
+            json.dumps(r, sort_keys=True), json.dumps(POKE_ONLY, sort_keys=True)))
+    if "m2" not in (ex if ex is not None else expected()):
+        raise RequestRefused("refusing to send poke: this kit has no m2 plan")
 
 
 class HoldSigint:
@@ -306,6 +336,7 @@ KNOWN_DRIVER_ISSUES = {
 KNOWN_DRIVER_FIXES = {  # fork f13e583: set_in_pad emits one "both" op for a sync pad (pulsar_modules.py:900, :902),
     # sent by Board.set_both in one transfer (pulsar_loader.py:507)
     "f13e583": "set writes both halves at once (the kit pin); the t7_tear row should show excess 0",
+    "53ea7cdb": "poke clears _tcount (DM 0xC40D) only, on top of f13e583 (the round 11 pin, D-055)",
 }
 
 
@@ -673,6 +704,8 @@ def cmd_preflight(a):
             d3["modules"], d3["cycles"], d3["budget"], d3["pm_free"], d3["dm_free"]))
         if d3["modules"]:
             run.say("DSP3 is not empty: t1/t2 refuse", fail=True)
+        if "m2" in expected() and poke_problem(st):
+            run.say(poke_problem(st) + ": m2 refuses", fail=True)
         if "xdsp" in expected():
             d4 = d.dsp(st, 4)
             run.say("DSP4: %d modules, cycles %d of %d, PM free %d, DM free %d" % (
@@ -2054,6 +2087,146 @@ def pairs_trace(run, d, a, p, r, want, traces):
         run.say("wclk stopped: abort", fail=True)
 
 
+def poke_problem(st):
+    """Round 11: None if pulsard offers poke of exactly DM 0xC40D (status "poke": [0xC40D], fork 53ea7cdb pulsard.py
+    status()), else the reason the m2 step refuses."""
+    if st.get("poke") != [POKE_ADDR]:
+        return "the daemon does not offer poke of DM 0x%04X only (status poke = %r)" % (POKE_ADDR, st.get("poke"))
+    return None
+
+
+M2_LABEL = "M2 (D-055; values record only, meaning HYP)"
+
+
+def m2_read(d, n, spacing):
+    """n peeks of DSP 3 DM 0xC40D, `spacing` seconds apart: the raw 32-bit words."""
+    words = []
+    for k in range(n):
+        if k:
+            time.sleep(spacing)
+        words.append(d.req(cmd="peek", dsp=DSP, addr=POKE_ADDR, count=1)["words"][0]["value"] & 0xFFFFFFFF)
+    return words
+
+
+def m2_clear(d, p, wait, pre):
+    """Clear _tcount (the one poke, POKE_ONLY), wait, read it p["reads"] times. While the first read after a clear has
+    not moved towards 0 from `pre` (the signed word before the first clear), clear again, at most p["retries"] more
+    times: the DSP's ret_sync store can overwrite a clear that lands between its read and its write (VCV developer's
+    note, D-055). Returns (clears, words of the last clear, moved)."""
+    clears = 0
+    while True:
+        d.req(**dict(POKE_ONLY))
+        clears += 1
+        time.sleep(wait)
+        words = m2_read(d, p["reads"], p["spacing_s"])
+        moved = signed32(words[0]) > pre
+        if moved or clears > p["retries"]:
+            return clears, words, moved
+
+
+def m2_state(run, d, a, ex, p, state, base3, base_ids, first):
+    """One state of the m2 step (see cmd_m2). Returns (whether DSP 3 is back at its baseline, the state's record)."""
+    name, module, hdr, judged = state["name"], state["module"], state["header"], state["judged"]
+    rec = {"state": name, "module": module, "header": hdr, "judged": judged}
+    nid = None
+    try:
+        try:
+            if module:
+                with HoldSigint():
+                    nid = d.req(cmd="load", file=module, dsp=DSP, name=ex["modules"][module]["title"])["id"]
+            got = d.dsp()["cycles"] - base3["cycles"]
+            rec["cycles"] = got
+            if got != hdr:
+                run.say("m2 %s: DSP3 cycles +%d, expected +%d (header syncCycles)" % (name, got, hdr), fail=True)
+            time.sleep(a.settle)
+            pre = signed32(m2_read(d, 1, 0)[0])
+            clears, words, moved = m2_clear(d, p, p["wait_s"] if a.m2_wait is None else a.m2_wait, pre)
+            sv = [signed32(w) for w in words]
+            rec.update(pre=pre, clears=clears, words=words, moved=moved, value=min(sv))
+            ch = "" if first is None else "; change from base0 %+d" % (min(sv) - first)
+            run.say("%s %s (%s, header syncCycles %d): before the clear %d; %d clear%s; after it words %s, signed %s; "
+                    "value %d%s; moved towards 0: %s%s" % (
+                        M2_LABEL, name, module or "DSP 3 empty", hdr, pre, clears, "" if clears == 1 else "s",
+                        ["%08x" % w for w in words], sv, min(sv), ch, "yes" if moved else "no",
+                        " (judged: the state before has %d more header cycles)" % state["margin"] if judged else
+                        " (not judged)"), fail=judged and not moved)
+            if judged and not moved:
+                run.say("m2 %s: the word did not move towards 0 after %d clears: the clear was lost or has no effect" % (
+                    name, clears), fail=True)
+        except DaemonError as e:
+            run.say("m2 %s: %s" % (name, e), fail=True)
+            rec["error"] = str(e)
+    finally:
+        with HoldSigint(final=True):
+            if nid is not None:
+                try:
+                    d.req(cmd="unload", id=nid)
+                except DaemonError as e:
+                    run.say("unload %s: %s" % (nid, e), fail=True)
+            back = back_to_baseline(run, d, base_ids, base3)
+            run.event("m2_state", back=back, **rec)
+    return back, rec
+
+
+def cmd_m2(a):
+    """Round 11 (D-055 M2, driver pin 53ea7cdb; DSP 3 only). For each state of the plan, in its order (descending
+    header cycles, an empty DSP 3 first and last): load the state's module alone on DSP 3 (none for an empty state),
+    check DSP 3's cycles, wait --settle, read _tcount (DM 0xC40D) once, clear it with the one poke this kit sends
+    (dsp 3, addr 0xC40D, value 0; request_guard refuses every other poke before sending), wait, read it p["reads"]
+    times; clear again while it has not moved towards 0 (at most p["retries"] more clears); unload, and go on only if
+    DSP 3 is back at its baseline. Judged (mechanics only): every clear accepted, the word moves towards 0 after the
+    clear in the judged states (the state before has at least the plan's margin more header cycles), DSP 3's cycles
+    and baseline. The values are recorded only (HYP); t3r11_fit.py (repository) fits them offline."""
+    run = Run("m2")
+    if not check_kit(run):
+        return run.close()
+    ex = expected()
+    if "m2" not in ex:
+        run.say("this kit has no m2 plan", fail=True)
+        return run.close()
+    p = ex["m2"]
+    d = Daemon(run)
+    st, base3 = baseline(run, d)
+    base_ids = {n["id"] for n in st["nodes"]}
+    why = board_check(st.get("board")) if ex.get("driver_check") == "running" else None
+    why = why or (running_driver(run, a, st.get("board")) if ex.get("driver_check") == "running" else None)
+    why = why or poke_problem(st)
+    if why:
+        run.say("%s; m2 not run (see README, install)" % why, fail=True)
+        return run.close()
+    names = sorted({s["module"] for s in p["states"] if s["module"]})
+    confirm(run, "copy %d modules into %s and, on DSP 3 only, load them one at a time; in each of %d states clear DSP "
+                 "3's OS word _tcount (DM 0x%04X, value 0: the one write this step makes) and read it back" % (
+                     len(names), a.dsp_dir, len(p["states"]), POKE_ADDR))
+    install(run, a, names)
+    recs, first = [], None
+    try:
+        for s in p["states"]:
+            back, rec = m2_state(run, d, a, ex, p, s, base3, base_ids, first)
+            recs.append(rec)
+            if s["name"] == "base0" and "value" in rec:
+                first = rec["value"]
+            if not back:
+                left = [x["name"] for x in p["states"][p["states"].index(s) + 1:]]
+                run.say("DSP3 not back to baseline after state %s: abort%s; run `restore`" % (
+                    s["name"], " before %s" % ", ".join(left) if left else ""), fail=True)
+                break
+            if not alive(d):
+                run.say("wclk stopped: abort", fail=True)
+                break
+    finally:
+        run.save("m2.json", {"states": recs, "plan": p})
+    done = [r for r in recs if "value" in r]
+    jud = [r for r in done if r["judged"]]
+    run.say("m2: %d of %d states measured; judged states moved towards 0 after the clear: %d of %d; clears sent %d "
+            "(%d states needed more than one)" % (len(done), len(p["states"]), sum(r["moved"] for r in jud), len(jud),
+                                                  sum(r["clears"] for r in done), sum(r["clears"] > 1 for r in done)))
+    if done and not any(r["moved"] for r in done):
+        run.say("m2: no clear moved the word in any state: poke has no visible effect", fail=True)
+    run.save("final-status.json", d.req(cmd="status"))
+    return run.close()
+
+
 def cmd_cleanup(a):
     run = Run("cleanup")
     confirm(run, "remove the kit's .dsp copies from %s" % a.dsp_dir)
@@ -2089,22 +2262,24 @@ def cmd_collect(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("step", choices=("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "pairs",
-                                     "cleanup", "restore", "collect"))
+                                     "m2", "cleanup", "restore", "collect"))
     ap.add_argument("--tools", help="snd-pulsar tools directory (pulsar_modules.py, pulsard.py)")
     ap.add_argument("--dsp-dir", default=os.environ.get("PULSAR_DSP_DIR"), help="pulsard's DSP directory (puls2os*.21k)")
     ap.add_argument("--wait", type=float, default=10.0, help="t1: seconds after load/unload")
     ap.add_argument("--settle", type=float, default=0.1, help="t2: seconds after setting inputs")
     ap.add_argument("--pace", type=float, default=0.01, help="async: seconds between two sets of C3's paced phase")
     ap.add_argument("--pairs-samples", type=int, default=0, help="pairs: samples to trace per run (default: the kit's plan)")
+    ap.add_argument("--m2-wait", type=float, default=None, help="m2: seconds after a clear before reading (default: the "
+                    "kit's plan)")
     ap.add_argument("--window", type=float, default=0.2, help="xdsp, rnd32: seconds of trace to judge")
     a = ap.parse_args()
-    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "pairs") and not a.tools:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "pairs", "m2") and not a.tools:
         ap.error("--tools is required")
-    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "pairs", "cleanup") and not a.dsp_dir:
+    if a.step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "pairs", "m2", "cleanup") and not a.dsp_dir:
         ap.error("--dsp-dir (or PULSAR_DSP_DIR) is required")
     return {"preflight": cmd_preflight, "t0": cmd_t0, "t1": cmd_t1, "t2": cmd_t2, "t3": cmd_t2, "cleanup": cmd_cleanup,
             "restore": cmd_restore, "collect": cmd_collect, "mode1": cmd_mode1, "xdsp": cmd_xdsp, "rnd32": cmd_rnd32,
-            "async": cmd_async, "pairs": cmd_pairs}[a.step](a)
+            "async": cmd_async, "pairs": cmd_pairs, "m2": cmd_m2}[a.step](a)
 
 
 if __name__ == "__main__":

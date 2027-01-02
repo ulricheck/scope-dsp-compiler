@@ -48,6 +48,7 @@ ASYNCONLY = set()  # round 9: modules loaded only by the async step (no T3 rows)
 R9MODEL = {}  # round 9: module -> t3r9_model kernel
 PAIRSONLY = set()  # round 10: modules loaded only by the pairs step (no T3 rows)
 OUTPAIRS = set()  # round 10: modules written with write_kernel_module.py --output-pairs (module/OUTPUT-PAIRS.md)
+M2ONLY = set()  # round 11: modules loaded only by the m2 step (no T3 rows)
 STEADY = set()  # T3 modules judged on steady-state outputs, the same from every start state (D-052, steady_rows)
 XDSP = {}  # T3 cross-DSP modules (D-052): name -> DSP; run by the kit's xdsp step, not by t3
 TEAR = set()  # T3 set-tear probe (D-052): recorded by the t3 step after the rows, never judged
@@ -60,7 +61,7 @@ OVERRIDE_MODULES = os.environ.get("LAB_KIT_TEST_MODULES")
 OVERRIDE_ASYNC = os.environ.get("LAB_KIT_TEST_ASYNC")  # round 9: another t3r9/async.tsv (t3r9_guards.py)
 if OVERRIDE_MODEL:  # load them now under their module names, so every later `import t3r6_model` gets this copy
     import importlib.util
-    for _m in ("t3r6_model", "t3r7_model", "t3r8_model", "t3r9_model", "t3r10_model"):
+    for _m in ("t3r6_model", "t3r7_model", "t3r8_model", "t3r9_model", "t3r10_model", "t3r11_model"):
         if os.path.exists(os.path.join(OVERRIDE_MODEL, _m + ".py")):
             _spec = importlib.util.spec_from_file_location(_m, os.path.join(OVERRIDE_MODEL, _m + ".py"))
             sys.modules[_m] = importlib.util.module_from_spec(_spec)
@@ -73,7 +74,7 @@ T3DIR = (sys.argv[9] if len(sys.argv) > 9 else "t3") if T3 else None  # integrat
 V11PROBE = Path(sys.argv[8]) if (T2B or T3) else None
 # Round 7 (D-052) judges on lab::v16: argv[8] is then integration_v16probe, run with sz unknown at entry (UNK bit 20),
 # so a module that reads SZ before its own BTST stops (unsupported_state) instead of reading a guessed flag.
-LATE = ("t3r7", "t3r8", "t3r9", "t3r10")  # rounds on the f13e583 pin with the running-driver check (D-052, D-053, rounds 9, 10)
+LATE = ("t3r7", "t3r8", "t3r9", "t3r10", "t3r11")  # rounds with the running-driver check (D-052, D-053, rounds 9-11)
 V16 = T3 and T3DIR in LATE
 # Round 8 (D-053) judges on lab::v17 (argv[8] = integration_v17probe, sz unknown at entry as in round 7): MODE1 forms,
 # the settling rule, and MODE1 and SET reported after every sample.
@@ -84,7 +85,10 @@ R9 = T3 and T3DIR == "t3r9"
 # Round 10 (D-055, module/OUTPUT-PAIRS.md s.6): the pairs step, a reader before and after kout3 on DSP 3, with the
 # default layout and --output-pairs; expected sequences from t3r10_model and from the pin's Rack on lab::v17.
 R10 = T3 and T3DIR == "t3r10"
-JUDGE = "lab::v17" if (R8 or R9 or R10) else "lab::v16" if V16 else "lab::v11"
+# Round 11 (D-055 M2, driver pin 53ea7cdb): the m2 step on DSP 3, calibration modules of known header cycles
+# (t3r11_gen.py, t3r11_model.HEADER), each checked on lab::v17 (runs to ret_sync, MODE1 back at the card's value).
+R11 = T3 and T3DIR == "t3r11"
+JUDGE = "lab::v17" if (R8 or R9 or R10 or R11) else "lab::v16" if V16 else "lab::v11"
 MODE1_CARD = 0x000014FC  # lab::v11::mode1_pulsar2 (D-034, OBS T2b)
 sys.path.insert(0, str(root / "integration"))
 from g3v10 import Probe  # noqa: E402
@@ -98,8 +102,10 @@ ROWS_PER = 8
 # Driver pin per kit. Round 7 (D-052, owner decision 2026-12-31): f13e583, set writes both halves at once, sync blocks
 # 0x40 apart. Rounds <= 6 and the T2/T2b kits rebuild as recorded: 739a2a6 (T2b preflight, 2026-12-28; 6a1f116 under
 # D-032), with FORK_TOOLS from that checkout and the lab loader's 739a2a6 slot model (link_image.py --driver).
-FORK_COMMIT = "f13e583" if T3DIR in LATE else "739a2a6"
-DRIVER = FORK_COMMIT
+FORK_COMMIT = "53ea7cdb" if R11 else "f13e583" if T3DIR in LATE else "739a2a6"
+# The lab loader's slot model (link_image.py --driver): 53ea7cdb changes only pulsard.py against f13e583 (D-055
+# addendum; the other 7 pinned files are identical), so round 11 links with the f13e583 model.
+DRIVER = "f13e583" if R11 else FORK_COMMIT
 PIN_FILES = ("pulsar_modules.py", "sc_decode.py", "pulsar_boards.py", "pulsard.py", "pulsarctl.py", "sharc_dis.py")
 # Round 7 also pins the files pulsard imports for `set` (pulsar_loader.py: set_both, the fix) and pulsar_delay.py, and
 # its preflight checks the running pulsard's own tools directory against the pin (expected.json "driver_check").
@@ -955,6 +961,46 @@ def r10_pairs_plan(ex, mr, work):
     return plan
 
 
+def r11_m2_plan(ex, mr):
+    """Round 11 (D-055 M2): the m2 step's states (t3r11_model.STATES, in that order) with each module's header
+    syncCycles, which must equal t3r11_model.HEADER (by construction, t3r11_gen.py), and whether the state is judged.
+    Each module must run on lab::v17 at the card's MODE1 to ret_sync in both halves, leave MODE1 at the card's value
+    with nothing settling, and (no inputs, no outputs) write no DM word but its own MODE1 save word."""
+    import t3r11_model as M
+    states = []
+    judged = set(M.judged_states())
+    prev = None
+    for name, module in M.STATES:
+        hdr = 0 if module is None else ex["modules"][module]["syncCycles"]
+        if module is not None:
+            if hdr != M.HEADER[module]:
+                raise SystemExit("t3r11 %s: header syncCycles %d, t3r11_model %d" % (module, hdr, M.HEADER[module]))
+            m = ex["modules"][module]
+            if m["numIn"] or m["numSyncOut"]:
+                raise SystemExit("t3r11 %s: a calibration module has no pads and no outputs" % module)
+            path = KIT / "modules" / module
+            img = mr.image(str(path), 0)
+            st, outs, mem = mr.step(str(path), [], MODE1_CARD, None)
+            if st != "ok" or len(mr.seen) != 2 or any(x != (MODE1_CARD, 0) for x in mr.seen):
+                raise SystemExit("t3r11 %s on %s: %s, MODE1/settling after each sample %s (want %08x, 0)" % (
+                    module, JUDGE, st, mr.seen, MODE1_CARD))
+            own = {int(img["seg_mod"]["base"], 16) + j: int(w, 16) for j, w in enumerate(img["seg_mod"]["words"])}
+            changed = sorted(a for a, v in mem.items() if own.get(a, 0) != v)
+            save = [int(img["seg_mod"]["base"], 16) + x["seg_mod_word"] for x in [m.get("mode1save")] if x]
+            if any(a not in save for a in changed):
+                raise SystemExit("t3r11 %s: writes DM %s, not only its MODE1 save word" % (module, ["%04x" % a for a in changed]))
+        states.append({"name": name, "module": module, "header": hdr, "judged": name in judged,
+                       "margin": (prev - hdr) if prev is not None else None})
+        prev = hdr
+    if [s["name"] for s in states if s["judged"]] != sorted(judged, key=[n for n, _ in M.STATES].index) or not judged:
+        raise SystemExit("t3r11: the judged states %s do not follow the plan" % [s["name"] for s in states if s["judged"]])
+    return {"states": states, "addr": 0xC40D, "symbol": "_tcount", "value": 0, "dsp": 3, "reads": 6, "spacing_s": 0.025,
+            "wait_s": 0.05, "retries": 3, "move_margin": M.MOVE_MARGIN, "decision": "D-055 M2 (values record only; meaning HYP)",
+            "checked": "%s at MODE1 %08x: each module runs to ret_sync and leaves MODE1 with nothing settling; header "
+                       "syncCycles = t3r11_model.HEADER" % (JUDGE, MODE1_CARD),
+            "source": "fork 53ea7cdb tools/pulsard.py Graph.poke (DM 0xC40D, value 0 only); docs/dsp_boot_analysis.md:553-560"}
+
+
 def main():
     check_fork_commit()
     if KIT.exists():
@@ -963,7 +1009,7 @@ def main():
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
     mt = modules_tsv()
-    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049", "t3r7": "D-052", "t3r8": "D-053", "t3r9": "D-054", "t3r10": "D-055"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
+    ex = {"schema": "lab.studio_kit.v1", "decision": "D-033" if T2B else ({"t3r2": "D-038", "t3r3": "D-040", "t3r4": "D-043", "t3r5": "D-045", "t3r6": "D-049", "t3r7": "D-052", "t3r8": "D-053", "t3r9": "D-054", "t3r10": "D-055", "t3r11": "D-055"}.get(T3DIR, "D-036")) if T3 else "D-032", "operator": "sharc-lab-verification01", "dsp": 3,
           "lab_commit": sh("git", "-C", root, "rev-parse", "HEAD").strip(), "noop": "labnoop.dsp", "modules": {}, "t2": {},
           "fork_pin": ({"commit": "unpinned (offline replay only)", "files": {}} if str(fork_tools) == "-" else
                        {"commit": FORK_COMMIT, "files": {f: sha(fork_tools / f) for f in PIN_FILES if (fork_tools / f).exists()}})}
@@ -1027,12 +1073,16 @@ def main():
         elif R10:
             PAIRSONLY.update(l[0] for l in lines if "pairsonly" in l[1:])
             OUTPAIRS.update(l[0] for l in lines if "outpairs" in l[1:])
+        elif R11:
+            M2ONLY.update(l[0] for l in lines if "m2only" in l[1:])
         else:
             MODEL.update({l[0]: (t[6:], next(int(u[6:]) for u in l[1:] if u.startswith("rnd32=")), "control" in l[1:])
                           for l in lines for t in l[1:] if t.startswith("model=")})
         if any("pairsonly" in l[1:] or "outpairs" in l[1:] for l in lines) and not R10:
             raise SystemExit("pairsonly / outpairs modules belong in round 10 (t3r10)")
-        if (MODEL or CHAINONLY) and not R8 or CONTRACT17 and not (R8 or R9) or (R9MODEL or ASYNCONLY) and not R9:
+        if any("m2only" in l[1:] for l in lines) and not R11:
+            raise SystemExit("m2only modules belong in round 11 (t3r11)")
+        if (MODEL or CHAINONLY) and not R8 or CONTRACT17 and not (R8 or R9 or R11) or (R9MODEL or ASYNCONLY) and not R9:
             raise SystemExit("contract17 / model / chainonly modules belong in a lab::v17 round (t3r8, t3r9 for contract17 and asynconly)")
         ASTAT.update({l[0]: [int(j) for j in t[6:].split(",")] for l in lines for t in l[1:] if t.startswith("astat=")})
         if (CONTRACT16 or XDSP) and not V16:
@@ -1068,7 +1118,7 @@ def main():
         slots = abi(root / abip)
         pads = sorted(facts["layout"]["inputs"].values(), key=lambda v: v["pad"])
         outs = sorted(facts["layout"]["outputs"].items(), key=lambda x: int(x[0][4:]))
-        if T3 and (k in XDSP or k in TEAR or k in CHAINONLY or k in ASYNCONLY or k in PAIRSONLY):
+        if T3 and (k in XDSP or k in TEAR or k in CHAINONLY or k in ASYNCONLY or k in PAIRSONLY or k in M2ONLY):
             rows = None
         elif R9:
             rows = r9_rows(k, KIT / "modules" / name, pads, outs, mr, obj)
@@ -1105,6 +1155,8 @@ def main():
             ex["modules"][name]["pad_kinds"] = [p["kind"] for p in pads]
         if R10:
             ex["modules"][name].update(r10_module_facts(KIT / "modules" / name, len(pads), k in OUTPAIRS))
+        if R11:
+            ex["modules"][name]["mode1save"] = facts["layout"].get("mode1save")
         if T3 and k in ASTAT:
             ex["modules"][name]["astat_outputs"] = ASTAT[k]
         if T3 and k in XDSP:
@@ -1123,6 +1175,8 @@ def main():
                               ":120 (IRQ1 zeroes TCOUNT0), :416-417 (GetValue reads DM(a))"}
     if R10:
         ex["pairs"] = r10_pairs_plan(ex, mr, work)
+    if R11:
+        ex["m2"] = r11_m2_plan(ex, mr)
     if T3DIR in LATE and str(fork_tools) != "-":
         ex["driver_check"] = "running"  # studio_kit.py: the running pulsard's tools must equal the pin (D-052, B1)
     if OVERRIDE_ROWS or OVERRIDE_MODEL or OVERRIDE_MODULES or OVERRIDE_ASYNC:

@@ -1,0 +1,4 @@
+# SHARC Lab T3 round 11 calibration module (original, t3r11_gen.py): no slots.
+kernel r11_nop20
+code_base 0x9000
+ret_sync 0x8192

@@ -53,6 +53,14 @@ MOCK_COALESCE=1 (review S1): a `set` of an async_in pad that already has a value
 the pin's fifo_send posts a word and returns (pulsar_loader.py:451-467); a second such `set` in a row is applied
 together with the held one in the same sample, and any other request applies a held one first. Sets sent back to back
 thus reach the module two at a time; a set followed by another request (the paced phase's trace reads) arrives alone.
+Round 11 (M2, MOCK_POKE=1): `status` offers "poke": [0xC40D] and `poke` clears a DSP's _tcount, refusing any other
+address or value and any DSP outside 0-5, as the pin's Graph.poke (fork 53ea7cdb). _tcount is then the lowest of
+-(140 + MOCK_TICKS x (the DSP's header cycles + MOCK_BSET_EXTRA per BIT SET MODE1 word of its modules) + 0..8) over the
+states since its last clear: each load and unload first marks the state that ends, and a peek marks the current one.
+So after a clear the word moves towards 0 only if a longer state ran since the last clear. MOCK_LOST_CLEAR=N: every Nth
+poke is answered but not applied (a clear the DSP's own store overwrote; N = 1: every one). MOCK_TC_JITTER=N: the jitter is
+0..N ticks (default 8; 0 makes a run's retries, and so its duration, the same every time). MOCK_NOPOKE=1 (negative
+control): no "poke" in `status` and `poke` is an unknown command, as at f13e583. Nothing judges the values.
 Usage: mock_pulsard.py ROOT V10PROBE SOCKET DSP_DIR WORK
 """
 import json
@@ -84,6 +92,12 @@ RING = os.environ.get("MOCK_RING") == "1"
 DMALLOC = os.environ.get("MOCK_DMALLOC") == "1"  # round 10: see the docstring
 PAIRS_BREAK = os.environ.get("MOCK_PAIRS_BREAK") == "1"
 M1_RNG = random.Random(55)  # the _tcount jitter (round 9 M1): seeded, reproducible
+POKE = os.environ.get("MOCK_POKE") == "1" and os.environ.get("MOCK_NOPOKE") != "1"  # round 11
+TICKS = float(os.environ.get("MOCK_TICKS", "1"))
+BSET_EXTRA = float(os.environ.get("MOCK_BSET_EXTRA", "0"))
+LOST_CLEAR = int(os.environ.get("MOCK_LOST_CLEAR", "0") or 0)
+TC_JITTER = int(os.environ.get("MOCK_TC_JITTER", "8"))  # _tcount jitter 0..N ticks (0: a fixed value per state)
+state["pokes"] = 0
 RECORD_MAX = 0x7000
 state["ring"], state["async_sets"] = [], 0
 
@@ -237,14 +251,36 @@ def flush_queue():
         simulate(3)
 
 
+def bset_words(n):
+    return sum(w.startswith("140b00010000") for w in image(n)["seg_sync"]["words"])
+
+
+def tcount_mark(dd):
+    """Round 9/11: fold the current state of DSP dd into its _tcount (the lowest -chain time since the last clear)."""
+    cyc = sum(n["cyc"] + BSET_EXTRA * bset_words(n) for n in modules() if n["dsp"] == dd) if BSET_EXTRA else \
+        next(e for e in state["dsps"] if e["dsp"] == dd)["cycles"]
+    now = -int(round(140 + TICKS * cyc + M1_RNG.randrange(0, TC_JITTER + 1)))  # OS overhead + the modules' cycles + jitter
+    tc = state.setdefault("tcount", {})
+    tc[dd] = min(tc.get(dd, 0), now)
+    return tc[dd]
+
+
 def handle(req):
     c = req["cmd"]
     d3 = state["dsps"]
     coalesce = os.environ.get("MOCK_COALESCE") == "1" and RING and state["trace"]
     if coalesce and c != "set":
         flush_queue()
+    if c == "poke" and POKE:  # round 11: fork 53ea7cdb Graph.poke
+        dd, addr, value = int(req["dsp"]), int(req["addr"]), int(req["value"])
+        if not 0 <= dd < 6 or addr != 0xC40D or value != 0:
+            raise RuntimeError("poke only clears DM 0xC40D")
+        state["pokes"] += 1
+        if not (LOST_CLEAR and state["pokes"] % LOST_CLEAR == 0):
+            state.setdefault("tcount", {})[dd] = 0
+        return {}
     if c == "status":
-        return {"board": "mock", "rate": 44100, "dsps": d3,
+        return {"board": "mock", "rate": 44100, "dsps": d3, **({"poke": [0xC40D]} if POKE else {}),
                 "nodes": [dict(id=k, kind=v["kind"], **({"dsp": v["dsp"], "title": v.get("title")} if v["kind"] == "module" else {}))
                           for k, v in state["nodes"].items()],
                 "wires": [], "values": []}
@@ -258,6 +294,7 @@ def handle(req):
         nid = "n%d" % state["next"]
         state["next"] += 1
         d = int(req["dsp"])
+        tcount_mark(d)  # the state that ends with this load
         # a module loaded while others stay on the DSP goes after them in PM (as first fit would put it)
         pm0 = state["pm"] + sum(m["pmw"] for m in modules() if m["dsp"] == d)
         dm0 = state["dm"] + (sum(m["dmw"] for m in modules() if m["dsp"] == d) if DMALLOC else 0)
@@ -279,6 +316,7 @@ def handle(req):
     if c == "unload":
         if os.path.basename(state["nodes"][req["id"]].get("path", "")) == os.environ.get("MOCK_REFUSE_UNLOAD"):
             raise RuntimeError("mock: unload refused (MOCK_REFUSE_UNLOAD)")
+        tcount_mark(state["nodes"][req["id"]]["dsp"])  # the state that ends with this unload
         n = state["nodes"].pop(req["id"])
         state["vmap"] = {k: v for k, v in state["vmap"].items() if v[0] != n["id"]}
         x = d3[n["dsp"]]
@@ -397,13 +435,9 @@ def handle(req):
         addr, cnt = int(req["addr"]), int(req.get("count", 1))
         if addr == 0xC40D:  # round 9 M1: the OS word _tcount, a high-water mark of the chain time (HYP), kept negative
             dd = int(req["dsp"])
-            x = next(e for e in state["dsps"] if e["dsp"] == dd)
-            now = -(140 + x["cycles"] + M1_RNG.randrange(0, 9))  # OS overhead + the modules' header cycles + jitter
-            tc = state.setdefault("tcount", {})
-            tc[dd] = min(tc.get(dd, 0), now)
             state.setdefault("m1_peeks", 0)
             state["m1_peeks"] += 1
-            return {"words": [{"dsp": dd, "addr": addr, "value": tc[dd] & 0xFFFFFFFF}]}
+            return {"words": [{"dsp": dd, "addr": addr, "value": tcount_mark(dd) & 0xFFFFFFFF}]}
         mods = [n for n in state["nodes"].values() if n["kind"] == "module" and n["dsp"] == int(req["dsp"])]
         if VSLOTS and (int(req["dsp"]), addr & ~1) in state["vmap"]:
             nid, real = state["vmap"][(int(req["dsp"]), addr & ~1)]

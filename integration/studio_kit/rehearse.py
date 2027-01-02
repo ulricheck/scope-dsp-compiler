@@ -47,6 +47,16 @@ output, and the request guard (t3r10_guards_lib.request_problems) must find noth
 both runs must fail. --sigint: Ctrl-C at 10 points of the pairs step. --premise-abort (review S1): run A's
 wiring premise fails and its writer's unload is refused; the step must stop before run B with "DSP3 not at baseline:
 run restore" and RESULT FAIL, and load no run B module.
+Round 11 (t3r11, M2, driver pin 53ea7cdb): the steps are preflight, t0, m2, cleanup, collect, with the mock's poke
+(MOCK_POKE=1). m2 must pass, every request must pass t3r11_guards_lib.request_problems (the only write is the poke of
+DSP 3 DM 0xC40D with 0), and t3r11_fit.py on the results must give the mock's 1 tick per header cycle and no extra
+BIT SET cost. --lost-clear (every 2nd poke lost): m2 must still pass, with states that needed a second clear.
+--corrupt (every poke lost): the judged states and the "no clear moved" check must fail. --bset-extra (the mock
+charges one extra cycle per BIT SET MODE1): m2 must pass and the fit must show about +1 cycle per BIT SET. --nopoke
+(a daemon without poke, as f13e583): preflight and m2 must fail, and m2 must send no poke and load nothing.
+--sigint: Ctrl-C at 10 points of the m2 step. --stuck: the unload of r11_nop400 is refused, so DSP 3 never gets back to
+its baseline: the step must stop right after that state ("DSP3 not back to baseline after state nop400: abort before
+nop200, ..."), RESULT FAIL, with no later load and no later poke.
 """
 import os
 import re
@@ -70,6 +80,10 @@ tear_async = "--tear-async" in sys.argv
 drop = "--drop" in sys.argv
 coalesce = "--coalesce" in sys.argv
 premise_abort = "--premise-abort" in sys.argv
+lost_clear = "--lost-clear" in sys.argv
+bset_extra = "--bset-extra" in sys.argv
+nopoke = "--nopoke" in sys.argv
+stuck = "--stuck" in sys.argv
 if not fork or not os.path.exists(os.path.join(fork, "pulsar_modules.py")):
     print("SKIP: LAB_SNDPULSAR_FORK_DIR (read-only clone of the owner's fork, tools/) not set")
     sys.exit(77)
@@ -134,8 +148,10 @@ xdsp = t3 and t3dir == "t3r7"
 r8 = t3 and t3dir == "t3r8"
 r9 = t3 and t3dir == "t3r9"
 r10 = t3 and t3dir == "t3r10"
-env["MOCK_DRIVER"] = "f13e583" if xdsp or r8 or r9 or r10 else "739a2a6"  # the kit's driver pin (build_kit.FORK_COMMIT)
-if xdsp or r8 or r9 or r10:
+r11 = t3 and t3dir == "t3r11"
+# the lab loader's slot model of the kit's driver pin (build_kit.DRIVER; round 11's 53ea7cdb links as f13e583)
+env["MOCK_DRIVER"] = "f13e583" if xdsp or r8 or r9 or r10 or r11 else "739a2a6"
+if xdsp or r8 or r9 or r10 or r11:
     env["MOCK_EXTRA"] = "UNK=100000"
 env["MOCK_LEAK"] = "1" if leak else "0"
 env["MOCK_REORDER"] = "1" if reorder else "0"
@@ -148,6 +164,15 @@ if r10 and premise_abort:  # review S1: run A's premise fails and its writer can
     env["MOCK_PREMISE_BREAK"], env["MOCK_REFUSE_UNLOAD"] = "1", "r10_kout3.dsp"
 if r10 and corrupt:  # round 10 negative control: break the alternation pattern, not the peeked words
     env["MOCK_CORRUPT"], env["MOCK_PAIRS_BREAK"] = "0", "1"
+if r11:  # round 11: poke, and its negative controls
+    env["MOCK_TOLERANT"], env["MOCK_POKE"] = "0", "1"
+    env["MOCK_LOST_CLEAR"] = "1" if corrupt else "2" if lost_clear else "0"
+    env["MOCK_CORRUPT"] = "0"
+    env["MOCK_BSET_EXTRA"] = "1" if bset_extra else "0"
+    env["MOCK_NOPOKE"] = "1" if nopoke else "0"
+    if stuck:
+        env["MOCK_REFUSE_UNLOAD"] = "r11_nop400.dsp"
+    env["MOCK_TC_JITTER"] = "0" if sigint else "8"  # the same retries in every sigint trial: the same duration
 env["MOCK_TEAR_ASYNC"] = "1" if tear_async else "0"
 if drop:
     env["MOCK_DROP"] = "5"
@@ -178,11 +203,14 @@ try:
     if r10:
         steps = (("preflight", []), ("t0", []), ("pairs", ["--settle", "0", "--pairs-samples", "300"]),
                  ("cleanup", []), ("collect", []))
+    if r11:
+        steps = (("preflight", []), ("t0", []), ("m2", ["--settle", "0.02", "--m2-wait", "0.01"]),
+                 ("cleanup", []), ("collect", []))
     if sigint:
         steps = (("preflight", []), ("t0", []))
     for step, extra in steps:
         a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir]
-        if step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "pairs"):
+        if step in ("preflight", "t0", "t1", "t2", "t3", "mode1", "xdsp", "rnd32", "async", "pairs", "m2"):
             a += ["--tools", fork]
         if step == "collect":
             a = a[:4]
@@ -203,7 +231,7 @@ try:
                     buf += c.recv(65536)
             return next(d for d in _j.loads(buf)["dsps"] if d["dsp"] == 3)["modules"]
         trials = []
-        sig_steps = ("pairs",) if r10 else ("t3", "async") if r9 else ("t3", "rnd32")
+        sig_steps = ("m2",) if r11 else ("pairs",) if r10 else ("t3", "async") if r9 else ("t3", "rnd32")
         for step in sig_steps:
             a = [sys.executable, "-B", os.path.join(kit, "studio_kit.py"), step, "--dsp-dir", dspdir, "--tools",
                  fork, "--settle", "0", "--window", "0", "--pairs-samples", "300"]
@@ -315,6 +343,45 @@ if r9 and coalesce:
     print("coalesce control: full-rate phases failed %d of 2, paced passed %d of 1, named ambiguous %s, C1 passed %s" % (
         len(full), len(paced), bool(amb), sorted(c1)))
     sys.exit(0 if ok else 1)
+if r11 and stuck:
+    import glob
+    import json as _j
+    log = sorted(glob.glob(os.path.join(kit, "results", "m2-*", "log.jsonl")))[-1]
+    ev = list(map(_j.loads, open(log)))
+    loads = [e["req"]["file"] for e in ev if e["kind"] == "request" and e["req"]["cmd"] == "load"]
+    last_load = max(i for i, e in enumerate(ev) if e["kind"] == "request" and e["req"]["cmd"] == "load")
+    state_end = [i for i, e in enumerate(ev) if e["kind"] == "m2_state" and e["state"] == "nop400"]
+    late_poke = [i for i, e in enumerate(ev) if e["kind"] == "request" and e["req"]["cmd"] == "poke" and state_end and
+                 i > state_end[0]]
+    out = outs["m2"]
+    ok = rc["m2"] != 0 and loads == ["r11_nop400.dsp"] and last_load < state_end[0] and not late_poke and \
+        "DSP3 not back to baseline after state nop400: abort before nop200" in out and \
+        re.search(r"^(FAIL )?RESULT FAIL", out, re.M) is not None
+    print("stuck control: loads %s, pokes after the stuck state %d, abort line %s" % (
+        loads, len(late_poke), "abort before nop200" in out))
+    sys.exit(0 if ok else 1)
+if r11 and (corrupt or nopoke):
+    import glob
+    import json as _j
+    log = sorted(glob.glob(os.path.join(kit, "results", "m2-*", "log.jsonl")))[-1]
+    reqs = [e["req"] for e in map(_j.loads, open(log)) if e["kind"] == "request"]
+    out = outs["m2"]
+    if nopoke:
+        # a daemon without poke (f13e583): preflight names it, m2 refuses before the confirmation, nothing is sent
+        ok = rc["preflight"] != 0 and "m2 refuses" in outs["preflight"] and rc["m2"] != 0 and "m2 not run" in out \
+            and not any(r["cmd"] in ("poke", "load") for r in reqs)
+        print("nopoke control: preflight rc %d, m2 rc %d, pokes sent %d, loads %d" % (
+            rc["preflight"], rc["m2"], sum(r["cmd"] == "poke" for r in reqs), sum(r["cmd"] == "load" for r in reqs)))
+    else:
+        # every poke lost: each judged state must fail, and the step must say no clear moved the word
+        sys.path.insert(0, here)
+        import t3r11_model as M11
+        failed = re.findall(r"^FAIL m2 (\w+): the word did not move towards 0 after (\d+) clears", out, re.M)
+        ok = rc["m2"] != 0 and [f[0] for f in failed] == M11.judged_states() and all(f[1] == "4" for f in failed) and \
+            "poke has no visible effect" in out
+        print("negative control m2 (every clear lost): judged states failed %s, no-effect line %s" % (
+            failed, "poke has no visible effect" in out))
+    sys.exit(0 if ok else 1)
 if r10 and premise_abort:
     # the step must stop before run B: DSP3 not at baseline, RESULT FAIL, and no run B module loaded
     import glob
@@ -371,6 +438,47 @@ pre_fail = [l for l in outs["preflight"].splitlines() if l.startswith("FAIL")]
 if any(rc[s] for s in rc if s != "preflight") or pre_fail:
     print("FAIL rehearsal", rc, pre_fail)
     sys.exit(1)
+if r11:
+    import glob
+    import json as _j
+    ex = _j.load(open(os.path.join(kit, "expected.json")))
+    out = outs["m2"]
+    states = re.findall(r"^M2 \(D-055; values record only, meaning HYP\) (\w+) \(.*; moved towards 0: (yes|no) \((judged|not judged)", out, re.M)
+    sm = re.search(r"^m2: (\d+) of (\d+) states measured; judged states moved towards 0 after the clear: (\d+) of (\d+); "
+                   r"clears sent (\d+) \((\d+) states needed more than one\)", out, re.M)
+    if [x[0] for x in states] != [st["name"] for st in ex["m2"]["states"]] or not sm or sm.group(1) != sm.group(2) or \
+            sm.group(3) != sm.group(4) or "RESULT PASS" not in out:
+        print("FAIL m2 rehearsal: every state measured, every judged state moved", states, sm and sm.groups())
+        sys.exit(1)
+    if lost_clear and int(sm.group(6)) == 0:
+        print("FAIL m2 lost-clear rehearsal: no state needed a second clear")
+        sys.exit(1)
+    if "running driver: pulsard pid %d behind " % mock.pid not in outs["preflight"] or "53ea7cd" not in outs["preflight"]:
+        print("FAIL rehearsal: preflight did not check the (fake) running pulsard against the 53ea7cdb pin")
+        sys.exit(1)
+    log = sorted(glob.glob(os.path.join(kit, "results", "m2-*", "log.jsonl")))[-1]
+    sys.path.insert(0, here)
+    import t3r11_guards_lib as G
+    events = [_j.loads(x) for x in open(log)]
+    bad = G.request_problems(events, ex)
+    pokes = [e["req"] for e in events if e["kind"] == "request" and e["req"]["cmd"] == "poke"]
+    if bad or not pokes or any(r != G.POKE for r in pokes):
+        print("FAIL m2 request guard: %s; pokes %s" % (bad[:4], pokes[:2]))
+        sys.exit(1)
+    fit = subprocess.run([sys.executable, "-B", "-I", os.path.join(here, "t3r11_fit.py"),
+                          os.path.dirname(log), "--json"], capture_output=True, text=True)
+    f = _j.loads(fit.stdout) if fit.returncode == 0 else {}
+    want_b = 1.0 if bset_extra else 0.0
+    if not f or not 0.95 <= f["slope"] <= 1.05 or abs(f["bset_extra_cycles"] - want_b) > 0.2 or \
+            abs(f["rnd_cycles"] - (4 + want_b)) > 12:
+        print("FAIL m2 fit on the mock: %s %s" % ({k: f.get(k) for k in ("slope", "bset_extra_cycles", "rnd_cycles")},
+                                                   fit.stderr[-300:]))
+        sys.exit(1)
+    print("m2: %s states, %s pokes (all dsp 3, 0xC40D, 0), %s states needed more than one; fit slope %.3f ticks per "
+          "cycle, BIT SET %+.2f cycles, RND32 sequence %.1f cycles (mock)" % (
+              sm.group(1), len(pokes), sm.group(6), f["slope"], f["bset_extra_cycles"], f["rnd_cycles"]))
+    print("PASS rehearsal: preflight, t0, m2, cleanup, collect")
+    sys.exit(0)
 if r10:
     import glob
     import json as _j
