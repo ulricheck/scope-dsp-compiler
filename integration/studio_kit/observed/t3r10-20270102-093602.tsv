@@ -1,0 +1,15 @@
+# SHARC Lab T3 round 10, card run 2027-01-02 09:36 (OBS). Owner's studio PC, Pulsar II DSP 3, running driver f13e583. Kit a5feb070…, lab_commit 60e2e73.
+# Output pairs (module/OUTPUT-PAIRS.md s.6, D-055). Three modules on DSP 3 in load order: kread_before, kout3 (or kout3p), kread_after; both readers' input 0 wired to kout3 sync output 1.
+# columns: run, layout, samples traced, y1 pad address, _firstsync before/after, DSP3 cycles added, check, mismatches
+A	default	109824	0xc584	0x8192/0x80ff	21	reader-before alternates y0 = c(n-1) / y2 = 3c(n-1) by I7 parity; reader-after = 2c(n)	0
+B	pairs	109568	0xc585	0x8192/0x80ff	21	reader-before = 2c(n-2) (after - 4, delay 2); reader-after = 2c(n)	0
+# kit summary lines:
+# pairs A: _firstsync 0x8192 before, 0x80ff after loading r10_kread_before.dsp, unchanged after the later loads: the reader before kout3 runs first
+# pairs A: DSP3 cycles +21, expected +21
+# pairs A: kout3 output pad 1 (y1) at 0xc584, still local; reader inputs ['0xc584', '0xc584']
+# pairs A (default layout): 109824 samples traced; the reader before kout3 alternates between the neighbours' words in every sample (run A); the reader after kout3 is 2c with delay 0 (run C), neighbour y0 on samples of parity 0
+# pairs B: _firstsync 0x8192 before, 0x80ff after loading r10_kread_before.dsp, unchanged after the later loads: the reader before kout3 runs first
+# pairs B: DSP3 cycles +21, expected +21
+# pairs B: kout3 output pad 2 (y1) at 0xc585, still local; reader inputs ['0xc585', '0xc585']
+# pairs B (pairs layout): 109568 samples traced; the reader before kout3 sees only its own output, 2 samples old (run B); the reader after kout3 is 2c with delay 0 (run C)
+# coordinator recheck: all 9+9 trace replies in pairs log.jsonl decoded, contiguous (0 gaps), every sample checked against t3r10_model.py arithmetic at 60e2e73; kout3's counter steps by 1 in every sample; 0 mismatches in 219392 samples.

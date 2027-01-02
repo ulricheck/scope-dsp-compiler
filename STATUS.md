@@ -1762,3 +1762,19 @@ Merged through `integration/g2` into main at this commit.
   - They will adopt `--output-pairs` after our card check.
   - They agree with offline graph fusion driven by a JSON graph from their planner.
 - **Next, round 10 (D-055):** the output-pairs card check (OUTPUT-PAIRS.md §6) plus M2, on DSP 3.
+
+## 2027-01-02: round 10 on the card
+
+- **Round 10 (OBS, 09:36).** The kit (a5feb070…, lab_commit 60e2e73) was released after two review passes.
+  - All steps PASS, and DSP 3 ended empty.
+  - Run A, the default layout: the reader loaded before kout3 alternates y0/y2 in all 109824 samples, which is
+    MAXMIN on the card.
+  - Run B, `--output-pairs`: the same reader gets only y1, with delay 2, in all 109568 samples. The control
+    (the reader after kout3) has delay 0.
+  - The coordinator's recheck of every traced sample from the raw log found 0 mismatches.
+  - The record is in HARDWARE-VALIDATION.md.
+- **Local main, not pushed:** 7082827 … 60e2e73 plus this record. origin/main is 7c1a0bc.
+- **Next:**
+  - round 11 (M2) on the VCV developer's `poke` commit. The studio PC source checkout is already at 53ea7cdb
+    (clear-high-water), which is not installed;
+  - send the `--output-pairs` commit to the VCV developer after the push.

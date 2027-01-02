@@ -678,3 +678,33 @@ directory outside the repository. The observed words and summary lines are in
     are not established; only differences are meaningful. Evidence class HYP.
 - **Not tested:** C4 (the cross-DSP async wire; excluded, needs the owner's permission), C5, async_out (phase 2).
 
+
+## T3 round 10 (D-055, `--output-pairs`), run 2027-01-02 09:36 (OBS)
+
+The owner ran kit sha256 a5feb070aa7e977190a2125d478f3675f1dc6861b4fca227ce65ab6dcb202614, lab_commit 60e2e73, on
+DSP 3 only. Results archive sha256 0448763d92c900fd24ba98681d1f2c201b098d816c8af6e833d76e98d3ff95c1, unpacked into a
+new directory outside the repository. The record is `integration/studio_kit/observed/t3r10-20270102-093602.tsv`.
+
+- **Steps.** Preflight, T0, pairs and cleanup all gave RESULT PASS. DSP 3 was empty before and after (0 modules,
+  0 cycles, the same PM and DM free).
+- **Driver.** The running pulsard equals f13e583 in all 8 files. The `--tools` source checkout on the studio PC was
+  already at 53ea7cdb ("Merge feature/clear-high-water"), where pulsard.py differs. That checkout was not running,
+  so it does not affect the run. It is the VCV developer's `poke` work for round 11.
+- **The graph, in load order:** kread_before, then kout3 (kout3p in run B), then kread_after. Both readers' input 0
+  is wired to kout3's sync output 1.
+  - `_firstsync` moved from 0x8192 to 0x80ff when kread_before was loaded and did not change after that, so the
+    reader before kout3 runs first.
+  - Each run added 21 cycles to DSP 3, as predicted.
+- **Run A, the default layout (MAXMIN).** y1 sits at 0xc584. In all 109824 traced samples, the reader before kout3
+  gets y0 = c(n−1) on samples of one I7 parity and y2 = 3c(n−1) on the other, never y1. This is the neighbour
+  alternation of OUTPUT-PAIRS.md §1, now seen on the card.
+- **Run B, `--output-pairs`.** y1 sits at 0xc585, the first word of its pair. In all 109568 samples the reader before
+  kout3 gets only y1, two samples old: 2c(n−2), the value after minus 4. No neighbour word appears.
+- **Control C, the reader after kout3.** In both runs it gets 2c(n) with delay 0.
+- **Independent recheck.** The coordinator decoded all 18 trace replies from the pairs `log.jsonl`. They are
+  contiguous, with no gaps. Every sample was checked against the `t3r10_model.py` arithmetic at 60e2e73:
+  - kout3's counter steps by 1 in every sample;
+  - 0 mismatches in 219392 samples.
+- **What this supports (OBS):** `--output-pairs` removes the same-DSP neighbour alternation for a reader loaded before
+  the writer. The cost is the documented delay of 2 samples, which matches the pin's R1/W-rule arithmetic.
+  Cross-DSP wires and audio outputs were not tested.
