@@ -1,4 +1,5 @@
-"""Generate the round 11 (M2, D-055) calibration modules' sources: integration/studio_kit/t3r11/<name>.s and .abi.
+"""Generate the round 11 (M2, D-055) calibration modules' sources: integration/studio_kit/t3r11/<name>.s (.s17 with
+v0.17 MODE1 forms) and .abi.
 
 Usage: t3r11_gen.py OUT_DIR      (the committed files are this script's output; t3r11_guards.py checks that)
 
@@ -52,10 +53,16 @@ def modules():
     return m
 
 
+def source_suffix(name):
+    """.s17 for the modules with v0.17 MODE1 forms (as round 8's sharc-kc modules; assembler/tests/v17.py checks that
+    every .s assembles the same under --contract 16 and 17), .s for the others."""
+    return ".s17" if modules()[name][3] else ".s"
+
+
 def write(out):
     os.makedirs(out, exist_ok=True)
     for name, (what, cyc, body, c17) in modules().items():
-        with open(os.path.join(out, name + ".s"), "w") as f:
+        with open(os.path.join(out, name + source_suffix(name)), "w") as f:
             f.write(HEAD % (name, what, cyc, ", _priv" if c17 else "", name, name) + body + EXIT)
         with open(os.path.join(out, name + ".abi"), "w") as f:
             f.write("# SHARC Lab T3 round 11 calibration module (original, t3r11_gen.py): no slots%s.\n"

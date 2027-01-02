@@ -102,7 +102,9 @@ ROWS_PER = 8
 # Driver pin per kit. Round 7 (D-052, owner decision 2026-12-31): f13e583, set writes both halves at once, sync blocks
 # 0x40 apart. Rounds <= 6 and the T2/T2b kits rebuild as recorded: 739a2a6 (T2b preflight, 2026-12-28; 6a1f116 under
 # D-032), with FORK_TOOLS from that checkout and the lab loader's 739a2a6 slot model (link_image.py --driver).
-FORK_COMMIT = "53ea7cdb" if R11 else "f13e583" if T3DIR in LATE else "739a2a6"
+FORK_COMMIT = "f13e583" if T3DIR in LATE else "739a2a6"
+if R11:  # round 11 (D-055 M2): f13e583 plus `poke` (D-055 addendum "Round 11 pin")
+    FORK_COMMIT = "53ea7cdb"
 # The lab loader's slot model (link_image.py --driver): 53ea7cdb changes only pulsard.py against f13e583 (D-055
 # addendum; the other 7 pinned files are identical), so round 11 links with the f13e583 model.
 DRIVER = "f13e583" if R11 else FORK_COMMIT

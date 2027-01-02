@@ -4,7 +4,7 @@ guard, the clear loop, the offline fit, and the builder's stops.
 Usage: t3r11_guards.py ROOT LAB_ASM LAB_MODULE_ENCODE V10PROBE FORK_TOOLS V17PROBE WORK
        FORK_TOOLS: the 53ea7cdb checkout's tools/ (the round 11 pin); skips (77) without it.
 
-Part 1, sources and plan: t3r11_gen.py regenerates the committed t3r11/*.s and *.abi byte for byte; modules.txt lists
+Part 1, sources and plan: t3r11_gen.py regenerates the committed t3r11/*.s, *.s17 and *.abi byte for byte; modules.txt lists
 exactly them; t3r11_model.HEADER is the generator's cycle count; the states run in descending header cycles after the
 first module; the judged states are nop200, nset64, nop20 (none depends on the cost of BIT SET).
 Part 2, studio_kit.request_guard: the one poke passes; another DSP, address or value, a bool, float or string, an extra
@@ -58,7 +58,7 @@ check("gen.modules_txt", sorted(listed) == sorted(GEN.modules()), str(listed))
 c17 = {l.split()[0] for l in open(os.path.join(src, "modules.txt")) if "contract17" in l.split()}
 check("gen.contract17", c17 == {n for n, m in GEN.modules().items() if m[3]}, str(sorted(c17)))
 check("gen.header", all(M.HEADER[n + ".dsp"] == m[1] for n, m in GEN.modules().items()) and M.HEADER["labnoop.dsp"] == 3)
-cnt = {n: sum(1 for l in open(os.path.join(src, n + ".s")) if l.split("/*")[0].strip().endswith(";") and
+cnt = {n: sum(1 for l in open(os.path.join(src, n + GEN.source_suffix(n))) if l.split("/*")[0].strip().endswith(";") and
            not l.strip().startswith(".")) for n in GEN.modules()}
 check("gen.instructions", all(cnt[n] == m[1] for n, m in GEN.modules().items()), str(cnt))
 hdr = [M.header(s) for s, _ in M.STATES]
@@ -223,9 +223,9 @@ def sub(text, old, new):
 
 norestore = os.path.join(work, "norestore")
 os.makedirs(norestore, exist_ok=True)
-rs = open(os.path.join(src, "r11_rnd1.s")).read()
+rs = open(os.path.join(src, "r11_rnd1.s17")).read()
 # the restore stays (the module writer refuses a save word that is never read), then RND32 is set again: MODE1 leaks
-open(os.path.join(norestore, "r11_rnd1.s"), "w").write(sub(rs, GEN.RESTORE + GEN.EXIT,
+open(os.path.join(norestore, "r11_rnd1.s17"), "w").write(sub(rs, GEN.RESTORE + GEN.EXIT,
                                                            GEN.RESTORE + GEN.BSET + GEN.NOP + GEN.EXIT))
 write_priv = os.path.join(work, "writepriv")
 os.makedirs(write_priv, exist_ok=True)
@@ -237,8 +237,8 @@ open(os.path.join(write_priv, "r11_nop20.abi"), "w").write(open(os.path.join(src
 CASES = [
     ("control", model, mods, "no kit written"),
     ("header", sub(model, '"r11_nop20.dsp": 20', '"r11_nop20.dsp": 21'), mods, "header syncCycles 20, t3r11_model 21"),
-    ("no_restore", sub(model, '"r11_rnd1.dsp": 103', '"r11_rnd1.dsp": 105'), sub(mods, "src=integration/studio_kit/t3r11/r11_rnd1.s",
-                              "src=" + os.path.join(norestore, "r11_rnd1.s")), "MODE1/settling"),
+    ("no_restore", sub(model, '"r11_rnd1.dsp": 103', '"r11_rnd1.dsp": 105'), sub(mods, "src=integration/studio_kit/t3r11/r11_rnd1.s17",
+                              "src=" + os.path.join(norestore, "r11_rnd1.s17")), "MODE1/settling"),
     ("writes_dm", sub(model, '"r11_nop20.dsp": 20', '"r11_nop20.dsp": 20'),
      sub(sub(mods, "src=integration/studio_kit/t3r11/r11_nop20.s", "src=" + os.path.join(write_priv, "r11_nop20.s")),
          "abi=integration/studio_kit/t3r11/r11_nop20.abi", "abi=" + os.path.join(write_priv, "r11_nop20.abi")), "writes DM"),

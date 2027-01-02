@@ -63,6 +63,10 @@ class Run:
         self.summary = open(os.path.join(self.dir, "summary.txt"), "a")
         self.fails = 0
         self.event("start", step=step, argv=sys.argv, kit=kit_manifest_hash())
+        try:  # round 11 gate: the first Ctrl-C raises, every later one is ignored (see first_press)
+            signal.signal(signal.SIGINT, first_press)
+        except ValueError:  # not the main thread
+            pass
         prev = sys.excepthook
 
         def hook(t, v, tb):  # an unexpected error (e.g. no write access to the DSP dir) ends up in the results
@@ -209,6 +213,15 @@ def request_guard(r, ex=None):
         raise RequestRefused("refusing to send poke: this kit has no m2 plan")
 
 
+def first_press(signum, frame):
+    """SIGINT outside a HoldSigint block: the first press aborts the step (KeyboardInterrupt); from then on SIGINT is
+    ignored, so that a second press can cut short neither the step's cleanup nor the exception hook's RESULT line. The
+    hook's own SIG_IGN (review B1) came too late for a press that lands while the interrupt unwinds to it (round 11
+    gate: a press 0.2 s after the first, at the hook's entry, lost the RESULT line)."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    raise KeyboardInterrupt
+
+
 class HoldSigint:
     """Review S1/B1 (round 8): hold Ctrl-C while a load, an unload or a cleanup is in flight, so that pulsard's reply
     (the new node id) is never lost and a cleanup always runs to its end. A Ctrl-C that arrives inside the block is
@@ -231,7 +244,9 @@ class HoldSigint:
 
     def __exit__(self, t, v, tb):
         if self.old is not None:
-            signal.signal(signal.SIGINT, self.old)
+            # a press inside the block, or an interrupt already leaving it: as first_press, ignore every later press
+            ignore = self.hit or t is KeyboardInterrupt
+            signal.signal(signal.SIGINT, signal.SIG_IGN if ignore else self.old)
         if not self.hit or t is KeyboardInterrupt:
             return False
         if self.final and (t is not None or sys.exc_info()[0] is not None):
